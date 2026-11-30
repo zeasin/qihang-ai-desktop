@@ -36,7 +36,7 @@
           </div>
           <template v-if="isProjectOpen(grp.key)">
             <div
-              v-for="s in grp.sessions"
+              v-for="s in sliceSessions(grp)"
               :key="sid(s)"
               class="leaf"
               :class="{ cur: sid(s) === currentSid }"
@@ -50,6 +50,14 @@
               <span class="tm">{{ fmtRelTime(s) }}</span>
               <button class="leaf-del" title="删除对话" @click.stop="removeSession(s)">×</button>
             </div>
+            <button
+              v-if="!keyword.trim() && grp.sessions.length > PROJECT_LIMIT"
+              class="more-btn inline"
+              type="button"
+              @click="toggleMore(grp.key)"
+            >
+              {{ isMoreExpanded(grp.key) ? '收起' : `更多 ${grp.sessions.length - PROJECT_LIMIT} 条` }}
+            </button>
             <div v-if="!grp.sessions.length" class="tree-empty">{{ searchOpen ? '无匹配对话' : '暂无对话' }}</div>
           </template>
         </template>
@@ -87,12 +95,16 @@ function toggleFold() {
 }
 
 // ========== 对话树 ==========
+/** 每个项目默认最多显示的会话条数，超出部分折叠到「更多」 */
+const PROJECT_LIMIT = 6;
 const projects = ref<any[]>([]);
 const sessions = ref<any[]>([]);
 const searchOpen = ref(false);
 const keyword = ref('');
 const showAll = ref(false);
 const collapsedProjects = ref<string[]>([]);
+/** 已展开「更多」的项目 key 集合 */
+const expandedMore = ref<string[]>([]);
 const currentSid = ref('');
 
 // 与 ChatView 共享的当前会话标识（chat_home_state 由 ChatView.saveState 写入）
@@ -173,11 +185,30 @@ function toggleProject(key: string) {
     ? collapsedProjects.value.concat(key)
     : collapsedProjects.value.filter((k) => k !== key);
 }
-/** 默认展开当前会话所在项目 */
+
+/** 当前项目内要展示的会话（超出 PROJECT_LIMIT 时截断，搜索时不截断） */
+function sliceSessions(grp: TreeGroup): any[] {
+  if (keyword.value.trim()) return grp.sessions;
+  if (expandedMore.value.includes(grp.key) || grp.sessions.length <= PROJECT_LIMIT) return grp.sessions;
+  return grp.sessions.slice(0, PROJECT_LIMIT);
+}
+function isMoreExpanded(key: string): boolean {
+  return expandedMore.value.includes(key);
+}
+function toggleMore(key: string) {
+  expandedMore.value = isMoreExpanded(key)
+    ? expandedMore.value.filter((k) => k !== key)
+    : expandedMore.value.concat(key);
+}
+
+/** 默认展开当前会话所在项目（含「更多」折叠区，确保当前会话可见） */
 function expandProjectOf(sidValue: string) {
   for (const g of treeGroups.value) {
     if (g.sessions.some((s) => sid(s) === sidValue)) {
       collapsedProjects.value = collapsedProjects.value.filter((k) => k !== g.key);
+      if (!expandedMore.value.includes(g.key)) {
+        expandedMore.value = expandedMore.value.concat(g.key);
+      }
       return;
     }
   }
@@ -445,4 +476,11 @@ onUnmounted(() => {
   flex-shrink: 0;
 }
 .more-btn:hover { background: var(--hover); color: var(--text-primary); }
+
+/* 项目内的「更多 N 条 / 收起」按钮：与叶子节点同层级缩进，弱化样式 */
+.more-btn.inline {
+  margin: 1px 8px 1px 30px;
+  padding: 4px 8px;
+  font-size: 11.5px;
+}
 </style>
