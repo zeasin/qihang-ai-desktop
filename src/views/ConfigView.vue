@@ -652,6 +652,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue';
+import { promptDialog } from '@/composables/usePromptDialog';
 
 const API = window.electronAPI;
 
@@ -1190,7 +1191,14 @@ async function addLib() {
   try {
     const dir = await API.dialog.openDirectory();
     if (!dir) return;
-    const name = prompt('为这个项目起个名字（留空则用目录名）', dir.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || '') ?? '';
+    const input = await promptDialog({
+      title: '添加项目',
+      label: '为这个项目起个名字（留空则用目录名）',
+      defaultValue: dir.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || '',
+      allowEmpty: true,
+    });
+    if (input === null) return;
+    const name = input;
     const r = await API.kb.add(name.trim(), dir);
     if (r?.error) { kbFlash('❌ ' + r.error); return; }
     kbFlash('✅ 已添加项目「' + (r?.name || '') + '」');
@@ -1199,8 +1207,10 @@ async function addLib() {
   } catch (e: any) { kbFlash('❌ ' + (e.message || '添加失败')); }
 }
 async function renameLib(lib: any) {
-  const name = prompt('新的项目名称', lib.name);
-  if (!name || !name.trim() || name.trim() === lib.name) return;
+  const input = await promptDialog({ title: '重命名项目', defaultValue: lib.name });
+  if (input === null) return;
+  const name = input;
+  if (!name.trim() || name.trim() === lib.name) return;
   const r = await API.kb.update(lib.id, { name: name.trim() });
   if (r?.error) { kbFlash('❌ ' + r.error); return; }
   await loadKbLibraries();

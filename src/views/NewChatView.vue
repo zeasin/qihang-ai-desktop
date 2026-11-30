@@ -74,6 +74,7 @@ import { useRouter } from 'vue-router';
 import NotesGate from '@/components/NotesGate.vue';
 import ChatListPanel from '@/components/ChatListPanel.vue';
 import AppIcon from '@/components/AppIcon.vue';
+import { promptDialog } from '@/composables/usePromptDialog';
 
 const API = window.electronAPI;
 const router = useRouter();
@@ -165,7 +166,15 @@ async function createProjectFromPicker() {
     const dir = await API.dialog.openDirectory();
     if (!dir) { selectedProjectId.value = previous; return; }
     const base = String(dir).replace(/[\\/]+$/, '').split(/[\\/]/).pop() || '新项目';
-    const name = (prompt('项目名称', base) || '').trim() || base;
+    const input = await promptDialog({
+      title: '新建项目',
+      label: '给这个项目起个名字（留空则用目录名）',
+      defaultValue: base,
+      placeholder: base,
+      allowEmpty: true,
+    });
+    if (input === null) { selectedProjectId.value = previous; return; } // 取消则不建
+    const name = input.trim() || base;
     const p = await API.project.add(name, 'note', dir, '', '');
     await loadWorkProjects();
     selectedProjectId.value = p.id;

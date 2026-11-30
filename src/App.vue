@@ -39,6 +39,7 @@
       </main>
     </div>
     <WelcomeGuide v-if="showWelcome" @close="showWelcome = false" />
+    <PromptDialog />
   </div>
 </template>
 
@@ -47,6 +48,7 @@ import { ref, onMounted } from 'vue';
 import AppSidebar from './components/AppSidebar.vue';
 import AppIcon from './components/AppIcon.vue';
 import WelcomeGuide from './components/WelcomeGuide.vue';
+import PromptDialog from './components/PromptDialog.vue';
 import { initTheme } from './composables/theme';
 
 const isMac = window.electronAPI ? window.electronAPI.platform === 'darwin' : false;
