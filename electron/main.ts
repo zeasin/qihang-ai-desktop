@@ -72,6 +72,8 @@ function startupElapsed(label: string) {
 let mainWindow: Electron.BrowserWindow | null = null;
 let tray: Electron.Tray | null = null;
 let backgroundReady = false;
+let windowReadyPromise: Promise<void> | null = null;
+let resolveWindowReady: (() => void) | null = null;
 
 // ========== 单实例 ==========
 // 同一时刻只允许一个实例运行：重复启动时第二个实例直接退出，由已有实例唤起窗口。
@@ -197,6 +199,7 @@ function showWindow() {
 // ========== Window ==========
 
 function createWindow() {
+  windowReadyPromise = new Promise<void>((resolve) => { resolveWindowReady = resolve; });
   mainWindow = new BrowserWindow({
     width: 1400,
     height: 900,
@@ -235,7 +238,12 @@ function createWindow() {
     mainWindow!.loadFile(path.join(__dirname, '../../dist/index.html'));
   }
 
-  mainWindow!.once('ready-to-show', () => mainWindow!.show());
+  mainWindow!.once('ready-to-show', () => {
+    startupElapsed('window ready-to-show');
+    mainWindow!.show();
+    resolveWindowReady?.();
+    resolveWindowReady = null;
+  });
   // 无边框窗口：把最大化状态推给前端标题栏按钮（切换 □ / ❐ 图标）
   mainWindow.on('maximize', () => mainWindow?.webContents.send('win:maximized', true));
   mainWindow.on('unmaximize', () => mainWindow?.webContents.send('win:maximized', false));
@@ -246,6 +254,26 @@ function createWindow() {
     }
   });
   mainWindow.on('closed', () => { mainWindow = null; });
+}
+
+/** 非关键后台服务等窗口可显示后再启动，避免 SDK 冷加载拖慢首屏。 */
+function runAfterWindowReady(task: () => void, fallbackMs = 10_000): void {
+  let done = false;
+  const run = () => {
+    if (done) return;
+    done = true;
+    task();
+  };
+  const ready = windowReadyPromise;
+  if (!ready) {
+    setTimeout(run, 0);
+    return;
+  }
+  const fallback = setTimeout(run, fallbackMs);
+  void ready.then(() => {
+    clearTimeout(fallback);
+    setTimeout(run, 0);
+  });
 }
 
 function stopAllServices() {
@@ -2154,8 +2182,10 @@ app.whenReady().then(async () => {
   const savedAppId = appConfig.getConfig('feishuAppId');
   const savedAppSecret = appConfig.getConfig('feishuAppSecret');
   if (savedAppId && savedAppSecret) {
-    logger.info('Auto-starting Feishu bot from saved config...');
-    startFeishu({ app_id: savedAppId, app_secret: savedAppSecret });
+    runAfterWindowReady(() => {
+      logger.info('Auto-starting Feishu bot from saved config...');
+      startFeishu({ app_id: savedAppId, app_secret: savedAppSecret });
+    });
   }
 
   purgeLegacyDailyReport();

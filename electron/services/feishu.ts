@@ -1,10 +1,22 @@
 import logger from './logger';
 
-// 飞书 SDK 体积较大，延迟到真正启动 Bot 时再加载，避免拖慢应用冷启动
+// 飞书 SDK 体积较大，延迟到真正启动 Bot 时再异步加载，避免同步 require 堵住启动主线程。
 let larkModule: any = null;
-function getLark(): any {
-  if (!larkModule) larkModule = require('@larksuiteoapi/node-sdk');
-  return larkModule;
+let larkLoading: Promise<any> | null = null;
+function loadLark(): Promise<any> {
+  if (larkModule) return Promise.resolve(larkModule);
+  if (!larkLoading) {
+    larkLoading = new Function('spec', 'return import(spec)')('@larksuiteoapi/node-sdk')
+      .then((mod: any) => {
+        larkModule = mod?.default || mod;
+        return larkModule;
+      })
+      .catch((err: any) => {
+        larkLoading = null;
+        throw err;
+      });
+  }
+  return larkLoading!;
 }
 
 let webhookUrl: any = null;
@@ -114,7 +126,9 @@ async function start(configData, onMessage) {
     }
 
     logger.info('[Feishu] Creating Lark.Client...');
-    const lark = getLark();
+    const sdkLoadStarted = Date.now();
+    const lark = await loadLark();
+    logger.info('[Feishu] Lark SDK loaded in %dms', Date.now() - sdkLoadStarted);
     client = new lark.Client(baseConfig);
 
     logger.info('[Feishu] Creating Lark.WSClient...');
