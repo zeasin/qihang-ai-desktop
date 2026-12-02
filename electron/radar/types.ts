@@ -1,4 +1,4 @@
-/** 雷达共享类型。tool 枚举：qoder/zcode/trae/dsh/claude-code/opencode/codex/pi/mcode/autoclaw */
+/** 雷达共享类型。tool 枚举：qoder/zcode/trae/dsh/claude-code/opencode/codex/pi/mcode/autoclaw/stepcode */
 
 export interface SessionInfo {
   id: string;

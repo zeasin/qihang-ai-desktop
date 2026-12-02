@@ -30,6 +30,7 @@ if (import.meta.env.DEV && !(window as any).electronAPI) {
         { tool: 'dsh', label: 'DSH' }, { tool: 'pi', label: 'Pi' },
         { tool: 'mcode', label: 'MiniMax Code' },
         { tool: 'autoclaw', label: 'AutoClaw' },
+        { tool: 'stepcode', label: 'StepCode' },
       ];
       const sessions = tools.flatMap((t, i) => Array.from({ length: 3 }, (_, j) => ({
         tool: t.tool, sessionId: `${t.tool}-s${j}`, title: `${t.label} 示例会话 ${j + 1}`,

@@ -589,7 +589,7 @@
       <div class="card">
         <h2>🛰 智能体雷达</h2>
         <div class="text-muted mb-2">
-          监控本机其他 AI 编码工具（ZCode / Claude Code / Codex / OpenCode / Qoder / Trae / DSH / Pi / MiniMax Code / AutoClaw）的运行状态，
+          监控本机其他 AI 编码工具（ZCode / Claude Code / Codex / OpenCode / Qoder / Trae / DSH / Pi / MiniMax Code / AutoClaw / StepCode）的运行状态，
           会话对话自动存档在本地（~/.qihang-ai-desktop/radar/），<b>不上传任何数据</b>。默认关闭，开启后生效。
         </div>
         <div class="flex" style="gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px;">
@@ -1561,6 +1561,7 @@ const RADAR_TOOLS = [
   { id: 'pi', label: 'Pi' },
   { id: 'mcode', label: 'MiniMax Code' },
   { id: 'autoclaw', label: 'AutoClaw' },
+  { id: 'stepcode', label: 'StepCode' },
 ];
 const radarTools = ref<string[]>([]);
 
