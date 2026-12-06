@@ -195,6 +195,17 @@ class AgentRadarService {
     }
   }
 
+  /** 手动存档（冻结）：标记写回 worker；调用方随后调 requestDigest 入队摘要 */
+  freeze(tool: string, sessionId: string): boolean {
+    if (!this.worker) return false;
+    try {
+      this.worker.postMessage({ type: 'set-frozen', tool, sessionId });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   /** AI 摘要写回（转交 worker 写入端；worker 未运行时静默丢弃，下次收口会重新提炼） */
   saveSummary(tool: string, sessionId: string, summary: string, msgCount: number): boolean {
     if (!this.worker) return false;

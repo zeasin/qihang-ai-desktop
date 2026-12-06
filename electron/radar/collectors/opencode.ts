@@ -137,24 +137,41 @@ export class OpenCodeCollector implements HubCollector {
     return out;
   }
 
-  /** 2.x：session_message 单表（type user/assistant，data 内含 text/content 块） */
+  /** 2.x：session_message 骨架（type user/assistant）+ session_part 内容块（新版正文/思考/工具全部落在 part 表） */
   private loadMessagesV2(db: DatabaseSync, sessionId: string): SerializedMessage[] {
     const rows = db.prepare(
-      `SELECT type, time_created, data FROM session_message
+      `SELECT id, type, time_created, data FROM session_message
        WHERE session_id = ? AND type IN ('user', 'assistant') ORDER BY seq ASC`,
-    ).all(sessionId) as { type: string; time_created: number; data: string }[];
+    ).all(sessionId) as { id: string; type: string; time_created: number; data: string }[];
+    const parts = db.prepare(
+      `SELECT message_id, data FROM session_part
+       WHERE session_id = ? ORDER BY ordinal ASC`,
+    ).all(sessionId) as { message_id: string; data: string }[];
+
+    const byMessage = new Map<string, any[]>();
+    for (const p of parts) {
+      let d: any;
+      try { d = JSON.parse(p.data); } catch { continue; }
+      const list = byMessage.get(p.message_id) || [];
+      list.push(d);
+      byMessage.set(p.message_id, list);
+    }
+
     const out: SerializedMessage[] = [];
     for (const row of rows) {
       let d: any;
       try { d = JSON.parse(row.data); } catch { continue; }
       const timestamp = Number(d?.time?.created || row.time_created) || Date.now();
+      // 新版正文/思考/工具块在 session_part；旧 2.x 内嵌在 message data.content，part 为空时兜底
+      const partBlocks = byMessage.get(row.id) || [];
+      const blocks: any[] = partBlocks.length ? partBlocks : (Array.isArray(d?.content) ? d.content : []);
       if (row.type === 'user') {
-        const text = String(d?.text || '');
-        if (!text) continue;
-        out.push({ role: 'user', content: text, timestamp });
+        const text = String(d?.text || '') ||
+          blocks.filter((b) => b?.type === 'text' && b.text).map((b) => String(b.text)).join('\n');
+        if (!text.trim()) continue;
+        out.push({ role: 'user', content: text.trim(), timestamp });
         continue;
       }
-      const blocks: any[] = Array.isArray(d?.content) ? d.content : [];
       const textParts = blocks.filter((b) => b?.type === 'text' && b.text).map((b) => String(b.text));
       const thinking = blocks.filter((b) => b?.type === 'reasoning' && b.text).map((b) => String(b.text)).join('\n');
       const tools = blocks.filter((b) => b?.type === 'tool').map((b) => {
@@ -182,9 +199,12 @@ export class OpenCodeCollector implements HubCollector {
     const db = this.getDb();
     if (!db) return [];
     try {
-      if (this.hasTable(db, 'message') && this.hasTable(db, 'part')) {
-        return this.loadMessagesV1(db, session.id);
-      }
+      // 新版 opencode 不再写 message/part 表（仅老会话有数据），改为 session_message + session_part；
+      // 因此按该会话的实际数据分布选代际，而不是按表是否存在判断
+      const hasV1 = this.hasTable(db, 'message') && this.hasTable(db, 'part')
+        && Number(db.prepare('SELECT COUNT(*) c FROM message WHERE session_id = ?')
+          .get(session.id)?.c ?? 0) > 0;
+      if (hasV1) return this.loadMessagesV1(db, session.id);
       if (!this.hasTable(db, 'session_message')) return [];
       return this.loadMessagesV2(db, session.id);
     } catch (e) {

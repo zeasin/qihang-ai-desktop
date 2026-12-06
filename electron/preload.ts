@@ -109,6 +109,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     summaries: (opts?: { tool?: string; q?: string; page?: number; pageSize?: number }) =>
       ipcRenderer.invoke('radar:summaries', opts || {}),
     unfreeze: (tool: string, sessionId: string) => ipcRenderer.invoke('radar:unfreeze', { tool, sessionId }),
+    freeze: (tool: string, sessionId: string) => ipcRenderer.invoke('radar:freeze', { tool, sessionId }),
     search: (q: string, limit?: number) => ipcRenderer.invoke('radar:search', { q, limit }),
     ask: (question: string, model?: string) => ipcRenderer.invoke('radar:ask', { question, model }),
     digestBackfill: () => ipcRenderer.invoke('radar:digest-backfill'),

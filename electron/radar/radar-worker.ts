@@ -24,6 +24,7 @@ interface StartPayload {
 
 type WorkerInMessage = StartPayload | { type: 'scan-now' } | { type: 'stop' }
   | { type: 'unfreeze'; tool: string; sessionId: string }
+  | { type: 'set-frozen'; tool: string; sessionId: string }
   | { type: 'save-summary'; tool: string; sessionId: string; summary: string; msgCount: number }
   | { type: 'save-title'; tool: string; sessionId: string; title: string };
 
@@ -107,6 +108,14 @@ if (parentPort) {
           fps.set(tool, sessionId, { sourceUpdatedAt: 0, messageCount: 0, lastSyncedSeq: 0 });
           LOG('unfroze', `${tool}/${sessionId.slice(0, 24)}, recollect queued`);
           void ingest?.syncNow('unfreeze');
+        }
+      } else if (msg.type === 'set-frozen') {
+        // 手动存档：只写冻结标记；摘要由主进程收到成功返回后自行入队（requestDigest）
+        const tool = String(msg.tool || '');
+        const sessionId = String(msg.sessionId || '');
+        if (db && tool && sessionId) {
+          db.setFrozen(tool, [sessionId], true, 'manual');
+          LOG('froze', `${tool}/${sessionId.slice(0, 24)} (manual archive)`);
         }
       } else if (msg.type === 'save-summary') {
         // 主进程 AI 摘要写回（主进程只持只读连接，写操作统一回到 worker 写入端）

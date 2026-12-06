@@ -28,6 +28,9 @@
           <button class="seg-btn" :class="{ on: tab === 'messages' }" @click="tab = 'messages'">对话记录</button>
           <button class="seg-btn" :class="{ on: tab === 'timeline' }" @click="tab = 'timeline'">状态时间线</button>
         </div>
+        <button v-if="info && !info.frozen" class="btn btn-secondary btn-sm" :disabled="freezing" title="存档后自动生成 AI 摘要，并暂停正文采集" @click="archive">
+          {{ freezing ? '已存档' : '存档' }}
+        </button>
       </div>
     </div>
 
@@ -41,8 +44,8 @@
         </div>
         <div v-else-if="info.frozen" class="state-note">
           <p class="text-muted">
-            🧊 该会话已<b>冻结</b>（超过 30 天无活跃，自动暂停正文采集），目前只有元数据入档。
-            解冻后下一轮会重新采集完整对话。
+            🧊 该会话已<b>冻结</b>（手动存档，或超过 30 天无活跃自动暂停采集），正文不再采集。
+            已存档的会话会自动生成 AI 摘要。解冻后下一轮会重新采集完整对话。
           </p>
           <button class="btn btn-primary btn-sm" :disabled="unfreezing" @click="unfreeze">
             {{ unfreezing ? '已解冻，采集中…' : '解冻并重新采集' }}
@@ -58,7 +61,7 @@
       </div>
 
       <div v-else-if="tab === 'messages'" class="msg-col">
-        <!-- AI 会话摘要（收口后提炼；价值分达标的会话才有，雷达页通知/日报共用这一层） -->
+        <!-- AI 会话摘要（存档后提炼一次；价值分达标的会话才有，雷达页通知/日报共用这一层） -->
         <div v-if="info?.summary" class="summary-card">
           <div class="sum-title"><i class="bar"></i>会话摘要</div>
           <div class="sum-body markdown-body" v-html="summaryHtml"></div>
@@ -180,6 +183,20 @@ function reload() {
   void loadInfo();
   void loadMessages();
   void loadStateEvents();
+}
+
+// ========== 手动存档（冻结）：存档后自动生成 AI 摘要 ==========
+const freezing = ref(false);
+
+async function archive() {
+  freezing.value = true;
+  try {
+    const res = await API.radar.freeze(tool.value, sessionId.value);
+    if (res?.ok) {
+      await loadInfo();
+    }
+  } catch { /* 存档失败静默，下次可再点 */ }
+  freezing.value = false;
 }
 
 // ========== 解冻重采 ==========

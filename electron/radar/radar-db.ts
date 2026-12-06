@@ -38,10 +38,12 @@ export interface SessionRow {
   missingSince: number;
   /** 规则价值分 0-5（worker 在会话收口时计算落库）：≥3 视为高价值，作为 AI 摘要门槛 */
   valueScore?: number;
-  /** AI 会话摘要（收口后提炼：做了什么/关键决策/涉及文件/结果） */
+  /** AI 会话摘要（存档后提炼：做了什么/关键决策/涉及文件/结果） */
   summary?: string;
   summaryMsgCount?: number;
   summaryAt?: number;
+  /** 首条用户消息（未存档会话没有摘要，列表副标题用它占位） */
+  firstUser?: string;
 }
 
 export function dbPath(root: string): string {
@@ -419,21 +421,25 @@ export class RadarDb {
   }
 
   /**
-   * 需要补/重摘的高价值会话（存量补摘要用，最新优先）：没摘要的、
-   * 摘要后新内容 ≥4 条的、或源被重采缩水的（摘要比消息还多，摘要是旧素材留底）。
-   * 阈值 4 与 radar-digest 的 MIN_NEW_MSGS 对齐；精确过滤在 digestOne 再兜一道。
-   * 含冻结会话：冻结只停采集，已采数据摘要照常（否则冻结会话永远补不上摘要）。
+   * 需要补/重摘的「已终结」会话（存量补摘要用，最新优先）：终结 = 手动存档（冻结）
+   * 或搁置超过静默期（source_updated_at 距今 ≥2 天，一轮工作事实上结束）。
+   * 门槛：没摘要的、摘要后新内容 ≥4 条的、或源被重采缩水的（摘要比消息还多，旧素材留底）。
+   * 阈值 4 与 radar-digest 的 MIN_NEW_MSGS 对齐；精确过滤（含静默期）在 digestOne 再兜一道。
    */
   sessionsNeedingSummary(minScore: number, limit = 200): SessionRow[] {
+    // 与 radar-digest 的 DIGEST_STALE_MS 对齐（不直接 import，避免 worker 读路径引入主进程依赖环）
+    const DIGEST_STALE_MS = 2 * 86_400_000;
+    const staleCutoff = Date.now() - DIGEST_STALE_MS;
     const rows = this.db.prepare(`
       SELECT *, ${this.stateExpr()} AS effective_state
       FROM radar_session
-      WHERE value_score >= ?
+      WHERE (frozen = 1 OR source_updated_at <= ?)
+        AND value_score >= ?
         AND (summary = ''
              OR message_count - summary_msg_count >= 4
              OR summary_msg_count > message_count)
       ORDER BY source_updated_at DESC LIMIT ?
-    `).all(minScore, Math.min(limit, 500)) as any[];
+    `).all(staleCutoff, minScore, Math.min(limit, 500)) as any[];
     return rows.map(rowToSession);
   }
 
@@ -447,7 +453,10 @@ export class RadarDb {
     const rows = this.db.prepare(`
       SELECT s.*, ${this.stateExpr('s')} AS effective_state, (
         SELECT count(*) FROM radar_message m WHERE m.tool = s.tool AND m.session_id = s.session_id
-      ) AS actual_count
+      ) AS actual_count, (
+        SELECT content FROM radar_message m WHERE m.tool = s.tool AND m.session_id = s.session_id
+          AND m.role = 'user' AND m.content <> '' ORDER BY m.seq ASC LIMIT 1
+      ) AS first_user
       FROM radar_session s ${where}
       ORDER BY ${this.stateExpr('s')} = 'running' DESC, s.source_updated_at DESC LIMIT ? OFFSET ?
     `).all(...params, limit, offset) as any[];
@@ -738,7 +747,10 @@ export class RadarDb {
     const rows = this.db.prepare(`
       SELECT s.*, ${this.stateExpr('s')} AS effective_state, (
         SELECT count(*) FROM radar_message m WHERE m.tool = s.tool AND m.session_id = s.session_id
-      ) AS actual_count
+      ) AS actual_count, (
+        SELECT content FROM radar_message m WHERE m.tool = s.tool AND m.session_id = s.session_id
+          AND m.role = 'user' AND m.content <> '' ORDER BY m.seq ASC LIMIT 1
+      ) AS first_user
       FROM radar_session s
       ORDER BY ${this.stateExpr('s')} = 'running' DESC, s.source_updated_at DESC LIMIT ?
     `).all(Math.min(limit, 100)) as any[];
@@ -762,5 +774,6 @@ function rowToSession(r: any): SessionRow {
     frozenReason: r.frozen_reason, missingSince: r.missing_since,
     valueScore: r.value_score ?? 0, summary: r.summary || '',
     summaryMsgCount: r.summary_msg_count ?? 0, summaryAt: r.summary_at ?? 0,
+    firstUser: String(r.first_user || '').replace(/\s+/g, ' ').trim(),
   };
 }

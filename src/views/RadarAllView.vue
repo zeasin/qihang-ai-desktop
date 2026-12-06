@@ -55,9 +55,9 @@
         <span class="badge" :class="s.state === 'running' ? 'badge-primary' : 'badge-gray'">
           {{ s.frozen ? '冻结' : (s.state === 'running' ? '活跃' : '历史') }}
         </span>
-        <span v-if="(s.valueScore || 0) >= 3" class="badge badge-warning" title="高价值会话：轮数/输入/时长达标，已自动提炼摘要">★ 高价值</span>
-        <span v-if="s.summary" class="sm-summary text-muted" :title="s.summary">
-          <template v-for="(seg, i) in hlSegments(s.summary.split('\n')[0].replace(/\*\*/g, ''))" :key="i"><mark v-if="seg.hit" class="hl">{{ seg.t }}</mark><template v-else>{{ seg.t }}</template></template>
+        <span v-if="(s.valueScore || 0) >= 3" class="badge badge-warning" title="高价值会话：轮数/输入/时长达标，存档后提炼摘要">★ 高价值</span>
+        <span v-if="s.summary || s.firstUser" class="sm-summary text-muted" :title="s.summary || s.firstUser">
+          <template v-for="(seg, i) in hlSegments((s.summary || s.firstUser || '').split('\n')[0].replace(/\*\*/g, ''))" :key="i"><mark v-if="seg.hit" class="hl">{{ seg.t }}</mark><template v-else>{{ seg.t }}</template></template>
         </span>
         <span class="sm-count text-muted">{{ s.actual_count || s.messageCount || 0 }} 消息</span>
       </div>
@@ -81,7 +81,7 @@
           </div>
         </div>
       </div>
-      <div v-if="!rows.length && !loading" class="row-empty text-muted">{{ keyword.trim() ? '无匹配摘要' : '还没有任何摘要（高价值会话收口后自动提炼）' }}</div>
+      <div v-if="!rows.length && !loading" class="row-empty text-muted">{{ keyword.trim() ? '无匹配摘要' : '还没有任何摘要（会话存档后自动提炼）' }}</div>
       <div v-if="loading" class="row-empty text-muted">加载中…</div>
     </div>
 

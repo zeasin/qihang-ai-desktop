@@ -163,8 +163,8 @@
             <span class="badge" :class="s.state === 'running' ? 'badge-primary' : 'badge-gray'">
               {{ s.frozen ? '冻结' : (s.state === 'running' ? '活跃' : '历史') }}
             </span>
-            <span v-if="(s.valueScore || 0) >= 3" class="badge badge-warning" title="高价值会话：轮数/输入/时长达标，已自动提炼摘要">★ 高价值</span>
-            <span v-if="s.summary" class="sm-summary text-muted" :title="s.summary">{{ s.summary.split('\n')[0].replace(/\*\*/g, '') }}</span>
+            <span v-if="(s.valueScore || 0) >= 3" class="badge badge-warning" title="高价值会话：轮数/输入/时长达标，存档后提炼摘要">★ 高价值</span>
+            <span v-if="s.summary || s.firstUser" class="sm-summary text-muted" :title="s.summary || s.firstUser">{{ (s.summary || s.firstUser || '').split('\n')[0].replace(/\*\*/g, '') }}</span>
             <span class="sm-count text-muted">{{ s.actual_count || s.messageCount || 0 }} 消息</span>
           </div>
           <div v-if="!sessions.length" class="row-empty text-muted">暂无会话，等待扫描…</div>

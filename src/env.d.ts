@@ -119,6 +119,7 @@ interface ElectronAPI {
     summaries: (opts?: { tool?: string; q?: string; page?: number; pageSize?: number }) =>
       Promise<{ ok?: boolean; total: number; rows: any[]; error?: string }>;
     unfreeze: (tool: string, sessionId: string) => Promise<{ ok: boolean; error?: string }>;
+    freeze: (tool: string, sessionId: string) => Promise<{ ok: boolean; error?: string }>;
     search: (q: string, limit?: number) => Promise<{ ok: boolean; rows: any[] }>;
     ask: (question: string, model?: string) => Promise<{ ok: boolean; answer?: string; refs?: any[]; hits?: number; error?: string }>;
     digestBackfill: () => Promise<{ ok: boolean; count?: number; error?: string }>;

@@ -1,12 +1,11 @@
 /**
- * 雷达提炼层②：AI 会话摘要（主进程）。
- * 触发：worker 转发的会话收口（idle 跃迁）→ 门槛检查（规则价值分 ≥3、未摘要或有足够新内容）
- * → 延迟一会儿让 ingest 把最后的消息采完 → 取消息拼对话稿（清洗工具标记 + 头尾双窗口：开头保意图、结尾保结论） → generateWithPi 一次性提炼
- * → 结果经 worker 写回 radar_session.summary。
- * 摘要串行执行（一个队列），限流环境下失败静默丢弃，下次收口自然重试。
- * 门槛挡掉了大部分水会话（一两轮的问答），AI 调用量极小。
- * 存量补摘自动化：启动 90 秒后跑一次 + 每 6 小时兜底，覆盖 App 关闭期间错过的收口、
- * 以及源被重采缩水的会话（摘要比消息还多时强制重摘）。
+ * 雷达提炼层②：AI 会话摘要（主进程）。实时 + 终结相结合。
+ *  - 实时摘要：会话收口（idle）触发，只要有新内容就「滚动修订」——旧摘要 + 新增片段
+ *    增量更新，单次成本 ∝ 新增量，摘要跟随会话最新状态（日报/问雷达/检索随时可用）；
+ *  - 终结校准：手动存档立即，或搁置超过静默期（2 天）后全文重摘一次，沉淀终稿防漂移；
+ * 两者共用一个串行队列与同一份「会话卡片」格式，终结后实时摘要被终稿覆盖。
+ * → 全文/增量对话稿（清洗工具标记 + 头尾双窗口：开头保意图、结尾保结论） → generateWithPi 一次性提炼
+ * → 结果经 worker 写回 radar_session.summary。限流环境下失败静默丢弃，下次触发自然重试。
  */
 import { agentRadar } from '../services/agent-radar';
 import { generateWithPi } from '../services/ai-tools';
@@ -15,7 +14,8 @@ import logger from '../services/logger';
 import * as appConfig from '../services/app-config';
 
 const MIN_SCORE = 3;          // 价值分门槛（computeValueScore 0-5）
-const MIN_NEW_MSGS = 4;       // 已有摘要时，新消息数达到该值才重新提炼
+const MIN_NEW_MSGS = 4;       // 终结校准：已有摘要时，新消息数达到该值才全文重摘
+const DIGEST_STALE_MS = 2 * 86_400_000;  // 自动摘要静默期：会话搁置超过 2 天视为一轮工作完结，全文重摘校准一次
 const PROCESS_DELAY_MS = 20_000;  // 收口后延迟：给 ingest 一轮时间把末尾消息采完
 const BACKFILL_STARTUP_DELAY_MS = 90_000;  // 启动补摘延迟：等 worker 首轮采集写完最新会话
 const BACKFILL_INTERVAL_MS = 6 * 3_600_000;  // 兜底补摘间隔
@@ -24,7 +24,25 @@ const AI_CHARS = 400;         // AI 输出截断：太短会把结论拦腰截�
 const MAX_TRANS_CHARS = 12000;
 const TAIL_BUDGET_CHARS = 4000;   // 尾部窗口预算：结论/结果几乎都在会话末尾，必须进稿
 
-interface DigestTask { tool: string; sessionId: string; at: number; }
+/** 会话卡片格式（全文提炼与滚动修订共用，消费方按 **做了什么** 解析标题升级） */
+const CARD_RULES = [
+  '**做了什么**：一句话概括本次会话完成的事',
+  '**关键决策/结论**：重要方案选择、发现的根因、达成的结论（没有就写「无」）',
+  '**涉及文件/模块**：对话中明确提到的文件、模块或功能点（没有就写「未提及」）',
+  '**结果与遗留**：完成/失败/进行中，以及待跟进的事项（没有就写「无」）',
+].join('\n');
+
+interface DigestTask { tool: string; sessionId: string; at: number; mode: DigestMode; }
+
+/**
+ * 摘要触发分两种（相结合）：
+ *  - realtime：会话收口（idle）触发，只要有新内容就「滚动修订」——不重读全文，只把
+ *    旧摘要 + 新增片段喂给 AI 增量更新（单次成本 ∝ 新增量），摘要始终贴近会话最新状态，
+ *    服务日报/问雷达/检索等随时消费方；
+ *  - finalize：终结校准——手动存档立即，或搁置超过静默期（2 天）后全文重摘一次，
+ *    修正滚动可能积累的漂移，沉淀终稿。
+ */
+type DigestMode = 'realtime' | 'finalize';
 
 const queue: DigestTask[] = [];
 let queued = new Set<string>();
@@ -34,19 +52,19 @@ let started = false;
 export function startRadarDigest(): void {
   if (started) return;
   started = true;
+  // 实时摘要：收口触发，滚动修订（digestOne 内 gate），摘要跟随会话最新状态；
+  // 终结校准（存档立即全文重摘 / 搁置 2 天自动）靠下面的补摘周期扫到，沉淀终稿
   agentRadar.onStateEvents((events) => {
     if (!agentRadar.isEnabled()) return;
     for (const e of events) {
       if (e.state !== 'idle') continue;
-      enqueue(e.tool, e.sessionId);
+      enqueue(e.tool, e.sessionId, false, 'realtime');
     }
     if (queue.length) void pump();
   });
-  // 存量补摘自动化：App 关闭期间错过的收口、重采缩水的会话都靠这里兜底；
-  // 无事可做时只是一次廉价 SQL 查询
   setTimeout(() => runBackfill('启动'), BACKFILL_STARTUP_DELAY_MS);
   setInterval(() => runBackfill('定时'), BACKFILL_INTERVAL_MS);
-  logger.info('[RadarDigest] 摘要编排器已启动（价值分门槛 %s；补摘：启动%ss 后 + 每 %sh）', MIN_SCORE, BACKFILL_STARTUP_DELAY_MS / 1000, BACKFILL_INTERVAL_MS / 3_600_000);
+  logger.info('[RadarDigest] 摘要编排器已启动（实时：收口每天 1 次；终结：存档立即摘/搁置%ss 自动重摘；补摘：启动%ss 后 + 每 %sh）', DIGEST_STALE_MS / 1000, BACKFILL_STARTUP_DELAY_MS / 1000, BACKFILL_INTERVAL_MS / 3_600_000);
 }
 
 function runBackfill(reason: string): void {
@@ -63,26 +81,33 @@ function pump(): Promise<void> {
   return chain;
 }
 
-/** 入队（去重 + 唤醒队列）；immediate=true 免 20s 延迟（补摘时数据早已采完，没必要等） */
-function enqueue(tool: string, sessionId: string, immediate = false): void {
-  const key = `${tool}/${sessionId}`;
+/** 入队（按模式去重 + 唤醒队列）；immediate=true 免 20s 延迟（补摘时数据早已采完，没必要等） */
+function enqueue(tool: string, sessionId: string, immediate: boolean, mode: DigestMode): void {
+  const key = `${mode}/${tool}/${sessionId}`;
   if (queued.has(key)) return;
   queued.add(key);
-  queue.push({ tool, sessionId, at: Date.now() - (immediate ? PROCESS_DELAY_MS : 0) });
+  queue.push({ tool, sessionId, at: Date.now() - (immediate ? PROCESS_DELAY_MS : 0), mode });
 }
 
 /**
- * 存量补摘要：把「高价值但没摘要 / 摘要已过期 / 源被重采缩水」的历史会话全部排队提炼。
- * 供雷达页手动触发 + 启动/定时自动触发（功能上线前收口的老会话永远不会走 idle 事件，只能这样补）。
- * 返回本次入队的数量。
+ * 存量补摘要：把「已终结但没摘要 / 摘要后新内容 ≥4 条」的会话排队提炼。
+ * 终结 = 手动存档（冻结）或搁置超过静默期（2 天）。供雷达页手动触发 +
+ * 启动/定时自动触发。返回本次入队的数量。
  */
 export function backfillSummaries(): number {
   if (!agentRadar.isEnabled()) return 0;
   const rows = agentRadar.sessionsNeedingSummary(MIN_SCORE, 200);
-  for (const r of rows) enqueue(r.tool, r.sessionId, true);
+  for (const r of rows) enqueue(r.tool, r.sessionId, true, 'finalize');
   if (queue.length) void pump();
   if (rows.length) logger.info('[RadarDigest] 存量补摘要入队 %s 个会话', rows.length);
   return rows.length;
+}
+
+/** 手动存档后即时入队终稿摘要（走正常 20s 延迟：给 worker 写 frozen 标记和 ingest 收尾留时间） */
+export function requestDigest(tool: string, sessionId: string): void {
+  if (!agentRadar.isEnabled()) return;
+  enqueue(String(tool || ''), String(sessionId || ''), false, 'finalize');
+  void pump();
 }
 
 /** 循环消化队列直到取空；处理中新入队的任务也会被顺带取走，调用方 pump 一次即可 */
@@ -96,7 +121,7 @@ async function processNext(): Promise<void> {
       // 延迟到 ingest 把末尾消息采完再读数据（补摘要的场景也顺延 20s，无伤大雅）
       const wait = PROCESS_DELAY_MS - (Date.now() - task.at);
       if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-      await digestOne(task.tool, task.sessionId);
+      await digestOne(task.tool, task.sessionId, task.mode);
     } catch (e: any) {
       logger.warn('[RadarDigest] 摘要失败 %s/%s: %s', task.tool, task.sessionId.slice(0, 24), String(e?.message || e).slice(0, 120));
     }
@@ -159,40 +184,71 @@ export function buildTranscript(msgs: any[]): string[] {
   return out;
 }
 
-/** 单会话摘要提炼（供存量补摘队列与调试点射用；幂等门槛在函数内自行判断） */
-export async function digestOne(tool: string, sessionId: string): Promise<void> {
+/** 单会话摘要提炼（幂等门槛在函数内自行判断；mode 决定触发面，见 DigestMode 注释） */
+export async function digestOne(tool: string, sessionId: string, mode: DigestMode = 'finalize'): Promise<void> {
   const info: any = agentRadar.sessionInfo(tool, sessionId);
-  // 冻结只停采集（源长期无动静），会话数据已采全在本地，摘要照常提炼——否则冻结会话永远没有摘要
   if (!info) return;
+  const delta = (Number(info.messageCount) || 0) - (Number(info.summaryMsgCount) || 0);
+  if (mode === 'realtime') {
+    // 实时摘要不限轮次：只要有新内容（delta>0）就滚动修订；无新内容的收口不花一次调用
+    if (delta <= 0) return;
+  } else {
+    // 终结校准：手动存档（冻结）立即全文重摘；未存档的会话搁置超过静默期（2 天无新消息）
+    // 视为一轮工作完结校准一次。新增门槛 MIN_NEW_MSGS，另覆盖源重采缩水（delta<0）的强制重摘。
+    if (!info.frozen && Date.now() - Number(info.sourceUpdatedAt || 0) < DIGEST_STALE_MS) return;
+    if (info.summary && delta < MIN_NEW_MSGS && delta >= 0) return;
+  }
   if ((info.valueScore ?? 0) < MIN_SCORE) return;
-  // 已摘要过：新内容够多（≥ MIN_NEW_MSGS）才重新提炼；摘要比消息还多（delta<0）
-  // 说明源被重采缩水、摘要是旧素材留底，也必须重摘
-  const delta = (info.messageCount || 0) - (info.summaryMsgCount || 0);
-  if (info.summary && delta < MIN_NEW_MSGS && delta >= 0) return;
 
   const msgs: any[] = agentRadar.getMessages(tool, sessionId) || [];
   if (!msgs.length) return;
 
-  const transcript = buildTranscript(msgs);
-  if (transcript.length < 3) return;
+  const prevSummary = String(info.summary || '').trim();
+  const prevCount = Number(info.summaryMsgCount) || 0;
+  // 滚动修订可用性：有旧摘要、有游标、且本地消息没缩水（缩水时 delta<0 已被 finalize 强制全文，realtime 保守回退全文）
+  const rolling = mode === 'realtime' && !!prevSummary && prevCount > 0
+    && prevCount <= msgs.length && delta > 0;
 
-  const prompt = [
-    '下面是一场 AI 编码工具会话的对话稿（用户/AI 交替）。请提炼成一张「会话卡片」，严格按以下格式输出（markdown，不超过 8 行）：',
-    '',
-    '**做了什么**：一句话概括本次会话完成的事',
-    '**关键决策/结论**：重要方案选择、发现的根因、达成的结论（没有就写「无」）',
-    '**涉及文件/模块**：对话中明确提到的文件、模块或功能点（没有就写「未提及」）',
-    '**结果与遗留**：完成/失败/进行中，以及待跟进的事项（没有就写「无」）',
-    '',
-    '要求：只依据对话稿，不要编造；语言精炼，每项一行。',
-    '',
-    '## 会话信息',
-    `项目：${info.projectDir || '未知'}`,
-    `标题：${info.title || '（无标题）'}`,
-    '',
-    '## 对话稿',
-    transcript.join('\n'),
-  ].join('\n');
+  let prompt: string;
+  if (rolling) {
+    // 只喂旧摘要 + 新增片段：单次成本 ∝ 新增量，支持高频更新而不重读全文
+    const freshTranscript = buildTranscript(msgs.slice(prevCount));
+    if (freshTranscript.length < 2) return;
+    prompt = [
+      '下面是一份 AI 编码工具会话的已有摘要和本次新增的对话片段。请把新增内容融合进摘要，输出更新后的「会话卡片」，严格按以下格式输出（markdown，不超过 8 行）：',
+      '',
+      CARD_RULES,
+      '',
+      '要求：只依据原摘要与新增片段，不要编造；与原摘要冲突时以新增片段为准；语言精炼，每项一行。',
+      '',
+      '## 会话信息',
+      `项目：${info.projectDir || '未知'}`,
+      `标题：${info.title || '（无标题）'}`,
+      '',
+      '## 原摘要',
+      prevSummary,
+      '',
+      '## 新增对话片段',
+      freshTranscript.join('\n'),
+    ].join('\n');
+  } else {
+    const transcript = buildTranscript(msgs);
+    if (transcript.length < 3) return;
+    prompt = [
+      '下面是一场 AI 编码工具会话的对话稿（用户/AI 交替）。请提炼成一张「会话卡片」，严格按以下格式输出（markdown，不超过 8 行）：',
+      '',
+      CARD_RULES,
+      '',
+      '要求：只依据对话稿，不要编造；语言精炼，每项一行。',
+      '',
+      '## 会话信息',
+      `项目：${info.projectDir || '未知'}`,
+      `标题：${info.title || '（无标题）'}`,
+      '',
+      '## 对话稿',
+      transcript.join('\n'),
+    ].join('\n');
+  }
 
   // 会话摘要使用设置页「会话摘要模型」（digestModel，简报同级的独立专项），未设置时明确记录回落到 pi 默认模型
   const digestModel = String(appConfig.getConfig('digestModel') || '').trim() || undefined;

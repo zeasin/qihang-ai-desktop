@@ -53,7 +53,7 @@ import * as projectScan from './services/project-scan';
 import { agentRadar } from './services/agent-radar';
 import { askRadar } from './radar/radar-ask';
 import { getBrief } from './radar/radar-brief';
-import { startRadarDigest, backfillSummaries } from './radar/radar-digest';
+import { startRadarDigest, backfillSummaries, requestDigest } from './radar/radar-digest';
 import { approver } from './approval/approver';
 import { stashFollowup } from './approval/task-notify';
 import { startMobileGateway, stopMobileGateway, mobileGatewayStatus, requestMobilePairCode, broadcastMobileEvent } from './mobile/gateway';
@@ -1342,6 +1342,16 @@ ipcMain.handle('radar:summaries', (_, opts) => {
 ipcMain.handle('radar:unfreeze', (_, { tool, sessionId }) => {
   try {
     return { ok: agentRadar.unfreeze(String(tool || ''), String(sessionId || '')) };
+  } catch (e: any) {
+    return { ok: false, error: e && e.message ? e.message : String(e) };
+  }
+});
+// 手动存档（冻结）：写标记 + 即时入队 AI 摘要（存档才摘要）
+ipcMain.handle('radar:freeze', (_, { tool, sessionId }) => {
+  try {
+    const ok = agentRadar.freeze(String(tool || ''), String(sessionId || ''));
+    if (ok) requestDigest(String(tool || ''), String(sessionId || ''));
+    return { ok };
   } catch (e: any) {
     return { ok: false, error: e && e.message ? e.message : String(e) };
   }
