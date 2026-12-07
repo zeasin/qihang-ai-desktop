@@ -357,7 +357,7 @@ interface ElectronAPI {
     historyClear: (tool?: string) => Promise<any>;
     historyImage: (filePath: string) => Promise<{ ok: boolean; dataUrl?: string; error?: string }>;
   };
-  on: (channel: string, callback: (...args: any[]) => void) => void;
+  on: (channel: string, callback: (...args: any[]) => void) => () => void;
   removeAllListeners: (channel: string) => void;
 }
 

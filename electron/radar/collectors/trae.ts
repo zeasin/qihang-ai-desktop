@@ -38,6 +38,12 @@ function workerJsPath(): string {
  */
 export class TraeCollector implements HubCollector {
   readonly tool = 'trae';
+  /**
+   * 探针可能触发整库解密（当前源库 500MB+，一次解密 = 全量读 + AES + 写临时文件，
+   * 峰值内存约 1GB、持续数秒）。限制为 15s 一次；运行状态判定有 3 分钟窗口，足够用。
+   * 正文采集 ingest 轮（60s）仍会按需解密并复用缓存，不受此限流影响。
+   */
+  readonly probeMinIntervalMs = 15_000;
   private worker: Worker | null = null;
   private nextId = 1;
   private pending = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void }>();

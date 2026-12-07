@@ -142,16 +142,26 @@ export class QoderCollector implements HubCollector {
     const out = new Map<string, ProbeSignal>();
     if (!db) return out;
     try {
-      const cutoff = Date.now() - 10 * 60_000;
-      // 与 listAll 同理：以消息行最大 updated_at 为准，回合结束就能被探到
-      const rows = db.prepare(
-        `SELECT s.session_id, MAX(COALESCE(lm.last_msg_at, 0), s.updated_at) AS ts
-         FROM chat_sessions s
-         LEFT JOIN (SELECT session_id, MAX(updated_at) AS last_msg_at FROM chat_session_messages GROUP BY session_id) lm
-           ON lm.session_id = s.session_id
-         WHERE s.deleted_at IS NULL AND MAX(COALESCE(lm.last_msg_at, 0), s.updated_at) > ?`,
-      ).all(cutoff) as any[];
-      for (const r of rows) out.set(String(r.session_id), { ts: Number(r.ts) });
+      const now = Date.now();
+      const cutoff = now - 10 * 60_000;
+      // 先沿 chat_sessions_updated_at 只取近 24h 有提问的少量会话，再按 session_id 索引
+      // 逐会话取消息最大 updated_at。旧写法对 chat_session_messages 全表 GROUP BY，
+      // 该表无 updated_at 索引且每行带巨大 payload_json，每 3s 一次实测 250~380ms（持续约 10% 核）。
+      // 24h 候选窗口覆盖「提问后 AI 长回合仍在写消息」的场景；更久的旧会话新消息属于极端异常，
+      // ingest 60s 轮询仍会按消息表实际更新时间采集正文，不影响数据完整性。
+      const candidates = db.prepare(
+        `SELECT session_id, updated_at FROM chat_sessions
+         WHERE deleted_at IS NULL AND updated_at > ?`,
+      ).all(now - 24 * 60 * 60_000) as any[];
+      if (!candidates.length) return out;
+      const maxMsgStmt = db.prepare(
+        `SELECT MAX(updated_at) AS ts FROM chat_session_messages WHERE session_id = ?`,
+      );
+      for (const s of candidates) {
+        const msgTs = Number((maxMsgStmt.get(s.session_id) as any)?.ts || 0);
+        const ts = Math.max(msgTs, Number(s.updated_at) || 0);
+        if (ts > cutoff) out.set(String(s.session_id), { ts });
+      }
     } catch (e) {
       LOG('probe error:', e);
     }

@@ -360,6 +360,12 @@ export interface RunPiOptions extends RunPiCallbacks {
   excludeTools?: string[];
   /** 受限 MCP 作用域：只允许这些 MCP 服务的工具（MCP 页面专属对话用） */
   mcpServerIds?: string[];
+  /**
+   * 一次性后台任务（摘要/简报/问雷达）：本轮结束后立即 dispose 并移出会话缓存。
+   * 这类会话 ID 每次唯一、不会有后续追问；常驻缓存会让每个 AgentSession（消息历史、
+   * 扩展、MCP 连接）一直留在内存里，长期运行累积到 GB 级。
+   */
+  releaseAfterRun?: boolean;
 }
 
 /**
@@ -395,6 +401,7 @@ export async function runPi(opts: RunPiOptions): Promise<void> {
     customTools,
     excludeTools,
     mcpServerIds,
+    releaseAfterRun = false,
   } = opts;
 
   let handle: SessionHandle;
@@ -521,6 +528,12 @@ export async function runPi(opts: RunPiOptions): Promise<void> {
   } finally {
     if (hardTimeout) clearTimeout(hardTimeout);
     unsubscribe();
+    // 一次性后台任务：本轮已结束（成功/失败/超时），释放 AgentSession。
+    // 必须等 tail 中的 prompt 真正 settle（上面的 await handle.tail 已保证），且只删自己这份句柄。
+    if (releaseAfterRun && sessions.get(sessionId) === handle) {
+      sessions.delete(sessionId);
+      try { session.dispose(); } catch {}
+    }
   }
 }
 
@@ -542,6 +555,7 @@ export async function generateTaskResult(sessionId: string, prompt: string, opts
       sessionId: sessionId + '_report',
       customTools,
       modelPattern,
+      releaseAfterRun: true,
       onDone: (finalText) => {
         done = true;
         const result = (finalText || '').trim().split('\n').filter(l => !l.trim().startsWith('数据来源')).join('\n').trim();

@@ -76,6 +76,10 @@ export class RadarDb {
     this.db.exec('PRAGMA synchronous = NORMAL;');
     this.db.exec('PRAGMA busy_timeout = 5000;');
     this.db.exec('PRAGMA foreign_keys = ON;');
+    // 显式限制页缓存（负数=KiB）：库已膨胀到 2.4GB，SQLite 默认 cache_size=-2000 虽只有 2MB，
+    // 但 FTS 大批量写入/事务期间的临时页与 WAL 会让内存和 WAL 文件持续增长。
+    this.db.exec('PRAGMA cache_size = -16384;'); // 16MB
+    this.db.exec('PRAGMA wal_autocheckpoint = 1000;'); // 约 4MB 触发一次 checkpoint，防止 WAL 涨到上百 MB
     this.migrate();
   }
 
@@ -186,6 +190,17 @@ export class RadarDb {
         source_created_at = CASE WHEN source_created_at = 0 THEN excluded.source_created_at ELSE source_created_at END,
         synced_at       = excluded.synced_at,
         missing_since   = 0
+      WHERE
+        -- 无实际变化的行不写：SQLite 的 UPDATE 即使值相同也会产生脏页和 WAL，
+        -- 旧逻辑每轮把上千个会话的 synced_at 全部刷新，造成持续写放大。
+        radar_session.project_dir <> excluded.project_dir
+        OR (radar_session.title = '' AND excluded.title <> '')
+        OR radar_session.message_count < excluded.message_count
+        OR radar_session.source_updated_at < excluded.source_updated_at
+        OR (radar_session.source_created_at = 0 AND excluded.source_created_at <> 0)
+        OR radar_session.missing_since <> 0
+        -- running 会话需要每轮刷新 synced_at 作为心跳（僵尸状态判定）
+        OR radar_session.state = 'running'
     `);
     let n = 0;
     this.withTx(() => {

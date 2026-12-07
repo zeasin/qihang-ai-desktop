@@ -13,6 +13,8 @@ import type { HubCollector, SerializedMessage, SessionInfo } from './types';
 const LOG = (msg: string, ...args: any[]) => console.log('[RADAR-INGEST]', msg, ...args);
 const MAX_CONTENT = 200 * 1024;
 const MAX_TOOL_FIELD = 2 * 1024;
+/** 消息数不变但源时间变化时，只重刷末尾 N 条（seq 按过滤空消息后的编号规则计算） */
+const TAIL_REFRESH_MESSAGES = 6;
 
 export interface ToolStat {
   tool: string;
@@ -245,12 +247,21 @@ export class RadarIngestLoop {
       const loaded = await load();
       const totalCount = normalizedCount(loaded);
       if (totalCount < fp.messageCount) {
+        // 源消息减少（重解析/撤回）→ 全量重建，清掉本地多余 seq
         mode = 'full';
       } else if (totalCount > Math.max(fp.messageCount, localSeq)) {
         mode = 'delta';
         fromSeq = localSeq;
       } else {
-        mode = 'full';
+        // 消息数没变（或新增有效消息数仍小于历史 seq 空洞）但源更新时间变了：
+        // 流式输出更新同一条消息、标题/元信息写入等。旧逻辑这里走 full：
+        // DELETE + 重插整会话全部消息并重建 FTS，长会话每次源写入都重写几百上千行，
+        // 是采集轮次长达 20 分钟、WAL 暴涨的主要原因。
+        // 这里只重刷末尾若干条；若存在 seq > localSeq 的新原始消息，则从 localSeq 起
+        // 把新增部分一并纳入（seq 含被过滤的空消息，可能远大于有效消息数）。
+        mode = 'delta';
+        const tailSeq = tailRefreshFromSeq(loaded, TAIL_REFRESH_MESSAGES);
+        fromSeq = Math.min(localSeq, tailSeq);
       }
     } else {
       mode = 'full';
@@ -277,6 +288,17 @@ export class RadarIngestLoop {
 
 function normalizedCount(messages: SerializedMessage[]): number {
   return messages.filter((m) => m.content || m.thinking || m.tools?.length).length;
+}
+
+/** 末尾刷新起点（seq 为原始消息的 1-based 序号，空消息也占号，与 buildPack 一致） */
+function tailRefreshFromSeq(messages: SerializedMessage[], tail: number): number {
+  const validSeqs: number[] = [];
+  messages.forEach((m, i) => {
+    if (m.content || m.thinking || m.tools?.length) validSeqs.push(i + 1);
+  });
+  if (validSeqs.length <= tail) return 0;
+  // 返回倒数第 tail+1 条有效消息的 seq，buildPack 取 seq > fromSeq，正好重刷末尾 tail 条
+  return validSeqs[validSeqs.length - tail - 1];
 }
 
 /** 截断后组装写库包；seq 先按解析序号编号、再过滤空消息（空消息占号被滤掉，seq 存在空位；delta/full 编号规则一致，delta 靠 seq 对齐） */

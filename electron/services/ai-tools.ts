@@ -21,6 +21,12 @@ export interface AiToolGenerateOptions {
   modelPattern?: string;
   /** 硬超时毫秒数（缺省 5 分钟；超时经由 runPi 中止会话并报「可能是限流」） */
   timeoutMs?: number;
+  /**
+   * 一次性后台任务：完成后立即释放 pi 会话。
+   * 工具箱用户可见的生成任务默认 false（可能取消/重试/续用）；
+   * 摘要、简报、问雷达等每次 ID 唯一、无需续聊的调用应传 true。
+   */
+  releaseAfterRun?: boolean;
 }
 
 /**
@@ -30,7 +36,7 @@ export interface AiToolGenerateOptions {
  * （各后台链路已改为各自专项/任务级/点击时选择模型），useBackgroundModel 参数保留但已无效。
  */
 export async function generateWithPi(opts: AiToolGenerateOptions): Promise<string> {
-  const { prompt, sessionId, onDelta, customTools, modelPattern, timeoutMs = 300000 } = opts;
+  const { prompt, sessionId, onDelta, customTools, modelPattern, timeoutMs = 300000, releaseAfterRun = false } = opts;
   const effectiveModel = modelPattern || undefined;
   return new Promise((resolve, reject) => {
     let done = false;
@@ -44,6 +50,7 @@ export async function generateWithPi(opts: AiToolGenerateOptions): Promise<strin
       customTools,
       modelPattern: effectiveModel,
       timeoutMs,
+      releaseAfterRun,
       onDelta,
       onDone: (finalText) => {
         if (done) return;

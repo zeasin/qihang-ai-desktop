@@ -321,6 +321,7 @@ async function runNoteSubAgent(dk: string, excerpts: Array<{ label: string; cont
       sessionId: `brief_${dk}_${runId}_note`,
       modelPattern,
       timeoutMs: BRIEF_TIMEOUT_MS,
+      releaseAfterRun: true,
     });
     return text.trim().slice(0, NOTE_SUMMARY_CHARS);
   } catch (e: any) {
@@ -377,7 +378,7 @@ async function generateBrief(
       '你是「昨日简报」助手。今天是 ' + dateKey() + '，昨天是 ' + dk + '。以下是从本机采集的 AI 工具会话、笔记库提炼与工单动态，以及今日待办候选清单，请汇总成一份简洁的中文 markdown 简报。',
       '', ctx, '', requirements,
     ].join('\n');
-    return generateWithPi({ prompt, sessionId: 'brief_' + dk, modelPattern, timeoutMs: BRIEF_TIMEOUT_MS });
+    return generateWithPi({ prompt, sessionId: 'brief_' + dk, modelPattern, timeoutMs: BRIEF_TIMEOUT_MS, releaseAfterRun: true });
   }
 
   // 会话分片 + 笔记库子助手同池竞争，并发上限 MAX_PARALLEL
@@ -395,6 +396,7 @@ async function generateBrief(
         sessionId: `brief_${dk}_${runId}_shard_${index + 1}`,
         modelPattern,
         timeoutMs: BRIEF_TIMEOUT_MS,
+        releaseAfterRun: true,
       });
     } catch (e: any) {
       logger.warn('[RadarBrief] 分片 %s 提炼失败，保留原文参与主汇总: %s', index + 1, e?.message || e);
@@ -425,7 +427,7 @@ async function generateBrief(
     '', requirements,
   ].join('\n');
   logger.info('[RadarBrief] 自适应分片: %s 个会话 → %s 片 + 笔记库子助手 %s 篇摘录，最多 %s 路并行，失败降级 %s 片', ai.lines.length, shards.length, note.excerpts.length, MAX_PARALLEL, degraded);
-  return generateWithPi({ prompt, sessionId: `brief_${dk}_${runId}`, modelPattern, timeoutMs: BRIEF_TIMEOUT_MS });
+  return generateWithPi({ prompt, sessionId: `brief_${dk}_${runId}`, modelPattern, timeoutMs: BRIEF_TIMEOUT_MS, releaseAfterRun: true });
 }
 
 /**

@@ -126,6 +126,7 @@ async function loadBadges() {
 
 let timer: number | undefined;
 function refreshAll() {
+  if (document.hidden) return; // 窗口最小化/后台时不做无意义的 IPC + 全表统计
   loadBadges();
   loadRadarBadge();
 }
@@ -138,15 +139,25 @@ function onKeydown(e: KeyboardEvent) {
   }
 }
 
+// 雷达状态跃迁时立即刷新运行徽标（替代高频轮询）
+let offRadarEvent: (() => void) | undefined;
+function onRadarEvent() { loadRadarBadge(); }
+function onVisibility() { if (!document.hidden) refreshAll(); }
+
 onMounted(() => {
   refreshAll();
-  timer = window.setInterval(refreshAll, 5_000);
+  // 徽标数据大多由操作触发变化；30s 兜底即可，原先 5s 一次会持续做 ticket/task 全量查询
+  timer = window.setInterval(refreshAll, 30_000);
+  offRadarEvent = API?.on('radar:event', onRadarEvent);
   document.addEventListener('keydown', onKeydown);
+  document.addEventListener('visibilitychange', onVisibility);
 });
 
 onUnmounted(() => {
   if (timer) window.clearInterval(timer);
+  offRadarEvent?.();
   document.removeEventListener('keydown', onKeydown);
+  document.removeEventListener('visibilitychange', onVisibility);
 });
 </script>
 

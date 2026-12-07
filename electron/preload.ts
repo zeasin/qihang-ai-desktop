@@ -332,8 +332,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Event listeners (streaming)
   on: (channel: string, callback: (...args: any[]) => void) => {
     if (VALID_CHANNELS.includes(channel)) {
-      ipcRenderer.on(channel, (event, ...args) => callback(...args));
+      const listener = (_event: unknown, ...args: any[]) => callback(...args);
+      ipcRenderer.on(channel, listener);
+      // 返回取消函数：组件卸载时只移除自己的回调，避免 removeAllListeners 误删其他页面的监听
+      return () => { ipcRenderer.removeListener(channel, listener); };
     }
+    return () => {};
   },
   removeAllListeners: (channel: string) => {
     ipcRenderer.removeAllListeners(channel);

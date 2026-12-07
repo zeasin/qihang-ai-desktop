@@ -253,7 +253,7 @@ export async function digestOne(tool: string, sessionId: string, mode: DigestMod
   // 会话摘要使用设置页「会话摘要模型」（digestModel，简报同级的独立专项），未设置时明确记录回落到 pi 默认模型
   const digestModel = String(appConfig.getConfig('digestModel') || '').trim() || undefined;
   logger.info('[RadarDigest] 会话摘要使用模型: %s', digestModel || '(pi 默认)');
-  const summary = (await generateWithPi({ prompt, sessionId: 'radar_digest_' + Date.now(), modelPattern: digestModel, timeoutMs: 120_000 })).trim();
+  const summary = (await generateWithPi({ prompt, sessionId: 'radar_digest_' + Date.now(), modelPattern: digestModel, timeoutMs: 120_000, releaseAfterRun: true })).trim();
   if (!summary) return;
   agentRadar.saveSummary(tool, sessionId, summary.slice(0, 2000), info.messageCount || 0);
   const title = upgradeTitle(tool, sessionId, summary, info.title || '');

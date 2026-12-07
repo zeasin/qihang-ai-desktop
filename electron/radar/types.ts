@@ -41,6 +41,11 @@ export interface ProbeSignal {
  */
 export interface HubCollector {
   readonly tool: string;
+  /**
+   * 可选：该采集器探针的最小间隔（毫秒）。用于源库探针成本高的工具（如 Trae 需要
+   * 解密 SQLCipher 镜像），未设置时跟随全局 monitorIntervalMs。
+   */
+  readonly probeMinIntervalMs?: number;
   listAll(): Promise<SessionInfo[]>;
   loadMessages(s: SessionInfo): Promise<SerializedMessage[]>;
   probe(): Promise<Map<string, ProbeSignal>>;

@@ -35,6 +35,8 @@ export class RadarMonitorLoop {
   private running = new Map<string, RunningSession>();
   private ticking = false;
   private startedAt = Date.now();
+  /** 各采集器上次实际执行 probe 的时间（probeMinIntervalMs 限流用） */
+  private lastProbeAt = new Map<string, number>();
   private readonly subs = new Set<(events: StateEvent[]) => void>();
 
   constructor(
@@ -93,6 +95,12 @@ export class RadarMonitorLoop {
       const maxActivity = new Map<string, number>();
 
       for (const collector of this.collectors) {
+        // 高成本探针（如 Trae 需解密 SQLCipher 镜像）按各自最小间隔限流；
+        // 跳过的本轮沿用上次状态，超时归位逻辑仍在下方统一执行。
+        const minInterval = collector.probeMinIntervalMs || 0;
+        const lastProbe = this.lastProbeAt.get(collector.tool) || 0;
+        if (minInterval > 0 && now - lastProbe < minInterval) continue;
+        this.lastProbeAt.set(collector.tool, now);
         let activity: Map<string, ProbeSignal>;
         try {
           activity = await collector.probe();

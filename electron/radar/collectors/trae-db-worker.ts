@@ -65,80 +65,160 @@ function decryptPage(page: Buffer, isFirst: boolean): Buffer {
 }
 
 /**
- * 把 WAL 里已提交事务的页叠加到解密缓冲上。SQLCipher 只加密页体，WAL 头与帧头是明文。
- * 帧校验和复现不出来（SQLCipher 在加密前算的），改用「帧 salt 与 WAL 头一致 + 提交帧
- * (size_after>0)」取边界：salt 不符的是 checkpoint 复位后残留的旧代帧，直接跳过；
- * 未到提交帧的页留在 pending 里不落地。WAL 可能带主库还没有的新页，按 size_after 扩容。
+ * 把 WAL 里已提交事务的页叠加到明文文件上。SQLCipher 只加密页体，WAL 头与帧头是明文。
+ * 判定规则与旧内存版一致：salt 与 WAL 头一致 + 提交帧 (size_after>0)；未提交事务的帧
+ * 只记录位置、不落地。这里只保存帧偏移（每项 8 字节），提交时才逐个读页解密写入，
+ * 避免把整个 WAL（可能上百 MB）和所有解密页同时留在内存。
  */
-function applyWal(out: Buffer, srcPath: string): Buffer {
-  let wal: Buffer;
-  try { wal = fs.readFileSync(srcPath + '-wal'); } catch { return out; }
-  if (wal.length < 32 + 24 + PAGE_SIZE) return out;
-  const magic = wal.readUInt32BE(0);
-  if (magic !== 0x377f0682 && magic !== 0x377f0683) return out;
-  if (wal.readUInt32BE(8) !== PAGE_SIZE) return out;
-  const salt1 = wal.readUInt32BE(16);
-  const salt2 = wal.readUInt32BE(20);
-  const frameTotal = 24 + PAGE_SIZE;
-  const pending = new Map<number, Buffer>();
-  for (let off = 32; off + frameTotal <= wal.length; off += frameTotal) {
-    if (wal.readUInt32BE(off + 8) !== salt1 || wal.readUInt32BE(off + 12) !== salt2) continue;
-    const pgno = wal.readUInt32BE(off);
-    const sizeAfter = wal.readUInt32BE(off + 4);
-    if (pgno < 1) continue;
-    pending.set(pgno, decryptPage(wal.subarray(off + 24, off + frameTotal), pgno === 1));
-    if (sizeAfter <= 0) continue;
-    const need = sizeAfter * PAGE_SIZE;
-    if (need > out.length) {
-      const grown = Buffer.alloc(need);
-      out.copy(grown, 0);
-      out = grown;
-    }
-    for (const [p, pg] of pending) {
-      // page 1 的明文同样少了开头 16 字节 salt，落位要偏 16，魔数单独补
-      const base = p === 1 ? 16 : (p - 1) * PAGE_SIZE;
-      if (base + pg.length <= out.length) {
-        pg.copy(out, base);
-        if (p === 1) SQLITE_MAGIC.copy(out, 0);
+function applyWalToFile(outFd: number, srcPath: string): void {
+  const walPath = srcPath + '-wal';
+  let walFd: number;
+  try { walFd = fs.openSync(walPath, 'r'); } catch { return; }
+  const pageBuf = Buffer.allocUnsafe(PAGE_SIZE);
+  try {
+    const walStat = fs.fstatSync(walFd);
+    if (walStat.size < 32 + 24 + PAGE_SIZE) return;
+    const head = Buffer.alloc(32);
+    if (readFullyAt(walFd, head, 32, 0) < 32) return;
+    const magic = head.readUInt32BE(0);
+    if (magic !== 0x377f0682 && magic !== 0x377f0683) return;
+    if (head.readUInt32BE(8) !== PAGE_SIZE) return;
+    const salt1 = head.readUInt32BE(16);
+    const salt2 = head.readUInt32BE(20);
+
+    const frameHeader = Buffer.alloc(24);
+    // pgno -> 该事务内最后一次出现的帧偏移；提交时每页只解密一次
+    let pending = new Map<number, number>();
+    for (let off = 32; off + 24 + PAGE_SIZE <= walStat.size; off += 24 + PAGE_SIZE) {
+      if (readFullyAt(walFd, frameHeader, 24, off) < 24) break;
+      if (frameHeader.readUInt32BE(8) !== salt1 || frameHeader.readUInt32BE(12) !== salt2) continue;
+      const pgno = frameHeader.readUInt32BE(0);
+      const sizeAfter = frameHeader.readUInt32BE(4);
+      if (pgno >= 1) pending.set(pgno, off + 24);
+      if (sizeAfter <= 0) continue;
+
+      // 提交帧：把本事务的页落地
+      for (const [p, frameOff] of pending) {
+        if (readFullyAt(walFd, pageBuf, PAGE_SIZE, frameOff) < PAGE_SIZE) continue;
+        const plain = decryptPage(pageBuf, p === 1);
+        if (p === 1) {
+          fs.writeSync(outFd, SQLITE_MAGIC, 0, SQLITE_MAGIC.length, 0);
+          fs.writeSync(outFd, plain, 0, plain.length, 16);
+        } else {
+          fs.writeSync(outFd, plain, 0, plain.length, (p - 1) * PAGE_SIZE);
+        }
       }
+      // size_after 可能要求文件扩容（WAL 中有主库尚不存在的新页）。
+      // 上面按页偏移写入会自然扩展文件；这里仅确保文件长度不小于 sizeAfter。
+      const curSize = fs.fstatSync(outFd).size;
+      if (sizeAfter * PAGE_SIZE > curSize) fs.ftruncateSync(outFd, sizeAfter * PAGE_SIZE);
+      pending.clear();
     }
-    pending.clear();
+  } finally {
+    try { fs.closeSync(walFd); } catch {}
   }
-  return out;
 }
 
 /** 镜像是否自洽：首页声明的页数不能超过镜像实际长度（防 checkpoint 中途读到坏镜像） */
-function isSelfConsistent(buf: Buffer): boolean {
-  if (buf.length < PAGE_SIZE) return false;
-  if (buf.readUInt16BE(16) !== PAGE_SIZE || buf[20] !== RESERVED) return false;
-  const declaredPages = buf.readUInt32BE(28);
-  return declaredPages > 0 && declaredPages * PAGE_SIZE <= buf.length;
+function fileSelfConsistent(fd: number): { ok: boolean; declared: number; sizePages: number; pageSize: number; reserved: number } {
+  const bad = { ok: false, declared: 0, sizePages: 0, pageSize: 0, reserved: 0 };
+  try {
+    const head = Buffer.alloc(100);
+    const n = fs.readSync(fd, head, 0, head.length, 0);
+    if (n < 100) return bad;
+    const pageSize = head.readUInt16BE(16);
+    const reserved = head[20];
+    if (pageSize !== PAGE_SIZE || reserved !== RESERVED) return { ...bad, pageSize, reserved };
+    const declared = head.readUInt32BE(28);
+    const size = fs.fstatSync(fd).size;
+    const sizePages = Math.floor(size / PAGE_SIZE);
+    return { ok: declared > 0 && declared * PAGE_SIZE <= size, declared, sizePages, pageSize, reserved };
+  } catch {
+    return bad;
+  }
 }
 
-/** 整库解密到全新明文文件；文件名带实例+时间戳后缀，绝不覆盖别人正打开着的缓存 */
+/** 从指定偏移读满 length 字节（普通文件通常一次就读满，这里防部分读） */
+function readFullyAt(fd: number, buf: Buffer, length: number, position: number): number {
+  let total = 0;
+  while (total < length) {
+    const n = fs.readSync(fd, buf, total, length - total, position + total);
+    if (n <= 0) break;
+    total += n;
+  }
+  return total;
+}
+
+/** 从 buffer 开头完整写入 length 字节到指定文件偏移 */
+function writeFullyAt(fd: number, buf: Buffer, length: number, position: number): void {
+  let total = 0;
+  while (total < length) {
+    const n = fs.writeSync(fd, buf, total, length - total, position + total);
+    if (n <= 0) throw new Error('写入明文缓存失败（短写）');
+    total += n;
+  }
+}
+
+/**
+ * 整库解密到全新明文文件；文件名带实例+时间戳后缀，绝不覆盖别人正打开着的缓存。
+ * 流式分批处理（每批 4MB），避免一次性把 500MB+ 源库、明文输出和 WAL 叠加副本同时
+ * 放在内存里——旧实现峰值 1.5GB+，是工作台内存占用的主要来源之一。
+ */
 function decryptToFile(srcPath: string): string {
-  const f = fs.readFileSync(srcPath);
-  const pages = Math.floor(f.length / PAGE_SIZE);
-  if (pages < 1) throw new Error('Trae 数据库文件为空或损坏');
-  const out = Buffer.alloc(f.length);
-  SQLITE_MAGIC.copy(out, 0);
-  for (let i = 0; i < pages; i++) {
-    const page = f.subarray(i * PAGE_SIZE, (i + 1) * PAGE_SIZE);
-    const plain = decryptPage(page, i === 0);
-    plain.copy(out, i * PAGE_SIZE + (i === 0 ? 16 : 0));
-  }
-  // 密钥不对时解出的首页不会是合法 SQLite 头，用这个判断而不是逐页验 HMAC（快得多）
-  if (out.readUInt16BE(16) !== PAGE_SIZE || out[20] !== RESERVED) {
-    throw new Error('Trae 数据库解密失败：密钥可能已随 Trae 版本更新而失效');
-  }
-  const withWal = applyWal(out, srcPath);
-  const finalBuf = isSelfConsistent(withWal) ? withWal
-    : isSelfConsistent(out) ? out
-      : (() => { throw new Error('Trae 数据库镜像不完整（可能正在 checkpoint）'); })();
+  const srcStat = fs.statSync(srcPath);
+  const totalPages = Math.floor(srcStat.size / PAGE_SIZE);
+  if (totalPages < 1) throw new Error('Trae 数据库文件为空或损坏');
+
   const dest = `${state.cachePath}.${INSTANCE_ID}-${Date.now().toString(36)}.sqlite`;
   const tmp = `${dest}.tmp`;
+  const BATCH_PAGES = 1024; // 4MB/批
+  const srcBuf = Buffer.allocUnsafe(BATCH_PAGES * PAGE_SIZE);
+  const outBuf = Buffer.alloc(BATCH_PAGES * PAGE_SIZE); // 清零：每页尾部 reserved 区在明文缓存中保持 0
+  let srcFd: number | null = null;
+  let destFd: number | null = null;
   try {
-    fs.writeFileSync(tmp, finalBuf);
+    srcFd = fs.openSync(srcPath, 'r');
+    destFd = fs.openSync(tmp, 'w+'); // 需要回读首页做自洽校验
+    let pageIndex = 0; // 0-based
+    let headerValid = false;
+    while (pageIndex < totalPages) {
+      const nPages = Math.min(BATCH_PAGES, totalPages - pageIndex);
+      const want = nPages * PAGE_SIZE;
+      const got = readFullyAt(srcFd, srcBuf, want, pageIndex * PAGE_SIZE);
+      const n = Math.floor(got / PAGE_SIZE);
+      if (n <= 0) break;
+      outBuf.fill(0, 0, n * PAGE_SIZE);
+      for (let i = 0; i < n; i++) {
+        const pgno = pageIndex + i + 1;
+        const page = srcBuf.subarray(i * PAGE_SIZE, (i + 1) * PAGE_SIZE);
+        const plain = decryptPage(page, pgno === 1);
+        plain.copy(outBuf, i * PAGE_SIZE + (pgno === 1 ? 16 : 0));
+        if (pgno === 1) {
+          SQLITE_MAGIC.copy(outBuf, i * PAGE_SIZE);
+          // 首页明文从文件偏移 16 开始：plain[0..1]=page size，plain[4]=reserved
+          if (plain.readUInt16BE(0) === PAGE_SIZE && plain[4] === RESERVED) headerValid = true;
+        }
+      }
+      writeFullyAt(destFd, outBuf, n * PAGE_SIZE, pageIndex * PAGE_SIZE);
+      pageIndex += n;
+      if (n < nPages) break;
+    }
+    if (!headerValid) {
+      throw new Error('Trae 数据库解密失败：密钥可能已随 Trae 版本更新而失效');
+    }
+    // 主库可能正处于 checkpoint 中间态（首页声明页数暂时大于文件长度），
+    // 先叠加 WAL，再做最终自洽校验。
+    const beforeWal = fileSelfConsistent(destFd);
+    applyWalToFile(destFd, srcPath);
+    const afterWal = fileSelfConsistent(destFd);
+    if (!afterWal.ok) {
+      throw new Error(`Trae 数据库镜像不完整（可能正在 checkpoint；before=${JSON.stringify(beforeWal)} after=${JSON.stringify(afterWal)}）`);
+    }
+    fs.closeSync(destFd);
+    destFd = null;
+    fs.closeSync(srcFd);
+    srcFd = null;
+
     // Windows 上刚写完的文件可能被 Defender 短暂锁住，rename 会 EPERM，重试几次
     let renamed = false;
     for (let attempt = 0; attempt < 5 && !renamed; attempt++) {
@@ -152,6 +232,8 @@ function decryptToFile(srcPath: string): string {
     }
     return dest;
   } finally {
+    if (destFd != null) { try { fs.closeSync(destFd); } catch {} }
+    if (srcFd != null) { try { fs.closeSync(srcFd); } catch {} }
     try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch {}
   }
 }
@@ -228,7 +310,10 @@ function sweepStaleCaches(keep: string[], force = false): void {
     try {
       const st = fs.statSync(p);
       const isTmp = name.endsWith('.tmp');
-      if (now - st.mtimeMs > (isTmp ? 5 * 60_000 : 30 * 60_000)) unlinkCacheFiles(p);
+      // 明文缓存单个 536MB：force 时只保留当前在用的（给正在重命名/Defender 扫描留 2 分钟），
+      // 普通轮询 10 分钟。旧实现的 30 分钟窗口会让多份 536MB 缓存同时在磁盘堆积（实测 1.5GB+）。
+      const ttl = isTmp ? 5 * 60_000 : (force ? 2 * 60_000 : 10 * 60_000);
+      if (now - st.mtimeMs > ttl) unlinkCacheFiles(p);
     } catch {}
   }
 }
@@ -244,7 +329,7 @@ function openCache(cachePath: string): DatabaseSync | null {
   }
 }
 
-function ensurePlainDb(): DatabaseSync {
+function ensurePlainDb(allowDecrypt = true): DatabaseSync | null {
   const stat = fs.statSync(state.srcPath);
   let walStat: fs.Stats | null = null;
   try { walStat = fs.statSync(state.srcPath + '-wal'); } catch { /* 非 wal 模式 */ }
@@ -268,6 +353,19 @@ function ensurePlainDb(): DatabaseSync {
       return state.db;
     }
   }
+  // 探针（allowDecrypt=false）：源库变了也不整库解密——536MB 解密一次要满核数秒且落盘 536MB，
+  // 用户开着 Trae 时源库持续写入，探针会把 CPU/磁盘打满。探针只复用已有明文缓存（数据最多滞后
+  // 一个 ingest 周期约 60s，状态判定本就靠时间窗口推断，可接受）；解密交给 ingest 的 list/load。
+  if (!allowDecrypt) {
+    const stalePath = state.activePath || meta?.cache || '';
+    const stale = openCache(stalePath);
+    if (stale) {
+      state.db = stale;
+      state.activePath = stalePath;
+      return state.db;
+    }
+    return null;
+  }
   if (Date.now() - state.lastDecryptMs < MIN_REFRESH_MS) {
     const stalePath = state.activePath || meta?.cache || '';
     const stale = openCache(stalePath);
@@ -282,7 +380,7 @@ function ensurePlainDb(): DatabaseSync {
   state.lastDecryptMs = Date.now();
   state.activePath = next;
   writeMeta({ cache: next, srcMtime: stat.mtimeMs, srcSize: stat.size, walMtime: wm, walSize: ws < 0 ? 0 : ws });
-  sweepStaleCaches([next]);
+  sweepStaleCaches([next], true); // 解密后立即回收旧的 536MB 缓存，避免磁盘堆积
   if (prev && prev !== next) unlinkCacheFiles(prev);
   state.srcMtimeMs = stat.mtimeMs;
   state.srcSize = stat.size;
@@ -298,6 +396,7 @@ function ensurePlainDb(): DatabaseSync {
 
 function listSessions(projectDir: string): SessionInfo[] {
   const db = ensurePlainDb();
+  if (!db) return [];
   const rows = db.prepare(
     `SELECT s.session_id, s.session_title, s.created_at, s.updated_at, p.absolute_path
      FROM chat_session s
@@ -326,9 +425,10 @@ function listSessions(projectDir: string): SessionInfo[] {
 
 // ── 探针 ──────────────────────────────────────────────────────────
 
-/** 探针：活跃窗口附近有写入的会话（ts 毫秒）。源库没变时 ensurePlainDb 只是 stat + 小查询 */
+/** 探针：活跃窗口附近有写入的会话（ts 毫秒）。源库变了也不触发整库解密，只用已有缓存 */
 function probeSessions(cutoffSec: number): Array<{ id: string; ts: number }> {
-  const db = ensurePlainDb();
+  const db = ensurePlainDb(false);
+  if (!db) return [];
   const rows = db.prepare(
     `SELECT session_id, updated_at FROM chat_session
      WHERE deleted_at = 0 AND updated_at > ?`,
@@ -376,6 +476,7 @@ function collectToolResult(raw: TraeRawMessage[]): string {
 
 function loadSessionMessages(sessionId: string): SerializedMessage[] {
   const db = ensurePlainDb();
+  if (!db) return [];
   // chat_message 是消息骨架，history_v2 是每步的快照，content_source 记录该步由哪个动作产生。
   // 注意：history_v2.message_id 记录的是「触发该轮的用户消息 ID」，助手 task 消息自身的 ID
   // 在 history_v2 里查不到——必须通过骨架里的 reply_to_message_id 关联。
