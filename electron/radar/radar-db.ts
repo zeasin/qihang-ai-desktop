@@ -505,6 +505,15 @@ export class RadarDb {
     `).all(tool, sessionId, limit) as any[];
   }
 
+  /** 某会话在时间窗内的消息（ts 升序）：昨日简报按日切片，避免把整段历史当成昨日动态 */
+  messagesByRange(tool: string, sessionId: string, start: number, end: number, limit = 2000): any[] {
+    return this.db.prepare(`
+      SELECT seq, role, content, ts
+      FROM radar_message WHERE tool = ? AND session_id = ? AND ts >= ? AND ts < ?
+      ORDER BY seq ASC LIMIT ?
+    `).all(tool, sessionId, start, end, limit) as any[];
+  }
+
   /** 某会话的状态时间线 */
   stateEvents(tool: string, sessionId: string, limit = 200): any[] {
     return this.db.prepare(`

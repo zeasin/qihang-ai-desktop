@@ -1,6 +1,7 @@
 /**
  * 昨日简报：雷达 AI 简报（替代今天页原规则「引擎简报」）。
- * 内容四块：昨日 AI 工具动态（昨日采集会话聚合）+ 昨日笔记库动态（昨天更新的文档）+ 昨日工单动态（新建/流转/完结）+ 今日待办（实时）。
+ * 内容四块：昨日 AI 工具动态（只取昨日时间窗内的消息，不用会话累计摘要）+ 昨日笔记库动态（日期命名的当日文档摘录，
+ * 长期维护文档只记「有改动」不喂正文）+ 昨日工单动态（新建/流转/完结）+ 今日待办（实时）。
  * 笔记库内容由笔记库子助手读原文摘录提炼，不进会话分片；子助手失败时原文摘录直接降级给主汇总。
  * 策略：按「昨日日期」缓存（内存 + 重启后从落盘文件恢复）；当天首次生成后落盘笔记库「日报/AI活动/<昨日日期>.md」并推送飞书一次；
  * 手动刷新重新生成并覆盖落盘文件（不重推，防刷屏）。昨日无任何 AI 会话、文档更新与工单动态时不调 AI。
@@ -64,31 +65,76 @@ function fmtTs(ts: number): string {
   return (d.getMonth() + 1) + '-' + String(d.getDate()).padStart(2, '0') + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
 }
 
-/** 昨日 AI 会话聚合：标题 + 摘要 + 首条用户消息（廉价探针，每会话只取头部几条） */
-function collectAiSide(range: { start: number; end: number }): { lines: string[]; count: number; docs: TodoContextDoc[] } {
+/** 消息噪声前缀：压缩续接、斜杠命令、附件块等，不是真正的对话内容 */
+const NOISE_HEAD = [
+  '<local-command', '<command-name>', 'This session is being continued',
+  '<user_uploaded_files>', '[Image:', 'Caveat:',
+];
+
+/** 清洗消息正文：去掉上传文件块、图片标记、空白折叠 */
+function cleanMsg(text: unknown): string {
+  return String(text || '')
+    .replace(/<user_uploaded_files>[\s\S]*?<\/user_uploaded_files>/g, '')
+    .replace(/\[Image:[^\]]*\]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+function isNoiseMsg(t: string): boolean {
+  return !t || NOISE_HEAD.some((p) => t.startsWith(p));
+}
+
+/**
+ * 昨日 AI 会话聚合：只取「昨天时间窗内的消息」，不用会话累计摘要。
+ * 两个坑：①radar_session.source_updated_at 来自源文件 mtime，resume/压缩等触碰会让老会话落进昨日区间；
+ * ②summary 是整段会话的滚动摘要，覆盖很早以前的历史，直接喂给简报会把很久以前完成的事写成昨日动态。
+ * 因此以消息 ts 是否有昨日数据判定「昨天真的动过」，内容也只取昨日新增的请求与最后一条结论。
+ */
+function collectAiSide(range: { start: number; end: number }): { lines: string[]; count: number; docs: TodoContextDoc[]; touched: number } {
   const result = agentRadar.sessionsByRange(range.start, range.end, null);
   const lines: string[] = [];
   const docs: TodoContextDoc[] = [];
+  let active = 0;
   for (const s of result.rows) {
-    let firstAsk = '';
-    try {
-      const msgs = agentRadar.sessionMessages(String(s.tool), String(s.sessionId)) || [];
-      const u = msgs.find((m: any) => String(m.role) === 'user' && String(m.content || '').trim());
-      if (u) firstAsk = String(u.content).replace(/\s+/g, ' ').trim().slice(0, PER_MSG_CHARS);
-    } catch { /* 单会话取消息失败不影响整体 */ }
+    const tool = String(s.tool);
+    const sessionId = String(s.sessionId);
+    let msgs: any[] = [];
+    try { msgs = agentRadar.messagesByRange(tool, sessionId, range.start, range.end) || []; } catch { msgs = []; }
+    if (!msgs.length) continue; // 昨天没有实际消息 → 不算昨日动态
+    active++;
     const title = String(s.title || '（无标题）');
-    const seg = [`- [${s.tool}] ${title}（${fmtTs(s.sourceUpdatedAt)}）`];
-    if (s.summary) seg.push(`  摘要：${String(s.summary).replace(/\s+/g, ' ').trim().slice(0, 300)}`);
-    if (firstAsk) seg.push(`  首条请求：${firstAsk}`);
+    const asks: string[] = [];
+    for (const m of msgs) {
+      if (String(m.role) !== 'user') continue;
+      const t = cleanMsg(m.content);
+      if (isNoiseMsg(t) || asks.includes(t)) continue;
+      asks.push(t.slice(0, PER_MSG_CHARS));
+      if (asks.length >= 4) break;
+    }
+    let conclusion = '';
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      if (String(msgs[i].role) !== 'assistant') continue;
+      const t = cleanMsg(msgs[i].content);
+      if (isNoiseMsg(t)) continue;
+      conclusion = t.slice(0, PER_MSG_CHARS * 2);
+      break;
+    }
+    if (!asks.length && !conclusion) continue;
+    const lastTs = Number(msgs[msgs.length - 1].ts) || s.sourceUpdatedAt;
+    const seg = [`- [${tool}] ${title}（昨日 ${msgs.length} 条消息，最后活动 ${fmtTs(lastTs)}）`];
+    if (asks.length) seg.push(`  昨日请求：${asks.join(' / ')}`);
+    if (conclusion) seg.push(`  昨日结果：${conclusion}`);
     lines.push(seg.join('\n'));
-    // 主题索引用：会话标题 + 摘要 + 首条请求，用于判断待办是否与昨日在做的事相关
-    docs.push({ title, text: [s.summary ? String(s.summary) : '', firstAsk].filter(Boolean).join(' ') });
+    // 主题索引用：只取昨日片段，判断待办是否与昨天在做的事相关
+    docs.push({ title, text: [asks.join(' '), conclusion].filter(Boolean).join(' ') });
   }
-  return { lines, count: result.total, docs };
+  return { lines, count: active, docs, touched: result.total };
 }
 
+/** 文档正文摘录：只有「日期命名且日期正好是昨天」的当日文档才可信，长期维护文档正文是历史积累 */
+const DATED_DOC_RE = /^(\d{4}-\d{2}-\d{2})(?:\D|$)/;
+
 /** 昨日笔记库动态：当天更新的文档；待办/跟进为实时状态（归「今日待办」节） */
-function collectNoteSide(range: { start: number; end: number }, digest: any): {
+function collectNoteSide(range: { start: number; end: number }, digest: any, dk: string): {
   lines: string[]; pendingTodos: number; followups: number; dayFiles: string[];
   excerpts: Array<{ label: string; content: string }>;
   dayDocs: TodoContextDoc[];
@@ -103,15 +149,22 @@ function collectNoteSide(range: { start: number; end: number }, digest: any): {
     if (followups) lines.push(`- 跟进事项 ${followups} 条`);
   } catch { /* 笔记库未配置时跳过 */ }
   const files = projectScan.collectRecentFiles(null, range) || [];
-  const dayFiles = files.map((f: any) => `${f.rel}（${f.projectName}，${fmtTs(f.mtime)}）`);
-  const allotment = Math.min(NOTE_PER_FILE_CHARS, Math.max(200, Math.floor(NOTE_TOTAL_CHARS / Math.max(files.length, 1))));
-  const excerpts = files
+  const docDate = (f: any) => (String(f.rel || '').split('/').pop() || '').match(DATED_DOC_RE)?.[1] || '';
+  // 日期命名但不是昨天的文档（例如凌晨刚生成的昨天日报）一律不参与，避免把历史简报再喂回去
+  const dated = files.filter((f: any) => docDate(f) === dk);
+  const longTerm = files.filter((f: any) => !docDate(f));
+  const dayFiles = [
+    ...dated.map((f: any) => `${f.rel}（${f.projectName}，${fmtTs(f.mtime)}）`),
+    ...longTerm.map((f: any) => `${f.rel}（${f.projectName}，${fmtTs(f.mtime)}，长期维护文档：仅表示昨日有改动，内容为历史积累）`),
+  ];
+  const allotment = Math.min(NOTE_PER_FILE_CHARS, Math.max(200, Math.floor(NOTE_TOTAL_CHARS / Math.max(dated.length, 1))));
+  const excerpts = dated
     .map((f: any) => ({ label: `${f.rel}（${f.projectName}）`, content: readDocExcerpt(f.full, allotment) }))
     .filter((x: any) => x.content);
   // 主题索引：文档名 + 摘录正文（用于判断待办是否与昨天更新的文档相关）
   // 标题用「文件名（上级目录）」而不是整条路径：路径会自我命中（"商丘爱松桐"必然出现在自己的路径里）
   const excerptByLabel = new Map(excerpts.map((x: any) => [x.label, x.content]));
-  const dayDocs: TodoContextDoc[] = files.map((f: any) => {
+  const dayDocs: TodoContextDoc[] = dated.map((f: any) => {
     const segs = String(f.rel || '').split('/');
     const base = (segs.pop() || '').replace(/\.md$/i, '');
     const parent = segs[segs.length - 1] || '';
@@ -313,7 +366,7 @@ async function runNoteSubAgent(dk: string, excerpts: Array<{ label: string; cont
   try {
     const text = await generateWithPi({
       prompt: [
-        '你是「昨日简报」笔记库子助手。昨天是 ' + dk + '，以下是笔记库中昨天更新的 ' + excerpts.length + ' 篇文档的内容摘录（超出预算的部分被截断）。',
+        '你是「昨日简报」笔记库子助手。昨天是 ' + dk + '，以下是笔记库中按日期命名的 ' + excerpts.length + ' 篇当日文档的内容摘录（超出预算的部分被截断）。',
         '逐篇提炼：更新了什么主题与内容，给出关键结论、决定或新增待办。保留每篇文档名；不同文档不得合并或漏掉；截断处不要推测补全；不要编造。只输出精炼清单。',
         '',
         source,
@@ -341,16 +394,17 @@ async function generateBrief(
 ): Promise<string> {
   const runId = Date.now();
   const noteList = [...note.lines, ...note.dayFiles.map((file) => `- ${file}`)];
-  const noteHeading = '## 昨日笔记库动态（昨天更新文档 ' + note.dayFiles.length + ' 篇；今日待办候选 ' + todoItems.length + ' 项，已剔除过时或已完成 ' + todoDropped + ' 项）';
+  const noteHeading = '## 昨日笔记库动态（昨天更新文档 ' + note.dayFiles.length + ' 篇，其中 ' + note.excerpts.length + ' 篇为当日文档且有正文摘录；今日待办候选 ' + todoItems.length + ' 项，已剔除过时或已完成 ' + todoDropped + ' 项）';
   const ticketHeading = '## 昨日工单动态（新建 ' + ticket.created + ' / 流转 ' + ticket.flowed + ' / 完结 ' + ticket.closed + '；当前未完结 ' + ticket.open + '）';
   const requirements = [
     '## 要求',
     '1. 只依据提供的内容，不要编造；某方面没有信息就不要写；所有会话、文档与工单时间均为昨天（' + dk + '），标题和正文不得出现其他日期。',
-    '2. 结构：先一段 2-3 句的总体概述，再用「### 昨日动态」「### 工单进展」「### 今日待办」三个小节分点陈述；若工单动态为空则省略「工单进展」小节。',
-    '3. 「工单进展」写昨日工单的新建、流转与完结，以及当前仍未完结的工单（带处理人与承诺时间）；没有工单信息时不要编造。',
-    '4. 「今日待办」只能取自下面的候选清单，最多 5 条，按「现在就需要处理」的程度排序；每条一行，写成 `- 事项 —— 为什么现在做：<一句话，25 字以内>`。',
-    '5. 「为什么现在做」只能依据候选清单给出的来源、时效、昨日关联，或事项原文里已有的表述；没有依据就只写事项本身，不要编造理由。候选清单为空时写「（暂无需要立即处理的待办）」。',
-    '6. 语言精炼（全文 600 字以内），突出做了什么、有什么值得注意的，不复述原始细节。',
+    '2. 「昨日动态」只写昨天实际发生或完成的动作。会话片段、文档摘录或工单里提到更早的工作（历史方案、旧决策、旧故障处理）时，一律不得当成昨日成果；无法确认属于昨天的事项不要写。长期维护文档仅代表昨日有改动，内容不可当作昨日工作。',
+    '3. 结构：先一段 2-3 句的总体概述，再用「### 昨日动态」「### 工单进展」「### 今日待办」三个小节分点陈述；若工单动态为空则省略「工单进展」小节。',
+    '4. 「工单进展」写昨日工单的新建、流转与完结，以及当前仍未完结的工单（带处理人与承诺时间）；没有工单信息时不要编造。',
+    '5. 「今日待办」只能取自下面的候选清单，最多 5 条，按「现在就需要处理」的程度排序；每条一行，写成 `- 事项 —— 为什么现在做：<一句话，25 字以内>`。',
+    '6. 「为什么现在做」只能依据候选清单给出的来源、时效、昨日关联，或事项原文里已有的表述；没有依据就只写事项本身，不要编造理由。候选清单为空时写「（暂无需要立即处理的待办）」。',
+    '7. 语言精炼（全文 600 字以内），突出做了什么、有什么值得注意的，不复述原始细节。',
   ].join('\n');
   const todoBlock = [
     '## 今日待办（候选清单，已剔除过时/已完成）',
@@ -472,10 +526,11 @@ export async function getBrief(force = false, model?: string): Promise<any> {
     const modelPattern = resolveBriefModel(model);
     try {
       const ai = collectAiSide(range);
+      logger.info('[RadarBrief] 昨日会话：mtime 命中 %s 个，实际昨日有消息 %s 个', ai.touched, ai.count);
       // digest 只采集一次：待办筛选与笔记动态共用同一份口径
       let digest: any = null;
       try { digest = extractDigest(); } catch { digest = null; }
-      const note = collectNoteSide(range, digest);
+      const note = collectNoteSide(range, digest, dk);
       const tickets = collectTicketSide(range, dk);
       const todos = collectTodayTodos(digest, [...ai.docs, ...note.dayDocs], range.start);
       if (!ai.count && !note.dayFiles.length && !tickets.lines.length) {

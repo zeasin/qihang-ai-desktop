@@ -445,7 +445,7 @@ onUnmounted(() => {
 }
 .brief .sec-label { margin: 0 0 8px; }
 .brief-refresh {
-  margin-left: auto; border: 1px solid var(--border); background: var(--surface);
+  border: 1px solid var(--border); background: var(--surface);
   color: var(--text-muted); border-radius: 6px; width: 22px; height: 22px;
   font-size: 13px; line-height: 1; cursor: pointer; flex-shrink: 0;
 }

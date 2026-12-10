@@ -296,6 +296,12 @@ class AgentRadarService {
     return db ? db.getMessages(tool, sessionId) : [];
   }
 
+  /** 时间窗内的消息（昨日简报按日切片用） */
+  messagesByRange(tool: string, sessionId: string, start: number, end: number): any[] {
+    const db = this.queryDb();
+    return db ? db.messagesByRange(tool, sessionId, start, end) : [];
+  }
+
   /** 单个会话元信息（会话详情页头部用） */
   sessionInfo(tool: string, sessionId: string): any {
     const db = this.queryDb();
