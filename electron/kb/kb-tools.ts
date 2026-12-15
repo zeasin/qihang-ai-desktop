@@ -216,12 +216,13 @@ export function registerKbTools(server: any): void {
   );
 
   server.registerTool(
-    'recent_activity',
+    'recent_sessions',
     {
-      title: '最近 AI 活动',
+      title: '最近 AI 会话活动',
       description:
         '列出最近 N 天活跃的外部 AI 会话（含摘要）以及最近生成的历史报告/模块分析。' +
-        '用户问「最近 AI 在做什么」「昨天/这周的进展」时用它。',
+        '用户问「最近 AI 在做什么」「昨天/这周的进展」时用它。' +
+        '（原 recent_activity，2026-12-15 记忆工具并入本服务后改名让位）',
       inputSchema: {
         days: z.number().int().min(1).max(365).optional().describe('回看天数，默认 7'),
         limit: z.number().int().min(1).max(100).optional().describe('每类条数上限，默认 20'),
@@ -237,7 +238,7 @@ export function registerKbTools(server: any): void {
           reports: r.reports,
         });
       } catch (e) {
-        return errorResult(e, 'recent_activity');
+        return errorResult(e, 'recent_sessions');
       }
     },
   );

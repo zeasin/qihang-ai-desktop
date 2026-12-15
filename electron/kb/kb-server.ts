@@ -18,6 +18,7 @@ import * as crypto from 'crypto';
 import * as appConfig from '../services/app-config';
 import logger from '../services/logger';
 import { registerKbTools } from './kb-tools';
+import { registerMemoryTools } from '../memory/memory-tools';
 import { refreshIndex, reindexNotes, stopWatchers, countNotes, ensureChatIndex } from './kb-index';
 
 const SERVER_NAME = 'qihang-kb';
@@ -110,6 +111,8 @@ async function handleMcpPost(req: http.IncomingMessage, res: http.ServerResponse
   });
   const mcpServer = new sdkMod.McpServer({ name: SERVER_NAME, version: SERVER_VERSION });
   registerKbTools(mcpServer);
+  // 记忆工具（迁移自 mcp4j/ProjectMemory，2026-12-15）：11 个工具与 Java 版签名一致
+  registerMemoryTools(mcpServer);
   await mcpServer.connect(transport);
   res.on('close', () => {
     try { void transport.close(); mcpServer.close(); } catch {}
@@ -212,7 +215,12 @@ export function kbServerStatus() {
     url: server ? `http://127.0.0.1:${listenPort}/mcp` : '',
     lastError,
     notesIndexed: countNotes(),
-    tools: ['search', 'get_note', 'list_notes', 'get_session', 'recent_activity'],
+    tools: [
+      'search', 'get_note', 'list_notes', 'get_session', 'recent_sessions',
+      'memory_overview', 'memory_read', 'memory_search', 'memory_write',
+      'memory_note', 'memory_notes_recent', 'memory_handoff',
+      'recent_activity', 'project_list', 'user_memory_write', 'user_memory_read',
+    ],
   };
 }
 

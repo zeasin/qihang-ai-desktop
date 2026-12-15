@@ -30,8 +30,8 @@ const TEMPLATE = `# Agent 偏好
 - （示例）工单标题格式：模块 + 动作，如「登录-修复验证码失效」
 `;
 
-/** 笔记库根目录（取法与工单镜像一致：默认笔记库 → 第一个笔记库项目） */
-function root(): string | null {
+/** 笔记库根目录（取法与工单镜像一致：默认笔记库 → 第一个笔记库项目）；记忆 MCP 也复用 */
+export function root(): string | null {
   try {
     const p = (db.project.getDefault && db.project.getDefault()) || (db.project.list('note') || [])[0];
     const dir = p && p.dir ? String(p.dir) : '';

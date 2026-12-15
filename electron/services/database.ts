@@ -359,6 +359,29 @@ function initSchema() {
       decided_at TEXT DEFAULT ''
     );
 
+    -- 记忆 MCP 过程数据（迁移自 mcp4j/ProjectMemory，2026-12-15 并入 8792 服务）：
+    -- 长期知识（用户级/项目级）以笔记库 md 为权威，这里只存高频追加型过程数据
+    CREATE TABLE IF NOT EXISTS pm_entries (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      root_path TEXT NOT NULL,
+      name TEXT NOT NULL,
+      content TEXT DEFAULT '',
+      agent TEXT DEFAULT '',
+      ts TEXT DEFAULT (datetime('now', '+8 hours'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_pm_entries_root ON pm_entries(root_path, name);
+
+    CREATE TABLE IF NOT EXISTS pm_activity (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      root_path TEXT NOT NULL,
+      project TEXT DEFAULT '',
+      agent TEXT DEFAULT '',
+      done TEXT DEFAULT '',
+      next TEXT DEFAULT '',
+      ts TEXT DEFAULT (datetime('now', '+8 hours'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_pm_activity_root ON pm_activity(root_path, id);
+
     -- 知识库 MCP（electron/kb/）：笔记全文索引。
     -- 上次的向量索引路线已作废（kb_documents / kb_chunks 见下方 DROP），
     -- 这次只要全文检索：FTS5 trigram 对中文免分词，radar_message_fts 已验证该口径。

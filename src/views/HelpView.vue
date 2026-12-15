@@ -193,7 +193,7 @@
           <li><b>已索引 N 篇笔记</b>：只统计笔记项目下（<code>type='note'</code>）的 <code>.md</code> 文件</li>
         </ul>
 
-        <p style="font-weight:600;margin:14px 0 6px;font-size:13px;">二、提供的工具（全部只读）</p>
+        <p style="font-weight:600;margin:14px 0 6px;font-size:13px;">二、提供的工具（知识检索 5 个只读 + 记忆 11 个读写）</p>
         <table class="help-table">
           <thead><tr><th>工具</th><th>用途</th><th>主要参数</th></tr></thead>
           <tbody>
@@ -201,7 +201,20 @@
             <tr><td><code>get_note</code></td><td>读一篇笔记的 Markdown 全文（超长截断并标注）</td><td><code>path</code>：绝对路径或「项目名/相对路径」</td></tr>
             <tr><td><code>list_notes</code></td><td>列出笔记项目及篇数；传项目名列出该项目文件清单</td><td><code>project</code>、<code>limit</code></td></tr>
             <tr><td><code>get_session</code></td><td>读外部 AI 会话的元信息、AI 摘要、最近消息</td><td><code>session_id</code>、<code>messages</code>（0-200）</td></tr>
-            <tr><td><code>recent_activity</code></td><td>最近 N 天活跃的外部 AI 会话 + 最近历史报告</td><td><code>days</code>（默认 7）、<code>limit</code></td></tr>
+            <tr><td><code>recent_sessions</code></td><td>最近 N 天活跃的外部 AI 会话 + 最近历史报告（原 recent_activity，记忆工具并入后改名让位）</td><td><code>days</code>（默认 7）、<code>limit</code></td></tr>
+          </tbody>
+        </table>
+
+        <p style="font-weight:600;margin:14px 0 6px;font-size:13px;">二之一、记忆工具（迁移自 ProjectMemory，签名一致）</p>
+        <table class="help-table">
+          <thead><tr><th>工具</th><th>用途</th><th>存储</th></tr></thead>
+          <tbody>
+            <tr><td><code>memory_overview / memory_read / memory_search</code></td><td>项目记忆总览 / 读全文 / 关键词搜索</td><td>笔记库「项目记忆/&lt;项目名&gt;.md」+ 本地库</td></tr>
+            <tr><td><code>memory_write</code></td><td>写一条项目记忆（名称+内容，同名追加不覆盖）</td><td>笔记库「项目记忆/&lt;项目名&gt;.md」</td></tr>
+            <tr><td><code>memory_note / memory_notes_recent</code></td><td>随手记工作上下文 / 读最近笔记（高频过程记录）</td><td>本地库 pm_entries</td></tr>
+            <tr><td><code>memory_handoff</code></td><td>会话交接：记录交接摘要并登记全局活动</td><td>本地库 pm_entries + pm_activity</td></tr>
+            <tr><td><code>recent_activity / project_list</code></td><td>跨项目活动时间线 / 项目盘点（原 ProjectMemory 服务）</td><td>本地库 pm_activity</td></tr>
+            <tr><td><code>user_memory_write / user_memory_read</code></td><td>用户级全局记忆（我是谁、偏好、环境），同名整节替换</td><td>笔记库「用户记忆.md」</td></tr>
           </tbody>
         </table>
 
