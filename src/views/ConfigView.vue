@@ -142,6 +142,15 @@
         <span v-if="bgModelStatus" class="text-muted" :style="{ color: bgModelStatus.startsWith('✅') ? 'var(--success)' : 'var(--danger)' }" style="display:block;margin-top:8px;">{{ bgModelStatus }}</span>
       </div>
 
+      <!-- Agent 偏好记忆 -->
+      <div class="card">
+        <h2>📝 Agent 偏好记忆</h2>
+        <div class="text-muted mb-2">把每次纠正 AI 的口径沉淀到这里：工单整理、会话摘要、昨日简报、日报、问雷达、工具箱等所有后台 AI 任务都会自动带上这些偏好，改完即生效、无需重启。文件存在笔记库根目录「Agent偏好.md」，也可以直接在 Obsidian / 笔记库里编辑。</div>
+        <button class="btn btn-primary" @click="openPrefsModal">编辑偏好</button>
+        <button class="btn btn-secondary" @click="openDraftsModal">🔔 待确认偏好{{ pendingDraftCount ? `（${pendingDraftCount}）` : '' }}</button>
+        <span v-if="prefsStatus" style="font-size:12px;margin-left:10px;color:var(--success);">{{ prefsStatus }}</span>
+      </div>
+
       <!-- AI 引擎版本 -->
       <div class="card">
         <h2>🧩 AI 引擎版本</h2>
@@ -220,6 +229,62 @@
           <div class="modal-footer">
             <button class="btn btn-secondary" @click="closeProviderModal">取消</button>
             <button class="btn btn-primary" @click="saveProviderFromModal">确定</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 偏好草稿审阅 Modal（自动沉淀：AI 提议、人拍板） -->
+      <div v-if="draftsModalOpen" class="modal-overlay" @click.self="closeDraftsModal">
+        <div class="modal" style="width:640px;max-height:82vh;display:flex;flex-direction:column;">
+          <div class="modal-header">
+            <h3>待确认偏好（{{ pendingDrafts.length }}）</h3>
+          </div>
+          <div class="modal-body" style="flex:1;min-height:0;overflow:auto;">
+            <div v-if="!pendingDrafts.length" class="text-muted">
+              暂无待确认的偏好草稿。AI 在对话或工单整理中发现你可能想沉淀的口径时，会在这里列出来等你确认；接受后自动追加进「Agent偏好.md」对应分类。
+            </div>
+            <div v-for="d in pendingDrafts" :key="d.id" style="border:1px solid var(--border);border-radius:8px;padding:12px;margin-bottom:10px;">
+              <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap;">
+                <span style="background:var(--surface-muted);border-radius:4px;padding:1px 8px;font-size:12px;">{{ d.category }}</span>
+                <span class="text-muted" style="font-size:12px;">{{ d.source_kind === 'ticket' ? '来自工单修改' : '来自对话' }} · {{ d.created_at }}</span>
+              </div>
+              <textarea v-if="editingDraftId === d.id" v-model="editingDraftText"
+                style="width:100%;min-height:56px;border:1px solid var(--border);border-radius:6px;padding:6px;background:var(--surface-muted);color:var(--text-primary);"></textarea>
+              <div v-else style="white-space:pre-wrap;">{{ d.draft }}</div>
+              <div style="margin-top:8px;text-align:right;">
+                <template v-if="editingDraftId === d.id">
+                  <button class="btn btn-secondary" @click="editingDraftId = 0">取消编辑</button>
+                  <button class="btn btn-primary" :disabled="draftsBusy" @click="acceptDraft(d, editingDraftText)">保存并接受</button>
+                </template>
+                <template v-else>
+                  <button class="btn btn-secondary" @click="startEditDraft(d)">编辑</button>
+                  <button class="btn btn-secondary" :disabled="draftsBusy" @click="decideDraft(d.id, 'rejected')">拒绝</button>
+                  <button class="btn btn-primary" :disabled="draftsBusy" @click="acceptDraft(d, d.draft)">接受</button>
+                </template>
+              </div>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <span v-if="draftsMsg" :style="{ color: draftsOk ? 'var(--success)' : 'var(--danger)', fontSize: '12px', flex: 1, textAlign: 'left' }">{{ draftsMsg }}</span>
+            <button class="btn btn-secondary" @click="closeDraftsModal">关闭</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Agent 偏好编辑 Modal -->
+      <div v-if="prefsModalOpen" class="modal-overlay" @click.self="closePrefsModal">
+        <div class="modal" style="width:920px;height:82vh;display:flex;flex-direction:column;">
+          <div class="modal-header">
+            <h3>Agent 偏好记忆 — Agent偏好.md</h3>
+          </div>
+          <div class="modal-body" style="flex:1;min-height:0;overflow:hidden;display:flex;">
+            <MarkdownEditor v-model="prefsContent" :allow-image="false" :show-actions="false"
+              placeholder="一行一条偏好，可用 ## 分类；以 > 开头的说明行不会注入给 AI" style="flex:1;" />
+          </div>
+          <div class="modal-footer">
+            <span v-if="prefsError" style="color:var(--danger);font-size:12px;flex:1;text-align:left;">{{ prefsError }}</span>
+            <button class="btn btn-secondary" @click="closePrefsModal">取消</button>
+            <button class="btn btn-primary" :disabled="prefsSaving" @click="savePrefs">{{ prefsSaving ? '保存中…' : '保存' }}</button>
           </div>
         </div>
       </div>
@@ -653,8 +718,130 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue';
 import { promptDialog } from '@/composables/usePromptDialog';
+import MarkdownEditor from '@/components/MarkdownEditor.vue';
 
 const API = window.electronAPI;
+
+// Agent 偏好记忆（笔记库根目录 Agent偏好.md，自动注入所有后台 AI 任务）
+const prefsModalOpen = ref(false);
+const prefsContent = ref('');
+const prefsMtime = ref<number | undefined>(undefined);
+const prefsSaving = ref(false);
+const prefsError = ref('');
+const prefsStatus = ref('');
+
+async function openPrefsModal() {
+  prefsModalOpen.value = true;
+  prefsError.value = '';
+  try {
+    const r: any = await API.prefs.get();
+    if (r && r.ok) {
+      prefsContent.value = r.content || '';
+      prefsMtime.value = r.mtimeMs;
+    } else {
+      prefsContent.value = '';
+      prefsMtime.value = undefined;
+      prefsError.value = (r && r.error) || '读取失败';
+    }
+  } catch (e: any) {
+    prefsError.value = (e && e.message) || '读取失败';
+  }
+}
+function closePrefsModal() { prefsModalOpen.value = false; }
+
+// 偏好自动沉淀草稿审阅（AI 提议 → 人拍板 → 接受后追加进 Agent偏好.md）
+const draftsModalOpen = ref(false);
+const pendingDrafts = ref<any[]>([]);
+const pendingDraftCount = ref(0);
+const draftsBusy = ref(false);
+const draftsMsg = ref('');
+const draftsOk = ref(false);
+const editingDraftId = ref(0);
+const editingDraftText = ref('');
+
+async function refreshDraftCount() {
+  try {
+    const r: any = await API.prefsDrafts.pendingCount();
+    if (r && r.ok) pendingDraftCount.value = r.count || 0;
+  } catch {}
+}
+async function loadPendingDrafts() {
+  try {
+    const r: any = await API.prefsDrafts.list('pending');
+    if (r && r.ok) {
+      pendingDrafts.value = r.drafts || [];
+      pendingDraftCount.value = pendingDrafts.value.length;
+    }
+  } catch (e: any) {
+    draftsMsg.value = (e && e.message) || '加载失败';
+    draftsOk.value = false;
+  }
+}
+async function openDraftsModal() {
+  draftsModalOpen.value = true;
+  draftsMsg.value = '';
+  editingDraftId.value = 0;
+  await loadPendingDrafts();
+}
+function closeDraftsModal() { draftsModalOpen.value = false; }
+function startEditDraft(d: any) { editingDraftId.value = d.id; editingDraftText.value = d.draft; }
+async function acceptDraft(d: any, text: string) {
+  draftsBusy.value = true;
+  draftsMsg.value = '';
+  try {
+    const r: any = await API.prefsDrafts.decide(d.id, 'accepted', text);
+    if (r && r.ok) {
+      draftsMsg.value = '✅ 已写入 Agent偏好.md，下一个后台 AI 任务即生效';
+      draftsOk.value = true;
+      editingDraftId.value = 0;
+      await loadPendingDrafts();
+    } else {
+      draftsMsg.value = (r && r.error) || '操作失败';
+      draftsOk.value = false;
+    }
+  } catch (e: any) {
+    draftsMsg.value = (e && e.message) || '操作失败';
+    draftsOk.value = false;
+  }
+  draftsBusy.value = false;
+}
+async function decideDraft(id: number, decision: 'accepted' | 'rejected') {
+  draftsBusy.value = true;
+  draftsMsg.value = '';
+  try {
+    const r: any = await API.prefsDrafts.decide(id, decision);
+    if (r && r.ok) {
+      await loadPendingDrafts();
+    } else {
+      draftsMsg.value = (r && r.error) || '操作失败';
+      draftsOk.value = false;
+    }
+  } catch (e: any) {
+    draftsMsg.value = (e && e.message) || '操作失败';
+    draftsOk.value = false;
+  }
+  draftsBusy.value = false;
+}
+
+async function savePrefs() {
+  prefsSaving.value = true;
+  prefsError.value = '';
+  try {
+    const r: any = await API.prefs.save(prefsContent.value, prefsMtime.value);
+    if (r && r.ok) {
+      prefsMtime.value = r.mtimeMs;
+      prefsStatus.value = '✅ 已保存，下一次后台 AI 任务即生效';
+      setTimeout(() => { prefsStatus.value = ''; }, 5000);
+      prefsModalOpen.value = false;
+    } else {
+      prefsError.value = (r && r.error) || '保存失败';
+      if (r && r.currentMtimeMs) prefsMtime.value = r.currentMtimeMs;
+    }
+  } catch (e: any) {
+    prefsError.value = (e && e.message) || '保存失败';
+  }
+  prefsSaving.value = false;
+}
 
 const projects = ref<any[]>([]);
 
@@ -1757,6 +1944,7 @@ onMounted(async () => {
   await loadRadarCfg();
   await loadMobile();
   await loadFrpc();
+  refreshDraftCount();
   try {
     const svc = await API.service.status();
     feishuRunning.value = svc.feishu;

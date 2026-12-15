@@ -13,6 +13,7 @@ import { EventEmitter } from 'events';
 EventEmitter.defaultMaxListeners = 30;
 import * as fs from 'fs';
 import logger from './logger';
+import * as agentPrefs from './agent-prefs';
 import { buildLoadedMcpConfig } from './mcp-manager';
 
 
@@ -108,6 +109,19 @@ export const QIHANG_SYSTEM_PROMPT = `你是「启航 AI 助手」，一个运行
 - 涉及文件或代码时，明确给出路径与改动点
 - 数据为空时如实说明，不要编造`;
 
+/**
+ * 系统提示词 = 固定部分 + 用户偏好（笔记库 Agent偏好.md，fail-open）。
+ * 在会话创建时快照注入；会话缓存期间偏好更新对老会话不追溯，新会话生效。
+ */
+function buildSystemPrompt(): string {
+  const prefs = agentPrefs.getPrefsInjection();
+  if (!prefs) return QIHANG_SYSTEM_PROMPT;
+  return `${QIHANG_SYSTEM_PROMPT}
+
+【用户长期偏好】以下是用户在「Agent偏好.md」沉淀的长期偏好，请在回答和执行时尽量遵循；若与上方系统规则冲突，以系统规则为准。
+${prefs}`;
+}
+
 function sessionFilePath(sessionId: string): string {
   const safe = sessionId.replace(/[^a-zA-Z0-9_-]/g, '_');
   return path.join(getAgentDir(), 'sessions', `assistant-v2-${safe}.jsonl`);
@@ -170,7 +184,7 @@ async function getSession(opts: {
     cwd: cwd || process.cwd(),
     agentDir: getAgentDir(),
     settingsManager,
-    systemPrompt: QIHANG_SYSTEM_PROMPT,
+    systemPrompt: buildSystemPrompt(),
     // 用带 loadConfig 注入的 MCP 扩展替换内置 mcp 扩展（同名 replaceable）：
     // 数据源读应用 config.json 的 mcpServers，不读 ~/.pi/agent/mcp.json，避免与 pi CLI 配置互染
     ...(typeof sdk.createMcpExtension === 'function'

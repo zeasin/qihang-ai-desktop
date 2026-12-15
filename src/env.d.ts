@@ -73,6 +73,17 @@ interface ElectronAPI {
     uploadImage: (dir: string, filePath: string, dataUrl: string) =>
       Promise<{ ok: boolean; error?: string; relPath?: string; dataUrl?: string }>;
   };
+  prefs: {
+    get: () => Promise<{ ok: boolean; error?: string; path?: string; content?: string; mtimeMs?: number }>;
+    save: (content: string, baseMtimeMs?: number) =>
+      Promise<{ ok: boolean; error?: string; mtimeMs?: number; currentMtimeMs?: number }>;
+  };
+  prefsDrafts: {
+    list: (status?: string) =>
+      Promise<{ ok: boolean; error?: string; drafts?: Array<{ id: number; source_session: string; source_kind: string; category: string; draft: string; confidence: number; status: string; created_at: string }> }>;
+    decide: (id: number, decision: 'accepted' | 'rejected', draft?: string) => Promise<{ ok: boolean; error?: string }>;
+    pendingCount: () => Promise<{ ok: boolean; error?: string; count?: number }>;
+  };
   log: {
     lines: (options?: { count?: number; tail?: boolean }) => Promise<string[]>;
     files: () => Promise<{ name: string; size: number; mtime: string }[]>;

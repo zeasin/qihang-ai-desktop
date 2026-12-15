@@ -4,6 +4,7 @@ import * as os from 'os';
 import * as db from './database';
 import * as projectScan from './project-scan';
 import * as tickets from './tickets';
+import * as prefDrafts from './pref-drafts';
 import { agentRadar } from './agent-radar';
 import logger from './logger';
 
@@ -351,6 +352,8 @@ async function createTicketTool({ title, content, handler, type, source, project
   if (promise_time) form['承诺时间'] = String(promise_time).trim();   // 纯日期由服务层补 18:00
   if (remark) form['备注'] = String(remark).trim();
   const id = tickets.create(form);
+  // 偏好自动沉淀：登记 AI 建单，之后被人工修改时才触发偏好判断
+  try { prefDrafts.markAiCreatedTicket(id); } catch {}
   const saved = tickets.get(id) || form;
   // 通知口径与 ticket-flow 一致：处理人匹配到节点档案且有 webhook 才定向通知
   let notify = '承诺时间到点会自动提醒。';
@@ -411,7 +414,13 @@ async function updateTicketTool({ id, status, handler, remark, promise_time }) {
   }
   if (!Object.keys(patch).length) return `工单 #${recId}「${cur['标题'] || ''}」没有需要变更的字段`;
   // tickets.update 触发钩子链：状态变 → 关旧节点+开新节点；处理人变 → 指派通知
-  tickets.update(recId, { ...cur, ...patch });
+  // 置 AI 写入标记：偏好自动沉淀的钩子里要区分「AI 自己改」与「人工修改」
+  prefDrafts.beginAiWrite();
+  try {
+    tickets.update(recId, { ...cur, ...patch });
+  } finally {
+    prefDrafts.endAiWrite();
+  }
   logger.info('[Tools] update_ticket: #%s %j', recId, Object.keys(patch));
   const changed = Object.keys(patch).map(k => `${k} → ${patch[k]}`).join('，');
   let tail = '';

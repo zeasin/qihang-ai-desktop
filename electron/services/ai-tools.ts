@@ -9,6 +9,7 @@ import * as fs from 'fs';
 import logger from './logger';
 import { runPi } from './pi-agent';
 import * as appConfig from './app-config';
+import * as agentPrefs from './agent-prefs';
 
 // ========== AI 生成（复用 pi agent 通道） ==========
 
@@ -40,6 +41,12 @@ export interface AiToolGenerateOptions {
 export async function generateWithPi(opts: AiToolGenerateOptions): Promise<string> {
   const { prompt, sessionId, onDelta, customTools, modelPattern, timeoutMs = 300000, releaseAfterRun = false, images } = opts;
   const effectiveModel = modelPattern || undefined;
+  // Agent 偏好注入：用户在笔记库「Agent偏好.md」沉淀的长期偏好，统一在咽喉处带上
+  // （fail-open：无偏好 / 读取失败时不加任何东西，绝不阻断调用）
+  const prefsBlock = agentPrefs.getPrefsInjection();
+  const fullPrompt = prefsBlock
+    ? `【用户长期偏好】以下是用户沉淀的长期偏好，请在完成当前任务的前提下尽量遵循；若与当前任务的输出格式要求冲突，以当前任务的格式要求为准。\n${prefsBlock}\n\n${prompt}`
+    : prompt;
   return new Promise((resolve, reject) => {
     let done = false;
     const timeout = setTimeout(() => {
@@ -47,7 +54,7 @@ export async function generateWithPi(opts: AiToolGenerateOptions): Promise<strin
     }, timeoutMs + 5000);
 
     runPi({
-      prompt,
+      prompt: fullPrompt,
       sessionId: 'aitool_' + sessionId,
       customTools,
       modelPattern: effectiveModel,

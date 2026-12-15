@@ -37,6 +37,8 @@ import * as ticketStore from './services/tickets';
 import * as requirementStore from './services/requirements';
 import * as requirementOrganizer from './services/requirement-organizer';
 import * as ticketNotes from './services/ticket-notes';
+import * as agentPrefs from './services/agent-prefs';
+import * as prefDrafts from './services/pref-drafts';
 import * as appConfig from './services/app-config';
 import { runPi, listPiModels, listBuiltinModelConfigs, saveBuiltinModelConfigs, testBuiltinModelConnection, syncDefaultModelSettings, abortSession, resetPiSession, resetAllPiSessions } from './services/pi-agent';
 import * as mcpManager from './services/mcp-manager';
@@ -957,6 +959,26 @@ ipcMain.handle('notes:write', (_, { dir, filePath, content, baseMtimeMs }) => {
   }
 });
 
+// Agent 偏好记忆（笔记库根目录 Agent偏好.md，设置页编辑；注入在 generateWithPi 咽喉统一生效）
+ipcMain.handle('prefs:get', () => {
+  try { return agentPrefs.readForEdit(); } catch (e: any) { return { ok: false, error: e.message }; }
+});
+ipcMain.handle('prefs:save', (_, { content, baseMtimeMs }) => {
+  try { return agentPrefs.saveForEdit(content, baseMtimeMs); } catch (e: any) { return { ok: false, error: e.message }; }
+});
+
+// 偏好自动沉淀草稿（设置页审阅：接受 → 追加进 Agent偏好.md；拒绝 → 记住不再重复提议）
+ipcMain.handle('prefs:drafts:list', (_, { status } = {}) => {
+  try { return { ok: true, drafts: prefDrafts.listDrafts(status) }; } catch (e: any) { return { ok: false, error: e.message }; }
+});
+ipcMain.handle('prefs:drafts:decide', (_, { id, decision, draft }) => {
+  try { return prefDrafts.decideDraft(Number(id), decision === 'accepted' ? 'accepted' : 'rejected', draft); }
+  catch (e: any) { return { ok: false, error: e.message }; }
+});
+ipcMain.handle('prefs:drafts:pendingCount', () => {
+  try { return { ok: true, count: prefDrafts.pendingCount() }; } catch (e: any) { return { ok: false, error: e.message }; }
+});
+
 ipcMain.handle('notes:image:upload', (_, { dir, filePath, dataUrl }) => {
   if (!dir || !fs.existsSync(dir)) return { ok: false, error: '项目目录不存在' };
   if (!filePath) return { ok: false, error: '文件路径为空' };
@@ -1271,6 +1293,10 @@ async function runChatTurn(
       onDone: () => {
         settleReply();
         emit('chat:done', { sessionId: sid, durationMs: Date.now() - turnStart });
+        // 偏好自动沉淀：回合收口后后台判断是否值得沉淀偏好（fire-and-forget，fail-open 绝不阻塞）
+        if (!scopedServer) {
+          try { prefDrafts.maybeDraftFromChat(sid, question, reply); } catch {}
+        }
       },
       onError: (err) => emit('chat:error', { sessionId: sid, text: err }),
     });
@@ -2242,6 +2268,8 @@ app.whenReady().then(async () => {
     logger.error('DB init error: %s', e);
   }
   startupElapsed('db loaded');
+  // Agent 偏好记忆：确保笔记库根目录有 Agent偏好.md（首次自动建模板；无笔记库则跳过）
+  try { agentPrefs.ensurePrefsFile(); } catch (e: any) { logger.warn('[AgentPrefs] 初始化失败: %s', e?.message || e); }
   // 工单联动：工单承诺时间 → 一次性提醒（挂在 tickets.onSave 上，覆盖所有写入路径）
   try { registerTicketLink(); } catch (e: any) { logger.warn('[TicketLink] 注册失败: %s', e?.message || e); }
   // 工单追踪：处理记录流水 + 工单↔待办终态联动（同样挂在保存回调上）
@@ -2256,6 +2284,11 @@ app.whenReady().then(async () => {
   // 工单数据变更广播：任何写入路径（页面 / AI / 飞书 / 移动端）落库后通知渲染层实时刷新
   ticketStore.onSave(() => {
     try { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('tickets:changed', Date.now()); } catch {}
+  });
+  // 偏好自动沉淀：AI 建单被人工修改 → 后台判断是否值得沉淀偏好（fail-open，不影响落库）
+  ticketStore.onSave((kind, recordId, data, prev) => {
+    if (kind !== 'update' || recordId == null) return;
+    try { prefDrafts.maybeDraftFromTicketUpdate(Number(recordId), prev, data); } catch {}
   });
   createTray();
 

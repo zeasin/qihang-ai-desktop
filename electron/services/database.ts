@@ -346,6 +346,19 @@ function initSchema() {
       updated_at TEXT DEFAULT (datetime('now', '+8 hours'))
     );
 
+    -- 偏好自动沉淀草稿（判断器产出 pending，设置页人工审阅后转 accepted/rejected）
+    CREATE TABLE IF NOT EXISTS pref_drafts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      source_session TEXT DEFAULT '',
+      source_kind TEXT DEFAULT 'chat',
+      category TEXT DEFAULT '',
+      draft TEXT DEFAULT '',
+      confidence REAL DEFAULT 0,
+      status TEXT DEFAULT 'pending',
+      created_at TEXT DEFAULT (datetime('now', '+8 hours')),
+      decided_at TEXT DEFAULT ''
+    );
+
     -- 知识库 MCP（electron/kb/）：笔记全文索引。
     -- 上次的向量索引路线已作废（kb_documents / kb_chunks 见下方 DROP），
     -- 这次只要全文检索：FTS5 trigram 对中文免分词，radar_message_fts 已验证该口径。

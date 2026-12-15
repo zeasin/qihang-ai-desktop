@@ -38,6 +38,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
     uploadImage: (dir: string, filePath: string, dataUrl: string) =>
       ipcRenderer.invoke('notes:image:upload', { dir, filePath, dataUrl }),
   },
+  prefs: {
+    get: () => ipcRenderer.invoke('prefs:get'),
+    save: (content: string, baseMtimeMs?: number) => ipcRenderer.invoke('prefs:save', { content, baseMtimeMs }),
+  },
+  prefsDrafts: {
+    list: (status?: string) => ipcRenderer.invoke('prefs:drafts:list', { status }),
+    decide: (id: number, decision: 'accepted' | 'rejected', draft?: string) =>
+      ipcRenderer.invoke('prefs:drafts:decide', { id, decision, draft }),
+    pendingCount: () => ipcRenderer.invoke('prefs:drafts:pendingCount'),
+  },
   log: {
     lines: (options: unknown) => ipcRenderer.invoke('log:lines', options),
     files: () => ipcRenderer.invoke('log:files'),

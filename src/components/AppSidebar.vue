@@ -1,7 +1,7 @@
 <!--
   AppSidebar —— 全局固定图标导航栏（64px 迷你导航，所有页面统一）
   图标+小字纵向排列，宽度让给内容区；对话列表已挪进对话页内的 ChatListPanel 面板。
-  结构：品牌区（仅浏览器模式）→ 顶部菜单（今天/对话/任务/MCP）→ 底部功能区（待办/笔记/技能/雷达）
+  结构：品牌区（仅浏览器模式）→ 顶部菜单（今天/对话/事项/任务）→ 底部功能区（MCP/笔记/技能/雷达）
         → 最底部（日志/主题；帮助在 Electron 下位于顶栏右侧，设置在右下角）
 -->
 <template>
@@ -80,12 +80,12 @@ const topMenu = computed(() => [
   // 雷达页已并入今天页，运行中的 AI 会话数徽标挂在「今天」入口上
   { path: '/overview', label: '今天', icon: 'calendar', badge: radarRunning.value, badgeClass: 'run' },
   { path: '/chat', label: '对话', icon: 'message-square', badge: 0, badgeClass: '' },
+  { path: '/items', label: '事项', icon: 'list-checks', badge: todoOpen.value, badgeClass: '', beta: false },
   { path: '/planner', label: '任务', icon: 'workflow', badge: taskRunning.value, badgeClass: 'run' },
-  { path: '/sources', label: 'MCP', icon: 'network', badge: 0, badgeClass: '' },
 ]);
 
 const footMenu = computed(() => [
-  { path: '/items', label: '事项', icon: 'list-checks', badge: todoOpen.value, badgeClass: '', beta: false },
+  { path: '/sources', label: 'MCP', icon: 'network', badge: 0, badgeClass: '' },
   { path: '/notes', label: '笔记', icon: 'library', badge: 0, badgeClass: '', beta: false },
   { path: '/tools', label: '技能', icon: 'sparkles', badge: 0, badgeClass: '', beta: true },
 ]);
