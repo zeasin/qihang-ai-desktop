@@ -48,6 +48,14 @@ function buildConfig(): RadarConfig {
     monitorIntervalMs: numCfg('agentRadarMonitorMs', 3_000),
     activeWindowMs: numCfg('agentRadarActiveWindowMs', 3 * 60_000),
     idleTimeoutMs: numCfg('agentRadarIdleTimeoutMs', 3 * 60_000),
+    // 正文保留期：默认 90 天。超期只删消息正文，会话行与 AI 摘要保留，列表/统计/摘要不受影响。
+    // 0 = 永不删除（库会一直涨，磁盘紧张时慎用）。
+    retentionDays: numCfgAllowZero('agentRadarRetentionDays', 90),
+    // 采集侧截断上限（KB → 字节）：thinking 16KB、工具总量 16KB。
+    // 实测（2026-12-14，全量 102,161 条消息）：thinking 合计 160.0 MiB、tools_json 合计 196.5 MiB，
+    // 超 16KB 的分别是 1,445 条 / 1,319 条 —— 占全部消息 1.4% / 1.3%（占各自非空消息 2.9% / 1.9%），都是少数。
+    maxThinkingBytes: numCfg('agentRadarThinkingKB', 16) * 1024,
+    maxToolsBytes: numCfg('agentRadarToolsKB', 16) * 1024,
   };
 }
 

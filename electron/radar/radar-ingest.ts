@@ -11,8 +11,23 @@ import { isExcluded, radarStatusFile, type RadarConfig } from './radar-config';
 import type { HubCollector, SerializedMessage, SessionInfo } from './types';
 
 const LOG = (msg: string, ...args: any[]) => console.log('[RADAR-INGEST]', msg, ...args);
+/** 正文单条上限（200KB）：防个别超长消息把库撑爆 */
 const MAX_CONTENT = 200 * 1024;
+/** 单个工具字段（args / result）上限 */
 const MAX_TOOL_FIELD = 2 * 1024;
+/**
+ * 思维链单条上限（默认 16KB）。实测（2026-12-14，全量 102,161 条消息）：
+ * thinking 合计 160.0 MiB（49,816 条非空），超 8KB 的 3,429 条、超 16KB 的 1,445 条、超 64KB 的 269 条；
+ * 单条最大 263 KB（>200KB 的 0 条，200KB 上限生效）——
+ * 绝大多数思维链很短，超长的是少数（长推理 / 大段代码推演），截掉尾部对「AI 干了什么」的提炼无影响。
+ */
+const DEFAULT_MAX_THINKING = 16 * 1024;
+/**
+ * 一条消息里工具调用（args + result）的总量上限（默认 16KB）。
+ * 只限单字段不够：一条消息可能挂十几个工具，累加后实测单条可达 2.37 MiB（qoder）。
+ * 实测 tools_json 合计 196.5 MiB（69,116 条非空），超 16KB 的 1,319 条、超 200KB 的 47 条。
+ */
+const DEFAULT_MAX_TOOLS = 16 * 1024;
 /** 消息数不变但源时间变化时，只重刷末尾 N 条（seq 按过滤空消息后的编号规则计算） */
 const TAIL_REFRESH_MESSAGES = 6;
 
@@ -268,7 +283,10 @@ export class RadarIngestLoop {
     }
 
     const loaded = await load();
-    const pack = buildPack(info, loaded, updatedAtMs, mode, fromSeq);
+    const pack = buildPack(info, loaded, updatedAtMs, mode, fromSeq, {
+      thinking: this.cfg.maxThinkingBytes,
+      tools: this.cfg.maxToolsBytes,
+    });
     this.db.applyMessages({
       tool,
       sessionId: pack.sessionId,
@@ -308,20 +326,21 @@ function buildPack(
   updatedAtMs: number,
   mode: 'delta' | 'full',
   fromSeq: number,
+  limits: { thinking: number; tools: number },
 ) {
   const all = messages
     .map((m, i) => ({
       seq: i + 1,
       role: m.role,
       content: truncate(m.content, MAX_CONTENT),
-      thinking: truncate(m.thinking, MAX_CONTENT),
+      thinking: truncate(m.thinking, limits.thinking),
       toolsJson: m.tools?.length
-        ? JSON.stringify(m.tools.map((t) => ({
+        ? truncate(JSON.stringify(m.tools.map((t) => ({
             name: t.name || '',
             args: truncate(t.args, MAX_TOOL_FIELD),
             result: truncate(t.result, MAX_TOOL_FIELD),
             status: t.status || '',
-          })))
+          }))), limits.tools)
         : '',
       ts: m.timestamp,
     }))

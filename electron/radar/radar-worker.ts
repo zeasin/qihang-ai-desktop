@@ -37,7 +37,30 @@ let fps: FingerprintStore | null = null;
 let ingest: RadarIngestLoop | null = null;
 let monitor: RadarMonitorLoop | null = null;
 let scoreTimer: NodeJS.Timeout | null = null;
+let maintenanceTimer: NodeJS.Timeout | null = null;
 let collectors: HubCollector[] = [];
+
+/** 定期维护间隔（6 小时）：裁剪超保留期的正文 + 状态事件，并把 WAL 归零 */
+const MAINTENANCE_INTERVAL_MS = 6 * 60 * 60_000;
+
+/**
+ * 库维护：正本库只增不减是最大的问题（FTS 索引 + 正文 + WAL 一路涨）。
+ * 这里做三件事：裁剪超保留期的消息正文、裁剪旧状态事件、WAL 归零。
+ * 裁剪只删 radar_message 行，会话行与 AI 摘要照常保留 —— 列表/统计/摘要检索不受影响。
+ */
+function runMaintenance(cfg: RadarConfig, tag: string): void {
+  if (!db) return;
+  try {
+    const cutMsgs = db.pruneOldMessages(cfg.retentionDays);
+    const cutEvents = db.pruneStateEvents(30);
+    db.checkpointWal('TRUNCATE');
+    const usage = db.diskUsage();
+    LOG(`maintenance(${tag}): pruned ${cutMsgs} messages / ${cutEvents} events, `
+      + `disk=${(usage.total / 1048576).toFixed(0)}MB (db=${(usage.db / 1048576).toFixed(0)}MB wal=${(usage.wal / 1048576).toFixed(0)}MB)`);
+  } catch (e: any) {
+    LOG('maintenance failed:', String(e?.message || e));
+  }
+}
 
 function start(payload: StartPayload): void {
   const { cfg, root } = payload;
@@ -56,6 +79,9 @@ function start(payload: StartPayload): void {
       if (n) LOG(`value scores refreshed for ${n} session(s)`);
     } catch { /* 下一轮再试 */ }
   }, 10 * 60_000);
+  // 库维护：启动后先跑一轮（延迟避开首轮采集），之后每 6 小时一次
+  setTimeout(() => runMaintenance(cfg, 'startup'), 120_000);
+  maintenanceTimer = setInterval(() => runMaintenance(cfg, 'scheduled'), MAINTENANCE_INTERVAL_MS);
   collectors = defaultCollectors(cfg);
   ingest = new RadarIngestLoop(db, fps, collectors, cfg);
   ingest.onRound = (stat) => post({ type: 'round', stat });
@@ -77,6 +103,7 @@ function start(payload: StartPayload): void {
 
 async function stop(): Promise<void> {
   if (scoreTimer) { clearInterval(scoreTimer); scoreTimer = null; }
+  if (maintenanceTimer) { clearInterval(maintenanceTimer); maintenanceTimer = null; }
   try { monitor?.stop(); } catch {}
   try { ingest?.stop(); } catch {}
   for (const c of collectors) {

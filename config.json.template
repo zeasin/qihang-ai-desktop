@@ -34,5 +34,8 @@
   "agentRadarTools": "",
   "agentRadarAutoFreezeDays": "30",
   "agentRadarActiveWindowMs": "180000",
-  "agentRadarIdleTimeoutMs": "180000"
+  "agentRadarIdleTimeoutMs": "180000",
+  "agentRadarRetentionDays": "90",
+  "agentRadarThinkingKB": "16",
+  "agentRadarToolsKB": "16"
 }

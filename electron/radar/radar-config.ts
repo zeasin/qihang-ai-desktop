@@ -22,6 +22,12 @@ export interface RadarConfig {
   activeWindowMs: number;
   /** running 超过该时长无新活动 → idle */
   idleTimeoutMs: number;
+  /** 消息正文保留期（天）：超期消息正文删除，会话行与 AI 摘要保留；0 = 永不删除 */
+  retentionDays: number;
+  /** 思维链单条上限（字节）：超长思维链截断，防少数长推理把库撑大 */
+  maxThinkingBytes: number;
+  /** 单条消息里工具调用总量上限（字节）：一条消息可能挂十几个工具，累加后实测可达 2MB+ */
+  maxToolsBytes: number;
 }
 
 export const ALL_TOOLS = ['zcode', 'claude-code', 'codex', 'opencode', 'qoder', 'trae', 'dsh', 'pi', 'mcode', 'autoclaw', 'stepcode'] as const;

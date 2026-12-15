@@ -76,7 +76,8 @@ export class RadarDb {
     this.db.exec('PRAGMA synchronous = NORMAL;');
     this.db.exec('PRAGMA busy_timeout = 5000;');
     this.db.exec('PRAGMA foreign_keys = ON;');
-    // 显式限制页缓存（负数=KiB）：库已膨胀到 2.4GB，SQLite 默认 cache_size=-2000 虽只有 2MB，
+    // 显式限制页缓存（负数=KiB）：库已膨胀到 2.8GB（实测 2026-12-14：radar.db 2756.9 MiB + WAL 110.5 MiB），
+    // SQLite 默认 cache_size=-2000 虽只有 2MB，
     // 但 FTS 大批量写入/事务期间的临时页与 WAL 会让内存和 WAL 文件持续增长。
     this.db.exec('PRAGMA cache_size = -16384;'); // 16MB
     this.db.exec('PRAGMA wal_autocheckpoint = 1000;'); // 约 4MB 触发一次 checkpoint，防止 WAL 涨到上百 MB
@@ -130,26 +131,9 @@ export class RadarDb {
       );
       CREATE INDEX IF NOT EXISTS idx_radar_state_event_ts ON radar_state_event(ts);
       CREATE INDEX IF NOT EXISTS idx_radar_state_event_ss ON radar_state_event(tool, session_id);
-
-      -- FTS5 外部内容表 + 触发器（trigram 分词：CJK 按三gram，中文可全文检索）
-      CREATE VIRTUAL TABLE IF NOT EXISTS radar_message_fts USING fts5(
-        content, thinking, content='radar_message', content_rowid='rowid', tokenize='trigram'
-      );
-      CREATE TRIGGER IF NOT EXISTS radar_message_ai AFTER INSERT ON radar_message BEGIN
-        INSERT INTO radar_message_fts(rowid, content, thinking)
-        VALUES (new.rowid, new.content, new.thinking);
-      END;
-      CREATE TRIGGER IF NOT EXISTS radar_message_ad AFTER DELETE ON radar_message BEGIN
-        INSERT INTO radar_message_fts(radar_message_fts, rowid, content, thinking)
-        VALUES ('delete', old.rowid, old.content, old.thinking);
-      END;
-      CREATE TRIGGER IF NOT EXISTS radar_message_au AFTER UPDATE ON radar_message BEGIN
-        INSERT INTO radar_message_fts(radar_message_fts, rowid, content, thinking)
-        VALUES ('delete', old.rowid, old.content, old.thinking);
-        INSERT INTO radar_message_fts(rowid, content, thinking)
-        VALUES (new.rowid, new.content, new.thinking);
-      END;
     `);
+    // FTS5 单独处理：旧库结构不同时必须整表重建，见 ensureFtsSchema
+    this.ensureFtsSchema();
     // 增量迁移：提炼层字段（价值分 + AI 摘要）。node:sqlite 无 ALTER IF NOT EXISTS，按表结构判断
     const cols = (this.db.prepare("PRAGMA table_info(radar_session)").all() as any[]).map((c) => c.name);
     if (!cols.includes('value_score')) {
@@ -163,6 +147,111 @@ export class RadarDb {
   }
 
   get conn(): DatabaseSync { return this.db; }
+
+  /**
+   * FTS5 结构自愈。
+   *
+   * 旧结构把 thinking（模型思维链）也送进了 trigram 索引，索引因此暴涨。
+   * 实测（2026-12-14，全量 102,161 条消息，同一批文本重建对比）：
+   *   trigram 索引本体约为原文的 2.4 倍（正文 31.1 MiB → 索引本体 75.4 MiB）；
+   *   把 thinking 一并索引，索引本体从 75.4 MiB 涨到 497.1 MiB（6.6 倍）。
+   * 库内现存旧结构索引本体 521.6 MiB，已超过正文表本身（435.2 MiB）——FTS 比正文还大。
+   * 现在只索引 content（正文），thinking 仍完整存在 radar_message 里、会话详情页照常展示，
+   * 会话级检索用 LIKE 兜底（见 findSessions）。
+   *
+   * 测量口径：只算 FTS5 的索引本体（_data），不含 standalone 模式下的原文副本（_content）——
+   * 副本算进去会把膨胀比虚高近一倍。本库用 external content（content='radar_message'），
+   * 本来就不存副本，所以库里 FTS 索引体积可与重建结果直接对比。
+   *
+   * 触发器定义也随之改变（少一列），而 CREATE ... IF NOT EXISTS 既不会替换已存在的虚表、
+   * 也不会替换已存在的触发器，所以检测到旧结构必须先 DROP 再重建。
+   * 全量回填用 external content 表的 'rebuild' 指令（比逐行 INSERT 快一个量级）。
+   */
+  private ensureFtsSchema(): { rebuilt: boolean; ms: number } {
+    const t0 = Date.now();
+    const cols = (this.db.prepare('PRAGMA table_info(radar_message_fts)').all() as any[]).map((c) => c.name);
+    const isLegacy = cols.includes('thinking');
+    if (isLegacy) {
+      this.db.exec('DROP TRIGGER IF EXISTS radar_message_ai');
+      this.db.exec('DROP TRIGGER IF EXISTS radar_message_ad');
+      this.db.exec('DROP TRIGGER IF EXISTS radar_message_au');
+      this.db.exec('DROP TABLE IF EXISTS radar_message_fts');
+    }
+    this.db.exec(`
+      -- FTS5 外部内容表 + 触发器（trigram 分词：CJK 按三gram，中文可全文检索）
+      -- 只索引 content：把 thinking 送进索引会让索引本体放大 6.6 倍（见 ensureFtsSchema 注释）
+      CREATE VIRTUAL TABLE IF NOT EXISTS radar_message_fts USING fts5(
+        content, content='radar_message', content_rowid='rowid', tokenize='trigram'
+      );
+      CREATE TRIGGER IF NOT EXISTS radar_message_ai AFTER INSERT ON radar_message BEGIN
+        INSERT INTO radar_message_fts(rowid, content) VALUES (new.rowid, new.content);
+      END;
+      CREATE TRIGGER IF NOT EXISTS radar_message_ad AFTER DELETE ON radar_message BEGIN
+        INSERT INTO radar_message_fts(radar_message_fts, rowid, content)
+        VALUES ('delete', old.rowid, old.content);
+      END;
+      CREATE TRIGGER IF NOT EXISTS radar_message_au AFTER UPDATE ON radar_message BEGIN
+        INSERT INTO radar_message_fts(radar_message_fts, rowid, content)
+        VALUES ('delete', old.rowid, old.content);
+        INSERT INTO radar_message_fts(rowid, content) VALUES (new.rowid, new.content);
+      END;
+    `);
+    if (!isLegacy) return { rebuilt: false, ms: Date.now() - t0 };
+    // 回填：external content 表的 'rebuild' 指令从 radar_message 全量重建索引
+    this.db.exec("INSERT INTO radar_message_fts(radar_message_fts) VALUES('rebuild')");
+    // 重建期间 WAL 会涨到索引体积量级，收尾把 WAL 截回 0（有只读连接占着时可能失败，下轮维护再补）
+    try { this.db.exec('PRAGMA wal_checkpoint(TRUNCATE);'); } catch { /* 忙时跳过 */ }
+    const ms = Date.now() - t0;
+    console.log(`[RADAR-DB] FTS 索引已重建（只索引 content），耗时 ${ms}ms`);
+    return { rebuilt: true, ms };
+  }
+
+  /**
+   * 保留期裁剪：删掉 N 天前的消息正文。
+   * 只删 radar_message 行 —— 会话行（radar_session）与 AI 摘要照常保留，
+   * 列表 / 统计 / 摘要检索不受影响；FTS 由 DELETE 触发器同步清理。
+   * 保留期的收益主要在 FTS 侧（正文占 FTS 的比例即节省比例）。
+   */
+  pruneOldMessages(retentionDays: number): number {
+    if (!retentionDays || retentionDays <= 0) return 0;
+    const cutoff = Date.now() - retentionDays * 86_400_000;
+    const info = this.db.prepare('DELETE FROM radar_message WHERE ts > 0 AND ts < ?').run(cutoff);
+    return Number(info.changes);
+  }
+
+  /** 状态跃迁事件裁剪：只留近期（默认 30 天），状态历史没有长期价值 */
+  pruneStateEvents(days = 30): number {
+    const cutoff = Date.now() - days * 86_400_000;
+    const info = this.db.prepare('DELETE FROM radar_state_event WHERE ts > 0 AND ts < ?').run(cutoff);
+    return Number(info.changes);
+  }
+
+  /**
+   * WAL 归零。普通 checkpoint 只把数据搬回主库、不回收 -wal 文件；
+   * TRUNCATE 会把 -wal 截到 0 字节（库里数据越多、写入越频繁，WAL 涨得越快）。
+   */
+  checkpointWal(mode: 'PASSIVE' | 'FULL' | 'TRUNCATE' = 'TRUNCATE'): void {
+    try { this.db.exec(`PRAGMA wal_checkpoint(${mode});`); } catch { /* 忙时跳过，下轮再来 */ }
+  }
+
+  /** 库文件当前字节数（含 -wal） */
+  diskUsage(): { db: number; wal: number; total: number } {
+    const p = dbPath(this.root);
+    const size = (f: string) => { try { return fs.statSync(f).size; } catch { return 0; } };
+    const db = size(p);
+    const wal = size(p + '-wal');
+    return { db, wal, total: db + wal };
+  }
+
+  /**
+   * VACUUM 回收空闲页：删除行 / 重建索引留下的空闲页只有 VACUUM 能还给文件系统，
+   * 否则库文件只增不减。需要独占写锁，耗时随库体积线性增长（会重写整个库）。
+   */
+  vacuum(): number {
+    const before = this.diskUsage().total;
+    this.db.exec('VACUUM;');
+    return before - this.diskUsage().total;
+  }
 
   /**
    * 项目路径归一化：Windows 路径不区分大小写，但 SQLite 默认区分，
@@ -525,28 +614,52 @@ export class RadarDb {
   /** 全文检索（消息级）。≥3 连续字符走 FTS5 trigram；更短的关键词回退 LIKE（中文 2 字词常见） */
   searchMessages(q: string, limit = 50, offset = 0): any[] {
     const term = this.ftsTerm(q);
+    const raw = String(q || '').trim();
     if (!term) {
       const rows = this.db.prepare(`
         SELECT m.tool, m.session_id AS sessionId, m.seq, m.role, m.content, m.thinking,
                m.ts, s.title, s.project_dir AS projectDir, ${this.stateExpr('s')} AS state
         FROM radar_message m
         LEFT JOIN radar_session s ON s.tool = m.tool AND s.session_id = m.session_id
-        WHERE m.content LIKE ? ESCAPE '!' AND m.content <> ''
+        WHERE (m.content LIKE ? ESCAPE '!' OR m.thinking LIKE ? ESCAPE '!') AND m.content <> ''
         ORDER BY m.ts DESC LIMIT ? OFFSET ?
-      `).all(`%${this.likeEscape(String(q || ''))}%`, limit, offset) as any[];
+      `).all(`%${this.likeEscape(raw)}%`, `%${this.likeEscape(raw)}%`, limit, offset) as any[];
       return rows;
     }
     const rows = this.db.prepare(`
       SELECT m.tool, m.session_id AS sessionId, m.seq, m.role, m.content, m.thinking,
              m.ts, s.title, s.project_dir AS projectDir, ${this.stateExpr('s')} AS state,
-             bm25(radar_message_fts, 6.0, 1.0) AS score
+             bm25(radar_message_fts, 6.0) AS score
       FROM radar_message_fts f
       JOIN radar_message m ON m.rowid = f.rowid
       LEFT JOIN radar_session s ON s.tool = m.tool AND s.session_id = m.session_id
       WHERE radar_message_fts MATCH ? AND m.content <> ''
       ORDER BY score ASC, m.ts DESC LIMIT ? OFFSET ?
     `).all(term, limit, offset);
-    return rows as any[];
+    const out = rows as any[];
+    // FTS 只索引 content，思维链里的关键词靠 LIKE 补一次；
+    // 只在结果不满且是首页时才付这次全表扫描的代价。
+    if (offset === 0 && out.length < limit && raw) {
+      try {
+        const seen = new Set(out.map((r) => `${r.tool}|${r.sessionId}|${r.seq}`));
+        const extra = this.db.prepare(`
+          SELECT m.tool, m.session_id AS sessionId, m.seq, m.role, m.content, m.thinking,
+                 m.ts, s.title, s.project_dir AS projectDir, ${this.stateExpr('s')} AS state
+          FROM radar_message m
+          LEFT JOIN radar_session s ON s.tool = m.tool AND s.session_id = m.session_id
+          WHERE m.thinking LIKE ? ESCAPE '!' AND m.thinking <> ''
+          ORDER BY m.ts DESC LIMIT ?
+        `).all(`%${this.likeEscape(raw)}%`, limit) as any[];
+        for (const r of extra) {
+          const key = `${r.tool}|${r.sessionId}|${r.seq}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          out.push(r);
+          if (out.length >= limit) break;
+        }
+      } catch { /* 兜底失败不影响主查询 */ }
+    }
+    return out;
   }
 
   /**
@@ -669,7 +782,7 @@ export class RadarDb {
       ORDER BY CASE WHEN s.title LIKE ? THEN 0 WHEN ms.score IS NOT NULL THEN 1 WHEN ls.tool IS NOT NULL THEN 2 ELSE 3 END,
                ms.score, s.synced_at DESC LIMIT ? OFFSET 0
     `).all(term, ...likeConds, like, raw, like, like, limit);
-      return (rows as any[]).map(rowToSession);
+      return this.mergeThinkingHits(rows.map(rowToSession), raw, limit);
     }
     // 不足 3 字（如 2 字中文词）trigram 无从匹配：标题/路径 LIKE + 正文 2 字词 LIKE
     const rows = this.db.prepare(`
@@ -689,7 +802,38 @@ export class RadarDb {
       ORDER BY CASE WHEN s.title LIKE ? THEN 0 WHEN ls.tool IS NOT NULL THEN 1 ELSE 2 END,
                s.synced_at DESC LIMIT ? OFFSET 0
     `).all(...likeConds, like, raw, like, like, limit);
-    return (rows as any[]).map(rowToSession);
+    return this.mergeThinkingHits(rows.map(rowToSession), raw, limit);
+  }
+
+  /**
+   * thinking 兜底：FTS 只索引 content（把 thinking 送进索引会让索引本体放大 6.6 倍），
+   * 所以思维链里的关键词只能靠 LIKE 找。这里只在前面结果不足 limit 时补查，
+   * 代价是一次 thinking 列的全表扫描，不进常态路径。
+   */
+  private mergeThinkingHits(base: SessionRow[], raw: string, limit: number): SessionRow[] {
+    if (!raw || base.length >= limit) return base;
+    const seen = new Set(base.map((r) => `${r.tool}/${r.sessionId}`));
+    try {
+      const extra = this.db.prepare(`
+        SELECT s.*, ${this.stateExpr('s')} AS effective_state, (
+          SELECT count(*) FROM radar_message m WHERE m.tool = s.tool AND m.session_id = s.session_id
+        ) AS actual_count
+        FROM radar_session s
+        JOIN radar_message m ON m.tool = s.tool AND m.session_id = s.session_id
+        WHERE m.thinking LIKE ?
+        GROUP BY s.tool, s.session_id
+        ORDER BY s.synced_at DESC LIMIT ?
+      `).all(`%${this.likeEscape(raw)}%`, limit) as any[];
+      for (const r of extra) {
+        const row = rowToSession(r);
+        const key = `${row.tool}/${row.sessionId}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        base.push(row);
+        if (base.length >= limit) break;
+      }
+    } catch { /* 兜底失败不影响主查询 */ }
+    return base;
   }
 
   /** 时间线（按天） */
