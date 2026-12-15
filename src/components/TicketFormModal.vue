@@ -1,16 +1,39 @@
 <template>
   <div v-if="show" class="modal-overlay" @click="close">
-    <div class="modal-box modal-box-ticket" @click.stop>
+    <div class="modal-box modal-box-ticket" :class="{ 'is-max': maximized }" @click.stop>
       <div class="modal-header">
         <h3>{{ editingId ? '编辑工单' : '新建工单' }}</h3>
-        <button class="icon-btn" @click="close"><AppIcon name="x" :size="16" /></button>
+        <div class="header-actions">
+          <button class="icon-btn" :title="maximized ? '还原窗口' : '全屏编辑（用整个屏幕写 Markdown）'" @click="maximized = !maximized">
+            <span class="max-glyph">{{ maximized ? '⤡' : '⤢' }}</span>
+          </button>
+          <button class="icon-btn" @click="close"><AppIcon name="x" :size="16" /></button>
+        </div>
       </div>
       <div class="modal-body">
-        <!-- 核心字段（固定） -->
-        <div class="form-group">
+        <!-- 标题：一行说清 -->
+        <div class="form-group title-group">
           <label>标题 <em class="req">*</em></label>
           <input v-model="form.标题" class="form-control" type="text" placeholder="一句话说清这件事" @keyup.enter="save">
         </div>
+
+        <!-- 内容：Markdown 图文，主体区域（左写右看、截图可直接粘贴） -->
+        <div class="form-group content-group">
+          <label>内容 <em class="hint">Markdown 图文 · 截图可直接 Ctrl+V 粘贴或拖入</em></label>
+          <div class="content-editor">
+            <MarkdownEditor
+              :model-value="form.内容"
+              :assets="contentAssets"
+              :uploader="uploadTicketImage"
+              :show-actions="false"
+              placeholder="描述、背景、诉求…（支持 Markdown，截图可直接粘贴）"
+              @update:model-value="form.内容 = $event"
+              @save="save"
+            />
+          </div>
+        </div>
+
+        <!-- 核心字段（固定） -->
         <div class="form-row">
           <div class="form-group">
             <label>类型</label>
@@ -58,10 +81,6 @@
             <label>承诺时间 <em class="hint">到点自动提醒</em></label>
             <input v-model="form.承诺时间" class="form-control" type="datetime-local">
           </div>
-        </div>
-        <div class="form-group">
-          <label>内容</label>
-          <textarea v-model="form.内容" class="form-control" rows="3" placeholder="描述、背景、诉求…"></textarea>
         </div>
         <div class="form-group">
           <label>备注</label>
@@ -165,6 +184,41 @@
           </div>
         </div>
 
+        <!-- 需求闭环（类型=需求：工单本身就是原始需求 → AI 整理 → 拆工单建单 → 跟进） -->
+        <div class="form-group collapse-sec" v-if="editingId && isRequirement">
+          <button class="collapse-head" type="button" @click="toggleReq">
+            <AppIcon name="chevron-right" :size="12" :class="{ open: reqOpen }" />
+            <span>需求闭环</span>
+            <em class="hint">{{ reqHint }}</em>
+          </button>
+          <div class="collapse-body" v-show="reqOpen">
+            <div class="req-actions">
+              <button class="btn btn-secondary btn-sm" :disabled="!!reqBusy" @click="doOrganize">
+                {{ reqBusy === 'organize' ? 'AI 整理中…' : (reqState?.analyze_md ? '重新整理' : 'AI 整理') }}
+              </button>
+              <button class="btn btn-primary btn-sm" :disabled="!!reqBusy || !reqState?.analyze_md" @click="doPlanTickets">
+                {{ reqBusy === 'plan' ? '拆单建单中…' : '拆工单并建单' }}
+              </button>
+              <button class="btn btn-danger btn-sm" v-if="reqState?.auto_created" :disabled="!!reqBusy" @click="doUndoTickets">撤销本批</button>
+            </div>
+            <p class="req-tip">原始需求就是这张工单的「内容」：先把客户原话填进内容，点「AI 整理」会先保存工单再整理；拆出来的子工单备注里带来源需求。</p>
+            <div class="req-msg" v-if="reqMsg">{{ reqMsg }}</div>
+            <div class="req-err" v-if="reqState?.last_error">上次失败：{{ reqState.last_error }}</div>
+            <div class="req-analyze" v-if="reqState?.analyze_md">
+              <div class="req-sub">分析后的需求</div>
+              <pre class="req-md">{{ reqState.analyze_md }}</pre>
+            </div>
+            <div class="req-children" v-if="reqState?.tickets && reqState.tickets.length">
+              <div class="req-sub">派生工单 {{ reqState.tickets.length }} 张</div>
+              <div class="req-child" v-for="t in reqState.tickets" :key="t.link_id">
+                <span class="req-child-title">{{ t.title || '（工单已删除）' }}</span>
+                <span class="req-child-status">{{ t.status || '-' }}</span>
+                <span class="req-child-status" v-if="t.handler">{{ t.handler }}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <!-- 自定义字段（在「工单设置」里增删，这里只填写） -->
         <div class="custom-fields" v-if="customFields.length">
           <div class="cf-label">自定义字段 <em class="hint">在右上角「工单设置」里管理</em></div>
@@ -177,6 +231,7 @@
         </div>
       </div>
       <div class="modal-footer">
+        <span class="note-file-hint" v-if="noteFilePath" :title="'笔记库内相对路径：' + noteFilePath">笔记库：{{ noteFilePath }}</span>
         <button class="btn btn-secondary" @click="close">取消</button>
         <button class="btn btn-primary" :disabled="!form.标题?.trim()" @click="save">保存</button>
       </div>
@@ -192,6 +247,7 @@
  */
 import { ref, watch, computed } from 'vue';
 import AppIcon from '@/components/AppIcon.vue';
+import MarkdownEditor from '@/components/MarkdownEditor.vue';
 import { useTickets } from '@/composables/useTickets';
 
 const props = defineProps<{ show: boolean; editingId: number | null; initial?: Record<string, any> | null }>();
@@ -215,6 +271,99 @@ const showFlow = ref(false);
 const flowResult = ref('');
 /** 打开表单时记下原状态，用于检测「本次编辑改了状态」 */
 const origStatus = ref('');
+
+// ========== 需求闭环（类型=需求的工单） ==========
+const API = window.electronAPI;
+
+// ========== 内容里的图片（Markdown 图文） ==========
+/** 内容里引用的图片 → dataURL（预览用；上传后由编辑器自己的预览缓存先顶上） */
+const contentAssets = ref<Record<string, string>>({});
+/** 全屏编辑（弹窗铺满屏幕，方便写 Markdown 大段内容） */
+const maximized = ref(false);
+
+async function loadContentAssets(text: string): Promise<void> {
+  const md = String(text || '');
+  // 新引用在笔记库（_附件/…），兼容旧版用户目录（assets/…）
+  if (!md.includes('_附件/') && !md.includes('assets/')) { contentAssets.value = {}; return; }
+  try { contentAssets.value = await API.ticket.readAssets(md); } catch { contentAssets.value = {}; }
+}
+
+/** 工单内容插图：落盘到笔记库 工单/_附件/，md 里存相对引用 */
+function uploadTicketImage(dataUrl: string) {
+  return API.ticket.image.upload(dataUrl);
+}
+
+/** 该工单在笔记库里的镜像文件（相对笔记库根，笔记库换位置也不失效） */
+const noteFilePath = ref('');const isRequirement = computed(() => String(form.value.类型 || '').trim() === '需求');
+const reqOpen = ref(false);
+const reqState = ref<any>(null);
+const reqBusy = ref<'' | 'organize' | 'plan'>('');
+const reqMsg = ref('');
+const reqHint = computed(() => {
+  if (!reqState.value) return 'AI 整理 · 拆工单建单 · 跟进';
+  const n = (reqState.value.tickets || []).length;
+  const stage = reqState.value.pipeline_state === 'running' ? '整理中'
+    : reqState.value.pipeline_state === 'paused' ? '卡点待处理'
+    : reqState.value.analyze_md ? (n ? `已拆 ${n} 张工单` : '已整理待拆单') : '未整理';
+  return stage;
+});
+
+async function loadReqState(): Promise<void> {
+  reqMsg.value = '';
+  if (!props.editingId || !isRequirement.value) { reqState.value = null; return; }
+  try { reqState.value = await API.requirement.byTicket(props.editingId); } catch { reqState.value = null; }
+}
+
+function toggleReq(): void {
+  reqOpen.value = !reqOpen.value;
+  if (reqOpen.value) void loadReqState();
+}
+
+async function doOrganize(): Promise<void> {
+  if (!props.editingId || reqBusy.value) return;
+  if (!String(form.value.内容 || '').trim()) { alert('先把客户原话填进「内容」再整理'); return; }
+  reqBusy.value = 'organize';
+  reqMsg.value = '保存工单并 AI 整理中…（20～60 秒）';
+  try {
+    await saveTicket(form.value, props.editingId);   // 原话=工单内容，必须先落库
+    reqState.value = await API.requirement.organizeByTicket(props.editingId);
+    reqMsg.value = '整理完成：先看「分析后的需求」，再拆工单';
+  } catch (e: any) {
+    reqMsg.value = '';
+    alert('AI 整理失败: ' + (e?.message || e));
+    await loadReqState();
+  } finally {
+    reqBusy.value = '';
+  }
+}
+
+async function doPlanTickets(): Promise<void> {
+  if (!props.editingId || reqBusy.value) return;
+  reqBusy.value = 'plan';
+  reqMsg.value = 'AI 拆单并建单中…（20～60 秒）';
+  try {
+    const res = await API.requirement.planByTicket(props.editingId);
+    reqState.value = res.requirement;
+    reqMsg.value = `已建单 ${(res.created || []).length} 张：${(res.created || []).map(c => '#' + c.ticketId).join('、')}`;
+  } catch (e: any) {
+    reqMsg.value = '';
+    alert('拆工单失败: ' + (e?.message || e));
+    await loadReqState();
+  } finally {
+    reqBusy.value = '';
+  }
+}
+
+async function doUndoTickets(): Promise<void> {
+  if (!props.editingId || reqBusy.value) return;
+  if (!confirm('撤销本批自动建的工单？关联工单会被删除，需求回到「已整理」。')) return;
+  try {
+    reqState.value = await API.requirement.undoByTicket(props.editingId);
+    reqMsg.value = '已撤销本批工单';
+  } catch (e: any) {
+    alert('撤销失败: ' + (e?.message || e));
+  }
+}
 
 /** 当前编辑的工单（日志/关联待办都挂在它身上） */
 function currentTicket(): any {
@@ -248,7 +397,7 @@ function durationText(m: number): string {
 }
 
 // 打开时同步表单：editingId 为空 → 空白新建；有 initial → 复制编辑 + 载入日志/关联待办
-watch(() => props.show, (v) => {
+watch(() => props.show, async (v) => {
   if (!v) return;
   showLogs.value = false;
   showFlow.value = false;
@@ -262,11 +411,20 @@ watch(() => props.show, (v) => {
   flowResult.value = '';
   origStatus.value = String(base['状态'] || '').trim();
   void loadHandlers();   // 处理人 datalist 需要
+  reqOpen.value = false;
+  reqState.value = null;
+  reqMsg.value = '';
+  contentAssets.value = {};
+  void loadContentAssets(base['内容']);
+  // 新建/编辑默认用大窗（内容区是主体），右上 ⤡ 可还原
+  maximized.value = true;
+  noteFilePath.value = '';
   if (props.editingId) {
     const t = currentTicket();
     void loadLogs(t);
     void loadLinkedTodos(t);
     void loadFlowNodes(t);
+    try { noteFilePath.value = await API.ticket.noteFile(props.editingId); } catch { noteFilePath.value = ''; }
   }
 });
 
@@ -328,7 +486,54 @@ async function toggleLinkedTodo(td: any): Promise<void> {
   overflow-y: auto;
   width: 520px;
 }
-.modal-box-ticket { width: 720px; }
+.modal-box-ticket {
+  width: 1040px;
+  max-width: 94vw;
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;           /* 表头/表尾固定，只让正文滚动 */
+}
+.modal-box-ticket .modal-header,
+.modal-box-ticket .modal-footer { flex-shrink: 0; }
+.modal-box-ticket .modal-body { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 20px; }
+
+/* 内容区（主体）：Markdown 图文编辑器 */
+.title-group { margin-bottom: 8px; }
+.content-group { margin-bottom: 10px; }
+.content-editor {
+  display: flex;
+  height: clamp(300px, 46vh, 560px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--surface);
+}
+
+/* 全屏编辑：弹窗铺满屏幕，内容区吃掉剩余高度（只留标题、表头与表尾） */
+.modal-box-ticket.is-max {
+  width: 98vw;
+  max-width: 98vw;
+  height: 96vh;
+  max-height: 96vh;
+}
+.modal-box-ticket.is-max .content-editor { height: calc(96vh - 210px); }
+
+.header-actions { display: flex; align-items: center; gap: 4px; }
+.max-glyph { font-size: 15px; line-height: 1; }
+.note-file-hint {
+  margin-right: auto;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.modal-body .form-row { gap: 10px; }
+.modal-body .form-row .form-group { margin-bottom: 8px; }
+.modal-body .form-group { margin-bottom: 10px; }
 
 /* 追溯区折叠头（处理记录 / 流转历史） */
 .collapse-sec { margin-bottom: 10px; }
@@ -459,4 +664,38 @@ textarea.form-control { resize: vertical; }
 .flow-meta { display: flex; gap: 10px; flex-wrap: wrap; font-size: 11.5px; color: var(--text-tertiary); margin-top: 2px; }
 .flow-notify { font-size: 10.5px; color: var(--success, #16a34a); margin-top: 1px; }
 .flow-notify.fail { color: var(--danger); word-break: break-all; }
+
+/* ========== 需求闭环 ========== */
+.req-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.req-tip { font-size: 11.5px; color: var(--text-tertiary); line-height: 1.6; margin: 0 0 8px; }
+.req-msg { font-size: 12px; color: var(--primary); margin-bottom: 8px; }
+.req-err {
+  font-size: 12px; color: var(--danger); background: var(--danger-soft);
+  border-radius: var(--radius-sm); padding: 6px 10px; margin-bottom: 8px;
+  word-break: break-all;
+}
+.req-sub { font-size: 11.5px; font-weight: 600; color: var(--text-secondary); margin: 8px 0 4px; }
+.req-md {
+  margin: 0;
+  max-height: 240px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--text-primary);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  font-family: inherit;
+}
+.req-child {
+  display: flex; align-items: center; gap: 8px;
+  padding: 5px 0; border-bottom: 1px dashed var(--border);
+  font-size: 12.5px;
+}
+.req-child:last-child { border-bottom: none; }
+.req-child-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.req-child-status { font-size: 10.5px; color: var(--text-muted); background: var(--surface-2); border-radius: 8px; padding: 0 6px; }
 </style>

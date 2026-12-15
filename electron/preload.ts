@@ -33,6 +33,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     tree: (dir: string) => ipcRenderer.invoke('notes:tree', { dir }),
     treeChildren: (dirPath: string) => ipcRenderer.invoke('notes:treeChildren', { dirPath }),
     read: (dir: string, filePath: string) => ipcRenderer.invoke('notes:read', { dir, filePath }),
+    write: (dir: string, filePath: string, content: string, baseMtimeMs?: number) =>
+      ipcRenderer.invoke('notes:write', { dir, filePath, content, baseMtimeMs }),
+    uploadImage: (dir: string, filePath: string, dataUrl: string) =>
+      ipcRenderer.invoke('notes:image:upload', { dir, filePath, dataUrl }),
   },
   log: {
     lines: (options: unknown) => ipcRenderer.invoke('log:lines', options),
@@ -206,6 +210,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
       get: () => ipcRenderer.invoke('ticket:settings:get'),
       save: (schema: unknown) => ipcRenderer.invoke('ticket:settings:save', schema),
     },
+    // 内容里的图片（Markdown 图文）：上传落盘 + 读取成 dataURL
+    image: {
+      upload: (dataUrl: string) => ipcRenderer.invoke('ticket:image:upload', { dataUrl }),
+    },
+    readAssets: (content: string) => ipcRenderer.invoke('ticket:readAssets', { content }),
+    noteFile: (id: number) => ipcRenderer.invoke('ticket:noteFile', { id }),
     // 追踪：处理记录流水 + 工单↔待办联动
     logList: (recordId: number) => ipcRenderer.invoke('ticket:log:list', { recordId }),
     logAdd: (recordId: number, note: string) => ipcRenderer.invoke('ticket:log:add', { recordId, note }),
@@ -227,6 +237,23 @@ contextBridge.exposeInMainWorld('electronAPI', {
     flowNodes: {
       list: (recordId: number) => ipcRenderer.invoke('ticket:flowNodes:list', { recordId }),
     },
+  },
+
+  // 原始需求（需求 → 工单 → 跟进 的上游实体）
+  requirement: {
+    list: (opts?: { status?: string; includeClosed?: boolean }) => ipcRenderer.invoke('requirement:list', opts || {}),
+    get: (id: number) => ipcRenderer.invoke('requirement:get', { id }),
+    create: (input: Record<string, any>) => ipcRenderer.invoke('requirement:create', input),
+    update: (id: number, patch: Record<string, any>) => ipcRenderer.invoke('requirement:update', { id, patch }),
+    remove: (id: number) => ipcRenderer.invoke('requirement:remove', { id }),
+    organize: (id: number) => ipcRenderer.invoke('requirement:organize', { id }),
+    planTickets: (id: number) => ipcRenderer.invoke('requirement:planTickets', { id }),
+    undoTickets: (id: number) => ipcRenderer.invoke('requirement:undoTickets', { id }),
+    // 与工单同体：需求 = 「类型=需求」的工单
+    byTicket: (ticketId: number) => ipcRenderer.invoke('requirement:byTicket', { ticketId }),
+    organizeByTicket: (ticketId: number) => ipcRenderer.invoke('requirement:organizeByTicket', { ticketId }),
+    planByTicket: (ticketId: number) => ipcRenderer.invoke('requirement:planByTicket', { ticketId }),
+    undoByTicket: (ticketId: number) => ipcRenderer.invoke('requirement:undoByTicket', { ticketId }),
   },
 
   // 笔记提炼（概览「来自笔记」）

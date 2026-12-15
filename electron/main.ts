@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, dialog, shell, session } from 'electron';
+﻿import { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, dialog, shell, session } from 'electron';
 import * as path from 'path';
 import * as fs from 'fs';
 
@@ -34,6 +34,9 @@ try {
 } catch {} // worker_threads not available
 import * as db from './services/database';
 import * as ticketStore from './services/tickets';
+import * as requirementStore from './services/requirements';
+import * as requirementOrganizer from './services/requirement-organizer';
+import * as ticketNotes from './services/ticket-notes';
 import * as appConfig from './services/app-config';
 import { runPi, listPiModels, listBuiltinModelConfigs, saveBuiltinModelConfigs, testBuiltinModelConnection, syncDefaultModelSettings, abortSession, resetPiSession, resetAllPiSessions } from './services/pi-agent';
 import * as mcpManager from './services/mcp-manager';
@@ -59,6 +62,7 @@ import { stashFollowup } from './approval/task-notify';
 import { startMobileGateway, stopMobileGateway, mobileGatewayStatus, requestMobilePairCode, broadcastMobileEvent } from './mobile/gateway';
 import { startFrpc, stopFrpc, restartFrpc, frpcStatus, resolveFrpcPaths } from './mobile/frpc';
 import { startKbMcpServer, stopKbMcpServer, kbServerStatus, regenKbToken, manualReindex } from './kb/kb-server';
+import * as kbIndex from './kb/kb-index';
 import logger from './services/logger';
 import { extractDigest, syncCheckedDone, checkDigestTodo, checkDigestFollowup } from './services/note-digest';
 import { notify } from './services/notify';
@@ -862,6 +866,50 @@ ipcMain.handle('notes:tree', (_, { dir }) => {
 ipcMain.handle('notes:treeChildren', (_, { dirPath }) => {
   return listDir(dirPath);
 });
+// ========== 笔记读写（编辑器用） ==========
+/** 本地时间戳 yyyymmdd-HHmm（禁止 toISOString：会产生 UTC 日期） */
+function noteLocalStamp(): string {
+  const d = new Date(Date.now() + 8 * 3600 * 1000);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`;
+}
+function noteRand6(): string {
+  return Math.random().toString(36).slice(2, 8).padEnd(6, '0');
+}
+/** 抓 markdown 里的本地图片引用（跳过外链/dataURL/越界路径） */
+function extractImageRefs(md: string): string[] {
+  const refs: string[] = [];
+  const re = /!\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(md)) !== null) {
+    const rel = m[1];
+    if (!rel) continue;
+    if (/^(https?:|data:|mailto:)/i.test(rel)) continue;
+    if (rel.includes('..')) continue;
+    refs.push(rel);
+  }
+  return refs;
+}
+/** 把 md 里引用的本地图片读成 dataURL（渲染层无 Node 且 dev 下 file:// 被拦，只能这样预览） */
+function readNoteAssets(rootDir: string, mdAbs: string, content: string): Record<string, string> {
+  const assets: Record<string, string> = {};
+  const mdDir = path.dirname(mdAbs);
+  for (const rel of extractImageRefs(content)) {
+    const clean = rel.replace(/^\.\//, '');
+    const imgAbs = path.resolve(mdDir, clean);
+    if (!imgAbs.startsWith(path.resolve(rootDir))) continue;
+    try {
+      const st = fs.statSync(imgAbs);
+      if (!st.isFile() || st.size > 8 * 1024 * 1024) continue;
+      const ext = path.extname(imgAbs).toLowerCase();
+      const mime = ({ '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif' } as any)[ext];
+      if (!mime) continue;
+      assets[rel] = `data:${mime};base64,${fs.readFileSync(imgAbs).toString('base64')}`;
+    } catch {}
+  }
+  return assets;
+}
+
 ipcMain.handle('notes:read', (_, { dir, filePath }) => {
   if (!dir || !fs.existsSync(dir)) return { ok: false, error: '项目目录不存在' };
   const fullPath = path.isAbsolute(filePath) ? filePath : path.join(dir, filePath);
@@ -872,11 +920,68 @@ ipcMain.handle('notes:read', (_, { dir, filePath }) => {
     const header = buf.slice(0, 2048);
     if (header.includes(0)) return { ok: false, error: '二进制文件无法预览' };
     const content = buf.toString('utf-8');
-    return { ok: true, content, filePath: fullPath };
+    const isMd = /\.(md|markdown)$/i.test(fullPath);
+    return {
+      ok: true,
+      content,
+      filePath: fullPath,
+      mtimeMs: fs.statSync(fullPath).mtimeMs,
+      assets: isMd ? readNoteAssets(dir, fullPath, content) : {},
+    };
   } catch (e) {
     return { ok: false, error: e.message };
   }
 });
+
+ipcMain.handle('notes:write', (_, { dir, filePath, content, baseMtimeMs }) => {
+  if (!dir || !fs.existsSync(dir)) return { ok: false, error: '项目目录不存在' };
+  if (!filePath) return { ok: false, error: '文件路径为空' };
+  const abs = path.resolve(dir, filePath);
+  if (!abs.startsWith(path.resolve(dir))) return { ok: false, error: '路径越权' };
+  if (!/\.(md|markdown|txt)$/i.test(abs)) return { ok: false, error: '只能保存 Markdown / 文本文件' };
+  try {
+    if (fs.existsSync(abs)) {
+      const st = fs.statSync(abs);
+      // 并发保护：外部（Obsidian 等）改过就不覆盖
+      if (baseMtimeMs && Math.abs(st.mtimeMs - Number(baseMtimeMs)) > 1) {
+        return { ok: false, error: '文件已被外部修改，请刷新后再保存', currentMtimeMs: st.mtimeMs };
+      }
+    }
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, String(content ?? ''), 'utf-8');
+    // 保存即可搜：fs.watch 之外的双保险
+    try { kbIndex.syncNotes(); } catch {}
+    return { ok: true, mtimeMs: fs.statSync(abs).mtimeMs };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+});
+
+ipcMain.handle('notes:image:upload', (_, { dir, filePath, dataUrl }) => {
+  if (!dir || !fs.existsSync(dir)) return { ok: false, error: '项目目录不存在' };
+  if (!filePath) return { ok: false, error: '文件路径为空' };
+  const mdAbs = path.resolve(dir, filePath);
+  if (!mdAbs.startsWith(path.resolve(dir))) return { ok: false, error: '路径越权' };
+  const m = /^data:([^;]+);base64,([\s\S]+)$/.exec(String(dataUrl || ''));
+  if (!m) return { ok: false, error: '图片格式不对' };
+  const mime = m[1];
+  const buf = Buffer.from(m[2], 'base64');
+  if (!buf.length) return { ok: false, error: '图片内容为空' };
+  if (buf.length > 10 * 1024 * 1024) return { ok: false, error: '图片超过 10MB' };
+  const ext = ({ 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' } as any)[mime];
+  if (!ext) return { ok: false, error: '只支持 png / jpg / webp / gif' };
+  try {
+    // 附件落在笔记同目录的 _附件/ 下（相对路径引用，换机器不断）
+    const dirAtt = path.join(path.dirname(mdAbs), '_附件');
+    fs.mkdirSync(dirAtt, { recursive: true });
+    const name = `${noteLocalStamp()}-${noteRand6()}.${ext}`;
+    fs.writeFileSync(path.join(dirAtt, name), buf);
+    return { ok: true, relPath: `./_附件/${name}`, dataUrl: String(dataUrl) };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+});
+
 
 
 
@@ -945,6 +1050,25 @@ ipcMain.handle('ticket:data:update', (_, { id, form }) => ticketStore.update(Num
 ipcMain.handle('ticket:data:remove', (_, { id }) => ticketStore.remove(Number(id)));
 ipcMain.handle('ticket:settings:get', () => ticketStore.getSettings());
 ipcMain.handle('ticket:settings:save', (_, schema) => { ticketStore.saveSettings(schema); return true; });
+// ---- 工单内容里的图片（Markdown 图文）：落笔记库 工单/_附件/，md 里存相对引用 ----
+ipcMain.handle('ticket:image:upload', (_, { dataUrl }) => ticketNotes.uploadImage(dataUrl));
+ipcMain.handle('ticket:readAssets', (_, { content }) => ticketNotes.readAssets(content));
+ipcMain.handle('ticket:noteFile', (_, { id }) => ticketNotes.noteFileOf(Number(id)));
+// ---- 原始需求（需求 → 工单 → 跟进；需求是 DB 实体，笔记库文件是原始素材） ----
+ipcMain.handle('requirement:list', (_, opts) => requirementStore.listRequirements(opts || {}));
+ipcMain.handle('requirement:get', (_, { id }) => requirementStore.getRequirement(Number(id)));
+ipcMain.handle('requirement:create', (_, input) => requirementStore.createRequirement(input || {}));
+ipcMain.handle('requirement:update', (_, { id, patch }) => requirementStore.updateRequirement(Number(id), patch || {}));
+ipcMain.handle('requirement:remove', (_, { id }) => { requirementStore.removeRequirement(Number(id)); return true; });
+// 闭环：AI 整理 → 拆工单（自动建单 + 自动分配）→ 撤销本批
+ipcMain.handle('requirement:organize', (_, { id }) => requirementOrganizer.organizeRequirement(Number(id)));
+ipcMain.handle('requirement:planTickets', (_, { id }) => requirementOrganizer.planAndCreateTickets(Number(id)));
+ipcMain.handle('requirement:undoTickets', (_, { id }) => requirementOrganizer.undoTickets(Number(id)));
+// 与工单同体：需求 = 「类型=需求」的工单，原始需求就是工单本身
+ipcMain.handle('requirement:byTicket', (_, { ticketId }) => requirementOrganizer.stateByTicket(Number(ticketId)));
+ipcMain.handle('requirement:organizeByTicket', (_, { ticketId }) => requirementOrganizer.organizeByTicket(Number(ticketId)));
+ipcMain.handle('requirement:planByTicket', (_, { ticketId }) => requirementOrganizer.planByTicket(Number(ticketId)));
+ipcMain.handle('requirement:undoByTicket', (_, { ticketId }) => requirementOrganizer.undoByTicket(Number(ticketId)));
 // ---- 工单追踪：处理记录 + 工单↔待办联动（待办=类型'待办'的工单） ----
 ipcMain.handle('ticket:log:list', (_, { recordId }) => tracker.listLogs(Number(recordId)));
 ipcMain.handle('ticket:log:add', (_, { recordId, note }) => tracker.addManualLog(Number(recordId), String(note || '')));
@@ -2124,6 +2248,11 @@ app.whenReady().then(async () => {
   try { tracker.registerTicketTracker(); } catch (e: any) { logger.warn('[TicketTracker] 注册失败: %s', e?.message || e); }
   // 工单流转：节点账 + 处理人变更通知（挂在同一钩子链）
   try { ticketFlow.registerTicketFlow(); } catch (e: any) { logger.warn('[TicketFlow] 注册失败: %s', e?.message || e); }
+  // 工单 → 笔记库镜像：内容主体与图片都落到 <默认笔记库>/工单/（数据库仍是权威）
+  ticketStore.onSave((kind, recordId) => {
+    if (recordId == null) return;
+    try { ticketNotes.syncTicket(kind, Number(recordId)); } catch (e: any) { logger.warn('[TicketNotes] 同步失败: %s', e?.message || e); }
+  });
   // 工单数据变更广播：任何写入路径（页面 / AI / 飞书 / 移动端）落库后通知渲染层实时刷新
   ticketStore.onSave(() => {
     try { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('tickets:changed', Date.now()); } catch {}
@@ -2182,6 +2311,15 @@ app.whenReady().then(async () => {
 
   createWindow();
   startupElapsed('window created');
+
+  // 工单落笔记库：先把旧版落在用户目录的图片迁进笔记库 <工单/_附件>，再全量补一遍历史工单镜像
+  runAfterWindowReady(() => {
+    try {
+      const mig = ticketNotes.migrateLegacyAssets();
+      if (mig.moved) logger.info('[TicketNotes] 旧图片迁移完成：%d 张', mig.moved);
+    } catch (e: any) { logger.warn('[TicketNotes] 旧图片迁移失败: %s', e?.message || e); }
+    try { ticketNotes.syncAll(); } catch (e: any) { logger.warn('[TicketNotes] 全量同步失败: %s', e?.message || e); }
+  });
 
   // 默认模型自愈：settings.json 的默认模型若指向已删除的接入点（或缺失），
   // 同步为应用内配置的第一个模型，避免日报/定时任务/飞书选中无 API Key 的旧模型。

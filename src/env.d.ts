@@ -67,7 +67,11 @@ interface ElectronAPI {
   notes: {
     tree: (dir: string) => Promise<TreeNode[]>;
     treeChildren: (dirPath: string) => Promise<TreeNode[]>;
-    read: (dir: string, filePath: string) => Promise<{ ok: boolean; content?: string; error?: string; filePath?: string }>;
+    read: (dir: string, filePath: string) => Promise<{ ok: boolean; content?: string; error?: string; filePath?: string; mtimeMs?: number; assets?: Record<string, string> }>;
+    write: (dir: string, filePath: string, content: string, baseMtimeMs?: number) =>
+      Promise<{ ok: boolean; error?: string; mtimeMs?: number; currentMtimeMs?: number }>;
+    uploadImage: (dir: string, filePath: string, dataUrl: string) =>
+      Promise<{ ok: boolean; error?: string; relPath?: string; dataUrl?: string }>;
   };
   log: {
     lines: (options?: { count?: number; tail?: boolean }) => Promise<string[]>;
@@ -276,6 +280,13 @@ interface ElectronAPI {
       get: () => Promise<any>;
       save: (schema: any) => Promise<boolean>;
     };
+    /** 工单内容里的图片（Markdown 图文） */
+    image: {
+      upload: (dataUrl: string) => Promise<{ ok: boolean; error?: string; relPath?: string; dataUrl?: string }>;
+    };
+    readAssets: (content: string) => Promise<Record<string, string>>;
+    /** 该工单在笔记库里的文件（相对笔记库根；没有返回空串） */
+    noteFile: (id: number) => Promise<string>;
     logList: (recordId: number) => Promise<any[]>;
     logAdd: (recordId: number, note: string) => Promise<boolean>;
     todoList: (recordId: number) => Promise<any[]>;
@@ -295,6 +306,27 @@ interface ElectronAPI {
     flowNodes: {
       list: (recordId: number) => Promise<any[]>;
     };
+  };
+  /** 原始需求（需求 → 工单 → 跟进 的上游实体，需求落 DB，笔记库文件是原始素材） */
+  requirement: {
+    list: (opts?: { status?: string; includeClosed?: boolean }) => Promise<any[]>;
+    get: (id: number) => Promise<any>;
+    create: (input: Record<string, any>) => Promise<any>;
+    update: (id: number, patch: Record<string, any>) => Promise<any>;
+    remove: (id: number) => Promise<boolean>;
+    /** AI 整理原始需求 → analyze_md（失败会把卡点写回需求并抛错） */
+    organize: (id: number) => Promise<any>;
+    /** 按 analyze_md 拆工单并自动建单 + 自动分配 */
+    planTickets: (id: number) => Promise<{ created: Array<{ ticketId: number; title: string }>; requirement: any }>;
+    /** 撤销本批自动建的工单 */
+    undoTickets: (id: number) => Promise<any>;
+    /** 该「类型=需求」工单的流水线记录（没有返回 null） */
+    byTicket: (ticketId: number) => Promise<any>;
+    /** 用工单本身（标题+内容）做 AI 整理 */
+    organizeByTicket: (ticketId: number) => Promise<any>;
+    /** 按分析文档拆工单并自动建单 */
+    planByTicket: (ticketId: number) => Promise<{ created: Array<{ ticketId: number; title: string }>; requirement: any }>;
+    undoByTicket: (ticketId: number) => Promise<any>;
   };
   noteDigest: {
     extract: () => Promise<{ todos: any[]; followups: any[]; logs: any[]; scannedFiles: number; generated_at: string }>;

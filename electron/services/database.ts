@@ -124,6 +124,82 @@ function initSchema() {
       updated_at TEXT DEFAULT (datetime('now', '+8 hours'))
     );
 
+    -- 工单 → 笔记库镜像文件的相对路径（相对笔记库根，笔记库换位置也不失效）
+    CREATE TABLE IF NOT EXISTS ticket_note_files (
+      ticket_id INTEGER PRIMARY KEY,
+      rel_path TEXT DEFAULT '',
+      updated_at TEXT DEFAULT (datetime('now', '+8 hours'))
+    );
+
+    -- 原始需求（需求 → 工单 → 跟进 的上游实体）：
+    -- original_md 是笔记库文件的快照（权威仍是文件），analyze_md 是 AI 整理后的需求（DB 是唯一权威）；
+    -- status/progress 由派生工单聚合（只读），pipeline_stage/pipeline_state 是流水线跑到哪（机器视角）
+    CREATE TABLE IF NOT EXISTS requirements (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      ticket_id INTEGER DEFAULT 0,
+      title TEXT DEFAULT '',
+      project TEXT DEFAULT '',
+      note_project TEXT DEFAULT '',
+      note_file TEXT DEFAULT '',
+      customer TEXT DEFAULT '',
+      source TEXT DEFAULT '',
+      requester TEXT DEFAULT '',
+      original_md TEXT DEFAULT '',
+      analyze_md TEXT DEFAULT '',
+      status TEXT DEFAULT '新建',
+      progress INTEGER DEFAULT 0,
+      pipeline_stage TEXT DEFAULT 'registered',
+      pipeline_state TEXT DEFAULT 'pending',
+      next_action TEXT DEFAULT '',
+      last_error TEXT DEFAULT '',
+      auto_created INTEGER DEFAULT 0,
+      batch TEXT DEFAULT '',
+      analyze_at TEXT DEFAULT '',
+      closed_at TEXT DEFAULT '',
+      created_at TEXT DEFAULT (datetime('now', '+8 hours')),
+      updated_at TEXT DEFAULT (datetime('now', '+8 hours'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_requirements_status ON requirements(status);
+    CREATE INDEX IF NOT EXISTS idx_requirements_project ON requirements(project);
+    CREATE INDEX IF NOT EXISTS idx_requirements_pipeline ON requirements(pipeline_state, pipeline_stage);
+
+    -- 需求 ↔ 工单（独立关联表：工单表单怎么改都不会丢；一张工单只能来自一条需求）
+    CREATE TABLE IF NOT EXISTS requirement_tickets (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      requirement_id INTEGER NOT NULL,
+      ticket_id INTEGER NOT NULL,
+      item TEXT DEFAULT '',
+      snippet TEXT DEFAULT '',
+      images_json TEXT DEFAULT '[]',
+      progress INTEGER DEFAULT NULL,
+      created_at TEXT DEFAULT (datetime('now', '+8 hours'))
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS uk_req_ticket ON requirement_tickets(ticket_id);
+    CREATE INDEX IF NOT EXISTS idx_req_ticket_req ON requirement_tickets(requirement_id);
+
+    -- 需求流转事件（登记/整理/建单/分配/状态变化/关闭），只追加不改
+    CREATE TABLE IF NOT EXISTS requirement_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      requirement_id INTEGER NOT NULL,
+      event TEXT DEFAULT '',
+      from_status TEXT DEFAULT '',
+      to_status TEXT DEFAULT '',
+      note TEXT DEFAULT '',
+      created_at TEXT DEFAULT (datetime('now', '+8 hours'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_req_events_req ON requirement_events(requirement_id);
+
+    -- 自动分配规则（项目默认处理人放 ticket_settings.projectHandlers，这里放模块/关键词级）
+    CREATE TABLE IF NOT EXISTS ticket_assign_rules (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      match_type TEXT DEFAULT 'module',
+      match_value TEXT DEFAULT '',
+      handler_name TEXT DEFAULT '',
+      priority INTEGER DEFAULT 100,
+      enabled INTEGER DEFAULT 1,
+      created_at TEXT DEFAULT (datetime('now', '+8 hours'))
+    );
+
     CREATE TABLE IF NOT EXISTS ai_analysis (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       project_id INTEGER REFERENCES prj_projects(id),
@@ -336,6 +412,16 @@ function initSchema() {
   // 工单联动：一次性提醒可关联到来源工单（ticket_dataset_id 2026-11-21 起恒为 'tickets'）
   try { getDb().exec("ALTER TABLE plan_reminders ADD COLUMN ticket_dataset_id TEXT DEFAULT ''"); } catch (e) {}
   try { getDb().exec("ALTER TABLE plan_reminders ADD COLUMN source_record_id TEXT DEFAULT ''"); } catch (e) {}
+  // 需求与工单同体：requirements 行挂在「类型=需求」的工单上（先有工单，再做 AI 整理/拆单）
+  // 注意：索引必须放在补列之后建（老库 requirements 还没有 ticket_id 列时应先 ALTER）
+  try {
+    const rcols = getDb().prepare('PRAGMA table_info(requirements)').all() as any[];
+    if (rcols.length && !rcols.some((c: any) => c.name === 'ticket_id')) {
+      getDb().exec('ALTER TABLE requirements ADD COLUMN ticket_id INTEGER DEFAULT 0');
+      logger.info('[DB] requirements 补列：ticket_id');
+    }
+    if (rcols.length) getDb().exec('CREATE INDEX IF NOT EXISTS idx_requirements_ticket ON requirements(ticket_id)');
+  } catch (e) {}
   // 工单表补列：tickets 专表落地后又加的核心字段（缺哪补哪，已有列不动）
   // 「项目」固定字段（2026-11-21 用户要求）：枚举存 ticket_settings.projectOptions，与类型/来源同机制
   try {

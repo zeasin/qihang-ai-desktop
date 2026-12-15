@@ -1,4 +1,4 @@
-<template>
+﻿<template>
   <div class="page items-page" @click="closeStatusMenu">
     <header class="page-head">
       <div>
@@ -8,7 +8,7 @@
       <div class="page-actions">
         <button class="btn btn-sm btn-secondary" @click="showDone = !showDone">{{ showDone ? '隐藏已完成' : '显示已完成' }}</button>
         <button class="btn btn-sm btn-secondary" title="工单设置（类型/来源/状态枚举与自定义字段）" @click="showTicketSettings = true"><AppIcon name="settings" :size="13" />工单设置</button>
-        <button class="btn btn-sm btn-secondary" @click="openTicketCreate"><AppIcon name="clipboard-list" :size="13" />新建工单</button>
+        <button class="btn btn-sm btn-secondary" title="新建工单；类型选「需求」即为原始需求（可在工单里 AI 整理并拆成工单）" @click="openTicketCreate"><AppIcon name="clipboard-list" :size="13" />新建工单</button>
         <button class="btn btn-primary btn-sm" @click="createReminder"><AppIcon name="bell" :size="13" />新建提醒</button>
       </div>
     </header>
@@ -55,7 +55,12 @@
     <div v-else class="empty-row">没有待办，用上方输入框添加</div>
 
     <!-- ========== 工单 ========== -->
-    <div class="sec-label"><AppIcon name="clipboard-list" :size="13" />工单<em>{{ openTicketCount }} 件未关闭</em>
+    <div class="sec-label"><AppIcon name="clipboard-list" :size="13" />工单<em>{{ openTicketCount }} 件未关闭 · {{ ticketHistoryCount }} 件历史</em>
+      <select v-model="ticketScope" class="tl-filter" title="按状态范围筛选工单">
+        <option value="all">全部（含已完成）</option>
+        <option value="open">只看未关闭</option>
+        <option value="done">只看已完成/已关闭</option>
+      </select>
       <select v-model="projectFilter" class="tl-filter" title="按项目筛选工单">
         <option value="">全部项目</option>
         <option v-for="p in projectOptions" :key="p" :value="p">{{ p }}</option>
@@ -386,12 +391,17 @@ async function removeTodo(t: Todo) {
 // ========== 工单（数据在 useTickets 单例里） ==========
 const { tickets, init: initTickets, remove: removeTicketById, setStatus, statusOptions, projectOptions, handlers, loadHandlers, linkedCountsMap, linkedTodos, loadLinkedTodos, toggleTodo: toggleLinkedTodo } = useTickets();
 
+
 const showTicketModal = ref(false);
 const showTicketSettings = ref(false);
 const editingTicketId = ref<number | null>(null);
 const editingTicketInitial = ref<Record<string, any> | null>(null);
 
 const openTicketCount = computed(() => tickets.value.filter(t => ticketPoolPred(t)).length);
+/** 历史工单（已完成/已关闭）：默认就在列表里，不再被「显示已完成」藏起来 */
+const ticketHistoryCount = computed(() => tickets.value.filter(t => String(t['类型'] || '') !== '待办' && matchProject(t) && isClosed(t['状态'])).length);
+/** 工单状态范围：默认全部（历史看得见）；可切只看未关闭 / 只看历史 */
+const ticketScope = ref<'all' | 'open' | 'done'>('all');
 
 // ========== 项目筛选（只作用于工单卡；待办不受影响） ==========
 /** '' = 全部项目；'__none__' = 未指定项目 */
@@ -454,13 +464,16 @@ async function pickStatus(s: string): Promise<void> {
  * 待处理 → 处理中 →（自定义流转态…）→ 已完成；终态按钮变成 ↩ 打回处理中。
  * 同样受「处理人必选」约束（见 changeStatusWithHandler）：为空时先弹选人再切。
  */
-const NEXT_FALLBACK: Record<string, string> = { '待处理': '处理中' };
+const NEXT_FALLBACK: Record<string, string> = { '待处理': '处理中', '处理中': '已完成' };
+/** 快捷推进允许进入的终态：只放「已完成」（正向完结）；已发布走发布动作，已关闭人工关闭 */
+const ADVANCE_TERMINAL = '已完成';
 function nextStatusOf(t: any): string {
   const cur = String(t['状态'] || '待处理').trim();
   const list = statusOptions.value;               // 已按流转顺序排好
   const i = list.indexOf(cur);
   for (let j = i + 1; j < list.length; j++) {
     const s = list[j];
+    if (s === ADVANCE_TERMINAL) return s;          // 正向完结允许一步推进
     if (!isClosed(s)) return s;                    // 顺序里第一个非终态
   }
   return NEXT_FALLBACK[cur] || '处理中';
@@ -552,12 +565,15 @@ const visibleTodos = computed<Todo[]>(() => {
   return [...pool.filter(t => t.status !== 'done'), ...pool.filter(t => t.status === 'done')];
 });
 
-/** 工单列表：未关闭在前、已关闭在后；叠加项目筛选；待办工单不在此列（已在待办区） */
+/** 工单列表：默认含历史（完成后仍可回看），未关闭在前、历史在后；叠加项目/状态范围筛选；待办工单不在此列（已在待办区） */
 const visibleTickets = computed<any[]>(() => {
-  const pool = showDone.value
-    ? tickets.value.filter(t => String(t['类型'] || '') !== '待办' && matchProject(t))
-    : tickets.value.filter(ticketPoolPred);
-  return [...pool.filter(t => !isClosed(t['状态'])), ...pool.filter(t => isClosed(t['状态']))];
+  const base = tickets.value.filter(t => String(t['类型'] || '') !== '待办' && matchProject(t));
+  const byIdDesc = (a: any, b: any) => Number(b.id) - Number(a.id);
+  const open = base.filter(t => !isClosed(t['状态']));
+  const closed = base.filter(t => isClosed(t['状态'])).sort(byIdDesc);
+  if (ticketScope.value === 'open') return open;
+  if (ticketScope.value === 'done') return closed;
+  return [...open, ...closed];
 });
 
 /** 待办卡逾期标记（截止日早于今天且未完成） */

@@ -56,11 +56,25 @@
         <template v-else>
           <div class="preview-header">
             <div class="preview-info">
-              <div class="preview-title">{{ selectedFile.name }}</div>
+              <div class="preview-title">{{ selectedFile.name }}{{ editing ? '（编辑中）' : '' }}</div>
               <div class="preview-path">{{ selectedFile.path }}</div>
             </div>
+            <div class="preview-actions">
+              <button v-if="!editing && canEdit" class="btn-action" @click="startEdit">编辑</button>
+            </div>
           </div>
-          <div class="preview-content" v-html="renderedContent"></div>
+          <MarkdownEditor
+            v-if="editing"
+            :model-value="editContent"
+            :files-dir="notesDir"
+            :file-path="selectedFile.path"
+            :assets="fileAssets"
+            :allow-image="isMarkdown"
+            @update:model-value="editContent = $event"
+            @save="saveFile"
+            @cancel="cancelEdit"
+          />
+          <div v-else class="preview-content" v-html="renderedContent"></div>
         </template>
       </div>
     </div>
@@ -70,11 +84,12 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { marked } from 'marked';
 import hljs from 'highlight.js';
 import 'highlight.js/styles/github.css';
 import TreeNode from '@/components/TreeNode.vue';
 import NotesGate from '@/components/NotesGate.vue';
+import MarkdownEditor from '@/components/MarkdownEditor.vue';
+import { renderMarkdown } from '@/utils/md-render';
 
 const API = window.electronAPI;
 const route = useRoute();
@@ -92,12 +107,24 @@ const searchQuery = ref('');
 const searchActive = ref(false);
 const searched = ref(false);
 const searchResults = ref<any[]>([]);
+/** 图片：相对路径 → dataURL（主进程随 notes:read 返回，开发/生产都能显示） */
+const fileAssets = ref<Record<string, string>>({});
+/** 文件最后修改时间（保存前比对，防覆盖 Obsidian 里的改动） */
+const fileMtimeMs = ref(0);
+/** 编辑态（复用同一套渲染做预览） */
+const editing = ref(false);
+const editContent = ref('');
+
+const fileName = computed(() => String(selectedFile.value?.name || ''));
+const isMarkdown = computed(() => /\.(md|markdown)$/i.test(fileName.value));
+/** 可编辑：Markdown / 纯文本 */
+const canEdit = computed(() => /\.(md|markdown|txt)$/i.test(fileName.value));
 
 const renderedContent = computed(() => {
   if (!fileContent.value) return '';
   const name = selectedFile.value?.name || '';
-  if (name.endsWith('.md')) {
-    try { return marked(fileContent.value); } catch { return '<pre>' + escapeHtml(fileContent.value) + '</pre>'; }
+  if (name.endsWith('.md') || name.endsWith('.markdown')) {
+    try { return renderMarkdown(fileContent.value, fileAssets.value); } catch { return '<pre>' + escapeHtml(fileContent.value) + '</pre>'; }
   }
   const ext = name.includes('.') ? name.split('.').pop() || '' : '';
   const lang = hljs.getLanguage(ext) ? ext : '';
@@ -118,7 +145,13 @@ async function applyCurrentLib() {
   const lib = libs.value.find((l) => l.id === currentLibId.value);
   notesDir.value = lib?.dir || '';
   searchResults.value = [];
-  if (!searchActive.value) { selectedFile.value = null; fileContent.value = ''; }
+  if (!searchActive.value) {
+    selectedFile.value = null;
+    fileContent.value = '';
+    fileAssets.value = {};
+    fileMtimeMs.value = 0;
+    editing.value = false;
+  }
   if (notesDir.value) await loadFileTree();
   else treeData.value = [];
 }
@@ -139,16 +172,60 @@ async function loadFileTree() {
 
 async function selectFile(item: TreeNode) {
   if (item.type === 'folder') return;
+  editing.value = false;
   selectedFile.value = item;
   try {
     const result = await API.notes.read(notesDir.value, item.path);
     if (result.ok) {
-      fileContent.value = result.content;
+      fileContent.value = result.content ?? '';
+      fileAssets.value = result.assets || {};
+      fileMtimeMs.value = Number(result.mtimeMs || 0);
     } else {
       fileContent.value = '⚠️ 读取失败: ' + (result.error || '未知错误');
+      fileAssets.value = {};
+      fileMtimeMs.value = 0;
     }
   } catch (e: any) {
     fileContent.value = '⚠️ 读取失败: ' + e.message;
+    fileAssets.value = {};
+    fileMtimeMs.value = 0;
+  }
+}
+
+// ========== 编辑 ==========
+function startEdit() {
+  if (!canEdit.value) return;
+  editContent.value = fileContent.value;
+  editing.value = true;
+}
+
+function cancelEdit() {
+  editing.value = false;
+  editContent.value = '';
+}
+
+async function saveFile() {
+  if (!selectedFile.value) return;
+  try {
+    const res = await API.notes.write(notesDir.value, selectedFile.value.path, editContent.value, fileMtimeMs.value);
+    if (!res?.ok) {
+      alert(res?.error || '保存失败');
+      return;
+    }
+    fileMtimeMs.value = Number(res.mtimeMs || 0);
+    fileContent.value = editContent.value;
+    editing.value = false;
+    // 重新拉一次：补上刚插入图片的 assets，并拿到最新 mtime
+    const latest = await API.notes.read(notesDir.value, selectedFile.value.path);
+    if (latest?.ok) {
+      fileContent.value = latest.content ?? fileContent.value;
+      fileAssets.value = latest.assets || {};
+      fileMtimeMs.value = Number(latest.mtimeMs || fileMtimeMs.value);
+    }
+    // 新增 _附件/ 目录后文件树要重建
+    await loadFileTree();
+  } catch (e: any) {
+    alert('保存失败: ' + (e?.message || e));
   }
 }
 
@@ -375,6 +452,18 @@ onMounted(async () => {
   margin-top: 2px;
   word-break: break-all;
 }
+.preview-actions { flex-shrink: 0; }
+.btn-action {
+  padding: 5px 14px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text-primary);
+  font-size: 13px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.btn-action:hover { border-color: var(--primary); color: var(--primary); }
 
 .preview-content {
   flex: 1;
