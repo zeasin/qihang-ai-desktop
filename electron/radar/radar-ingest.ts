@@ -5,9 +5,10 @@
  * 与实时监控通道完全独立（monitor loop 不依赖本引擎节奏）。
  */
 import fs from 'node:fs';
+import path from 'node:path';
 import { RadarDb } from './radar-db';
 import { FingerprintStore } from './fingerprint-store';
-import { isExcluded, radarStatusFile, type RadarConfig } from './radar-config';
+import { isExcluded, radarDataDir, radarStatusFile, type RadarConfig } from './radar-config';
 import type { HubCollector, SerializedMessage, SessionInfo } from './types';
 
 const LOG = (msg: string, ...args: any[]) => console.log('[RADAR-INGEST]', msg, ...args);
@@ -39,6 +40,10 @@ export interface ToolStat {
   missing: number;
   autoFrozen: number;
   error: string;
+  /** 源存储存在性：false 时本轮完全跳过该工具（工具未安装或路径配置无效） */
+  installed: boolean;
+  /** 实际使用的源路径（未安装时为首个候选路径，作 UI 提示） */
+  sourcePath: string;
 }
 
 export interface RoundStat {
@@ -63,6 +68,8 @@ export class RadarIngestLoop {
   private dirtyTimer: NodeJS.Timeout | null = null;
   /** 每轮结束回调（工作线程上报用） */
   onRound: ((stat: RoundStat) => void) | null = null;
+  /** 各工具上一轮的安装状态（未安装跳过的日志只在状态变化时打一条，防每轮刷屏） */
+  private lastInstalled = new Map<string, boolean>();
 
   constructor(
     private readonly db: RadarDb,
@@ -74,9 +81,38 @@ export class RadarIngestLoop {
   start(): void {
     if (this.started) return;
     this.started = true;
+    this.repairTraeAssistantMessages();
     this.firstTimer = setTimeout(() => { void this.syncNow('first'); }, 15_000);
     this.roundTimer = setInterval(() => { void this.syncNow('interval'); }, this.cfg.syncIntervalMs);
     LOG(`scheduler started (first round in 15s, then every ${this.cfg.syncIntervalMs / 1000}s)`);
+  }
+
+  /**
+   * 一次性修复（2026-12-16）：Trae 更新后 history_v2 把 assistant 快照挂到 assistant 消息自身 ID 下
+   * （旧版挂在触发它的用户消息 ID 下），旧解析只按 reply_to_message_id 取 → AI 回答全部为空被丢弃
+   * （user 消息正常，表现为会话里"没有 AI 的回答"，日报"昨日结果"缺失）。
+   * 解析端已双键兼容（trae-db-worker mergeHistoryRows）；这里把「本地只有 user 没有 assistant 消息」的
+   * 未冻结 trae 会话指纹归零，下一轮按 full 重建（applyMessages full 分支会删掉旧消息行重插）。
+   * 标记文件防重复执行，成功后写入 radar 数据目录。
+   */
+  private repairTraeAssistantMessages(): void {
+    const marker = path.join(radarDataDir(), '.trae-assistant-repair-v1');
+    if (fs.existsSync(marker)) return;
+    try {
+      const rows = this.db.conn.prepare(`
+        SELECT s.tool, s.session_id FROM radar_session s
+        WHERE s.tool = 'trae' AND s.frozen = 0
+          AND EXISTS (SELECT 1 FROM radar_message m WHERE m.tool = s.tool AND m.session_id = s.session_id AND m.role = 'user')
+          AND NOT EXISTS (SELECT 1 FROM radar_message m WHERE m.tool = s.tool AND m.session_id = s.session_id AND m.role = 'assistant')
+      `).all() as any[];
+      for (const r of rows) {
+        this.fingerprints.set(String(r.tool), String(r.session_id), { sourceUpdatedAt: 0, messageCount: 0, lastSyncedSeq: 0 });
+      }
+      fs.writeFileSync(marker, new Date().toISOString(), 'utf-8');
+      LOG(`trae assistant repair: zeroed ${rows.length} fingerprint(s), full rebuild queued`);
+    } catch (e: any) {
+      LOG('trae assistant repair skipped:', String(e?.message || e));
+    }
   }
 
   stop(): void {
@@ -129,8 +165,29 @@ export class RadarIngestLoop {
     const frozenSet = this.db.frozenIds();
 
     for (const collector of this.collectors) {
-      const stat: ToolStat = { tool: collector.tool, listed: 0, excluded: 0, written: 0, missing: 0, autoFrozen: 0, error: '' };
+      const stat: ToolStat = {
+        tool: collector.tool, listed: 0, excluded: 0, written: 0, missing: 0, autoFrozen: 0, error: '',
+        installed: true, sourcePath: '',
+      };
       stats.push(stat);
+      // 未安装检测：sourceStatus 只做 existsSync 级检查。未安装时本轮完全跳过
+      // （不 listAll / 不 loadMessages），且只在状态变化时打一条日志，避免每轮刷屏。
+      const st = collector.sourceStatus?.();
+      if (st) {
+        stat.installed = st.installed;
+        stat.sourcePath = st.path;
+      }
+      if (!stat.installed) {
+        if (this.lastInstalled.get(collector.tool) !== false) {
+          LOG(`${collector.tool} 未安装（源路径 ${stat.sourcePath || '未知'}），本轮起跳过采集`);
+        }
+        this.lastInstalled.set(collector.tool, false);
+        continue;
+      }
+      if (this.lastInstalled.get(collector.tool) === false) {
+        LOG(`${collector.tool} 源已就绪（${stat.sourcePath}），恢复采集`);
+      }
+      this.lastInstalled.set(collector.tool, true);
       try {
         const listed = await collector.listAll();
         const sessions = listed

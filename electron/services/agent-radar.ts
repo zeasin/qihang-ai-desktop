@@ -40,8 +40,22 @@ function buildConfig(): RadarConfig {
     .filter((t) => (ALL_TOOLS as readonly string[]).includes(t));
   const exclude = String(appConfig.getConfig('agentRadarExclude') || '')
     .split(/[,;\n]/).map((s) => s.trim()).filter(Boolean);
+  // 手动指定的各工具源路径（JSON 字符串，如 {"qoder":"/path/to/main.sqlite"}）；
+  // 非法 JSON / 非字符串值 / 未知工具名一律忽略，只保留有效 override
+  const toolPaths: Record<string, string> = {};
+  try {
+    const raw = JSON.parse(String(appConfig.getConfig('agentRadarToolPaths') || '{}'));
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      for (const [k, v] of Object.entries(raw)) {
+        if (typeof v === 'string' && v.trim() && (ALL_TOOLS as readonly string[]).includes(k)) {
+          toolPaths[k] = v.trim();
+        }
+      }
+    }
+  } catch { /* 配置不是合法 JSON：忽略 override，走默认探测 */ }
   return {
     tools,
+    toolPaths,
     excludeProjects: exclude,
     autoFreezeDays: numCfgAllowZero('agentRadarAutoFreezeDays', 30),
     syncIntervalMs: numCfg('agentRadarIntervalMs', 60_000),
@@ -75,10 +89,17 @@ class AgentRadarService {
   private restartTimer: NodeJS.Timeout | null = null;
   private restartAttempts = 0;
   private readonly subs = new Set<(events: StateEvent[]) => void>();
+  private readonly roundSubs = new Set<(stat: RoundStat) => void>();
 
   onStateEvents(fn: (events: StateEvent[]) => void): () => void {
     this.subs.add(fn);
     return () => this.subs.delete(fn);
+  }
+
+  /** 订阅采集轮结束（渲染层推送用：把各工具 installed/sourcePath 带到 UI 卡片） */
+  onRound(fn: (stat: RoundStat) => void): () => void {
+    this.roundSubs.add(fn);
+    return () => this.roundSubs.delete(fn);
   }
 
   isRunning(): boolean {
@@ -114,6 +135,11 @@ class AgentRadarService {
         }
       } else if (msg?.type === 'round') {
         this.lastRound = msg.stat || null;
+        if (this.lastRound) {
+          for (const fn of this.roundSubs) {
+            try { fn(this.lastRound); } catch { /* 订阅者异常不影响采集 */ }
+          }
+        }
       } else if (msg?.type === 'error') {
         logger.error('[Radar] worker error: %s', msg.message);
       }
@@ -259,11 +285,31 @@ class AgentRadarService {
     return db ? db.toolStats() : [];
   }
 
-  /** 雷达页仪表盘一次取全：工具卡片 + 最近跃迁 + 最近活跃会话 */
+  /** 工具状态清单（雷达页卡片三态用）：启用集（config 口径，与 defaultCollectors 一致）
+   *  + 最近采集轮回报的 installed/sourcePath；无回报数据（首轮未跑完）时按已安装处理，避免误标 */
+  private toolStates(): { tool: string; enabled: boolean; installed: boolean; sourcePath: string }[] {
+    const cfgTools = String(appConfig.getConfig('agentRadarTools') || '')
+      .split(',').map((s) => s.trim()).filter(Boolean)
+      .filter((t) => (ALL_TOOLS as readonly string[]).includes(t));
+    const enabled = new Set(cfgTools.length ? cfgTools : [...ALL_TOOLS]);
+    const round = new Map((this.lastRound?.tools || []).map((t) => [t.tool, t]));
+    return [...ALL_TOOLS].map((tool) => {
+      const stat = round.get(tool);
+      return {
+        tool,
+        enabled: enabled.has(tool),
+        installed: stat ? stat.installed !== false : true,
+        sourcePath: stat?.sourcePath || '',
+      };
+    });
+  }
+
+  /** 雷达页仪表盘一次取全：工具卡片 + 工具状态清单 + 最近跃迁 + 最近活跃会话 */
   dashboard(): any {
     const db = this.queryDb();
     return {
       cards: db ? db.overviewCards() : [],
+      toolStates: this.toolStates(),
       sessions: db ? db.recentSessions(15) : [],
       stats: db ? db.stats() : null,
       lastRound: this.lastRound,

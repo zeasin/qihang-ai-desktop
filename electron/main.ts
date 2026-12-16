@@ -2061,8 +2061,9 @@ ipcMain.handle('config:get', () => {
     agentRadarIntervalMs: appConfig.getConfig('agentRadarIntervalMs') || '60000',
     agentRadarMonitorMs: appConfig.getConfig('agentRadarMonitorMs') || '3000',
     agentRadarExclude: appConfig.getConfig('agentRadarExclude') || '',
-    // 雷达工具清单与可调参数（agentRadarTools 空 = 全部；三参数默认 30 天 / 3 分钟 / 3 分钟）
+    // 雷达工具清单与可调参数（agentRadarTools 空 = 全部；agentRadarToolPaths 为各工具手动源路径 JSON）
     agentRadarTools: appConfig.getConfig('agentRadarTools') || '',
+    agentRadarToolPaths: appConfig.getConfig('agentRadarToolPaths') || '{}',
     agentRadarAutoFreezeDays: appConfig.getConfig('agentRadarAutoFreezeDays') || '30',
     agentRadarActiveWindowMs: appConfig.getConfig('agentRadarActiveWindowMs') || '180000',
     agentRadarIdleTimeoutMs: appConfig.getConfig('agentRadarIdleTimeoutMs') || '180000',
@@ -2374,6 +2375,8 @@ app.whenReady().then(async () => {
   backup.startAutoBackup();
   // 智能体雷达：默认关，用户在设置页显式开启
   agentRadar.onStateEvents((events) => sendToRenderer('radar:event', { type: 'state', events }));
+  // 采集轮上报（各工具 installed/sourcePath）推给渲染层，雷达页卡片显示「未安装/已停用」三态
+  agentRadar.onRound((stat) => sendToRenderer('radar:event', { type: 'round', stat }));
   // 提炼层②：AI 会话摘要（订阅 idle 收口事件；价值分门槛挡住水会话，达标才调模型）
   startRadarDigest();
   if (agentRadar.isEnabled()) {

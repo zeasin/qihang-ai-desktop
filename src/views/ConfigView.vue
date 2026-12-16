@@ -696,11 +696,14 @@
           </div>
         </div>
         <div class="form-group" style="margin-bottom:12px;">
-          <label style="font-size:12px;">采集工具（不勾选任何一项 = 全部采集）</label>
-          <div class="flex" style="gap:12px;flex-wrap:wrap;align-items:center;">
-            <label v-for="t in RADAR_TOOLS" :key="t.id" class="text-muted" style="font-size:12px;display:flex;align-items:center;gap:4px;cursor:pointer;margin:0;">
-              <input type="checkbox" :value="t.id" v-model="radarTools"> {{ t.label }}
-            </label>
+          <label style="font-size:12px;">采集工具（不勾选任何一项 = 全部采集；路径留空 = 自动探测，工具装在非默认位置时手动指定源库路径）</label>
+          <div style="display:flex;flex-direction:column;gap:6px;">
+            <div v-for="t in RADAR_TOOLS" :key="t.id" style="display:flex;gap:8px;align-items:center;">
+              <label class="text-muted" style="font-size:12px;display:flex;align-items:center;gap:4px;cursor:pointer;margin:0;width:120px;flex-shrink:0;">
+                <input type="checkbox" :value="t.id" v-model="radarTools"> {{ t.label }}
+              </label>
+              <input v-model="radarToolPaths[t.id]" type="text" class="form-control" style="flex:1;font-size:12px;" placeholder="源库路径（留空自动探测）">
+            </div>
           </div>
         </div>
         <div class="flex" style="gap:8px;flex-wrap:wrap;align-items:center;">
@@ -1751,6 +1754,8 @@ const RADAR_TOOLS = [
   { id: 'stepcode', label: 'StepCode' },
 ];
 const radarTools = ref<string[]>([]);
+// 各工具手动源路径（agentRadarToolPaths JSON，写库前剔除空值）
+const radarToolPaths = ref<Record<string, string>>({});
 
 async function loadRadarCfg() {
   try {
@@ -1764,6 +1769,14 @@ async function loadRadarCfg() {
     radarActiveWindowMs.value = String(cfg.agentRadarActiveWindowMs || '180000');
     radarIdleTimeoutMs.value = String(cfg.agentRadarIdleTimeoutMs || '180000');
     radarTools.value = String(cfg.agentRadarTools || '').split(',').map((s: string) => s.trim()).filter(Boolean);
+    try {
+      const parsed = JSON.parse(String(cfg.agentRadarToolPaths || '{}'));
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const paths: Record<string, string> = {};
+        for (const [k, v] of Object.entries(parsed)) if (typeof v === 'string') paths[k] = v;
+        radarToolPaths.value = paths;
+      }
+    } catch { /* 非法 JSON：保持空，走自动探测 */ }
     radarRunning.value = !!st?.running;
   } catch { /* 雷达 IPC 不可用时保持默认 */ }
 }
@@ -1772,16 +1785,22 @@ async function saveRadarCfg() {
   radarBusy.value = true;
   try {
     const freezeDays = parseInt(radarAutoFreezeDays.value);
+    const toolPaths: Record<string, string> = {};
+    for (const [k, v] of Object.entries(radarToolPaths.value)) {
+      const p = String(v || '').trim();
+      if (p) toolPaths[k] = p;
+    }
     await API.config.set({
       agentRadarIntervalMs: String(parseInt(radarIntervalMs.value) || 60000),
       agentRadarMonitorMs: String(parseInt(radarMonitorMs.value) || 3000),
       agentRadarExclude: radarExclude.value.trim(),
       agentRadarTools: radarTools.value.join(','),
+      agentRadarToolPaths: JSON.stringify(toolPaths),
       agentRadarAutoFreezeDays: String(Number.isFinite(freezeDays) && freezeDays >= 0 ? freezeDays : 30),
       agentRadarActiveWindowMs: String(parseInt(radarActiveWindowMs.value) || 180000),
       agentRadarIdleTimeoutMs: String(parseInt(radarIdleTimeoutMs.value) || 180000),
     });
-    // 工具/间隔/窗口改动需重启采集循环生效；setEnabled(true) 在服务已运行时是幂等 no-op，须先停再启
+    // 工具/路径/间隔/窗口改动需重启采集循环生效；setEnabled(true) 在服务已运行时是幂等 no-op，须先停再启
     if (radarEnabled.value) {
       await API.radar.setEnabled(false);
       const res = await API.radar.setEnabled(true);

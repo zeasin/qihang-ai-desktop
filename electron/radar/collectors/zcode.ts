@@ -1,5 +1,6 @@
 import os from 'node:os';
 import path from 'node:path';
+import { existsSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { openSqliteReadonly } from '../sqlite-open';
 import type { HubCollector, ProbeSignal, SerializedMessage, SessionInfo } from '../types';
@@ -32,13 +33,34 @@ interface ZcodeMessageData {
 /** ZCode 只读采集：~/.zcode/cli/db/db.sqlite（session / message / part 三层） */
 export class ZcodeCollector implements HubCollector {
   readonly tool = 'zcode';
+  /** 手动指定的源库路径（设置里 override，最优先候选） */
+  private readonly overridePath?: string;
   private db: DatabaseSync | null = null;
   /** 模糊态记忆：T_write > 回合结束时间但没有 running part 的会话，记录写入冻结起点（90s 判定用） */
   private probeMemo = new Map<string, { tWrite: number; ambSince: number }>();
 
+  constructor(sourcePath?: string) {
+    this.overridePath = sourcePath?.trim() || undefined;
+  }
+
+  /** 候选路径：override 优先，其余为默认探测路径 */
+  private candidates(): string[] {
+    return this.overridePath ? [this.overridePath, zcodeDbPath()] : [zcodeDbPath()];
+  }
+
+  /** 源库存在性检测（同步、廉价）：供采集/探针轮跳过未安装的工具 */
+  sourceStatus(): { installed: boolean; path: string } {
+    const candidates = this.candidates();
+    const hit = candidates.find((p) => existsSync(p));
+    return { installed: !!hit, path: hit || candidates[0] };
+  }
+
   async ensureDb(): Promise<DatabaseSync | null> {
-    if (!this.db) this.db = openSqliteReadonly(zcodeDbPath(), 'RADAR-ZCODE');
-    if (!this.db) LOG('db.sqlite 未找到，会话列表将为空');
+    if (!this.db) {
+      const dbPath = this.candidates().find((p) => existsSync(p));
+      if (dbPath) this.db = openSqliteReadonly(dbPath, 'RADAR-ZCODE');
+      if (!this.db) LOG('db.sqlite 未找到，会话列表将为空');
+    }
     return this.db;
   }
 

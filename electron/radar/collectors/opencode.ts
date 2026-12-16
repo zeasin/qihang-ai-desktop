@@ -20,13 +20,32 @@ function opencodeDbPath(): string {
 export class OpenCodeCollector implements HubCollector {
   readonly tool = 'opencode';
 
+  /** 手动指定的源库路径（设置里 override，最优先候选） */
+  private readonly overridePath?: string;
+
   /** 常驻只读连接（与 zcode/qoder 同款，省掉探针每 3s 一次的 open/close） */
   private db: DatabaseSync | null = null;
 
+  constructor(sourcePath?: string) {
+    this.overridePath = sourcePath?.trim() || undefined;
+  }
+
+  /** 候选路径：override 优先，其余为默认探测路径 */
+  private candidates(): string[] {
+    return this.overridePath ? [this.overridePath, opencodeDbPath()] : [opencodeDbPath()];
+  }
+
+  /** 源库存在性检测（同步、廉价）：供采集/探针轮跳过未安装的工具 */
+  sourceStatus(): { installed: boolean; path: string } {
+    const candidates = this.candidates();
+    const hit = candidates.find((p) => existsSync(p));
+    return { installed: !!hit, path: hit || candidates[0] };
+  }
+
   private getDb(): DatabaseSync | null {
     if (this.db) return this.db;
-    const dbPath = opencodeDbPath();
-    if (!existsSync(dbPath)) return null;
+    const dbPath = this.candidates().find((p) => existsSync(p));
+    if (!dbPath) return null;
     this.db = openSqliteReadonly(dbPath, 'RADAR-OPENCODE');
     return this.db;
   }

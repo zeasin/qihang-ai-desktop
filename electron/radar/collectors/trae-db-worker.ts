@@ -474,12 +474,32 @@ function collectToolResult(raw: TraeRawMessage[]): string {
   return '';
 }
 
+/**
+ * assistant 快照关联（兼容新旧两种 Trae 结构）：
+ * 旧版快照挂在触发它的用户消息 ID 下，新版（2026-12 验证）挂在 assistant 消息自身 ID 下。
+ * 两个键都收；单键内部保持 history_v2 的全局 id 序，拼接顺序即采集顺序。
+ * 键相同（reply_to == 自身 id）或为空时自然去重。
+ */
+function mergeHistoryRows(
+  map: Map<string, Array<{ source: string; raw: TraeRawMessage[] }>>,
+  keys: Array<string | null | undefined>,
+): Array<{ source: string; raw: TraeRawMessage[] }> {
+  const seen = new Set<string>();
+  const out: Array<{ source: string; raw: TraeRawMessage[] }> = [];
+  for (const k of keys) {
+    if (!k || seen.has(k)) continue;
+    seen.add(k);
+    for (const row of map.get(k) || []) out.push(row);
+  }
+  return out;
+}
+
 function loadSessionMessages(sessionId: string): SerializedMessage[] {
   const db = ensurePlainDb();
   if (!db) return [];
   // chat_message 是消息骨架，history_v2 是每步的快照，content_source 记录该步由哪个动作产生。
-  // 注意：history_v2.message_id 记录的是「触发该轮的用户消息 ID」，助手 task 消息自身的 ID
-  // 在 history_v2 里查不到——必须通过骨架里的 reply_to_message_id 关联。
+  // 快照关联键随 Trae 版本变化（旧版挂用户消息 ID、新版挂 assistant 自身 ID），统一在
+  // mergeHistoryRows 里双键兼容，见其注释。
   const skeleton = db.prepare(
     `SELECT message_id, message_role, reply_to_message_id, created_at FROM chat_message
      WHERE session_id = ? AND deleted_at = 0 ORDER BY message_index`,
@@ -505,9 +525,9 @@ function loadSessionMessages(sessionId: string): SerializedMessage[] {
   const out: SerializedMessage[] = [];
   for (const msg of skeleton) {
     const role = msg.message_role === 'user' ? 'user' : 'assistant';
-    // assistant（task 类型）的快照挂在触发它的用户消息 ID 下，user 的快照挂在自己 ID 下
-    const historyKey = role === 'assistant' ? (msg.reply_to_message_id || msg.message_id) : msg.message_id;
-    const rows = historyByMessage.get(historyKey) || [];
+    const rows = role === 'assistant'
+      ? mergeHistoryRows(historyByMessage, [msg.message_id, msg.reply_to_message_id])
+      : (historyByMessage.get(msg.message_id) || []);
     const timestamp = Number(msg.created_at) * 1000;
 
     if (role === 'user') {

@@ -10,6 +10,8 @@ import path from 'node:path';
 export interface RadarConfig {
   /** 启用的工具（空 = 全部，见下方 ALL_TOOLS） */
   tools: string[];
+  /** 手动指定的各工具源路径（config agentRadarToolPaths，如 {"qoder":"/path/to/main.sqlite"}），最优先候选 */
+  toolPaths: Record<string, string>;
   /** 排除的项目目录（不采集这些目录下的会话），大小写不敏感 */
   excludeProjects: string[];
   /** 活跃会话超过 N 天无动静自动冻结，0 = 关闭 */

@@ -98,15 +98,33 @@ function blocksOf(content: any): any[] {
 
 export class McodeCollector implements HubCollector {
   readonly tool = 'mcode';
+  /** 手动指定的源库路径（设置里 override，最优先候选；指向运行状态库） */
+  private readonly overridePath?: string;
 
   /** sessionId → 会话目录（sqlite 缺 history_relative_dir 时的兜底索引） */
   private dirIndex: Map<string, string> | null = null;
+
+  constructor(sourcePath?: string) {
+    this.overridePath = sourcePath?.trim() || undefined;
+  }
+
+  /**
+   * 源存储存在性检测（同步、廉价）：状态库或会话目录任一存在即视为已安装
+   * （状态库缺失时采集器会降级到文件层）。未安装时返回状态库路径提示。
+   */
+  sourceStatus(): { installed: boolean; path: string } {
+    const dbPath = this.overridePath || stateDbPath();
+    if (existsSync(dbPath)) return { installed: true, path: dbPath };
+    const root = sessionsRoot();
+    if (existsSync(root)) return { installed: true, path: root };
+    return { installed: false, path: dbPath };
+  }
 
   // ---------- 元数据 ----------
 
   /** 打开状态库；表不存在/打开失败返回 null（降级到文件层） */
   private openStateDb(): DatabaseSync | null {
-    const dbPath = stateDbPath();
+    const dbPath = this.overridePath || stateDbPath();
     if (!existsSync(dbPath)) return null;
     try {
       return openSqliteReadonly(dbPath, 'RADAR-MCODE');

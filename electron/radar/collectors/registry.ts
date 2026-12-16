@@ -12,21 +12,22 @@ import { StepcodeCollector } from './stepcode';
 import { ALL_TOOLS, type RadarConfig } from '../radar-config';
 import type { HubCollector } from '../types';
 
-/** 按配置实例化启用的采集器（单个构造失败不影响其余工具） */
+/** 按配置实例化启用的采集器（单个构造失败不影响其余工具）；toolPaths 为手动指定的源路径（最优先候选） */
 export function defaultCollectors(cfg: RadarConfig): HubCollector[] {
   const enabled = new Set(cfg.tools.length ? cfg.tools : [...ALL_TOOLS]);
+  const paths = cfg.toolPaths || {};
   const factories: [string, () => HubCollector][] = [
-    ['zcode', () => new ZcodeCollector()],
-    ['qoder', () => new QoderCollector()],
-    ['opencode', () => new OpenCodeCollector()],
-    ['claude-code', () => new ClaudeCodeCollector()],
-    ['codex', () => new CodexCollector()],
-    ['pi', () => new PiCollector()],
-    ['trae', () => new TraeCollector()],
-    ['dsh', () => new DshCollector()],
-    ['mcode', () => new McodeCollector()],
-    ['autoclaw', () => new AutoclawCollector()],
-    ['stepcode', () => new StepcodeCollector()],
+    ['zcode', () => new ZcodeCollector(paths['zcode'])],
+    ['qoder', () => new QoderCollector(paths['qoder'])],
+    ['opencode', () => new OpenCodeCollector(paths['opencode'])],
+    ['claude-code', () => new ClaudeCodeCollector(paths['claude-code'])],
+    ['codex', () => new CodexCollector(paths['codex'])],
+    ['pi', () => new PiCollector(paths['pi'])],
+    ['trae', () => new TraeCollector(paths['trae'])],
+    ['dsh', () => new DshCollector(paths['dsh'])],
+    ['mcode', () => new McodeCollector(paths['mcode'])],
+    ['autoclaw', () => new AutoclawCollector(paths['autoclaw'])],
+    ['stepcode', () => new StepcodeCollector(paths['stepcode'])],
   ];
   const out: HubCollector[] = [];
   for (const [tool, factory] of factories) {

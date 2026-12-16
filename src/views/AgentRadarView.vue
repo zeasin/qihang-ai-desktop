@@ -133,6 +133,8 @@
           <div class="tc-top">
             <span class="tc-dot" :class="cardState(c)"></span>
             <span class="tc-name">{{ toolLabel(c.tool) }}</span>
+            <!-- 未安装/已停用：快捷入口跳设置区调整启用开关或源路径 -->
+            <button v-if="cardNeedsSetup(c)" class="tc-setup" title="去设置中调整启用状态或源路径" @click="router.push('/config')">路径设置</button>
             <span class="badge" :class="cardBadgeClass(c)">{{ cardBadgeText(c) }}</span>
           </div>
           <div class="tc-sub text-muted">{{ cardSub(c) }}</div>
@@ -366,26 +368,34 @@ async function sendNoticeFollowup(n: Notice, text: string) {
   }
 }
 
-// ========== 卡片展示逻辑 ==========
+// ========== 卡片展示逻辑（三态：已停用 / 未安装 / 正常） ==========
 function cardState(c: any): string {
+  if (c.enabled === false) return 'off';
+  if (c.installed === false) return 'notinstalled';
   if ((c.running || 0) > 0) return 'run';
   if (c.lastActivity && Date.now() - c.lastActivity < 5 * 60_000) return 'just';
   return 'idle';
 }
 function cardBadgeClass(c: any): string {
   const s = cardState(c);
-  return s === 'idle' ? 'badge-gray' : 'badge-success';
+  return s === 'run' || s === 'just' ? 'badge-success' : 'badge-gray';
 }
 function cardBadgeText(c: any): string {
   const s = cardState(c);
-  return s === 'run' ? '运行中' : s === 'just' ? '刚完成' : '空闲';
+  return s === 'off' ? '已停用' : s === 'notinstalled' ? '未安装' : s === 'run' ? '运行中' : s === 'just' ? '刚完成' : '空闲';
 }
 function cardSub(c: any): string {
+  if (c.enabled === false) return '已在设置中停用采集';
+  if (c.installed === false) return `未检测到源存储（${shortDir(c.sourcePath) || '默认路径'}）`;
   if ((c.running || 0) > 0) return `正在运行 · ${c.running} 个会话`;
   if (!c.lastActivity) return '已连接 · 暂无活动';
   const diff = Date.now() - c.lastActivity;
   if (diff < 30 * 60_000) return `已连接 · 最近活动 ${relTime(diff)}`;
   return '已连接 · 近30分钟无活动';
+}
+/** 未安装/已停用的卡片展示「路径设置」快捷入口 */
+function cardNeedsSetup(c: any): boolean {
+  return c.enabled === false || c.installed === false;
 }
 function relTime(diff: number): string {
   if (diff < 60_000) return '刚刚';
@@ -400,6 +410,29 @@ function shortDir(dir: string): string {
   return parts.length > 2 ? parts.slice(-2).join('/') : d;
 }
 
+/** 卡片三态合并：DB 卡片（有采集数据的工具）装饰 enabled/installed；
+ *  已停用或未安装且没有 DB 卡片的工具也补一张卡片展示 */
+function mergeToolStates(dbCards: any[], states: any[]): any[] {
+  const byTool = new Map(states.map((s: any) => [s.tool, s]));
+  const out: any[] = [];
+  const seen = new Set<string>();
+  for (const c of dbCards) {
+    const st = byTool.get(c.tool);
+    out.push(st ? { ...c, ...st } : c);
+    seen.add(c.tool);
+  }
+  for (const st of states) {
+    // 启用且已安装的工具维持原状（无采集数据不展示，等首轮扫描）；未安装/已停用补展示
+    if (seen.has(st.tool) || (st.enabled && st.installed !== false)) continue;
+    out.push({
+      tool: st.tool, sessions: 0, running: 0, lastActivity: 0,
+      lastSessionTitle: '', lastSessionProject: '', lastSessionState: 'idle',
+      ...st,
+    });
+  }
+  return out;
+}
+
 // ========== 数据加载 ==========
 async function loadStatus() {
   try { status.value = await API.radar.status(); } catch { /* 静默 */ }
@@ -407,7 +440,7 @@ async function loadStatus() {
 async function loadDashboard() {
   try {
     const d = await API.radar.dashboard();
-    cards.value = d.cards || [];
+    cards.value = mergeToolStates(d.cards || [], d.toolStates || []);
     sessions.value = d.sessions || [];
   } catch { /* 静默 */ }
 }
@@ -588,12 +621,26 @@ onUnmounted(() => {
 .tc-dot.run { background: var(--success); box-shadow: 0 0 0 3px var(--success-soft); animation: pulse 2s infinite; }
 .tc-dot.just { background: var(--success); opacity: 0.75; }
 .tc-dot.idle { background: var(--text-muted); opacity: 0.4; }
+/* 已停用/未安装：更暗的灰点，不参与脉冲动画 */
+.tc-dot.off, .tc-dot.notinstalled { background: var(--text-muted); opacity: 0.3; }
 @keyframes pulse {
   0%, 100% { box-shadow: 0 0 0 3px var(--success-soft); }
   50% { box-shadow: 0 0 0 6px var(--success-soft); }
 }
 .tc-name { flex: 1; font-size: 14.5px; font-weight: 600; color: var(--text-primary); }
 .tc-sub { font-size: 12px; }
+/* 未安装/已停用卡片的「路径设置」快捷入口 */
+.tc-setup {
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: 11px;
+  color: var(--primary);
+  cursor: pointer;
+  padding: 0;
+  flex-shrink: 0;
+}
+.tc-setup:hover { text-decoration: underline; }
 .tc-bottom {
   display: flex;
   align-items: center;

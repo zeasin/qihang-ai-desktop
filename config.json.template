@@ -32,6 +32,7 @@
   "agentRadarMonitorMs": "3000",
   "agentRadarExclude": "",
   "agentRadarTools": "",
+  "agentRadarToolPaths": "{}",
   "agentRadarAutoFreezeDays": "30",
   "agentRadarActiveWindowMs": "180000",
   "agentRadarIdleTimeoutMs": "180000",

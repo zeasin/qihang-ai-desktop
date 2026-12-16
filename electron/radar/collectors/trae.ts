@@ -38,6 +38,8 @@ function workerJsPath(): string {
  */
 export class TraeCollector implements HubCollector {
   readonly tool = 'trae';
+  /** 手动指定的源库路径（设置里 override，最优先候选） */
+  private readonly overridePath?: string;
   /**
    * 探针可能触发整库解密（当前源库 500MB+，一次解密 = 全量读 + AES + 写临时文件，
    * 峰值内存约 1GB、持续数秒）。限制为 15s 一次；运行状态判定有 3 分钟窗口，足够用。
@@ -50,10 +52,26 @@ export class TraeCollector implements HubCollector {
   private srcPath: string | null = null;
   private initPromise: Promise<void> | null = null;
 
+  constructor(sourcePath?: string) {
+    this.overridePath = sourcePath?.trim() || undefined;
+  }
+
+  /** 候选路径：override 优先，其余为默认探测路径 */
+  private candidates(): string[] {
+    return this.overridePath ? [this.overridePath, ...traeDbCandidates()] : traeDbCandidates();
+  }
+
+  /** 源库存在性检测（同步、廉价）：供采集/探针轮跳过未安装的工具 */
+  sourceStatus(): { installed: boolean; path: string } {
+    const candidates = this.candidates();
+    const hit = candidates.find((p) => existsSync(p));
+    return { installed: !!hit, path: hit || candidates[0] };
+  }
+
   private init(): Promise<void> {
     if (!this.initPromise) {
       this.initPromise = (async () => {
-        this.srcPath = traeDbCandidates().find((p) => existsSync(p)) || null;
+        this.srcPath = this.candidates().find((p) => existsSync(p)) || null;
         if (!this.srcPath) {
           LOG('database.db 未找到，会话列表将为空');
           return;

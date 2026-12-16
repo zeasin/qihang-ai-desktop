@@ -32,13 +32,14 @@ interface TurnCache {
   running?: boolean;
 }
 
-function sessionsRoot(): string {
-  return path.join(os.homedir(), '.stepcode', 'agent', 'sessions');
+/** 会话根目录：override 优先（手动指定的源路径），缺省 ~/.stepcode/agent/sessions */
+function sessionsRoot(overridePath?: string): string {
+  return overridePath || path.join(os.homedir(), '.stepcode', 'agent', 'sessions');
 }
 
 /** 只取原生项目目录的直接子文件；imported 与 tool-output 均不采集。 */
-function nativeSessionFiles(): string[] {
-  const root = sessionsRoot();
+function nativeSessionFiles(overridePath?: string): string[] {
+  const root = sessionsRoot(overridePath);
   let dirs: fs.Dirent[];
   try {
     dirs = fs.readdirSync(root, { withFileTypes: true });
@@ -85,8 +86,20 @@ function blocksOf(content: any): any[] {
 /** StepCode 的原生会话采集器：JSONL 为正本，不依赖内部检索索引。 */
 export class StepcodeCollector implements HubCollector {
   readonly tool = 'stepcode';
+  /** 手动指定的源目录（设置里 override，最优先候选） */
+  private readonly overridePath?: string;
   private readonly metaCache = new Map<string, MetaCache>();
   private readonly turnCache = new Map<string, TurnCache>();
+
+  constructor(sourcePath?: string) {
+    this.overridePath = sourcePath?.trim() || undefined;
+  }
+
+  /** 源目录存在性检测（同步、廉价）：供采集/探针轮跳过未安装的工具 */
+  sourceStatus(): { installed: boolean; path: string } {
+    const root = sessionsRoot(this.overridePath);
+    return { installed: fs.existsSync(root), path: root };
+  }
 
   private readMeta(file: string, stat: fs.Stats): StepCodeMeta {
     const cached = this.metaCache.get(file);
@@ -128,7 +141,7 @@ export class StepcodeCollector implements HubCollector {
 
   async listAll(): Promise<SessionInfo[]> {
     const out: SessionInfo[] = [];
-    for (const file of nativeSessionFiles()) {
+    for (const file of nativeSessionFiles(this.overridePath)) {
       let stat: fs.Stats;
       try { stat = fs.statSync(file); } catch { continue; }
       const meta = this.readMeta(file, stat);
@@ -262,7 +275,7 @@ export class StepcodeCollector implements HubCollector {
   async probe(): Promise<Map<string, ProbeSignal>> {
     const out = new Map<string, ProbeSignal>();
     const cutoff = Date.now() - ACTIVE_WINDOW_MS;
-    for (const file of nativeSessionFiles()) {
+    for (const file of nativeSessionFiles(this.overridePath)) {
       let stat: fs.Stats;
       try { stat = fs.statSync(file); } catch { continue; }
       if (stat.mtimeMs <= cutoff) continue;

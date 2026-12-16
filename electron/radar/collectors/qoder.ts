@@ -1,5 +1,6 @@
 import os from 'node:os';
 import path from 'node:path';
+import { existsSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { openSqliteReadonly } from '../sqlite-open';
 import type { HubCollector, ProbeSignal, SerializedMessage, SessionInfo } from '../types';
@@ -31,11 +32,29 @@ interface QoderPayload {
 /** Qoder 只读采集：main.sqlite（chat_sessions / chat_session_messages） */
 export class QoderCollector implements HubCollector {
   readonly tool = 'qoder';
+  /** 手动指定的源库路径（设置里 override，最优先候选） */
+  private readonly overridePath?: string;
   private db: DatabaseSync | null = null;
+
+  constructor(sourcePath?: string) {
+    this.overridePath = sourcePath?.trim() || undefined;
+  }
+
+  /** 候选路径：override 优先，其余为默认探测路径 */
+  private candidates(): string[] {
+    return this.overridePath ? [this.overridePath, ...qoderDbCandidates()] : qoderDbCandidates();
+  }
+
+  /** 源库存在性检测（同步、廉价）：供采集/探针轮跳过未安装的工具；未安装时返回首个候选路径提示 */
+  sourceStatus(): { installed: boolean; path: string } {
+    const candidates = this.candidates();
+    const hit = candidates.find((p) => existsSync(p));
+    return { installed: !!hit, path: hit || candidates[0] };
+  }
 
   async ensureDb(): Promise<DatabaseSync | null> {
     if (!this.db) {
-      for (const candidate of qoderDbCandidates()) {
+      for (const candidate of this.candidates()) {
         const db = openSqliteReadonly(candidate, 'RADAR-QODER');
         if (db) {
           this.db = db;

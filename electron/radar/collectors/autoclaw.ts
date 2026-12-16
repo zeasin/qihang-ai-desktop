@@ -20,16 +20,21 @@ interface TurnGroup {
   ts: number;
 }
 
-/** AutoClaw 运行库候选：Windows %APPDATA%（显式 home 回退，防环境变量被重定向）优先，再 macOS */
-function autoclawDbCandidates(): string[] {
+/** AutoClaw 数据根目录候选：Windows %APPDATA%（显式 home 回退，防环境变量被重定向）优先，再 macOS */
+function autoclawBaseDirs(): string[] {
   const bases = new Set<string>([
     path.join(os.homedir(), 'AppData', 'Roaming'),
     process.env.APPDATA || '',
     path.join(os.homedir(), 'Library', 'Application Support'),
   ]);
   bases.delete('');
+  return [...bases];
+}
+
+/** 各账户运行库 runtime.sqlite 候选（无账户目录时返回空数组） */
+function autoclawDbCandidates(): string[] {
   const out: string[] = [];
-  for (const base of bases) {
+  for (const base of autoclawBaseDirs()) {
     const accountsDir = path.join(base, 'AutoClaw-official', 'accounts');
     let accounts: string[];
     try {
@@ -53,11 +58,37 @@ function autoclawDbCandidates(): string[] {
 export class AutoclawCollector implements HubCollector {
   readonly tool = 'autoclaw';
 
+  /** 手动指定的源库路径（设置里 override，最优先候选） */
+  private readonly overridePath?: string;
+
   private db: DatabaseSync | null = null;
+
+  constructor(sourcePath?: string) {
+    this.overridePath = sourcePath?.trim() || undefined;
+  }
+
+  /** 候选路径：override 优先，其余为各账户默认探测路径 */
+  private candidates(): string[] {
+    const found = autoclawDbCandidates();
+    return this.overridePath ? [this.overridePath, ...found] : found;
+  }
+
+  /**
+   * 源库存在性检测（同步、廉价）：供采集/探针轮跳过未安装的工具。
+   * 连账户目录都没有时给一个 accounts 根目录作未安装提示（账户名无法预知）。
+   */
+  sourceStatus(): { installed: boolean; path: string } {
+    if (this.overridePath) return { installed: fs.existsSync(this.overridePath), path: this.overridePath };
+    const found = autoclawDbCandidates();
+    const hit = found.find((p) => fs.existsSync(p));
+    if (hit) return { installed: true, path: hit };
+    const hintDir = path.join(autoclawBaseDirs()[0] || os.homedir(), 'AutoClaw-official', 'accounts');
+    return { installed: false, path: found[0] || hintDir };
+  }
 
   private getDb(): DatabaseSync | null {
     if (this.db) return this.db;
-    for (const p of autoclawDbCandidates()) {
+    for (const p of this.candidates()) {
       if (!fs.existsSync(p)) continue;
       const db = openSqliteReadonly(p, 'RADAR-AUTOCLAW');
       if (db) { this.db = db; return db; }

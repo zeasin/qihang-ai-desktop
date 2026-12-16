@@ -191,10 +191,22 @@ function feedText(state: ScanState, text: string, flush = false): void {
  */
 export class DshCollector implements HubCollector {
   readonly tool = 'dsh';
+  /** 手动指定的源目录（设置里 override，最优先候选） */
+  private readonly overridePath?: string;
   private readonly cache = new Map<string, LogCacheEntry>();
 
+  constructor(sourcePath?: string) {
+    this.overridePath = sourcePath?.trim() || undefined;
+  }
+
+  /** 源目录存在性检测（同步、廉价）：供采集/探针轮跳过未安装的工具 */
+  sourceStatus(): { installed: boolean; path: string } {
+    const root = this.sessionsRoot();
+    return { installed: fs.existsSync(root), path: root };
+  }
+
   private sessionsRoot(): string {
-    return path.join(os.homedir(), '.dsh', 'sessions');
+    return this.overridePath || path.join(os.homedir(), '.dsh', 'sessions');
   }
 
   private sessionLogPaths(): string[] {

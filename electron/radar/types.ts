@@ -46,6 +46,12 @@ export interface HubCollector {
    * 解密 SQLCipher 镜像），未设置时跟随全局 monitorIntervalMs。
    */
   readonly probeMinIntervalMs?: number;
+  /**
+   * 可选：源存储存在性检测（同步、廉价，只做 existsSync 级检查）。
+   * 未安装（源库/目录不存在）时采集轮与探针轮都会完全跳过该工具，不产生无效轮询与日志刷屏。
+   * path 返回实际使用的源路径；未安装时返回首个候选路径作提示。
+   */
+  sourceStatus?(): { installed: boolean; path: string };
   listAll(): Promise<SessionInfo[]>;
   loadMessages(s: SessionInfo): Promise<SerializedMessage[]>;
   probe(): Promise<Map<string, ProbeSignal>>;

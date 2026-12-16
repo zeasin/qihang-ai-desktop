@@ -20,10 +20,22 @@ interface PiMeta {
  */
 export class PiCollector implements HubCollector {
   readonly tool = 'pi';
+  /** 手动指定的源目录（设置里 override，最优先候选） */
+  private readonly overridePath?: string;
   private readonly cache = new Map<string, { mtimeMs: number; size: number; meta: PiMeta }>();
 
+  constructor(sourcePath?: string) {
+    this.overridePath = sourcePath?.trim() || undefined;
+  }
+
+  /** 源目录存在性检测（同步、廉价）：供采集/探针轮跳过未安装的工具 */
+  sourceStatus(): { installed: boolean; path: string } {
+    const root = this.sessionsRoot();
+    return { installed: fs.existsSync(root), path: root };
+  }
+
   private sessionsRoot(): string {
-    return path.join(os.homedir(), '.pi', 'agent', 'sessions');
+    return this.overridePath || path.join(os.homedir(), '.pi', 'agent', 'sessions');
   }
 
   private listSessionFiles(dir: string): string[] {

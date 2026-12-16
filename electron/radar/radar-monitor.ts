@@ -95,6 +95,9 @@ export class RadarMonitorLoop {
       const maxActivity = new Map<string, number>();
 
       for (const collector of this.collectors) {
+        // 未安装的工具直接跳过探针（不刷日志；安装状态变化的日志由 ingest 轮统一负责）
+        const st = collector.sourceStatus?.();
+        if (st && !st.installed) continue;
         // 高成本探针（如 Trae 需解密 SQLCipher 镜像）按各自最小间隔限流；
         // 跳过的本轮沿用上次状态，超时归位逻辑仍在下方统一执行。
         const minInterval = collector.probeMinIntervalMs || 0;
