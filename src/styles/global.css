@@ -181,9 +181,10 @@ body { display: flex; background: var(--bg-main); color: var(--text-primary); }
 .page-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 
 /* 通知栈固定在窗口右上角（见 AgentRadarView 的 .notice-stack）。
-   通知出现时给「今天」页页头右侧留出 404px，避免遮住「重新扫描」等按钮；
-   :has() 必须写在全局样式里——通知栈属于子组件，scoped 的 hash 对不上。 */
-.today-view:has(.notice-stack) .page-head {
+   通知栈随雷达组件挂载，现已整体搬进知识库概览页（今天页不再嵌雷达）；
+   :has() 必须写在全局样式里——通知栈属于子组件，scoped 的 hash 对不上。
+   通知出现时给知识库 tab 行右侧留出 404px，避免遮住页签。 */
+.knowledge-view:has(.notice-stack) .kb-tabs {
   padding-right: 404px;
   transition: padding-right 0.18s ease;
 }

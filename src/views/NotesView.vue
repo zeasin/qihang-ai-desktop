@@ -271,7 +271,7 @@ async function consumeOpenQuery() {
   if (!qlib || !qfile) return;
   if (libs.value.some((l) => l.id === qlib)) { currentLibId.value = qlib; await applyCurrentLib(); }
   selectFile({ name: qfile.split('/').pop() || qfile, path: qfile, type: 'file' });
-  router.replace({ path: '/notes' });
+  router.replace({ path: '/knowledge/notes' });
 }
 
 async function onGateReady() {

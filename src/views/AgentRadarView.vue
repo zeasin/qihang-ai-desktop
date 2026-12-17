@@ -1,19 +1,18 @@
 <!--
-  AgentRadarView —— 智能体雷达（三段式仪表盘，对齐 AgentHub 监控台布局）
-  ① 工具卡片状态 ② 最近状态跃迁 ③ 最近活跃会话（点击进入会话详情页）
+  AgentRadarView —— 知识库「概览」页（对齐 AgentHub 监控台布局）
+  ① 近 14 天活跃 ② 工具卡片状态 ③ 断点续接 ④ 最近活跃会话（点击进入会话详情页）
   数据来自主进程 radar IPC（本地 SQLite，只读连接），不出机器。
 -->
 <template>
-  <div class="radar-view" :class="{ embedded }">
-    <!-- 头部：嵌入今天页时隐藏大标题，只保留操作行 -->
+  <div class="radar-view">
+    <!-- 头部 -->
     <div class="content-header">
-      <div v-if="!embedded">
-        <h1>智能体雷达</h1>
+      <div>
+        <h1>概览</h1>
         <div class="text-muted header-sub">
-          监控本机其他 AI 工具的运行状态，会话对话自动存档在本地 · 数据不出机器
+          本机 AI 工具动态与用量 · 会话对话自动存档在本地，数据不出机器
         </div>
       </div>
-      <div v-else class="embedded-title">AI 工具动态</div>
       <div class="header-actions">
         <span v-if="status.running" class="badge badge-success">监控中</span>
         <span v-else-if="status.enabled" class="badge badge-gray">启动中…</span>
@@ -21,7 +20,7 @@
         <span v-if="status.stats" class="text-muted collect-info">
           已采 {{ status.stats.sessions }} 会话 · {{ status.stats.messages }} 条<template v-if="status.lastRound?.finishedAt"> · 上次采集 {{ fmtClock(status.lastRound.finishedAt) }}</template>
         </span>
-        <button class="btn btn-primary btn-sm" @click="router.push('/radar/ask')">🔍 问雷达</button>
+        <button class="btn btn-primary btn-sm" @click="router.push('/knowledge/ask')">🔍 问雷达</button>
         <button class="btn btn-secondary btn-sm" :disabled="!status.running" title="给高价值但还没摘要的历史会话补 AI 摘要" @click="digestBackfill">
           补摘要
         </button>
@@ -127,80 +126,10 @@
     </div>
 
     <div v-else class="dashboard">
-      <!-- ① 工具卡片状态（整幅一行行铺开） -->
-      <div class="card-grid">
-        <div v-for="c in cards" :key="c.tool" class="tool-card">
-          <div class="tc-top">
-            <span class="tc-dot" :class="cardState(c)"></span>
-            <span class="tc-name">{{ toolLabel(c.tool) }}</span>
-            <!-- 未安装/已停用：快捷入口跳设置区调整启用开关或源路径 -->
-            <button v-if="cardNeedsSetup(c)" class="tc-setup" title="去设置中调整启用状态或源路径" @click="router.push('/config')">路径设置</button>
-            <span class="badge" :class="cardBadgeClass(c)">{{ cardBadgeText(c) }}</span>
-          </div>
-          <div class="tc-sub text-muted">{{ cardSub(c) }}</div>
-          <div class="tc-bottom">
-            <span class="tc-info" :title="c.lastSessionTitle || c.lastSessionProject">
-              {{ c.lastSessionTitle || c.lastSessionProject || '—' }}
-            </span>
-            <span class="tc-time">{{ fmtClock(c.lastActivity) }}</span>
-          </div>
-        </div>
-        <div v-if="!cards.length" class="text-muted grid-empty">等待首轮扫描…</div>
-      </div>
-
-      <!-- ①½ 断点续接：每个项目最近一轮定稿的「结果与遗留」，点击进该轮会话详情 -->
-      <div class="section" v-if="resumeCards.length">
-        <div class="sec-title">
-          <i class="bar"></i>断点续接
-          <span class="sec-note">各项目上次做到哪（来自最近轮次定稿，有新定稿自动更新）</span>
-        </div>
-        <div class="resume-grid">
-          <div
-            v-for="c in resumeCards"
-            :key="c.tool + '/' + c.sessionId"
-            class="resume-card"
-            :title="'查看上次会话：' + (c.title || '（无标题）')"
-            @click="openSession(c)"
-          >
-            <div class="rc-top">
-              <b class="rc-name">{{ c.project }}</b>
-              <span class="rc-time">{{ fmtDay(c.closedAt) }}</span>
-            </div>
-            <div class="rc-body">{{ c.resume || '（无遗留记录）' }}</div>
-            <div class="rc-sub text-muted">上次会话：{{ c.title || '（无标题）' }} · {{ toolLabel(c.tool) }}</div>
-          </div>
-        </div>
-      </div>
-
-      <!-- ② 最近活跃会话 -->
-      <div class="section">
-        <div class="sec-title">
-          <i class="bar"></i>最近活跃会话
-          <router-link class="sec-more" to="/radar/all">查看全部<AppIcon name="chevron-right" :size="11" /></router-link>
-        </div>
-        <div class="session-table">
-          <div v-for="s in sessions" :key="s.tool + '/' + s.sessionId" class="session-row" @click="openSession(s)">
-            <span class="sm-time">{{ fmtClock(s.sourceUpdatedAt) }}</span>
-            <span class="sm-tool">
-              <i class="sm-dot" :class="s.state === 'running' ? 'run' : 'idle'"></i>{{ toolLabel(s.tool) }}
-            </span>
-            <span class="sm-title">{{ s.title || '（无标题）' }}</span>
-            <span class="sm-project text-muted">{{ shortDir(s.projectDir) }}</span>
-            <span class="badge" :class="s.state === 'running' ? 'badge-primary' : 'badge-gray'">
-              {{ s.frozen ? '冻结' : (s.state === 'running' ? '活跃' : '历史') }}
-            </span>
-            <span v-if="(s.valueScore || 0) >= 3" class="badge badge-warning" title="高价值会话：轮数/输入/时长达标，存档后提炼摘要">★ 高价值</span>
-            <span v-if="s.summary || s.firstUser" class="sm-summary text-muted" :title="s.summary || s.firstUser">{{ (s.summary || s.firstUser || '').split('\n')[0].replace(/\*\*/g, '') }}</span>
-            <span class="sm-count text-muted">{{ s.actual_count || s.messageCount || 0 }} 消息</span>
-          </div>
-          <div v-if="!sessions.length" class="row-empty text-muted">暂无会话，等待扫描…</div>
-        </div>
-      </div>
-
-      <!-- ③ 用量统计（近 14 天，纯本地聚合，零 AI） -->
+      <!-- ① 近 14 天活跃（纯本地聚合，零 AI） -->
       <div class="section" v-if="usageTotal > 0">
         <div class="sec-title">
-          <i class="bar"></i>用量统计
+          <i class="bar"></i>近 14 天活跃
           <span class="sec-note">近 14 天消息 {{ usageTotal }} 条 · 会话 {{ usageSessions }} 个（按消息时间统计）</span>
         </div>
         <div class="usage-grid">
@@ -229,6 +158,76 @@
           </div>
         </div>
       </div>
+
+      <!-- ② 工具卡片状态（整幅一行行铺开） -->
+      <div class="card-grid">
+        <div v-for="c in cards" :key="c.tool" class="tool-card">
+          <div class="tc-top">
+            <span class="tc-dot" :class="cardState(c)"></span>
+            <span class="tc-name">{{ toolLabel(c.tool) }}</span>
+            <!-- 未安装/已停用：快捷入口跳设置区调整启用开关或源路径 -->
+            <button v-if="cardNeedsSetup(c)" class="tc-setup" title="去设置中调整启用状态或源路径" @click="router.push('/config')">路径设置</button>
+            <span class="badge" :class="cardBadgeClass(c)">{{ cardBadgeText(c) }}</span>
+          </div>
+          <div class="tc-sub text-muted">{{ cardSub(c) }}</div>
+          <div class="tc-bottom">
+            <span class="tc-info" :title="c.lastSessionTitle || c.lastSessionProject">
+              {{ c.lastSessionTitle || c.lastSessionProject || '—' }}
+            </span>
+            <span class="tc-time">{{ fmtClock(c.lastActivity) }}</span>
+          </div>
+        </div>
+        <div v-if="!cards.length" class="text-muted grid-empty">等待首轮扫描…</div>
+      </div>
+
+      <!-- ③ 断点续接：每个项目最近一轮定稿的「结果与遗留」，点击进该轮会话详情 -->
+      <div class="section" v-if="resumeCards.length">
+        <div class="sec-title">
+          <i class="bar"></i>断点续接
+          <span class="sec-note">各项目上次做到哪（来自最近轮次定稿，有新定稿自动更新）</span>
+        </div>
+        <div class="resume-grid">
+          <div
+            v-for="c in resumeCards"
+            :key="c.tool + '/' + c.sessionId"
+            class="resume-card"
+            :title="'查看上次会话：' + (c.title || '（无标题）')"
+            @click="openSession(c)"
+          >
+            <div class="rc-top">
+              <b class="rc-name">{{ c.project }}</b>
+              <span class="rc-time">{{ fmtDay(c.closedAt) }}</span>
+            </div>
+            <div class="rc-body">{{ c.resume || '（无遗留记录）' }}</div>
+            <div class="rc-sub text-muted">上次会话：{{ c.title || '（无标题）' }} · {{ toolLabel(c.tool) }}</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ④ 最近活跃会话 -->
+      <div class="section">
+        <div class="sec-title">
+          <i class="bar"></i>最近活跃会话
+          <router-link class="sec-more" to="/knowledge/sessions">查看全部<AppIcon name="chevron-right" :size="11" /></router-link>
+        </div>
+        <div class="session-table">
+          <div v-for="s in sessions" :key="s.tool + '/' + s.sessionId" class="session-row" @click="openSession(s)">
+            <span class="sm-time">{{ fmtClock(s.sourceUpdatedAt) }}</span>
+            <span class="sm-tool">
+              <i class="sm-dot" :class="s.state === 'running' ? 'run' : 'idle'"></i>{{ toolLabel(s.tool) }}
+            </span>
+            <span class="sm-title">{{ s.title || '（无标题）' }}</span>
+            <span class="sm-project text-muted">{{ shortDir(s.projectDir) }}</span>
+            <span class="badge" :class="s.state === 'running' ? 'badge-primary' : 'badge-gray'">
+              {{ s.frozen ? '冻结' : (s.state === 'running' ? '活跃' : '历史') }}
+            </span>
+            <span v-if="(s.valueScore || 0) >= 3" class="badge badge-warning" title="高价值会话：轮数/输入/时长达标，存档后提炼摘要">★ 高价值</span>
+            <span v-if="s.summary || s.firstUser" class="sm-summary text-muted" :title="s.summary || s.firstUser">{{ (s.summary || s.firstUser || '').split('\n')[0].replace(/\*\*/g, '') }}</span>
+            <span class="sm-count text-muted">{{ s.actual_count || s.messageCount || 0 }} 消息</span>
+          </div>
+          <div v-if="!sessions.length" class="row-empty text-muted">暂无会话，等待扫描…</div>
+        </div>
+      </div>
     </div>
   </div>
 </template>
@@ -241,9 +240,6 @@ import AppIcon from '../components/AppIcon.vue';
 
 const API: any = (window as any).electronAPI;
 const router = useRouter();
-
-// 嵌入模式：作为「今天」页的板块渲染（隐藏大标题、去掉外层留白）
-defineProps<{ embedded?: boolean }>();
 
 // ========== 状态 ==========
 const status = ref<any>({ enabled: false, running: false, collectors: [], allTools: [], stats: null });
@@ -619,13 +615,6 @@ onUnmounted(() => {
   box-sizing: border-box;
   gap: 14px;
 }
-/* 嵌入「今天」页：去外框、压缩头部 */
-.radar-view.embedded {
-  height: auto;
-  min-height: 0;
-  padding: 0;
-  gap: 12px;
-}
 .radar-view .content-header {
   display: flex;
   align-items: center;
@@ -633,12 +622,6 @@ onUnmounted(() => {
   gap: 12px;
 }
 .radar-view h1 { font-size: 18px; font-weight: 600; margin: 0; }
-.radar-view.embedded .content-header {
-  padding: 0;
-  border: none;
-  background: none;
-}
-.embedded-title { font-size: 13.5px; font-weight: 600; color: var(--text-primary); }
 .header-sub { font-size: 12.5px; margin-top: 4px; }
 .header-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .collect-info { font-size: 11.5px; }
@@ -676,21 +659,6 @@ onUnmounted(() => {
   flex-direction: column;
   gap: 18px;
   padding-bottom: 8px;
-}
-/* 嵌入模式：内层不再自己滚，跟随「今天」页整体滚动 */
-.radar-view.embedded .dashboard {
-  flex: none;
-  min-height: 0;
-  overflow: visible;
-}
-/* 工具卡片：整幅一行行铺开（嵌入「今天」页时同样占满宽度） */
-.radar-view.embedded .card-grid {
-  grid-auto-rows: 1fr; /* 各行卡片均分高度 */
-  gap: 10px;
-}
-.radar-view.embedded .tool-card {
-  min-width: 0;
-  padding: 10px 12px; /* 嵌入时卡片略缩矮 */
 }
 
 /* ===== ① 工具卡片 ===== */
@@ -788,7 +756,7 @@ onUnmounted(() => {
 }
 .row-empty { padding: 22px; text-align: center; font-size: 12.5px; }
 
-/* ===== ①½ 断点续接卡片 ===== */
+/* ===== ③ 断点续接卡片 ===== */
 .sec-note { font-size: 11px; font-weight: 400; color: var(--text-muted); margin-left: 4px; }
 .resume-grid {
   display: grid;
@@ -822,7 +790,7 @@ onUnmounted(() => {
 }
 .rc-sub { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* ===== ③ 用量统计 ===== */
+/* ===== ① 近 14 天活跃 ===== */
 .usage-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -856,7 +824,7 @@ onUnmounted(() => {
   font-variant-numeric: tabular-nums;
 }
 
-/* ===== ② 会话表 ===== */
+/* ===== ④ 会话表 ===== */
 .session-row {
   display: flex;
   align-items: center;

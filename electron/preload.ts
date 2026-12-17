@@ -137,6 +137,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('radar:followup', { tool, sessionId, text }),
   },
 
+  // 知识库（统一全文检索 + 项目记忆档案）
+  knowledge: {
+    search: (q: string) => ipcRenderer.invoke('knowledge:search', { q }),
+    memoryList: () => ipcRenderer.invoke('knowledge:memory-list'),
+  },
+
   // MCP 数据源（配置 / 连接测试 / 拉数 / AI 分类）
   mcp: {
     list: () => ipcRenderer.invoke('mcp:list'),

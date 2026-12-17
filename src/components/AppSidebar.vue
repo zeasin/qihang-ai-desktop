@@ -1,7 +1,7 @@
 <!--
   AppSidebar —— 全局固定图标导航栏（64px 迷你导航，所有页面统一）
   图标+小字纵向排列，宽度让给内容区；对话列表已挪进对话页内的 ChatListPanel 面板。
-  结构：品牌区（仅浏览器模式）→ 顶部菜单（今天/对话/事项/任务）→ 底部功能区（MCP/笔记/技能/雷达）
+  结构：品牌区（仅浏览器模式）→ 顶部菜单（今天/知识库/对话/事项/任务）→ 底部功能区（MCP/技能）
         → 最底部（日志/主题；帮助在 Electron 下位于顶栏右侧，设置在右下角）
 -->
 <template>
@@ -77,8 +77,9 @@ function quickNewChat() {
 
 // ========== 导航 ==========
 const topMenu = computed(() => [
-  // 雷达页已并入今天页，运行中的 AI 会话数徽标挂在「今天」入口上
-  { path: '/overview', label: '今天', icon: 'calendar', badge: radarRunning.value, badgeClass: 'run' },
+  // 知识库（概览/统一检索/笔记/AI 会话/问雷达/项目记忆）是雷达大本营，运行中的 AI 会话数徽标挂在这里
+  { path: '/overview', label: '今天', icon: 'calendar', badge: 0, badgeClass: '' },
+  { path: '/knowledge', label: '知识库', icon: 'library', badge: radarRunning.value, badgeClass: 'run' },
   { path: '/chat', label: '对话', icon: 'message-square', badge: 0, badgeClass: '' },
   { path: '/items', label: '事项', icon: 'list-checks', badge: todoOpen.value, badgeClass: '', beta: false },
   { path: '/planner', label: '任务', icon: 'workflow', badge: taskRunning.value, badgeClass: 'run' },
@@ -86,7 +87,6 @@ const topMenu = computed(() => [
 
 const footMenu = computed(() => [
   { path: '/sources', label: 'MCP', icon: 'network', badge: 0, badgeClass: '' },
-  { path: '/notes', label: '笔记', icon: 'library', badge: 0, badgeClass: '', beta: false },
   { path: '/tools', label: '技能', icon: 'sparkles', badge: 0, badgeClass: '', beta: true },
 ]);
 
@@ -98,7 +98,7 @@ const isActive = (path: string) => {
 };
 
 // ========== 雷达运行徽标 ==========
-/** 运行中的 AI 会话数（徽标）：雷达已并入今天页，挂在「今天」入口上 */
+/** 运行中的 AI 会话数（徽标）：雷达在知识库概览页，挂在「知识库」入口上 */
 const radarRunning = ref(0);
 
 async function loadRadarBadge() {

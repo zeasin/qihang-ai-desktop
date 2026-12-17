@@ -109,7 +109,7 @@ const archiveHtml = computed(() => {
 
 function goBack() {
   if (window.history.length > 1) router.back();
-  else router.push('/radar/all');
+  else router.push('/knowledge/sessions');
 }
 function openSession() {
   router.push({ path: `/radar/session/${encodeURIComponent(tool.value)}/${encodeURIComponent(sessionId.value)}` });

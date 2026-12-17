@@ -561,15 +561,16 @@ export class RadarDb {
   }
 
   /**
-   * 未闭合轮次的会话（日界闭合扫描用，最新优先）：轮次游标（存档会话含终稿位置）之后
-   * 还有内容，且工作结束于今天之前（今天仍活跃的等明天闭合）。非冻结会话只扫最近 7 天
-   * （与 sessionsNeedingSummary 的补摘窗口一致，避免把历史存量一次性全部闭合）；
-   * 冻结会话不受时间窗限制，但超出存档宽限期（7 天）的不扫（ingest 已停采）。
+   * 未闭合轮次的会话（补摘扫描用，最新优先）：轮次游标（存档会话含终稿位置）之后
+   * 还有内容，且工作结束于今天之前（今天仍活跃的等明天闭合）。
+   * source_updated_at 时间窗 windowMs（默认 7 天，与摘要补摘窗口一致）只约束非冻结会话，
+   * 冻结会话不受该窗限制但受存档宽限期约束——超出 7 天宽限（ingest 已停采）的不扫。
+   * 引导期（功能上线首次扫描）传超大 windowMs 全量回溯历史积压。
    */
-  sessionsWithUnclosedRounds(minScore: number, limit = 200): SessionRow[] {
+  sessionsWithUnclosedRounds(minScore: number, limit = 200, windowMs = 7 * 86_400_000): SessionRow[] {
     const todayStart = new Date().setHours(0, 0, 0, 0);
-    const WINDOW_MS = 7 * 86_400_000;   // 与 radar-digest 补摘窗口对齐
-    const graceCutoff = Date.now() - WINDOW_MS;
+    const GRACE_MS = 7 * 86_400_000; // 冻结存档宽限期
+    const graceCutoff = Date.now() - GRACE_MS;
     const rows = this.db.prepare(`
       SELECT s.*, ${this.stateExpr('s')} AS effective_state
       FROM radar_session s
@@ -584,7 +585,7 @@ export class RadarDb {
         AND s.muted = 0
         AND (s.frozen = 0 OR (s.frozen_at > 0 AND s.frozen_at >= ?))
       ORDER BY s.source_updated_at DESC LIMIT ?
-    `).all(todayStart, Date.now() - WINDOW_MS, minScore, graceCutoff, Math.min(limit, 500)) as any[];
+    `).all(todayStart, Date.now() - windowMs, minScore, graceCutoff, Math.min(limit, 500)) as any[];
     return rows.map(rowToSession);
   }
 

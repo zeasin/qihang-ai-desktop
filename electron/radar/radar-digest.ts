@@ -25,6 +25,11 @@ const MIN_SCORE = 3;          // 价值分门槛（computeValueScore 0-5）
 const PROCESS_DELAY_MS = 20_000;  // 收口后延迟：给 ingest 一轮时间把末尾消息采完
 const BACKFILL_STARTUP_DELAY_MS = 90_000;  // 启动补摘延迟：等 worker 首轮采集写完最新会话
 const BACKFILL_INTERVAL_MS = 6 * 3_600_000;  // 兜底补摘间隔
+const ROUND_WINDOW_MS = 7 * 86_400_000;      // 常规轮次回溯窗（非冻结会话）
+const BOOTSTRAP_WINDOW_MS = 3650 * 86_400_000; // 引导期全量回溯窗（10 年 ≈ 不设限）
+/** 轮次闭合引导游标：功能上线后的首次补摘扫描不设时间窗、全量回溯历史积压会话；
+ *  跑完即写标记，此后恢复常规 7 天窗口（避免每次启动都重扫全部历史） */
+const ROUNDS_BOOTSTRAP_KEY = 'roundsBootstrapDone';
 const USER_CHARS = 300;       // 对话稿里用户消息截断（用户输入是摘要的核心素材，给足）
 const AI_CHARS = 400;         // AI 输出截断：太短会把结论拦腰截掉，总量由 MAX_TRANS_CHARS 兜住
 const MAX_TRANS_CHARS = 12000;
@@ -122,9 +127,17 @@ export function backfillSummaries(): number {
   for (const r of rows) enqueue(r.tool, r.sessionId, true, 'finalize');
   let unclosed = 0;
   try {
-    const rounds = agentRadar.sessionsWithUnclosedRounds(MIN_SCORE, 200);
+    // 引导机制：首次扫描（游标未写）全量回溯历史积压，让断点续接/项目记忆/定稿检索开箱有货；
+    // 跑完写标记，此后走常规 7 天窗口（今天仍活跃的等明天日界闭合）
+    const bootstrapped = !!appConfig.getConfig(ROUNDS_BOOTSTRAP_KEY);
+    const rounds = agentRadar.sessionsWithUnclosedRounds(
+      MIN_SCORE, 500, bootstrapped ? ROUND_WINDOW_MS : BOOTSTRAP_WINDOW_MS);
     for (const r of rounds) enqueue(r.tool, r.sessionId, true, 'finalize');
     unclosed = rounds.length;
+    if (!bootstrapped) {
+      appConfig.saveConfig({ roundsBootstrapDone: true });
+      logger.info('[RadarDigest] 轮次闭合引导：首次扫描全量回溯 %s 个历史会话（此后走 %s 天窗口）', unclosed, ROUND_WINDOW_MS / 86_400_000);
+    }
   } catch { /* 轮次表未迁移（只读连接早于 worker 迁移打开）时跳过 */ }
   if (queue.length) void pump();
   if (rows.length || unclosed) logger.info('[RadarDigest] 存量补摘要入队 %s 个会话（含未闭合轮次 %s 个）', rows.length + unclosed, unclosed);

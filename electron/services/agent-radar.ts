@@ -455,10 +455,10 @@ class AgentRadarService {
     return db ? db.sessionsNeedingSummary(minScore, limit) : [];
   }
 
-  /** 未闭合轮次的会话（日界闭合/简报前置闭合扫描用） */
-  sessionsWithUnclosedRounds(minScore = 3, limit = 200): SessionRow[] {
+  /** 未闭合轮次的会话（补摘扫描用；windowMs 传超大值可全量回溯历史积压，见 radar-digest 引导机制） */
+  sessionsWithUnclosedRounds(minScore = 3, limit = 200, windowMs = 7 * 86_400_000): SessionRow[] {
     const db = this.queryDb();
-    return db ? db.sessionsWithUnclosedRounds(minScore, limit) : [];
+    return db ? db.sessionsWithUnclosedRounds(minScore, limit, windowMs) : [];
   }
 
   /** 轮次游标：最后一轮闭合到的消息数（摘要闭合门槛用；表未迁移时回退 0） */

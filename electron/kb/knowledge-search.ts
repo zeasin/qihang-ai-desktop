@@ -1,0 +1,128 @@
+/**
+ * 知识库 —— 统一全文检索 + 项目记忆档案列表（knowledge-search.ts）
+ *
+ * 知识库页（/knowledge）的后端聚合层：
+ *   - knowledgeSearch(q)：三路并发聚合——笔记（kb FTS5）、外部 AI 会话（radar 库，消息级+会话级
+ *     合并去重）、轮次定稿（radar_session_round）。全部同步 SQLite 查询，毫秒级，无 AI 调用。
+ *   - listProjectMemories()：枚举默认笔记库「AI活动/项目/*.md」项目档案（雷达项目记忆蒸馏落盘），
+ *     从文件头解析覆盖轮数与更新时间，供项目记忆页展示与跳转笔记打开。
+ */
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import * as db from '../services/database';
+import { searchNotes, searchSessions, radarAvailable } from './kb-index';
+import { agentRadar } from '../services/agent-radar';
+import { MEMORY_SAVE_DIR } from '../radar/radar-project-memory';
+import logger from '../services/logger';
+
+export interface KnowledgeSearchResult {
+  ok: boolean;
+  error?: string;
+  notes: Array<{ absPath: string; project: string; rel: string; title: string; snippet: string; mtimeMs: number; libId: number | null }>;
+  sessions: Array<{ tool: string; sessionId: string; title: string; projectDir: string; snippet: string; state: string; updatedAt: number }>;
+  rounds: Array<{ tool: string; sessionId: string; title: string; projectDir?: string; roundNo?: number; summary: string; closedAt: number }>;
+}
+
+/** 笔记命中 → 定位所属笔记库 id（统一检索点击后带 lib+file 跳笔记视图打开） */
+function resolveLibId(absPath: string): number | null {
+  try {
+    const libs = db.project.list() as Array<{ id: number; dir: string }>;
+    for (const l of libs) {
+      if (l.dir && absPath.startsWith(path.resolve(l.dir))) return Number(l.id);
+    }
+  } catch { /* 无笔记库 */ }
+  return null;
+}
+
+export function knowledgeSearch(q: string): KnowledgeSearchResult {
+  const queryStr = String(q || '').trim();
+  const empty: KnowledgeSearchResult = { ok: true, notes: [], sessions: [], rounds: [] };
+  if (!queryStr) return empty;
+
+  // ① 笔记（FTS5 trigram，短词降级标题 LIKE）
+  let notes: KnowledgeSearchResult['notes'] = [];
+  try {
+    notes = searchNotes(queryStr, 12).hits.map((h) => ({
+      absPath: h.absPath, project: h.project, rel: h.rel, title: h.title,
+      snippet: h.snippet, mtimeMs: h.mtimeMs, libId: resolveLibId(h.absPath),
+    }));
+  } catch (e: any) {
+    logger.warn('[KnowledgeSearch] 笔记检索失败: %s', e?.message || e);
+  }
+
+  // ② 外部 AI 会话（消息级 FTS 命中给片段 + 会话级标题/摘要兜底，同一会话只出一条）
+  let sessions: KnowledgeSearchResult['sessions'] = [];
+  try {
+    if (radarAvailable()) {
+      sessions = searchSessions(queryStr, 10).map((s) => ({
+        tool: s.tool, sessionId: s.sessionId, title: s.title, projectDir: s.projectDir,
+        snippet: s.snippet, state: s.state, updatedAt: s.updatedAt,
+      }));
+    }
+  } catch (e: any) {
+    logger.warn('[KnowledgeSearch] 会话检索失败: %s', e?.message || e);
+  }
+
+  // ③ 轮次定稿（比原始消息精炼的工作轮摘要卡）
+  let rounds: KnowledgeSearchResult['rounds'] = [];
+  try {
+    if (radarAvailable()) {
+      rounds = (agentRadar.searchRounds(queryStr, 8) || []).map((r) => ({
+        tool: r.tool, sessionId: r.sessionId, title: r.title, projectDir: r.projectDir,
+        roundNo: r.roundNo, summary: r.summary, closedAt: Number(r.closedAt) || 0,
+      }));
+    }
+  } catch (e: any) {
+    logger.warn('[KnowledgeSearch] 定稿检索失败: %s', e?.message || e);
+  }
+
+  return { ok: true, notes, sessions, rounds };
+}
+
+export interface ProjectMemoryFile {
+  name: string;        // 项目名（文件名去 .md）
+  rel: string;         // 相对默认笔记库的路径（跳笔记打开用）
+  mtimeMs: number;
+  rounds: number;      // 档案头声明的覆盖轮数（解析不到为 0）
+  updatedLabel: string; // 档案头声明的更新日期
+}
+
+/** 项目记忆档案列表：枚举默认笔记库「AI活动/项目/*.md」，解析档案头元信息 */
+export function listProjectMemories(): { ok: boolean; libId: number | null; libName: string; files: ProjectMemoryFile[]; error?: string } {
+  let lib: { id: number; name: string; dir: string } | null = null;
+  try { lib = db.project.getDefault() || (db.project.list() as any[])[0] || null; } catch { /* 无笔记库 */ }
+  if (!lib?.dir || !fs.existsSync(lib.dir)) return { ok: true, libId: null, libName: '', files: [] };
+  const root = path.resolve(lib.dir);
+  const dir = path.resolve(root, MEMORY_SAVE_DIR);
+  const files: ProjectMemoryFile[] = [];
+  try {
+    if (fs.existsSync(dir)) {
+      for (const f of fs.readdirSync(dir)) {
+        if (!f.endsWith('.md')) continue;
+        const abs = path.join(dir, f);
+        let st: fs.Stats;
+        try { st = fs.statSync(abs); } catch { continue; }
+        if (!st.isFile()) continue;
+        // 档案头：`> 更新：2026-12-17 · 覆盖最近 12 轮会话定稿…`（蒸馏产出格式，手工改坏就显示 0）
+        let rounds = 0;
+        let updatedLabel = '';
+        try {
+          const head = fs.readFileSync(abs, 'utf-8').slice(0, 600);
+          const m = head.match(/^>\s*更新：(\d{4}-\d{2}-\d{2})(?:\s*·\s*覆盖最近\s*(\d+)\s*轮)?/m);
+          if (m) { updatedLabel = m[1]; rounds = Number(m[2]) || 0; }
+        } catch { /* 读失败不影响列表 */ }
+        files.push({
+          name: f.replace(/\.md$/i, ''),
+          rel: path.relative(root, abs).replace(/\\/g, '/'),
+          mtimeMs: st.mtimeMs,
+          rounds,
+          updatedLabel,
+        });
+      }
+    }
+  } catch (e: any) {
+    return { ok: false, libId: Number(lib.id), libName: lib.name, files: [], error: e?.message || String(e) };
+  }
+  files.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  return { ok: true, libId: Number(lib.id), libName: lib.name, files };
+}

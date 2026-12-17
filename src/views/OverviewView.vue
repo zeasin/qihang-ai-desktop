@@ -64,11 +64,6 @@
 
       </template>
 
-      <!-- ========== 智能体雷达（原独立雷达页整体并入，不依赖笔记库） ========== -->
-      <section class="radar-embed-sec">
-        <AgentRadarView embedded />
-      </section>
-
       <template v-if="notesLoaded && kbCount">
       <div class="grid2">
       <div class="col">
@@ -135,12 +130,11 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue';
+import { ref, computed, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import { marked } from 'marked';
 import NotesGate from '@/components/NotesGate.vue';
 import AppIcon from '@/components/AppIcon.vue';
-import AgentRadarView from './AgentRadarView.vue';
 
 const API = window.electronAPI;
 const router = useRouter();
@@ -148,7 +142,7 @@ const router = useRouter();
 const kbCount = ref(0);
 const notesLoaded = ref(false);
 
-const openNotes = () => router.push('/notes');
+const openNotes = () => router.push('/knowledge/notes');
 const openConfig = () => router.push('/config');
 
 const stats = ref({
@@ -260,11 +254,11 @@ async function goBriefHistory() {
     const y = new Date();
     y.setDate(y.getDate() - 1);
     const key = y.getFullYear() + '-' + String(y.getMonth() + 1).padStart(2, '0') + '-' + String(y.getDate()).padStart(2, '0');
-    router.push({ path: '/notes', query: { lib: String(lib.id), file: '日报/AI活动/' + key + '.md' } });
+    router.push({ path: '/knowledge/notes', query: { lib: String(lib.id), file: '日报/AI活动/' + key + '.md' } });
   } catch { /* 忽略 */ }
 }
 
-// ========== 智能体雷达：已整体并入本页（AgentRadarView embedded），此处不再单独拉数 ==========
+// ========== 智能体雷达：已整体搬进知识库概览页（/knowledge/overview），今天页不再嵌雷达 ==========
 
 function relTime(diff: number): string {
   if (diff < 60_000) return '刚刚';
@@ -285,7 +279,7 @@ function fileTime(ts: number): string {
 
 // 工作日志条目点击：打开笔记库里对应的最近更新文档
 function openNoteFile(f: any) {
-  router.push({ path: '/notes', query: { lib: String(f.projectId), file: f.rel } });
+  router.push({ path: '/knowledge/notes', query: { lib: String(f.projectId), file: f.rel } });
 }
 
 async function toggleTodo(t: any) {
@@ -404,9 +398,6 @@ onMounted(() => {
   void loadBriefModels();
   loadBrief();
 });
-onUnmounted(() => {
-  API.removeAllListeners('radar:event');
-});
 </script>
 
 <style scoped>
@@ -494,8 +485,6 @@ onUnmounted(() => {
   line-height: 1.6;
 }
 
-/* ========== 智能体雷达（整体嵌入板块） ========== */
-.radar-embed-sec { margin-top: 16px; }
 
 /* ========== 等你处理 ========== */
 .todo-panel { display: flex; flex-direction: column; }

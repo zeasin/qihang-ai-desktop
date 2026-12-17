@@ -67,6 +67,7 @@ import { startMobileGateway, stopMobileGateway, mobileGatewayStatus, requestMobi
 import { startFrpc, stopFrpc, restartFrpc, frpcStatus, resolveFrpcPaths } from './mobile/frpc';
 import { startKbMcpServer, stopKbMcpServer, kbServerStatus, regenKbToken, manualReindex } from './kb/kb-server';
 import * as kbIndex from './kb/kb-index';
+import { knowledgeSearch, listProjectMemories } from './kb/knowledge-search';
 import logger from './services/logger';
 import { extractDigest, syncCheckedDone, checkDigestTodo, checkDigestFollowup } from './services/note-digest';
 import { notify } from './services/notify';
@@ -1453,6 +1454,10 @@ ipcMain.handle('radar:resume', () => resumeCards(8));
 ipcMain.handle('radar:usage', (_, days) => agentRadar.usageStats(Number(days) || 14));
 // 项目记忆蒸馏（手动触发）：忽略去重游标全部重蒸，落盘笔记库「AI活动/项目/」
 ipcMain.handle('radar:memory-distill', async () => distillProjectsManual());
+// 知识库页：统一全文检索（笔记 / 外部 AI 会话 / 轮次定稿三路聚合）
+ipcMain.handle('knowledge:search', (_, q) => knowledgeSearch(String(q || '')));
+// 知识库页：项目记忆档案列表（默认笔记库「AI活动/项目/*.md」）
+ipcMain.handle('knowledge:memory-list', () => listProjectMemories());
 ipcMain.handle('radar:sessions', (_, { tool, q, page, pageSize }) => {
   try {
     if (q && String(q).trim()) {

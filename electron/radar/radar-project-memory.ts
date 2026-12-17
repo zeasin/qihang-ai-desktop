@@ -20,7 +20,9 @@ import { generateWithPi } from '../services/ai-tools';
 import { sanitizeName } from './radar-note-save';
 import logger from '../services/logger';
 
-const SAVE_DIR = 'AI活动/项目';
+/** 项目档案落盘目录（知识库「项目记忆」页枚举同一目录） */
+export const MEMORY_SAVE_DIR = 'AI活动/项目';
+const SAVE_DIR = MEMORY_SAVE_DIR;
 const MIN_SCORE = 3;            // 与会话摘要门槛一致
 const MAX_ROUNDS = 40;          // 进 AI 的轮次上限（按闭合时间取最近）
 const PER_ROUND_CHARS = 500;    // 单轮定稿截断（卡片 8 行内，500 字保主体）

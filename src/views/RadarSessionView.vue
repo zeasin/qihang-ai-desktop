@@ -178,7 +178,7 @@ const summaryHtml = computed(() => {
 function goBack() {
   // 从哪来回哪去：今天页雷达区进入则回今天页，会话档案进入则回会话列表
   if (window.history.length > 1) router.back();
-  else router.push('/radar/all');
+  else router.push('/knowledge/sessions');
 }
 
 async function loadInfo() {

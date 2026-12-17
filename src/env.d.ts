@@ -144,6 +144,10 @@ interface ElectronAPI {
       Promise<{ ok: boolean; report?: string; weekKey?: string; generatedAt?: string; fromCache?: boolean; empty?: boolean; savedRel?: string; savedError?: string; error?: string }>;
     followup: (tool: string, sessionId: string, text: string) => Promise<{ ok: boolean; error?: string }>;
   };
+  knowledge: {
+    search: (q: string) => Promise<{ ok: boolean; notes: any[]; sessions: any[]; rounds: any[]; error?: string }>;
+    memoryList: () => Promise<{ ok: boolean; libId: number | null; libName: string; files: any[]; error?: string }>;
+  };
   mcp: {
     list: () => Promise<{ ok: boolean; servers: any[]; error?: string }>;
     save: (servers: unknown[]) => Promise<{ ok: boolean; servers: any[]; fingerprintChanged?: boolean; error?: string }>;
