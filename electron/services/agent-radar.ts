@@ -251,6 +251,17 @@ class AgentRadarService {
     }
   }
 
+  /** 存档终稿写回（转交 worker 写入端；存档时点的定稿，之后新一轮摘要不覆盖它） */
+  saveArchiveSnapshot(tool: string, sessionId: string, summary: string, msgCount: number): boolean {
+    if (!this.worker) return false;
+    try {
+      this.worker.postMessage({ type: 'save-archive-snapshot', tool, sessionId, summary, msgCount });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   /** 无价值标记写回（转交 worker 写入端；worker 未运行时返回 false 由调用方提示） */
   setMuted(tool: string, sessionId: string, muted: boolean): boolean {
     if (!this.worker) return false;

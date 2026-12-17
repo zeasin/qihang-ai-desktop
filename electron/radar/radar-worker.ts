@@ -26,6 +26,7 @@ type WorkerInMessage = StartPayload | { type: 'scan-now' } | { type: 'stop' }
   | { type: 'unfreeze'; tool: string; sessionId: string }
   | { type: 'set-frozen'; tool: string; sessionId: string }
   | { type: 'save-summary'; tool: string; sessionId: string; summary: string; msgCount: number; category?: string }
+  | { type: 'save-archive-snapshot'; tool: string; sessionId: string; summary: string; msgCount: number }
   | { type: 'save-title'; tool: string; sessionId: string; title: string }
   | { type: 'save-muted'; tool: string; sessionId: string; muted: boolean };
 
@@ -150,6 +151,11 @@ if (parentPort) {
         const tool = String(msg.tool || '');
         const sessionId = String(msg.sessionId || '');
         if (db && tool && sessionId) db.saveSummary(tool, sessionId, String(msg.summary || ''), Number(msg.msgCount) || 0, String(msg.category || ''));
+      } else if (msg.type === 'save-archive-snapshot') {
+        // 存档终稿写回：存档时点的定稿，之后新一轮摘要不覆盖它
+        const tool = String(msg.tool || '');
+        const sessionId = String(msg.sessionId || '');
+        if (db && tool && sessionId) db.saveArchiveSnapshot(tool, sessionId, String(msg.summary || ''), Number(msg.msgCount) || 0);
       } else if (msg.type === 'save-title') {
         const tool = String(msg.tool || '');
         const sessionId = String(msg.sessionId || '');

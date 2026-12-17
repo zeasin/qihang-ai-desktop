@@ -31,6 +31,11 @@ const DEFAULT_MAX_THINKING = 16 * 1024;
 const DEFAULT_MAX_TOOLS = 16 * 1024;
 /** 消息数不变但源时间变化时，只重刷末尾 N 条（seq 按过滤空消息后的编号规则计算） */
 const TAIL_REFRESH_MESSAGES = 6;
+/**
+ * 存档扫描宽限期（7 天）：手动存档后的会话仍继续扫描（resume 的新一轮工作可见、可生成新摘要），
+ * 超过宽限期彻底停扫——连元数据同步都跳过，每轮只剩列表枚举 + 内存指纹比对的开销。
+ */
+const ARCHIVE_SCAN_GRACE_MS = 7 * 86_400_000;
 
 export interface ToolStat {
   tool: string;
@@ -163,6 +168,8 @@ export class RadarIngestLoop {
     this.lastRound = { startedAt, finishedAt: startedAt, reason, tools: stats };
 
     const frozenSet = this.db.frozenIds();
+    // 存档宽限期：超期会话彻底停扫；宽限期内（含刚存档）照常扫描
+    const staleFrozen = this.db.staleFrozenIds(ARCHIVE_SCAN_GRACE_MS);
 
     for (const collector of this.collectors) {
       const stat: ToolStat = {
@@ -200,9 +207,9 @@ export class RadarIngestLoop {
         stat.listed = sessions.length;
         stat.excluded = sessions.filter((s) => s.excluded).length;
 
-        // 1) 元数据 upsert（排除的目录不采集）
+        // 1) 元数据 upsert（排除的目录不采集；存档超宽限期的不再维护）
         const metas = sessions
-          .filter((s) => !s.excluded)
+          .filter((s) => !s.excluded && !staleFrozen.has(`${collector.tool}/${s.info.id}`))
           .map((s) => ({
             tool: collector.tool,
             sessionId: s.info.id,
@@ -214,11 +221,13 @@ export class RadarIngestLoop {
           }));
         this.db.upsertSessionMeta(metas);
 
-        // 2) 变更检测 → delta/full 写本地（冻结/排除的跳过）；会话间让出事件循环，避免长同步解析饿死同线程的探针/消息
+        // 2) 变更检测 → delta/full 写本地（排除的、存档超宽限期的跳过；
+        //    宽限期内的存档会话照常扫描，resume 的新一轮工作可见）
+        // 会话间让出事件循环，避免长同步解析饿死同线程的探针/消息
         let writeErrors = 0;
         let firstError = '';
         for (const s of sessions) {
-          if (s.excluded || frozenSet.has(`${collector.tool}/${s.info.id}`)) continue;
+          if (s.excluded || staleFrozen.has(`${collector.tool}/${s.info.id}`)) continue;
           try {
             const outcome = await this.syncSession(collector, s.info, s.updatedAtMs);
             if (outcome === 'written') stat.written += 1;

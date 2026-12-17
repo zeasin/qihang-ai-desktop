@@ -35,6 +35,12 @@ export interface SessionRow {
   stateChangedAt: number;
   frozen: number;
   frozenReason: string;
+  /** 存档时刻（宽限期 7 天从它起算；0 = 未存档/旧数据） */
+  frozenAt?: number;
+  /** 存档终稿：存档时点提炼的定稿；存档后新一轮工作的摘要写在 summary，互不覆盖 */
+  archiveSummary?: string;
+  /** 存档终稿对应的消息数（新一轮摘要只取它之后的新增对话） */
+  archiveMsgCount?: number;
   missingSince: number;
   /** 规则价值分 0-5（worker 在会话收口时计算落库）：≥3 视为高价值，作为 AI 摘要门槛 */
   valueScore?: number;
@@ -105,6 +111,9 @@ export class RadarDb {
         state_changed_at INTEGER NOT NULL DEFAULT 0,
         frozen          INTEGER NOT NULL DEFAULT 0,
         frozen_reason   TEXT NOT NULL DEFAULT '',
+        frozen_at       INTEGER NOT NULL DEFAULT 0,
+        archive_summary TEXT NOT NULL DEFAULT '',
+        archive_msg_count INTEGER NOT NULL DEFAULT 0,
         missing_since   INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (tool, session_id)
       );
@@ -154,6 +163,18 @@ export class RadarDb {
     }
     if (!cols.includes('muted')) {
       this.db.exec('ALTER TABLE radar_session ADD COLUMN muted INTEGER NOT NULL DEFAULT 0');
+    }
+    // 增量迁移：存档新规则（2026-12-17）——frozen_at 存档时刻（宽限期 7 天从它起算）、
+    // archive_summary 存档终稿（存档时点的定稿，之后新一轮摘要不覆盖它）、
+    // archive_msg_count 终稿对应的消息数（新一轮摘要只取它之后的新增对话）。
+    // 存量冻结行一次性回填：frozen_at 取状态变更时间（兜底源更新时间）；
+    // 已有摘要的直接升格为终稿（旧规则下冻结会话不会再有新内容，现有摘要就是事实终稿）
+    if (!cols.includes('frozen_at')) {
+      this.db.exec("ALTER TABLE radar_session ADD COLUMN frozen_at INTEGER NOT NULL DEFAULT 0");
+      this.db.exec("ALTER TABLE radar_session ADD COLUMN archive_summary TEXT NOT NULL DEFAULT ''");
+      this.db.exec("ALTER TABLE radar_session ADD COLUMN archive_msg_count INTEGER NOT NULL DEFAULT 0");
+      this.db.exec(`UPDATE radar_session SET frozen_at = CASE WHEN state_changed_at > 0 THEN state_changed_at ELSE source_updated_at END WHERE frozen = 1 AND frozen_at = 0`);
+      this.db.exec(`UPDATE radar_session SET archive_summary = summary, archive_msg_count = message_count WHERE frozen = 1 AND summary <> ''`);
     }
   }
 
@@ -376,12 +397,38 @@ export class RadarDb {
     this.withTx(() => { for (const id of sessionIds) stmt.run(now, tool, id); });
   }
 
-  /** 冻结/解冻 */
+  /** 冻结/解冻。存档写 frozen_at（宽限期起点）；解冻清空终稿快照（回到普通会话重新采集提炼） */
   setFrozen(tool: string, sessionIds: string[], frozen: boolean, reason: string): void {
-    const stmt = this.db.prepare(
-      'UPDATE radar_session SET frozen = ?, frozen_reason = ? WHERE tool = ? AND session_id = ?',
-    );
-    this.withTx(() => { for (const id of sessionIds) stmt.run(frozen ? 1 : 0, frozen ? reason : '', tool, id); });
+    const now = Date.now();
+    const stmt = this.db.prepare(`
+      UPDATE radar_session SET frozen = ?, frozen_reason = ?,
+        frozen_at = CASE WHEN ? = 1 THEN ? ELSE 0 END,
+        archive_summary = CASE WHEN ? = 1 THEN archive_summary ELSE '' END,
+        archive_msg_count = CASE WHEN ? = 1 THEN archive_msg_count ELSE 0 END
+      WHERE tool = ? AND session_id = ?
+    `);
+    this.withTx(() => {
+      for (const id of sessionIds) {
+        stmt.run(frozen ? 1 : 0, frozen ? reason : '', frozen ? 1 : 0, now, frozen ? 1 : 0, frozen ? 1 : 0, tool, id);
+      }
+    });
+  }
+
+  /** 存档超过宽限期的会话集合（ingest 彻底停扫；宽限期内继续扫描，resume 的新一轮工作可见） */
+  staleFrozenIds(graceMs: number): Set<string> {
+    const cutoff = Date.now() - graceMs;
+    const rows = this.db.prepare(
+      'SELECT tool, session_id FROM radar_session WHERE frozen = 1 AND frozen_at > 0 AND frozen_at < ?',
+    ).all(cutoff) as any[];
+    return new Set(rows.map((r) => `${r.tool}/${r.session_id}`));
+  }
+
+  /** 存档终稿写回（worker 写入端专用）：存档时点的定稿摘要与其消息游标，之后不被新一轮摘要覆盖 */
+  saveArchiveSnapshot(tool: string, sessionId: string, summary: string, msgCount: number): void {
+    this.db.prepare(`
+      UPDATE radar_session SET archive_summary = ?, archive_msg_count = ?
+      WHERE tool = ? AND session_id = ?
+    `).run(summary || '', msgCount || 0, tool, sessionId);
   }
 
   /** 所有已采集会话 id（缺失判定） */
@@ -974,7 +1021,9 @@ function rowToSession(r: any): SessionRow {
     capturedAt: r.captured_at, syncedAt: r.synced_at, lastSyncedSeq: r.last_synced_seq,
     // 读路径带出防僵尸投影（effective_state）；worker 内部写入路径无该列，回退原始 state
     state: r.effective_state ?? r.state, stateChangedAt: r.state_changed_at, frozen: r.frozen,
-    frozenReason: r.frozen_reason, missingSince: r.missing_since,
+    frozenReason: r.frozen_reason, frozenAt: r.frozen_at ?? 0,
+    archiveSummary: r.archive_summary || '', archiveMsgCount: r.archive_msg_count ?? 0,
+    missingSince: r.missing_since,
     valueScore: r.value_score ?? 0, summary: r.summary || '',
     summaryMsgCount: r.summary_msg_count ?? 0, summaryAt: r.summary_at ?? 0,
     category: r.category || '', muted: r.muted ?? 0,

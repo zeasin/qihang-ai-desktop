@@ -3,6 +3,9 @@
  *  - 实时摘要：会话收口（idle）触发，只要有新内容就「滚动修订」——旧摘要 + 新增片段
  *    增量更新，单次成本 ∝ 新增量，摘要跟随会话最新状态（日报/问雷达/检索随时可用）；
  *  - 终结校准：手动存档立即，或搁置超过静默期（2 天）后全文重摘一次，沉淀终稿防漂移；
+ *  - 存档新规则（2026-12-17）：存档即定稿——首次成稿快照进 archive_summary（终稿）；
+ *    存档后 7 天宽限期内仍会采集，resume 的新一轮工作只生成新摘要（写 summary），终稿不动；
+ *    存档超 7 天 ingest 彻底停扫（见 radar-ingest 的 ARCHIVE_SCAN_GRACE_MS）；
  * 两者共用一个串行队列与同一份「会话卡片」格式，终结后实时摘要被终稿覆盖。
  * → 全文/增量对话稿（清洗工具标记 + 头尾双窗口：开头保意图、结尾保结论） → generateWithPi 一次性提炼
  * → 结果经 worker 写回 radar_session.summary。限流环境下失败静默丢弃，下次触发自然重试。
@@ -212,13 +215,17 @@ export async function digestOne(tool: string, sessionId: string, mode: DigestMod
   const delta = (Number(info.messageCount) || 0) - (Number(info.summaryMsgCount) || 0);
   if (!force) {
     if (mode === 'realtime') {
+      // 存档会话不走实时滚动：滚动会改写旧摘要（存档终稿），存档后的更新只走 finalize 另起新一轮摘要
+      if (info.frozen) return;
       // 实时摘要不限轮次：只要有新内容（delta>0）就滚动修订；无新内容的收口不花一次调用
       if (delta <= 0) return;
     } else {
       // 终结校准：手动存档（冻结）立即全文重摘；未存档的会话搁置超过静默期（2 天无新消息）
       // 视为一轮工作完结校准一次。新增门槛 MIN_NEW_MSGS，另覆盖源重采缩水（delta<0）的强制重摘。
+      // 存档后还没有终稿快照的必须摘一次（存档即定稿），不受 delta 门槛限制。
+      const needsTerminal = !!info.frozen && !String(info.archiveSummary || '').trim();
       if (!info.frozen && Date.now() - Number(info.sourceUpdatedAt || 0) < DIGEST_STALE_MS) return;
-      if (info.summary && delta < MIN_NEW_MSGS && delta >= 0) return;
+      if (!needsTerminal && info.summary && delta < MIN_NEW_MSGS && delta >= 0) return;
     }
     // 人工标记无价值的会话不进摘要（详情页手动重摘走 force，不受此限）
     if (Number(info.muted) === 1) return;
@@ -257,10 +264,17 @@ export async function digestOne(tool: string, sessionId: string, mode: DigestMod
       freshTranscript.join('\n'),
     ].join('\n');
   } else {
-    const transcript = buildTranscript(msgs);
+    // 存档后的新一轮：终稿已定，只取存档时点之后的新增对话生成新摘要（终稿与上一轮摘要都不动）
+    const archiveSummary = String(info.archiveSummary || '').trim();
+    const archiveMsgCount = Number(info.archiveMsgCount || 0);
+    const newRoundOnly = !!info.frozen && !!archiveSummary
+      && archiveMsgCount > 0 && archiveMsgCount <= msgs.length;
+    const transcript = buildTranscript(newRoundOnly ? msgs.slice(archiveMsgCount) : msgs);
     if (transcript.length < 3) return;
     prompt = [
-      '下面是一场 AI 编码工具会话的对话稿（用户/AI 交替）。请提炼成一张「会话卡片」，严格按以下格式输出（markdown，不超过 8 行）：',
+      newRoundOnly
+        ? '下面是一场 AI 编码工具会话「存档后重新开启」的新一轮对话稿（用户/AI 交替）。请只针对这一轮新增内容提炼成一张新的「会话卡片」，不要推测或编造之前轮次的内容，严格按以下格式输出（markdown，不超过 8 行）：'
+        : '下面是一场 AI 编码工具会话的对话稿（用户/AI 交替）。请提炼成一张「会话卡片」，严格按以下格式输出（markdown，不超过 8 行）：',
       '',
       CARD_RULES,
       '',
@@ -280,7 +294,12 @@ export async function digestOne(tool: string, sessionId: string, mode: DigestMod
   logger.info('[RadarDigest] 会话摘要使用模型: %s', digestModel || '(pi 默认)');
   const summary = (await generateWithPi({ prompt, sessionId: 'radar_digest_' + Date.now(), modelPattern: digestModel, timeoutMs: 120_000, releaseAfterRun: true })).trim();
   if (!summary) return;
-  agentRadar.saveSummary(tool, sessionId, summary.slice(0, 2000), info.messageCount || 0, parseCategory(summary));
+  const finalText = summary.slice(0, 2000);
+  agentRadar.saveSummary(tool, sessionId, finalText, info.messageCount || 0, parseCategory(summary));
+  // 存档终稿快照：首次对冻结会话成稿时把结果定格（之后新一轮摘要写 summary，不再覆盖终稿）
+  if (info.frozen && !String(info.archiveSummary || '').trim()) {
+    agentRadar.saveArchiveSnapshot(tool, sessionId, finalText, info.messageCount || 0);
+  }
   const title = upgradeTitle(tool, sessionId, summary, info.title || '');
   // 落盘导出副本（默认笔记库 AI活动/会话/）：让摘要回到数据主体，AI 对话/笔记搜索/今天页提炼可见
   reportSummaryNote(

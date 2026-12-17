@@ -43,8 +43,12 @@
         <p class="text-muted">加载中…</p>
       </div>
       <article v-else-if="info?.summary" class="summary-article">
-        <div class="sum-tag"><i class="bar"></i>会话摘要</div>
+        <div class="sum-tag"><i class="bar"></i>{{ hasNewRound ? '最新一轮（存档后重新开启）' : '会话摘要' }}</div>
         <div class="sum-body markdown-body" v-html="summaryHtml"></div>
+        <template v-if="hasNewRound">
+          <div class="sum-tag archive-tag"><i class="bar"></i>存档终稿</div>
+          <div class="sum-body markdown-body archive-body" v-html="archiveHtml"></div>
+        </template>
       </article>
     </div>
   </div>
@@ -88,6 +92,18 @@ const summaryAtText = computed(() => {
 // 渲染前清洗模板噪音（codex 照抄的 Task handoff 开头）
 const summaryHtml = computed(() => {
   const s = cleanSummaryText(info.value?.summary || '');
+  try { return marked(s, { async: false }) as string; } catch { return s; }
+});
+
+// 存档新规则：archive_summary 是存档时点的终稿；存档后 resume 的新一轮摘要写在 summary。
+// 两份内容不同时（= 存档后又干了一轮活）分开展示，互不覆盖。
+const hasNewRound = computed(() => {
+  const a = String(info.value?.archiveSummary || '').trim();
+  const s = String(info.value?.summary || '').trim();
+  return !!a && !!s && a !== s;
+});
+const archiveHtml = computed(() => {
+  const s = cleanSummaryText(info.value?.archiveSummary || '');
   try { return marked(s, { async: false }) as string; } catch { return s; }
 });
 
@@ -159,5 +175,10 @@ onMounted(async () => {
   padding: 18px 22px;
   font-size: 13.5px;
   line-height: 1.85;
+}
+.archive-tag { margin-top: 22px; }
+.archive-body {
+  background: var(--surface-2, var(--surface));
+  color: var(--text-secondary);
 }
 </style>
