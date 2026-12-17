@@ -6,10 +6,7 @@ import * as db from './database';
 import { walkMd, splitIgnore } from './project-scan';
 import logger from './logger';
 
-const MAX_FILES_PER_PROJECT = 300;
-const MAX_SCAN_BYTES = 2 * 1024 * 1024;
-// 锚点文件（TODO 清单、日期命名的日志）无条件扫描，但日志文件按最新 N 个截断防膨胀
-const MAX_ANCHOR_FILES = 60;
+// 锚点文件（TODO 清单、日期命名的日志）优先排在前面（重复文本优先取清单/新日志），但不再截断数量
 
 // mtime：条目所在文件的最后修改时间（判断条目新鲜度）；section：条目所属的最近标题（判断条目属于哪个主题块）
 export interface DigestTodo { project_id: number; project: string; file: string; line: number; text: string; done: boolean; mtime: number; section: string; }
@@ -31,18 +28,11 @@ function cleanText(s: string): string {
   return t.length > 160 ? t.slice(0, 160) + '…' : t;
 }
 
-/** 取样：锚点文件（待办清单/日期日志）无条件纳入，其余按最近修改填满预算 */
+/** 取样：扫描范围内全部 md 文件都纳入；锚点文件在前、其余按最近修改从新到旧（保证同文本优先取新记录） */
 function selectFiles(cands: Candidate[]): Candidate[] {
-  const anchors = cands.filter(c => c.anchor).sort((a, b) => b.m - a.m).slice(0, MAX_ANCHOR_FILES);
-  const picked = anchors.slice();
-  let bytes = anchors.reduce((s, c) => s + c.size, 0);
+  const anchors = cands.filter(c => c.anchor).sort((a, b) => b.m - a.m);
   const rest = cands.filter(c => !c.anchor).sort((a, b) => b.m - a.m);
-  for (const c of rest) {
-    if (picked.length - anchors.length >= MAX_FILES_PER_PROJECT || bytes >= MAX_SCAN_BYTES) break;
-    picked.push(c);
-    bytes += c.size;
-  }
-  return picked;
+  return anchors.concat(rest);
 }
 
 // 复选框待办
@@ -55,8 +45,8 @@ const BARE_DATE_HEADING_RE = /^#{1,4}\s*[(（]?((?:20)?\d{2})[-/.年]\s*(\d{1,2}
 const FOLLOWUP_RE = /(待跟进|需跟进|跟进中|跟进[:：]|跟进一下|跟进安排|跟进进展|跟进结果|跟进情况)/;
 // 结构性噪声：表格行、标题、引用、路径引用
 const NOISE_LINE_RE = /^[|>#]/;
-// 目录/文件噪声：日历、模板、规则说明、AI 元文件
-const NOISE_PATH_RE = /日历|calendar|AGENTS\.md|规则|模板|template|README|决策记录/i;
+// 目录/文件噪声：日历、模板、规则说明、AI 元文件；循环待办.md 由 recurring-todo 单独解析，避免重复进普通待办
+const NOISE_PATH_RE = /日历|calendar|AGENTS\.md|规则|模板|template|README|决策记录|循环待办/i;
 // 日志预览要跳过 frontmatter 与标签行
 const SKIP_PREVIEW_RE = /^(---|tags?:|date?:|title?:|\s*$)/i;
 // 已勾选项保留窗口（天）：更早的勾选不会影响任何条目的新旧判定
@@ -102,7 +92,7 @@ function pushLog(logs: DigestLogSection[], proj: any, rel: string, lines: string
   logs.push({ project_id: proj.id, project: proj.name, file: rel, line, date, heading: '', preview: preview || title, kind });
 }
 
-export function extractDigest(): DigestResult {
+export function extractDigest(projects?: any[]): DigestResult {
   const todos: DigestTodo[] = [];
   const followups: DigestFollowup[] = [];
   const logs: DigestLogSection[] = [];
@@ -116,7 +106,7 @@ export function extractDigest(): DigestResult {
   const RECENT_DOC_DAYS = 7;
   const recentDocsSince = Date.now() - RECENT_DOC_DAYS * 86_400_000;
 
-  for (const proj of db.project.list() as any[]) {
+  for (const proj of (projects || db.project.list() as any[])) {
     // 笔记提炼只认笔记库：代码仓库（type=code）里的 CONTRIBUTING 检查清单这类文档
     // 不是用户的待办，混进概览「等你处理」会误导出处（那边标的是「来自笔记」）
     if (proj.type === 'code') continue;

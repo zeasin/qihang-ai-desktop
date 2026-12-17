@@ -17,8 +17,8 @@ import { listPiModels } from '../services/pi-agent';
 import { askRadar } from '../radar/radar-ask';
 import { getBrief } from '../radar/radar-brief';
 import { agentRadar } from '../services/agent-radar';
-import { extractDigest, checkDigestTodo } from '../services/note-digest';
-import * as projectScan from '../services/project-scan';
+import { checkDigestTodo } from '../services/note-digest';
+import * as pageData from '../services/page-data';
 import logger from '../services/logger';
 
 const BIND_HOST = '127.0.0.1';
@@ -567,6 +567,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
     try {
       if (body?.kind === 'digest') {
         const r = checkDigestTodo(Number(body.projectId), String(body.file || ''), Number(body.line) || 0, String(body.text || ''), done);
+        if (r?.ok) pageData.invalidateDigest();
         if (!r?.ok) return sendJson(res, 200, { ok: false, error: r?.error || '回写笔记失败' });
       } else {
         const id = Number(body?.id);
@@ -590,10 +591,13 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
         .filter((t: any) => t.status !== 'done').slice(0, 8);
     } catch { out.todos = []; }
     try {
-      const d: any = await extractDigest();
-      out.digestTodos = (d?.todos || []).filter((t: any) => !t.done).slice(0, 20);
+      const d: any = await pageData.getDigest();
+      // 与今天页同口径：过滤掉过时/已办/被忽略/稍后的条目
+      const pending = Array.isArray(d?.todayTodos) ? d.todayTodos : (d?.todos || []).filter((t: any) => !t.done);
+      // 移动端暂只展示普通笔记待办（循环待办需记录本轮完成，走桌面今天页勾选）
+      out.digestTodos = pending.filter((t: any) => !t.recurring).slice(0, 20);
     } catch { out.digestTodos = []; }
-    try { out.recentFiles = projectScan.collectRecentFiles(10); } catch { out.recentFiles = []; }
+    try { out.recentFiles = await pageData.getRecentFiles(10); } catch { out.recentFiles = []; }
     try {
       const d2 = agentRadar.dashboard();
       out.radar = {

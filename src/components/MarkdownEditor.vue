@@ -46,7 +46,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue';
+import { computed, nextTick, onMounted, ref } from 'vue';
 import { renderMarkdown } from '@/utils/md-render';
 
 const API = window.electronAPI;
@@ -67,6 +67,8 @@ const props = withDefaults(defineProps<{
   /** 是否显示工具条右侧的「保存 / 取消」（嵌在别的弹窗里时关掉，避免两套按钮） */
   showActions?: boolean;
   placeholder?: string;
+  /** 打开编辑时定位到指定行（1-based；0 表示不定位） */
+  focusLine?: number;
 }>(), {
   filesDir: '',
   filePath: '',
@@ -75,6 +77,7 @@ const props = withDefaults(defineProps<{
   allowImage: true,
   showActions: true,
   placeholder: '在这里写 Markdown；截图可直接粘贴',
+  focusLine: 0,
 });
 
 const emit = defineEmits<{
@@ -155,6 +158,23 @@ async function insertImageFile(file: File) {
 }
 
 // ========== 文本操作 ==========
+
+/** 光标定位到指定行并滚动到可见区域（从待办等入口跳过来时用） */
+function gotoLine(line: number) {
+  const ta = editorEl.value;
+  if (!ta || !line || line < 1) return;
+  const lines = String(props.modelValue || '').split('\n');
+  let pos = 0;
+  for (let i = 0; i < Math.min(line - 1, lines.length); i++) pos += lines[i].length + 1;
+  ta.focus();
+  ta.setSelectionRange(pos, pos);
+  const lh = parseFloat(getComputedStyle(ta).lineHeight) || 20;
+  ta.scrollTop = Math.max(0, (line - 1) * lh - ta.clientHeight / 3);
+}
+
+onMounted(() => {
+  if (props.focusLine) nextTick(() => gotoLine(props.focusLine || 0));
+});
 
 function insertAtCursor(text: string) {
   const ta = editorEl.value;

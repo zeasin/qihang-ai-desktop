@@ -25,6 +25,8 @@ const MIN_SCORE = 3;          // 价值分门槛（computeValueScore 0-5）
 const PROCESS_DELAY_MS = 20_000;  // 收口后延迟：给 ingest 一轮时间把末尾消息采完
 const BACKFILL_STARTUP_DELAY_MS = 90_000;  // 启动补摘延迟：等 worker 首轮采集写完最新会话
 const BACKFILL_INTERVAL_MS = 6 * 3_600_000;  // 兜底补摘间隔
+const DIGEST_FAILURE_LIMIT = 3;
+const DIGEST_FAILURE_COOLDOWN_MS = 30 * 60_000;
 const ROUND_WINDOW_MS = 7 * 86_400_000;      // 常规轮次回溯窗（非冻结会话）
 const BOOTSTRAP_WINDOW_MS = 3650 * 86_400_000; // 引导期全量回溯窗（10 年 ≈ 不设限）
 /** 轮次闭合引导游标：功能上线后的首次补摘扫描不设时间窗、全量回溯历史积压会话；
@@ -74,6 +76,8 @@ const queue: DigestTask[] = [];
 let queued = new Set<string>();
 let chain: Promise<void> = Promise.resolve();
 let started = false;
+let consecutiveDigestFailures = 0;
+let digestCircuitOpenUntil = 0;
 
 export function startRadarDigest(): void {
   if (started) return;
@@ -95,6 +99,7 @@ export function startRadarDigest(): void {
 }
 
 function runBackfill(reason: string): void {
+  if (Date.now() < digestCircuitOpenUntil) return;
   try {
     const n = backfillSummaries();
     if (n) logger.info('[RadarDigest] 自动补摘入队 %s 个会话（%s）', n, reason);
@@ -110,6 +115,7 @@ function pump(): Promise<void> {
 
 /** 入队（按模式去重 + 唤醒队列）；immediate=true 免 20s 延迟（补摘时数据早已采完，没必要等） */
 function enqueue(tool: string, sessionId: string, immediate: boolean, mode: DigestMode, force = false): void {
+  if (!force && Date.now() < digestCircuitOpenUntil) return;
   const key = `${mode}/${tool}/${sessionId}`;
   if (queued.has(key)) return;
   queued.add(key);
@@ -180,6 +186,10 @@ async function processNext(): Promise<void> {
   for (;;) {
     const task = queue.shift();
     if (!task) { queued.clear(); return; }
+    if (!task.force && Date.now() < digestCircuitOpenUntil) {
+      queued.delete(`${task.tool}/${task.sessionId}`);
+      continue;
+    }
     const key = `${task.tool}/${task.sessionId}`;
     queued.delete(key);
     try {
@@ -187,8 +197,20 @@ async function processNext(): Promise<void> {
       const wait = PROCESS_DELAY_MS - (Date.now() - task.at);
       if (wait > 0) await new Promise((r) => setTimeout(r, wait));
       await digestOne(task.tool, task.sessionId, task.mode, task.force === true);
+      consecutiveDigestFailures = 0;
     } catch (e: any) {
+      consecutiveDigestFailures++;
       logger.warn('[RadarDigest] 摘要失败 %s/%s: %s', task.tool, task.sessionId.slice(0, 24), String(e?.message || e).slice(0, 120));
+      if (consecutiveDigestFailures >= DIGEST_FAILURE_LIMIT) {
+        const dropped = queue.length;
+        digestCircuitOpenUntil = Date.now() + DIGEST_FAILURE_COOLDOWN_MS;
+        queue.length = 0;
+        queued.clear();
+        logger.warn(
+          '[RadarDigest] 连续 %s 次摘要失败，自动摘要熔断 %s 分钟（丢弃待重试 %s 个）；请检查会话摘要模型配置',
+          consecutiveDigestFailures, DIGEST_FAILURE_COOLDOWN_MS / 60_000, dropped,
+        );
+      }
     }
   }
 }

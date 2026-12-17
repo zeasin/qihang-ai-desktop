@@ -348,10 +348,23 @@ interface ElectronAPI {
     undoByTicket: (ticketId: number) => Promise<any>;
   };
   noteDigest: {
-    extract: () => Promise<{ todos: any[]; followups: any[]; logs: any[]; scannedFiles: number; generated_at: string }>;
+    extract: (force?: boolean) => Promise<{
+      todos: any[];
+      todayTodos?: any[];
+      hiddenTodos?: any[];
+      filteredTodos?: number;
+      followups: any[];
+      logs: any[];
+      scannedFiles: number;
+      generated_at: string;
+    }>;
     syncDone: () => Promise<{ touched: number }>;
     checkTodo: (projectId: number, file: string, line: number, text: string, done: boolean) => Promise<{ ok: boolean; error?: string; line?: number }>;
     checkFollowup: (projectId: number, file: string, line: number, text: string) => Promise<{ ok: boolean; error?: string; line?: number }>;
+    snooze: (item: { projectId: number; file: string; line?: number; text: string }) => Promise<{ ok: boolean; key?: string; error?: string }>;
+    ignore: (item: { projectId: number; file: string; line?: number; text: string }) => Promise<{ ok: boolean; key?: string; error?: string }>;
+    restore: (key: string, occurrence?: string) => Promise<{ ok: boolean; error?: string }>;
+    recurringDone: (item: { key: string; occurrence: string; text?: string }) => Promise<{ ok: boolean; error?: string }>;
   };
   reminder: {
     list: () => Promise<any[]>;
@@ -381,7 +394,7 @@ interface ElectronAPI {
       remindersActive: number; todayDataRecords: number;
     }>;
     /** 最近更新的笔记文件（跳过代码仓库，按修改时间倒序） */
-    recentFiles: () => Promise<Array<{ projectId: number; projectName: string; rel: string; mtime: number }>>;
+    recentFiles: (limit?: number) => Promise<Array<{ projectId: number; projectName: string; rel: string; mtime: number }>>;
     weeklyReports: () => Promise<any[]>;
     subProjects: () => Promise<Array<{ name: string; fileCount: number; totalSize: number; files: string[]; analysis?: string; hasAnalysis: boolean }>>;
     tags: () => Promise<Array<{ name: string; count: number }>>;

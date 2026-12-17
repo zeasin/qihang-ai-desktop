@@ -280,12 +280,19 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // 笔记提炼（概览「来自笔记」）
   noteDigest: {
-    extract: () => ipcRenderer.invoke('noteDigest:extract'),
+    extract: (force = false) => ipcRenderer.invoke('noteDigest:extract', force),
     syncDone: () => ipcRenderer.invoke('noteDigest:syncDone'),
     checkTodo: (projectId: number, file: string, line: number, text: string, done: boolean) =>
       ipcRenderer.invoke('noteDigest:checkTodo', { projectId, file, line, text, done }),
     checkFollowup: (projectId: number, file: string, line: number, text: string) =>
       ipcRenderer.invoke('noteDigest:checkFollowup', { projectId, file, line, text }),
+    snooze: (item: { projectId: number; file: string; line?: number; text: string }) =>
+      ipcRenderer.invoke('noteDigest:snooze', item),
+    ignore: (item: { projectId: number; file: string; line?: number; text: string }) =>
+      ipcRenderer.invoke('noteDigest:ignore', item),
+    restore: (key: string, occurrence?: string) => ipcRenderer.invoke('noteDigest:restore', key, occurrence),
+    recurringDone: (item: { key: string; occurrence: string; text?: string }) =>
+      ipcRenderer.invoke('noteDigest:recurringDone', item),
   },
 
   // AI 自执行任务
@@ -303,7 +310,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Insights
   insights: {
     stats: () => ipcRenderer.invoke('insights:stats'),
-    recentFiles: () => ipcRenderer.invoke('insights:recentFiles'),
+    recentFiles: (limit = 6) => ipcRenderer.invoke('insights:recentFiles', limit),
     weeklyReports: () => ipcRenderer.invoke('insights:weeklyReports'),
     subProjects: () => ipcRenderer.invoke('insights:subProjects'),
     tags: () => ipcRenderer.invoke('insights:tags'),

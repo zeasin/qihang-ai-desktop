@@ -54,7 +54,9 @@ import * as scheduler from './services/scheduler';
 import { registerTicketLink } from './services/ticket-link';
 import * as tracker from './services/ticket-tracker';
 import * as ticketFlow from './services/ticket-flow';
-import * as projectScan from './services/project-scan';
+import * as pageData from './services/page-data';
+import * as noteTodo from './services/note-todo';
+import * as recurringTodo from './services/recurring-todo';
 import { agentRadar } from './services/agent-radar';
 import { askRadar } from './radar/radar-ask';
 import { getBrief } from './radar/radar-brief';
@@ -69,7 +71,7 @@ import { startKbMcpServer, stopKbMcpServer, kbServerStatus, regenKbToken, manual
 import * as kbIndex from './kb/kb-index';
 import { knowledgeSearch, listProjectMemories } from './kb/knowledge-search';
 import logger from './services/logger';
-import { extractDigest, syncCheckedDone, checkDigestTodo, checkDigestFollowup } from './services/note-digest';
+import { syncCheckedDone, checkDigestTodo, checkDigestFollowup } from './services/note-digest';
 import { notify } from './services/notify';
 import { createTrayIcon, getWindowIcon } from './icon';
 
@@ -293,6 +295,7 @@ function stopAllServices() {
   void stopMobileGateway();
   void stopFrpc();
   void stopKbMcpServer();
+  pageData.stop();
 }
 
 function getServicesStatus() {
@@ -789,12 +792,14 @@ function ensureNotesLibraryMigration() {
 
 ipcMain.handle('kb:getDir', () => appConfig.getNotesDir());
 
-ipcMain.handle('kb:list', () => {
+ipcMain.handle('kb:list', async () => {
   const defaultId = (db.project.getDefault() || {}).id;
+  const stats = await pageData.getPerProject();
+  const countByProject = new Map(stats.map((s: any) => [Number(s.projectId), Number(s.docCount) || 0]));
   return db.project.list().map((p: any) => ({
     ...p,
     // 实时文件数（原先读索引表 kb_documents，索引路线已下线）
-    docCount: projectScan.scanProject(p).length,
+    docCount: countByProject.get(Number(p.id)) || 0,
     isDefault: p.id === defaultId,
   }));
 });
@@ -954,6 +959,8 @@ ipcMain.handle('notes:write', (_, { dir, filePath, content, baseMtimeMs }) => {
     }
     fs.mkdirSync(path.dirname(abs), { recursive: true });
     fs.writeFileSync(abs, String(content ?? ''), 'utf-8');
+    // 笔记变了 → 待办提炼缓存作废
+    pageData.invalidateDigest();
     // 保存即可搜：fs.watch 之外的双保险
     try { kbIndex.syncNotes(); } catch {}
     return { ok: true, mtimeMs: fs.statSync(abs).mtimeMs };
@@ -1866,19 +1873,37 @@ ipcMain.handle('reminder:setEnabled', (_, id, enabled) => {
   scheduler.reload();
   return true;
 });
-ipcMain.handle('noteDigest:syncDone', () => {
-  const touched = syncCheckedDone();
+ipcMain.handle('noteDigest:syncDone', async () => {
+  const digest = await pageData.getDigest();
+  const touched = syncCheckedDone(digest);
   if (touched.length) {
     scheduler.reloadTasks();
   }
   return { touched: touched.length };
 });
+ipcMain.handle('noteDigest:extract', (_, force?: boolean) => pageData.getDigest(!!force));
 // 笔记待办勾选回写：直接改笔记文件里的复选框
-ipcMain.handle('noteDigest:checkTodo', (_, { projectId, file, line, text, done }) =>
-  checkDigestTodo(projectId, file, line, text, done));
+ipcMain.handle('noteDigest:checkTodo', (_, { projectId, file, line, text, done }) => {
+  const result = checkDigestTodo(projectId, file, line, text, done);
+  if (result.ok) pageData.invalidateDigest();
+  return result;
+});
 // 跟进清单条目结清：回写 [x]，今天页即不再展示
-ipcMain.handle('noteDigest:checkFollowup', (_, { projectId, file, line, text }) =>
-  checkDigestFollowup(projectId, file, line, text));
+ipcMain.handle('noteDigest:checkFollowup', (_, { projectId, file, line, text }) => {
+  const result = checkDigestFollowup(projectId, file, line, text);
+  if (result.ok) pageData.invalidateDigest();
+  return result;
+});
+// 笔记待办的「稍后 / 忽略 / 恢复」：只存应用侧状态表，不改笔记文件
+ipcMain.handle('noteDigest:snooze', (_, item) => noteTodo.setTodoState('snoozed', item || {}));
+ipcMain.handle('noteDigest:ignore', (_, item) => noteTodo.setTodoState('ignored', item || {}));
+ipcMain.handle('noteDigest:restore', (_, key, occurrence) => {
+  const r = noteTodo.restoreTodo(String(key || ''));
+  if (occurrence) recurringTodo.restoreOccurrence(String(key || ''), String(occurrence));
+  return r;
+});
+// 循环待办：勾选 = 记录本轮（到期日）已完成，下个周期自动重新出现
+ipcMain.handle('noteDigest:recurringDone', (_, item) => recurringTodo.markOccurrenceDone(item || {}));
 
 // --- AI 自执行任务 ---
 ipcMain.handle('task:list', () => db.task.list());
@@ -1916,9 +1941,9 @@ function purgeLegacyDailyReport() {
   }
 }
 
-ipcMain.handle('insights:stats', () => {
+ipcMain.handle('insights:stats', async () => {
   // 文件相关数字改为实时扫盘（索引路线已下线，kb_documents / kb_chunks 不再是数据源）
-  const scan = projectScan.collectStats();
+  const scan = await pageData.getStats();
   const totalChats = (db.qOne("SELECT COUNT(*) as c FROM prj_messages") || {}).c || 0;
   const projectCount = (db.qOne("SELECT COUNT(*) as c FROM prj_projects") || {}).c || 0;
   const todoPending = (db.qOne("SELECT COUNT(*) as c FROM plan_tasks WHERE status IN ('pending','in_progress') AND IFNULL(task_type, '') != 'coding'") || {}).c || 0;
@@ -1933,21 +1958,22 @@ ipcMain.handle('insights:stats', () => {
     totalChats, projectCount, todoPending, todoOverdue, remindersActive, todayDataRecords,
   };
 });
-ipcMain.handle('insights:recentFiles', () => projectScan.collectRecentFiles(6));
+ipcMain.handle('insights:recentFiles', (_, limit?: number) =>
+  pageData.getRecentFiles(Math.min(Math.max(Number(limit) || 6, 1), 100)));
 ipcMain.handle('insights:weeklyReports', () => {
   return db.q("SELECT id, type, report_date, content, substr(content, 1, 100) as summary, created_at FROM ai_analysis WHERE type = 'weekly_report' ORDER BY created_at DESC LIMIT 10");
 });
 ipcMain.handle('insights:subProjects', () => {
   // 实时扫盘：按项目根下的一级子目录归类（原先读索引表 kb_documents）
-  return projectScan.collectSubProjects();
+  return pageData.getSubProjects();
 });
 ipcMain.handle('insights:tags', () => {
   // 实时扫盘：frontmatter tags + 正文 #话题（原先读索引表内容副本）
-  return projectScan.collectTags();
+  return pageData.getTags();
 });
 ipcMain.handle('insights:heatmap', () => {
   // 实时扫盘：按文件修改时间统计（原先读索引表 file_mtime）
-  return projectScan.collectHeatmap();
+  return pageData.getHeatmap();
 });
 
 // 索引服务已整体下线：kb:scan / service:indexAll / insights:clearIndex / insights:indexerInfo
@@ -1955,7 +1981,7 @@ ipcMain.handle('insights:heatmap', () => {
 // 概览看板的文件数字改由 project-scan.ts 实时扫盘提供。
 ipcMain.handle('insights:libraryStats', () => {
   // 实时扫盘：每个项目的 .md 文件数与今日修改数
-  return projectScan.collectPerProject();
+  return pageData.getPerProject();
 });
 
 // --- Dialog ---
@@ -2393,6 +2419,8 @@ app.whenReady().then(async () => {
       if (mig.moved) logger.info('[TicketNotes] 旧图片迁移完成：%d 张', mig.moved);
     } catch (e: any) { logger.warn('[TicketNotes] 旧图片迁移失败: %s', e?.message || e); }
     try { ticketNotes.syncAll(); } catch (e: any) { logger.warn('[TicketNotes] 全量同步失败: %s', e?.message || e); }
+    // 循环待办定义文件：默认笔记库没有「循环待办.md」时创建模板（已有则不覆盖）
+    try { recurringTodo.ensureRecurringFile(); } catch (e: any) { logger.warn('[RecurringTodo] 初始化失败: %s', e?.message || e); }
   });
 
   // 默认模型自愈：settings.json 的默认模型若指向已删除的接入点（或缺失），

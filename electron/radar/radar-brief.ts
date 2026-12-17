@@ -13,12 +13,11 @@ import * as appConfig from '../services/app-config';
 import * as db from '../services/database';
 import * as ticketStore from '../services/tickets';
 import * as feishu from '../services/feishu';
-import * as projectScan from '../services/project-scan';
+import * as pageData from '../services/page-data';
 import { q } from '../services/database';
 import { agentRadar } from '../services/agent-radar';
 import { flushRoundClosures } from './radar-digest';
 import { distillProjectMemories, radarFollowups } from './radar-project-memory';
-import { extractDigest } from '../services/note-digest';
 import { generateWithPi } from '../services/ai-tools';
 import { pickTodayTodos, renderTodoCandidates, type PickedTodo, type TodoContextDoc } from './todo-picker';
 import logger from '../services/logger';
@@ -136,11 +135,11 @@ function collectAiSide(range: { start: number; end: number }): { lines: string[]
 const DATED_DOC_RE = /^(\d{4}-\d{2}-\d{2})(?:\D|$)/;
 
 /** 昨日笔记库动态：当天更新的文档；待办/跟进为实时状态（归「今日待办」节） */
-function collectNoteSide(range: { start: number; end: number }, digest: any, dk: string): {
+async function collectNoteSide(range: { start: number; end: number }, digest: any, dk: string): Promise<{
   lines: string[]; pendingTodos: number; followups: number; dayFiles: string[];
   excerpts: Array<{ label: string; content: string }>;
   dayDocs: TodoContextDoc[];
-} {
+}> {
   const lines: string[] = [];
   let pendingTodos = 0;
   let followups = 0;
@@ -150,7 +149,7 @@ function collectNoteSide(range: { start: number; end: number }, digest: any, dk:
     followups = (d?.followups || []).filter((f: any) => !f.done).length;
     if (followups) lines.push(`- 跟进事项 ${followups} 条`);
   } catch { /* 笔记库未配置时跳过 */ }
-  const files = projectScan.collectRecentFiles(null, range) || [];
+  const files = await pageData.getRecentFiles(null, range) || [];
   const docDate = (f: any) => (String(f.rel || '').split('/').pop() || '').match(DATED_DOC_RE)?.[1] || '';
   // 日期命名但不是昨天的文档（例如凌晨刚生成的昨天日报）一律不参与，避免把历史简报再喂回去
   const dated = files.filter((f: any) => docDate(f) === dk);
@@ -555,8 +554,8 @@ export async function getBrief(force = false, model?: string): Promise<any> {
       logger.info('[RadarBrief] 昨日会话：mtime 命中 %s 个，实际昨日有消息 %s 个', ai.touched, ai.count);
       // digest 只采集一次：待办筛选与笔记动态共用同一份口径
       let digest: any = null;
-      try { digest = extractDigest(); } catch { digest = null; }
-      const note = collectNoteSide(range, digest, dk);
+      try { digest = await pageData.getDigest(); } catch { digest = null; }
+      const note = await collectNoteSide(range, digest, dk);
       const tickets = collectTicketSide(range, dk);
       const todos = collectTodayTodos(digest, [...ai.docs, ...note.dayDocs], range.start);
       if (!ai.count && !note.dayFiles.length && !tickets.lines.length) {

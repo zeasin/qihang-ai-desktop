@@ -27,20 +27,20 @@ function ticketFilePattern(id: number): RegExp {
   return new RegExp(`^${id}-.*\\.md$`);
 }
 
-/** 本地时间串（禁止 toISOString：会产生 UTC 日期） */
+/** 本地时间串（用本机时区 getter：Date.now() 已是本地时间，不能再加 8 小时，否则 16 点后会跳到次日） */
 function localStamp(withSeconds = false): string {
-  const d = new Date(Date.now() + 8 * 3600 * 1000);
+  const d = new Date();
   const p = (n: number) => String(n).padStart(2, '0');
   const base = `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`;
   return withSeconds ? `${base}${p(d.getSeconds())}` : base;
 }
 function localDate(): string {
-  const d = new Date(Date.now() + 8 * 3600 * 1000);
+  const d = new Date();
   const p = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 function localDateTime(): string {
-  const d = new Date(Date.now() + 8 * 3600 * 1000);
+  const d = new Date();
   const p = (n: number) => String(n).padStart(2, '0');
   return `${localDate()} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
@@ -159,7 +159,9 @@ function buildMarkdown(t: any): string {
   put('处理时间', t['处理时间']);
   put('完结时间', t['完结时间']);
   fm.push(`created: ${String(t.created_at || '').slice(0, 10) || localDate()}`);
-  fm.push(`modified: ${localDate()}`);
+  // 用工单自身的更新时间而不是「今天」：内容没变的工单每次启动生成完全相同的文本，
+  // 否则每天都会因 modified 变化而重写文件，把笔记 mtime 顶到「最近更新」
+  fm.push(`modified: ${String(t.updated_at || '').slice(0, 10) || localDate()}`);
   fm.push('---', '');
 
   const body: string[] = [];
@@ -193,46 +195,62 @@ export function noteFileOf(ticketId: number): string {
   } catch { return ''; }
 }
 
-/** 同步一张工单到笔记库（kind='delete' 时只删文件） */
-export function syncTicket(kind: 'insert' | 'update' | 'delete', id: number): void {
+/** 同步一张工单到笔记库（kind='delete' 时只删文件）。内容未变时不写盘，避免刷新 mtime 污染「最近更新」 */
+export function syncTicket(kind: 'insert' | 'update' | 'delete', id: number): boolean {
   const root = notesRoot();
-  if (!root) return;
+  if (!root) return false;
   const dir = ticketDir(root);
-  // 清掉同工单号的旧文件（标题改过 → 文件名会变）
-  try {
-    for (const f of fs.readdirSync(dir)) {
-      if (ticketFilePattern(id).test(f)) {
-        try { fs.unlinkSync(path.join(dir, f)); } catch {}
+  const staleFiles = (keep: string) => {
+    // 清掉同工单号的旧文件（标题改过 → 文件名会变）
+    try {
+      for (const f of fs.readdirSync(dir)) {
+        if (f !== keep && ticketFilePattern(id).test(f)) {
+          try { fs.unlinkSync(path.join(dir, f)); } catch {}
+        }
       }
-    }
-  } catch {}
+    } catch {}
+  };
   if (kind === 'delete') {
+    staleFiles('');
     try { db.run('DELETE FROM ticket_note_files WHERE ticket_id = ?', id); } catch {}
-    return;
+    return false;
   }
   const t = ticketStore.get(id);
-  if (!t) return;
+  if (!t) return false;
   const abs = path.join(dir, ticketFileName(t));
+  const content = buildMarkdown(t);
   try {
-    fs.writeFileSync(abs, buildMarkdown(t), 'utf-8');
+    let same = false;
+    try { same = fs.readFileSync(abs, 'utf-8') === content; } catch {}
+    staleFiles(path.basename(abs));
+    const rel = path.relative(root, abs).replace(/\\/g, '/');
+    if (!same) {
+      fs.writeFileSync(abs, content, 'utf-8');
+    }
     // 双保存：DB 里同时记一份「相对笔记库根」的文件路径
-    upsertNoteFile(id, path.relative(root, abs).replace(/\\/g, '/'));
+    if (!same || noteFileOf(id) !== rel) upsertNoteFile(id, rel);
+    return !same;
   } catch (e: any) {
     logger.warn('[TicketNotes] 写工单文件失败 #%s: %s', id, e && e.message);
+    return false;
   }
 }
 
-/** 全量同步（启动时跑一次，补齐历史工单） */
+/** 全量同步（启动时跑一次，补齐历史工单；只写内容有变化的文件） */
 export function syncAll(): { written: number } {
   const root = notesRoot();
   if (!root) return { written: 0 };
   let written = 0;
+  let total = 0;
   try {
     const rows = ticketStore.list({ limit: 500 });
     for (const t of rows) {
-      try { syncTicket('update', Number(t.id)); written++; } catch {}
+      total++;
+      try {
+        if (syncTicket('update', Number(t.id))) written++;
+      } catch {}
     }
-    logger.info('[TicketNotes] 工单已同步到笔记库：%d 篇（%s）', written, path.join(root, TICKET_SUBDIR));
+    logger.info('[TicketNotes] 工单已同步到笔记库：%d 篇有更新，共 %d 篇（%s）', written, total, path.join(root, TICKET_SUBDIR));
   } catch (e: any) {
     logger.warn('[TicketNotes] 全量同步失败: ' + (e && e.message));
   }

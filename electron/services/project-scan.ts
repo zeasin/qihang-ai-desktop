@@ -59,9 +59,9 @@ export function walkMd(dir: string, base: string, ignoreDirs: string[], ignoreFi
   }
 }
 
-/** 锚点文件：TODO 清单、跟进清单、日期命名的日志 */
+/** 锚点文件：TODO/待办 清单、跟进清单、日期命名的日志 */
 export function isAnchorName(name: string): boolean {
-  return /^TODO\.md$/i.test(name) || /^(跟进|跟进事项)\.md$/i.test(name) || /^\d{4}-\d{2}-\d{2}\.md$/i.test(name);
+  return /^(TODO|待办)\.md$/i.test(name) || /^(跟进|跟进事项)\.md$/i.test(name) || /^\d{4}-\d{2}-\d{2}\.md$/i.test(name);
 }
 
 /** 扫一个项目的全部 .md */
@@ -86,10 +86,10 @@ export function scanProject(proj: any): ScanFile[] {
   return out;
 }
 
-/** 扫所有项目 */
-export function scanAllProjects(): ScanFile[] {
+/** 扫所有项目；projects 由调用方传入时可作为纯文件扫描在 worker 中复用 */
+export function scanAllProjects(projects?: any[]): ScanFile[] {
   const out: ScanFile[] = [];
-  for (const proj of db.project.list() as any[]) out.push(...scanProject(proj));
+  for (const proj of (projects || db.project.list() as any[])) out.push(...scanProject(proj));
   return out;
 }
 
@@ -101,22 +101,22 @@ function startOfToday(): number {
 }
 
 /** 文件总数与今日修改数 */
-export function collectStats(): { fileCount: number; todayModified: number } {
-  const files = scanAllProjects();
+export function collectStats(projects?: any[], files?: ScanFile[]): { fileCount: number; todayModified: number } {
+  const all = files || scanAllProjects(projects);
   const t0 = startOfToday();
   let todayModified = 0;
-  for (const f of files) if (f.mtime >= t0) todayModified++;
-  return { fileCount: files.length, todayModified };
+  for (const f of all) if (f.mtime >= t0) todayModified++;
+  return { fileCount: all.length, todayModified };
 }
 
 /** 按项目分组的文件统计 */
-export function collectPerProject(): Array<{ projectId: number; name: string; isDefault: boolean; docCount: number; todayModified: number }> {
-  const defaultId = (db.project.getDefault() || {}).id;
-  const projects = db.project.list() as any[];
-  const files = scanAllProjects();
+export function collectPerProject(projects?: any[], files?: ScanFile[]): Array<{ projectId: number; name: string; isDefault: boolean; docCount: number; todayModified: number }> {
+  const projectList = projects || db.project.list() as any[];
+  const defaultId = projectList.find((p: any) => p.is_default)?.id;
+  const all = files || scanAllProjects(projectList);
   const t0 = startOfToday();
-  return projects.map(p => {
-    const own = files.filter(f => f.projectId === p.id);
+  return projectList.map(p => {
+    const own = all.filter(f => f.projectId === p.id);
     return {
       projectId: p.id,
       name: p.name,
@@ -128,14 +128,14 @@ export function collectPerProject(): Array<{ projectId: number; name: string; is
 }
 
 /** 最近更新的笔记文件：与笔记提炼同口径（跳过代码仓库），先按时间范围过滤再取前 N 条；limit=null 不限量；full 为绝对路径，供内容摘录读取 */
-export function collectRecentFiles(limit: number | null = 6, range?: { start: number; end: number }): Array<{ projectId: number; projectName: string; rel: string; full: string; mtime: number }> {
+export function collectRecentFiles(limit: number | null = 6, range?: { start: number; end: number }, projects?: any[], files?: ScanFile[]): Array<{ projectId: number; projectName: string; rel: string; full: string; mtime: number }> {
   const out: Array<{ projectId: number; projectName: string; rel: string; full: string; mtime: number }> = [];
-  for (const proj of db.project.list() as any[]) {
-    if (proj.type === 'code' || !proj.dir) continue;
-    for (const f of scanProject(proj)) {
-      if (range && (f.mtime < range.start || f.mtime >= range.end)) continue;
-      out.push({ projectId: proj.id, projectName: proj.name, rel: f.rel, full: f.full, mtime: f.mtime });
-    }
+  const projectList = projects || db.project.list() as any[];
+  const noteProjects = new Set(projectList.filter((p: any) => p.type !== 'code' && p.dir).map((p: any) => Number(p.id)));
+  for (const f of (files || scanAllProjects(projectList))) {
+    if (!noteProjects.has(Number(f.projectId))) continue;
+    if (range && (f.mtime < range.start || f.mtime >= range.end)) continue;
+    out.push({ projectId: f.projectId, projectName: f.projectName, rel: f.rel, full: f.full, mtime: f.mtime });
   }
   out.sort((a, b) => b.mtime - a.mtime);
   return limit === null ? out : out.slice(0, limit);
@@ -145,10 +145,10 @@ export function collectRecentFiles(limit: number | null = 6, range?: { start: nu
  * 子目录分布：按项目根下的一级子目录归类。
  * 保留 analysis / hasAnalysis 字段 —— 项目分析结果仍存在 ai_analysis 表里，按目录名对齐。
  */
-export function collectSubProjects(): Array<{ name: string; fileCount: number; totalSize: number; files: string[]; analysis?: string; hasAnalysis: boolean }> {
-  const files = scanAllProjects();
+export function collectSubProjects(projects?: any[], files?: ScanFile[], analyses?: any[] | null): Array<{ name: string; fileCount: number; totalSize: number; files: string[]; analysis?: string; hasAnalysis: boolean }> {
+  const all = files || scanAllProjects(projects);
   const dirMap: Record<string, { name: string; fileCount: number; totalSize: number; files: string[]; analysis?: string; hasAnalysis: boolean }> = {};
-  for (const f of files) {
+  for (const f of all) {
     const key = f.subDir;
     if (!dirMap[key]) dirMap[key] = { name: key, fileCount: 0, totalSize: 0, files: [], hasAnalysis: false };
     dirMap[key].fileCount++;
@@ -156,10 +156,14 @@ export function collectSubProjects(): Array<{ name: string; fileCount: number; t
     dirMap[key].files.push(f.rel);
   }
   const result = Object.values(dirMap).sort((a, b) => b.fileCount - a.fileCount);
-  let analyses: any[] = [];
-  try { analyses = db.q("SELECT dir_path, content FROM ai_analysis WHERE type = 'project_analysis'"); } catch {}
+  let analysisRows: any[] = [];
+  if (analyses === undefined) {
+    try { analysisRows = db.q("SELECT dir_path, content FROM ai_analysis WHERE type = 'project_analysis'"); } catch {}
+  } else {
+    analysisRows = analyses || [];
+  }
   for (const p of result) {
-    const a = analyses.find(x => x.dir_path === p.name);
+    const a = analysisRows.find(x => x.dir_path === p.name);
     if (a) p.analysis = a.content;
     p.hasAnalysis = !!a;
   }
@@ -170,10 +174,10 @@ export function collectSubProjects(): Array<{ name: string; fileCount: number; t
  * 标签统计：frontmatter 里的 tags + 正文中的 #话题。
  * 与原先基于索引内容的口径一致，但数据源换成实时文件。
  */
-export function collectTags(): Array<{ name: string; count: number }> {
-  const files = scanAllProjects();
+export function collectTags(projects?: any[], files?: ScanFile[]): Array<{ name: string; count: number }> {
+  const all = files || scanAllProjects(projects);
   const tagCount: Record<string, number> = {};
-  for (const f of files) {
+  for (const f of all) {
     let content = '';
     try {
       const fd = fs.openSync(f.full, 'r');
@@ -206,10 +210,10 @@ export function collectTags(): Array<{ name: string; count: number }> {
 }
 
 /** 最近 365 天的文件修改热力图 */
-export function collectHeatmap(): Record<string, number> {
-  const files = scanAllProjects();
+export function collectHeatmap(projects?: any[], files?: ScanFile[]): Record<string, number> {
+  const all = files || scanAllProjects(projects);
   const dateCount: Record<string, number> = {};
-  for (const f of files) {
+  for (const f of all) {
     const key = new Date(f.mtime).toISOString().slice(0, 10);
     dateCount[key] = (dateCount[key] || 0) + 1;
   }

@@ -262,6 +262,10 @@ function friendlyPiError(message: string | undefined): string {
   if (/No models available/i.test(m)) {
     return '请先设置模型：当前没有可用的模型，请在「设置 → 对话模型配置」中配置后重试';
   }
+  // 模型 ID 在服务商侧不存在（已下线/改名/填错）：明确提示核对模型 ID，避免看起来像卡住
+  if (/model is not found|model_not_found|model not found/i.test(m) && /404|not_found/i.test(m)) {
+    return '模型不存在（服务商返回 404）：当前模型 ID 可能已下线或填写有误。请在「设置 → 对话模型配置 → 管理模型」中核对模型 ID，或换一个可用模型后重试';
+  }
   if (/Authentication failed/i.test(m)) {
     return '模型认证失败：凭据可能已过期或网络不可用，请检查「设置 → 对话模型配置」中的配置后重试';
   }

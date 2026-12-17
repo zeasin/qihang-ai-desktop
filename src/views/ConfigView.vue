@@ -1141,12 +1141,14 @@ const PROVIDER_PRESETS: Record<ProviderPresetKey, Partial<LlmProviderRow> & { pr
   sensenova: {
     name: 'sensenova',
     baseUrl: 'https://token.sensenova.cn/v1',
-    api: 'openai-completions',
+    api: 'openai-responses',
     apiKey: '',
     presetModels: [
-      { id: 'sensenova-6.7-flash-lite', name: 'SenseNova 6.7 Flash Lite', reasoning: false, input: ['text', 'image'], contextWindow: 262144, maxTokens: 65535 },
-      { id: 'deepseek-v4-flash', name: 'DeepSeek V4 Flash', reasoning: true, input: ['text'], contextWindow: 1000000, maxTokens: 65535, compat: { supportsDeveloperRole: false } },
-      { id: 'glm-5.2', name: 'GLM 5.2', reasoning: true, input: ['text'], contextWindow: 1000000, maxTokens: 65535, compat: { supportsDeveloperRole: false } },
+      { id: 'sensenova-6.8-flash-lite', name: '日日新 6.8 Flash Lite', reasoning: false, input: ['text', 'image'], contextWindow: 262144, maxTokens: 65535 },
+      { id: 'sensenova-6.9-flash', name: '日日新 6.9 Flash', reasoning: false, input: ['text', 'image'], contextWindow: 1000000, maxTokens: 131072 },
+      { id: 'kimi-k3', name: 'Kimi K3', reasoning: true, input: ['text'], contextWindow: 1000000, maxTokens: 131072 },
+      { id: 'deepseek-flash', name: 'DeepSeek Flash', reasoning: true, input: ['text', 'image'], contextWindow: 1000000, maxTokens: 131072 },
+      { id: 'glm-5.3', name: 'GLM 5.3', reasoning: true, input: ['text', 'image'], contextWindow: 1000000, maxTokens: 131072 },
     ],
   },
 };
@@ -1692,6 +1694,8 @@ async function saveLlmConfig(okMsg = '✅ 已保存并生效') {
     if (r.ok) {
       llmStatus.value = okMsg;
       await loadLlmConfig();
+      // 模型/接入点变更后，后台任务模型下拉与「默认」文案同步刷新（否则仍显示旧模型）
+      await loadBgModels();
       setTimeout(() => { if (llmStatus.value.startsWith('✅')) llmStatus.value = ''; }, 4000);
     } else {
       llmStatus.value = '❌ ' + (r.error || '保存失败');

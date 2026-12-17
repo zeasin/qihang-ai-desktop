@@ -172,24 +172,34 @@ if (import.meta.env.DEV && !(window as any).electronAPI) {
       stats: async () => ({ fileCount: 0, notesFileCount: 324, todayModified: 4, projectCount: 2, totalChats: 21, todoPending: 5, todoOverdue: 1, remindersActive: 1, todayDataRecords: 12 }),
     },
     noteDigest: {
-      extract: async () => ({
-        todos: [
-          { file: '1015 运营记录.md', line: 12, text: '跟进孟总 ERP 源码合同回签与首付款', done: false },
-          { file: '1015 运营记录.md', line: 15, text: 'CRM #131 状态改回跟进中', done: false },
-        ],
-        followups: [
-          { file: '跟进.md', line: 8, text: '等供应商回传报价单', resolvable: true },
-          { file: '跟进.md', line: 9, text: '确认物流时效', resolvable: true },
-        ],
-        logs: [
-          { file: '2026-10-30.md', line: 1, date: '2026-10-30', preview: '今日完成 6 项待办，补货单已提交。' },
-        ],
-        scannedFiles: 324,
-        generated_at: new Date().toISOString(),
-      }),
+      extract: async () => {
+        const todos = [
+          { project_id: 1, project: '旗舰店运营', file: '1015 运营记录.md', line: 12, text: '跟进孟总 ERP 源码合同回签与首付款', done: false },
+          { project_id: 1, project: '旗舰店运营', file: '1015 运营记录.md', line: 15, text: 'CRM #131 状态改回跟进中', done: false },
+        ];
+        return {
+          todos,
+          todayTodos: todos,
+          hiddenTodos: [],
+          filteredTodos: 0,
+          followups: [
+            { file: '跟进.md', line: 8, text: '等供应商回传报价单', resolvable: true },
+            { file: '跟进.md', line: 9, text: '确认物流时效', resolvable: true },
+          ],
+          logs: [
+            { file: '2026-10-30.md', line: 1, date: '2026-10-30', preview: '今日完成 6 项待办，补货单已提交。' },
+          ],
+          scannedFiles: 324,
+          generated_at: new Date().toISOString(),
+        };
+      },
       syncDone: async () => ({ touched: 0 }),
       checkTodo: async () => ({ ok: true }),
       checkFollowup: async () => ({ ok: true }),
+      snooze: async () => ({ ok: true }),
+      ignore: async () => ({ ok: true }),
+      restore: async () => ({ ok: true }),
+      recurringDone: async () => ({ ok: true }),
     },
     pi: { models: async () => ({ models: [] }) },
   };

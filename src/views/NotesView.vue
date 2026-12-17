@@ -70,6 +70,7 @@
             :file-path="selectedFile.path"
             :assets="fileAssets"
             :allow-image="isMarkdown"
+            :focus-line="focusLine"
             @update:model-value="editContent = $event"
             @save="saveFile"
             @cancel="cancelEdit"
@@ -114,6 +115,8 @@ const fileMtimeMs = ref(0);
 /** 编辑态（复用同一套渲染做预览） */
 const editing = ref(false);
 const editContent = ref('');
+/** 进入编辑时定位的行号（1-based，0=不定位） */
+const focusLine = ref(0);
 
 const fileName = computed(() => String(selectedFile.value?.name || ''));
 const isMarkdown = computed(() => /\.(md|markdown)$/i.test(fileName.value));
@@ -173,6 +176,7 @@ async function loadFileTree() {
 async function selectFile(item: TreeNode) {
   if (item.type === 'folder') return;
   editing.value = false;
+  focusLine.value = 0;
   selectedFile.value = item;
   try {
     const result = await API.notes.read(notesDir.value, item.path);
@@ -202,6 +206,7 @@ function startEdit() {
 function cancelEdit() {
   editing.value = false;
   editContent.value = '';
+  focusLine.value = 0;
 }
 
 async function saveFile() {
@@ -215,6 +220,7 @@ async function saveFile() {
     fileMtimeMs.value = Number(res.mtimeMs || 0);
     fileContent.value = editContent.value;
     editing.value = false;
+    focusLine.value = 0;
     // 重新拉一次：补上刚插入图片的 assets，并拿到最新 mtime
     const latest = await API.notes.read(notesDir.value, selectedFile.value.path);
     if (latest?.ok) {
@@ -264,13 +270,20 @@ function openSearchResult(r: any) {
   selectFile({ name: r.name, path: r.path, type: 'file' });
 }
 
-// 概览页「跟进事项」跳转过来：定位到来源项目并打开文件，用完即清 query 防刷新重复跳
+// 概览页「跟进事项」/今天页待办跳转过来：定位到来源项目并打开文件，用完即清 query 防刷新重复跳；
+// 带 edit=1（如今天页待办）时直接进入编辑态，并把光标定位到 line 指定的行
 async function consumeOpenQuery() {
   const qlib = Number(route.query.lib);
   const qfile = String(route.query.file || '');
+  const qline = Number(route.query.line) || 0;
+  const qedit = String(route.query.edit || '') === '1';
   if (!qlib || !qfile) return;
   if (libs.value.some((l) => l.id === qlib)) { currentLibId.value = qlib; await applyCurrentLib(); }
-  selectFile({ name: qfile.split('/').pop() || qfile, path: qfile, type: 'file' });
+  await selectFile({ name: qfile.split('/').pop() || qfile, path: qfile, type: 'file' });
+  if (qedit && canEdit.value) {
+    focusLine.value = qline;
+    startEdit();
+  }
   router.replace({ path: '/knowledge/notes' });
 }
 

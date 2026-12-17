@@ -2,7 +2,7 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as db from './database';
-import * as projectScan from './project-scan';
+import * as pageData from './page-data';
 import * as tickets from './tickets';
 import * as prefDrafts from './pref-drafts';
 import { agentRadar } from './agent-radar';
@@ -239,8 +239,7 @@ async function getTodayInfoTool({}, kbId) {
   // 笔记统计改为实时扫盘（原先来自已下线的索引表 kb_documents / query_documents 工具）
   let notes: any = null;
   try {
-    const perProject = projectScan.collectPerProject();
-    const scan = projectScan.collectStats();
+    const [perProject, scan] = await Promise.all([pageData.getPerProject(), pageData.getStats()]);
     notes = {
       totalFiles: scan.fileCount,
       todayModified: scan.todayModified,
