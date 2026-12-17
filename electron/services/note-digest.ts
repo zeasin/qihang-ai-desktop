@@ -61,6 +61,11 @@ const NOISE_PATH_RE = /日历|calendar|AGENTS\.md|规则|模板|template|README|
 const SKIP_PREVIEW_RE = /^(---|tags?:|date?:|title?:|\s*$)/i;
 // 已勾选项保留窗口（天）：更早的勾选不会影响任何条目的新旧判定
 const DONE_ITEMS_WINDOW_DAYS = 45;
+// 标题里的日期线索（2026-10-30 / 10-30 / 10月30日）：记忆台账类文件的小节标题常带日期，
+// 而待办挂在它下面的「## 待办」小节里——时效闸需要向上回溯才能找到真正的内容日期
+const HEADING_DATE_RE = /(?:20\d{2}\s*[-/年.]\s*\d{1,2})|(?:\d{1,2}\s*[-/]\s*\d{1,2})|(?:\d{1,2}\s*月)/;
+// 带日期标题的回溯深度（级）：只看最近几级标题，防止把文件开头的旧日期错误套给后面的新内容
+const HEADING_LOOKBACK = 6;
 
 /** 日期命名文件的内容日期（时间戳），非日期文件返回 0 */
 function fileDateTs(rel: string): number {
@@ -142,12 +147,26 @@ export function extractDigest(): DigestResult {
       let inTodoSection = false;
       let currentSection = '';   // 最近一个标题，作为条目的上下文
       let datedLevel = 0;
+      const recentHeadings: string[] = [];   // 最近几级标题（供带日期标题向上回溯）
+      // 待办的时效锚标题：最近标题自带日期就用它；否则向上回溯最近几级，找带日期线索的
+      // （richie_learning_notes 这类记忆台账：日期写在上层小节标题里，最近一级是「## 待办」）
+      const sectionForAge = (): string => {
+        if (HEADING_DATE_RE.test(currentSection)) return currentSection;
+        for (let k = recentHeadings.length - 1; k >= 0; k--) {
+          if (HEADING_DATE_RE.test(recentHeadings[k])) return recentHeadings[k];
+        }
+        return currentSection;
+      };
       for (let i = 0; i < lines.length; i++) {
         const line = lines[i].trim();
         if (!line) continue;
 
         // 标题行：记住最近标题，条目的「所属小节」后面用来判断主题块的新旧
-        if (/^#{1,6}\s/.test(line)) currentSection = cleanText(line.replace(/^#{1,6}\s*/, ''));
+        if (/^#{1,6}\s/.test(line)) {
+          currentSection = cleanText(line.replace(/^#{1,6}\s*/, ''));
+          recentHeadings.push(currentSection);
+          if (recentHeadings.length > HEADING_LOOKBACK) recentHeadings.shift();
+        }
 
         if (isFollowupFile) {
           if (/^\s*[-*+]\s+\S/.test(line) && !/^\s*[-*+]\s*\[[xX]\]/.test(line)) {
@@ -160,7 +179,7 @@ export function extractDigest(): DigestResult {
           const text = cleanText(todoMatch[2]);
           if (text) {
             const done = todoMatch[1] !== ' ';
-            todos.push({ project_id: proj.id, project: proj.name, file: rel, line: i + 1, text, done, mtime: cand.m, section: currentSection });
+            todos.push({ project_id: proj.id, project: proj.name, file: rel, line: i + 1, text, done, mtime: cand.m, section: sectionForAge() });
             // 只留近期的已勾项：更早的勾选不可能把任何条目判成「旧账」，留着只会撑大 IPC 载荷
             if (done && nowTs - Math.max(cand.m, fileDateTs(rel)) <= doneWindowMs) {
               doneItems.push({ project_id: proj.id, project: proj.name, file: rel, line: i + 1, text, mtime: cand.m });
@@ -186,7 +205,7 @@ export function extractDigest(): DigestResult {
         // （「后续跟进：0」「记录跟进：」是 label: value 写法，冒号后只有数字或为空，不是待办）
         const isStatLabel = /跟进[:：]\s*\d*\s*$/.test(line);
         if (FOLLOWUP_RE.test(line) && !isStatLabel && !NOISE_LINE_RE.test(line) && !/\.md/.test(line) && /^[-*+]\s+\S/.test(line)) {
-          followups.push({ project_id: proj.id, project: proj.name, file: rel, line: i + 1, text: cleanText(line.replace(/^[-*]\s+/, '')), mtime: cand.m, section: currentSection });
+          followups.push({ project_id: proj.id, project: proj.name, file: rel, line: i + 1, text: cleanText(line.replace(/^[-*]\s+/, '')), mtime: cand.m, section: sectionForAge() });
         }
       }
 
