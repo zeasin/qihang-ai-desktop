@@ -27,6 +27,7 @@ type WorkerInMessage = StartPayload | { type: 'scan-now' } | { type: 'stop' }
   | { type: 'set-frozen'; tool: string; sessionId: string }
   | { type: 'save-summary'; tool: string; sessionId: string; summary: string; msgCount: number; category?: string }
   | { type: 'save-archive-snapshot'; tool: string; sessionId: string; summary: string; msgCount: number }
+  | { type: 'insert-round'; tool: string; sessionId: string; fromMsg: number; toMsg: number; summary: string; reason: string }
   | { type: 'save-title'; tool: string; sessionId: string; title: string }
   | { type: 'save-muted'; tool: string; sessionId: string; muted: boolean };
 
@@ -156,6 +157,13 @@ if (parentPort) {
         const tool = String(msg.tool || '');
         const sessionId = String(msg.sessionId || '');
         if (db && tool && sessionId) db.saveArchiveSnapshot(tool, sessionId, String(msg.summary || ''), Number(msg.msgCount) || 0);
+      } else if (msg.type === 'insert-round') {
+        // 轮次闭合写回：不可变定稿落 radar_session_round（轮次游标随之推进）
+        const tool = String(msg.tool || '');
+        const sessionId = String(msg.sessionId || '');
+        if (db && tool && sessionId) {
+          db.insertRound(tool, sessionId, Number(msg.fromMsg) || 0, Number(msg.toMsg) || 0, String(msg.summary || ''), String(msg.reason || ''));
+        }
       } else if (msg.type === 'save-title') {
         const tool = String(msg.tool || '');
         const sessionId = String(msg.sessionId || '');

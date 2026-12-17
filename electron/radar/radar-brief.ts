@@ -16,6 +16,7 @@ import * as feishu from '../services/feishu';
 import * as projectScan from '../services/project-scan';
 import { q } from '../services/database';
 import { agentRadar } from '../services/agent-radar';
+import { flushRoundClosures } from './radar-digest';
 import { extractDigest } from '../services/note-digest';
 import { generateWithPi } from '../services/ai-tools';
 import { pickTodayTodos, renderTodoCandidates, type PickedTodo, type TodoContextDoc } from './todo-picker';
@@ -525,6 +526,15 @@ export async function getBrief(force = false, model?: string): Promise<any> {
   const job = (async () => {
     const modelPattern = resolveBriefModel(model);
     try {
+      // 前置闭合：把昨天及更早结束、还没闭合的轮次先定稿并落盘笔记库，
+      // 这样下面 collectNoteSide 的「昨日日期文档摘录」才能把昨日轮次定稿收进简报。
+      // 失败/超时只记日志，不阻塞简报生成。
+      try {
+        const closed = await flushRoundClosures(90_000);
+        if (closed) logger.info('[RadarBrief] 简报前置闭合 %s 个未闭合轮次', closed);
+      } catch (e: any) {
+        logger.warn('[RadarBrief] 前置闭合轮次失败（忽略，继续生成简报）: %s', e?.message || e);
+      }
       const ai = collectAiSide(range);
       logger.info('[RadarBrief] 昨日会话：mtime 命中 %s 个，实际昨日有消息 %s 个', ai.touched, ai.count);
       // digest 只采集一次：待办筛选与笔记动态共用同一份口径

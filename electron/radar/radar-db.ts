@@ -144,6 +144,21 @@ export class RadarDb {
       );
       CREATE INDEX IF NOT EXISTS idx_radar_state_event_ts ON radar_state_event(ts);
       CREATE INDEX IF NOT EXISTS idx_radar_state_event_ss ON radar_state_event(tool, session_id);
+
+      -- 摘要轮次表（2026-12-17，轮次化）：轮次闭合（手动存档/日界/强制重摘）才写一行不可变定稿。
+      -- 平时收口只滚动更新 radar_session.summary（暂存稿）；每轮定稿落一行，记录覆盖区间
+      -- from_msg..to_msg 与闭合原因，MAX(to_msg) 即轮次游标——游标之后的消息属于未闭合的进行中轮次。
+      CREATE TABLE IF NOT EXISTS radar_session_round (
+        tool        TEXT NOT NULL,
+        session_id  TEXT NOT NULL,
+        round_no    INTEGER NOT NULL,
+        summary     TEXT NOT NULL DEFAULT '',
+        from_msg    INTEGER NOT NULL DEFAULT 0,
+        to_msg      INTEGER NOT NULL DEFAULT 0,
+        closed_at   INTEGER NOT NULL DEFAULT 0,
+        close_reason TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY (tool, session_id, round_no)
+      );
     `);
     // FTS5 单独处理：旧库结构不同时必须整表重建，见 ensureFtsSchema
     this.ensureFtsSchema();
@@ -429,6 +444,83 @@ export class RadarDb {
       UPDATE radar_session SET archive_summary = ?, archive_msg_count = ?
       WHERE tool = ? AND session_id = ?
     `).run(summary || '', msgCount || 0, tool, sessionId);
+  }
+
+  /** 轮次游标：最后一轮闭合到的消息数。存档会话至少推进到终稿位置（archive_msg_count），
+   *  存档后无新内容不会被判成未闭合。只读连接可能在轮次表迁移完成前打开，查不到表时回退 0。 */
+  lastRoundPoint(tool: string, sessionId: string): number {
+    try {
+      const r = this.db.prepare(`
+        SELECT
+          (SELECT MAX(to_msg) FROM radar_session_round WHERE tool = ? AND session_id = ?) AS roundTo,
+          archive_msg_count AS archiveTo
+        FROM radar_session WHERE tool = ? AND session_id = ?
+      `).get(tool, sessionId, tool, sessionId) as any;
+      return Math.max(Number(r?.roundTo) || 0, Number(r?.archiveTo) || 0);
+    } catch { return 0; }
+  }
+
+  /** 闭合一轮（worker 写入端专用）：定稿落库（不可变），round_no 顺序递增 */
+  insertRound(tool: string, sessionId: string, fromMsg: number, toMsg: number, summary: string, reason: string): void {
+    const prev = this.db.prepare(
+      'SELECT MAX(round_no) AS m FROM radar_session_round WHERE tool = ? AND session_id = ?',
+    ).get(tool, sessionId) as any;
+    this.db.prepare(`
+      INSERT INTO radar_session_round
+        (tool, session_id, round_no, summary, from_msg, to_msg, closed_at, close_reason)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(tool, sessionId, (Number(prev?.m) || 0) + 1, summary || '',
+      fromMsg || 0, toMsg || 0, Date.now(), reason || '');
+  }
+
+  /** 最近一轮定稿（存档定稿补漏用：终稿缺快照时把最近一轮升格） */
+  latestRound(tool: string, sessionId: string): { summary: string; toMsg: number } | null {
+    try {
+      const r = this.db.prepare(`
+        SELECT summary, to_msg FROM radar_session_round
+        WHERE tool = ? AND session_id = ? ORDER BY round_no DESC LIMIT 1
+      `).get(tool, sessionId) as any;
+      return r ? { summary: r.summary || '', toMsg: Number(r.to_msg) || 0 } : null;
+    } catch { return null; }
+  }
+
+  /** 某会话的轮次定稿时间线（轮次升序，档案页展示用） */
+  listRounds(tool: string, sessionId: string): any[] {
+    try {
+      return this.db.prepare(`
+        SELECT round_no AS roundNo, summary, from_msg AS fromMsg, to_msg AS toMsg,
+               closed_at AS closedAt, close_reason AS closeReason
+        FROM radar_session_round WHERE tool = ? AND session_id = ? ORDER BY round_no ASC
+      `).all(tool, sessionId) as any[];
+    } catch { return []; }
+  }
+
+  /**
+   * 未闭合轮次的会话（日界闭合扫描用，最新优先）：轮次游标（存档会话含终稿位置）之后
+   * 还有内容，且工作结束于今天之前（今天仍活跃的等明天闭合）。非冻结会话只扫最近 7 天
+   * （与 sessionsNeedingSummary 的补摘窗口一致，避免把历史存量一次性全部闭合）；
+   * 冻结会话不受时间窗限制，但超出存档宽限期（7 天）的不扫（ingest 已停采）。
+   */
+  sessionsWithUnclosedRounds(minScore: number, limit = 200): SessionRow[] {
+    const todayStart = new Date().setHours(0, 0, 0, 0);
+    const WINDOW_MS = 7 * 86_400_000;   // 与 radar-digest 补摘窗口对齐
+    const graceCutoff = Date.now() - WINDOW_MS;
+    const rows = this.db.prepare(`
+      SELECT s.*, ${this.stateExpr('s')} AS effective_state
+      FROM radar_session s
+      WHERE s.message_count > MAX(
+              COALESCE((SELECT MAX(r.to_msg) FROM radar_session_round r
+                        WHERE r.tool = s.tool AND r.session_id = s.session_id), 0),
+              CASE WHEN s.frozen = 1 THEN s.archive_msg_count ELSE 0 END
+            )
+        AND s.source_updated_at < ?
+        AND (s.frozen = 1 OR s.source_updated_at >= ?)
+        AND s.value_score >= ?
+        AND s.muted = 0
+        AND (s.frozen = 0 OR (s.frozen_at > 0 AND s.frozen_at >= ?))
+      ORDER BY s.source_updated_at DESC LIMIT ?
+    `).all(todayStart, Date.now() - WINDOW_MS, minScore, graceCutoff, Math.min(limit, 500)) as any[];
+    return rows.map(rowToSession);
   }
 
   /** 所有已采集会话 id（缺失判定） */

@@ -262,6 +262,17 @@ class AgentRadarService {
     }
   }
 
+  /** 闭合一轮定稿写回（转交 worker 写入端；radar_session_round 一行不可变定稿） */
+  insertRound(tool: string, sessionId: string, fromMsg: number, toMsg: number, summary: string, reason: string): boolean {
+    if (!this.worker) return false;
+    try {
+      this.worker.postMessage({ type: 'insert-round', tool, sessionId, fromMsg, toMsg, summary, reason });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   /** 无价值标记写回（转交 worker 写入端；worker 未运行时返回 false 由调用方提示） */
   setMuted(tool: string, sessionId: string, muted: boolean): boolean {
     if (!this.worker) return false;
@@ -394,6 +405,30 @@ class AgentRadarService {
   sessionsNeedingSummary(minScore = 3, limit = 200): any[] {
     const db = this.queryDb();
     return db ? db.sessionsNeedingSummary(minScore, limit) : [];
+  }
+
+  /** 未闭合轮次的会话（日界闭合/简报前置闭合扫描用） */
+  sessionsWithUnclosedRounds(minScore = 3, limit = 200): SessionRow[] {
+    const db = this.queryDb();
+    return db ? db.sessionsWithUnclosedRounds(minScore, limit) : [];
+  }
+
+  /** 轮次游标：最后一轮闭合到的消息数（摘要闭合门槛用；表未迁移时回退 0） */
+  lastRoundPoint(tool: string, sessionId: string): number {
+    const db = this.queryDb();
+    return db ? db.lastRoundPoint(tool, sessionId) : 0;
+  }
+
+  /** 最近一轮定稿（存档定稿补漏用） */
+  latestRound(tool: string, sessionId: string): { summary: string; toMsg: number } | null {
+    const db = this.queryDb();
+    return db ? db.latestRound(tool, sessionId) : null;
+  }
+
+  /** 某会话的轮次定稿时间线（轮次升序，档案页展示用） */
+  listRounds(tool: string, sessionId: string): any[] {
+    const db = this.queryDb();
+    return db ? db.listRounds(tool, sessionId) : [];
   }
 
   stateEvents(tool: string, sessionId: string): any[] {
