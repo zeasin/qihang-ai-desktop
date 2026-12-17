@@ -202,14 +202,32 @@ function supersedeDate(file: string, mtime: number): number {
   return mtime || 0;
 }
 
-/** 标题里写死的月份 → 该月末时间戳（没有则 null） */
+/** 标题里的年月线索 → 该月末时间戳（没有则 null）。
+ *  依次认三种写法：带年份的日期（2026-10-30 / 2026年10月 / 2026/10）、「10月」式（可带年份）、
+ *  无年份的月-日（10-30，按今年算）。记忆台账的小节标题常是「…（2026-10-30）」「10-30 业务台账对齐」。 */
 function sectionMonthEnd(section: string, now: number): number | null {
-  const m = String(section || '').match(MONTH_RE);
-  if (!m) return null;
-  const year = m[1] ? Number(m[1]) : new Date(now).getFullYear();
-  const month = Number(m[2]);
-  if (!(month >= 1 && month <= 12)) return null;
-  return new Date(year, month, 0, 23, 59, 59, 999).getTime(); // month=0 → 该月最后一天
+  const s = String(section || '');
+  const nowYear = new Date(now).getFullYear();
+  const monthEndOf = (year: number, month: number): number | null => {
+    if (!(month >= 1 && month <= 12) || year < 2000 || year > nowYear + 1) return null;
+    return new Date(year, month, 0, 23, 59, 59, 999).getTime(); // month=0 → 该月最后一天
+  };
+  // 1) 带年份的日期线索
+  const iso = s.match(/(20\d{2})\s*[-/年.]\s*(\d{1,2})/);
+  if (iso) {
+    const end = monthEndOf(Number(iso[1]), Number(iso[2]));
+    if (end !== null) return end;
+  }
+  // 2) 「N月」式（原有口径：标题里写死月份的小节）
+  const mon = s.match(MONTH_RE);
+  if (mon) {
+    const end = monthEndOf(mon[1] ? Number(mon[1]) : nowYear, Number(mon[2]));
+    if (end !== null) return end;
+  }
+  // 3) 无年份月-日（10-30）：要求数值范围合法，避免版本号（v2.0）之类误判
+  const md = s.match(/(\d{1,2})\s*[-/]\s*(\d{1,2})/);
+  if (md) return monthEndOf(nowYear, Number(md[1]));
+  return null;
 }
 
 /** 来源文件 → 来源标签与权重（活清单优先于历史快照） */
@@ -320,7 +338,8 @@ export function pickTodayTodos(opts: TodoPickOptions): TodoPickResult {
     if (DONE_MARK_RE.test(clean)) { stats.droppedDone++; rejected.push({ text: clean, file, reason: '正文已标记完成' }); return; }
     // 闸 2：归档目录
     if (ARCHIVE_RE.test(file)) { stats.droppedArchive++; rejected.push({ text: clean, file, reason: '归档目录' }); return; }
-    // 闸 3：时效（日期命名文件用内容日期；标题写死月份的小节按那个月算）
+    // 闸 3：时效（日期命名文件用内容日期；小节标题里带日期/月份的按那个日期的月末算，
+    // 向上回溯由 note-digest 的 section 提供——记忆台账的日期常写在上层标题里）
     let ageDate = date;
     const monthEnd = sectionMonthEnd(section, now);
     if (monthEnd !== null && monthEnd < ageDate) ageDate = monthEnd;

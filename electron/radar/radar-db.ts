@@ -552,18 +552,24 @@ export class RadarDb {
   sessionsNeedingSummary(minScore: number, limit = 200): SessionRow[] {
     // 与 radar-digest 的 DIGEST_STALE_MS 对齐（不直接 import，避免 worker 读路径引入主进程依赖环）
     const DIGEST_STALE_MS = 2 * 86_400_000;
+    // 补摘时间截止：非冻结会话只补最近 7 天。摘要跟随更新——没更新的会话不摘要，
+    // 窗口只兜两个「有更新」场景：应用没开着时收口的会话补摘 + 生成失败后的重试。
+    // 此前没有下限，按时间倒序逐轮把全部历史会话摘完，几个月前的老会话不断冒出
+    // "新摘要"，污染雷达页与笔记库落盘副本。手动存档（frozen = 1）不受该窗口限制。
+    const BACKFILL_WINDOW_MS = 7 * 86_400_000;
     const staleCutoff = Date.now() - DIGEST_STALE_MS;
+    const recentCutoff = Date.now() - BACKFILL_WINDOW_MS;
     const rows = this.db.prepare(`
       SELECT *, ${this.stateExpr()} AS effective_state
       FROM radar_session
-      WHERE (frozen = 1 OR source_updated_at <= ?)
+      WHERE (frozen = 1 OR (source_updated_at <= ? AND source_updated_at >= ?))
         AND value_score >= ?
         AND muted = 0
         AND (summary = ''
              OR message_count - summary_msg_count >= 2
              OR summary_msg_count > message_count)
       ORDER BY source_updated_at DESC LIMIT ?
-    `).all(staleCutoff, minScore, Math.min(limit, 500)) as any[];
+    `).all(staleCutoff, recentCutoff, minScore, Math.min(limit, 500)) as any[];
     return rows.map(rowToSession);
   }
 
