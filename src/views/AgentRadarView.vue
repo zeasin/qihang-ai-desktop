@@ -148,6 +148,30 @@
         <div v-if="!cards.length" class="text-muted grid-empty">等待首轮扫描…</div>
       </div>
 
+      <!-- ①½ 断点续接：每个项目最近一轮定稿的「结果与遗留」，点击进该轮会话详情 -->
+      <div class="section" v-if="resumeCards.length">
+        <div class="sec-title">
+          <i class="bar"></i>断点续接
+          <span class="sec-note">各项目上次做到哪（来自最近轮次定稿，有新定稿自动更新）</span>
+        </div>
+        <div class="resume-grid">
+          <div
+            v-for="c in resumeCards"
+            :key="c.tool + '/' + c.sessionId"
+            class="resume-card"
+            :title="'查看上次会话：' + (c.title || '（无标题）')"
+            @click="openSession(c)"
+          >
+            <div class="rc-top">
+              <b class="rc-name">{{ c.project }}</b>
+              <span class="rc-time">{{ fmtDay(c.closedAt) }}</span>
+            </div>
+            <div class="rc-body">{{ c.resume || '（无遗留记录）' }}</div>
+            <div class="rc-sub text-muted">上次会话：{{ c.title || '（无标题）' }} · {{ toolLabel(c.tool) }}</div>
+          </div>
+        </div>
+      </div>
+
       <!-- ② 最近活跃会话 -->
       <div class="section">
         <div class="sec-title">
@@ -172,6 +196,39 @@
           <div v-if="!sessions.length" class="row-empty text-muted">暂无会话，等待扫描…</div>
         </div>
       </div>
+
+      <!-- ③ 用量统计（近 14 天，纯本地聚合，零 AI） -->
+      <div class="section" v-if="usageTotal > 0">
+        <div class="sec-title">
+          <i class="bar"></i>用量统计
+          <span class="sec-note">近 14 天消息 {{ usageTotal }} 条 · 会话 {{ usageSessions }} 个（按消息时间统计）</span>
+        </div>
+        <div class="usage-grid">
+          <div class="usage-block">
+            <div class="ub-label">每日活跃</div>
+            <div class="ub-rows">
+              <div v-for="d in usageDaily" :key="d.date" class="ub-row" :title="d.date + '：' + d.messages + ' 条消息 · ' + d.sessions + ' 个会话'">
+                <span class="ub-date">{{ d.date.slice(5) }}</span>
+                <div class="ub-bar"><i :style="{ width: d.pct + '%' }"></i></div>
+                <span class="ub-num">{{ d.messages }}</span>
+              </div>
+            </div>
+          </div>
+          <div class="usage-block">
+            <div class="ub-label">活跃时段（本地时间）</div>
+            <div class="ub-hours">
+              <div v-for="(c, h) in usage.hours" :key="h" class="ub-hour" :title="h + ' 点 · ' + c + ' 条消息'">
+                <i :style="{ height: hourPct(c as number) + '%' }"></i>
+              </div>
+            </div>
+            <div class="ub-hour-axis"><span>0</span><span>6</span><span>12</span><span>18</span><span>23</span></div>
+            <div class="ub-label" style="margin-top: 10px;">各工具分布</div>
+            <div class="ub-tools">
+              <span v-for="t in usage.tools.slice(0, 8)" :key="t.tool" class="ub-tool">{{ toolLabel(t.tool) }} {{ t.messages }}</span>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   </div>
 </template>
@@ -192,8 +249,31 @@ defineProps<{ embedded?: boolean }>();
 const status = ref<any>({ enabled: false, running: false, collectors: [], allTools: [], stats: null });
 const cards = ref<any[]>([]);
 const sessions = ref<any[]>([]);
+const resumeCards = ref<any[]>([]);
+const usage = ref<any>({ daily: [], tools: [], hours: new Array(24).fill(0) });
 const scanning = ref(false);
 const toggling = ref(false);
+
+// 用量统计派生：按日合并工具维度、算柱宽百分比
+const usageDaily = computed(() => {
+  const byDate = new Map<string, { date: string; messages: number; sessions: number }>();
+  for (const r of usage.value.daily || []) {
+    const d = byDate.get(r.date) || { date: r.date, messages: 0, sessions: 0 };
+    d.messages += Number(r.messages) || 0;
+    d.sessions = Math.max(d.sessions, Number(r.sessions) || 0);
+    byDate.set(r.date, d);
+  }
+  const rows = [...byDate.values()].sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, 14);
+  const max = Math.max(...rows.map((r) => r.messages), 1);
+  for (const r of rows) r.pct = Math.max(4, Math.round((r.messages / max) * 100));
+  return rows;
+});
+const usageTotal = computed(() => (usage.value.tools || []).reduce((s: number, t: any) => s + (Number(t.messages) || 0), 0));
+const usageSessions = computed(() => (usage.value.tools || []).reduce((s: number, t: any) => s + (Number(t.sessions) || 0), 0));
+function hourPct(c: number): number {
+  const max = Math.max(...(usage.value.hours || []), 1);
+  return Math.max(2, Math.round((c / max) * 100));
+}
 
 // ========== 审批（飞书兜底决策面，同一 ApprovalCenter 状态机） ==========
 // 桌面侧只有顶部通知栈一个入口：待审批卡片常驻到人决策，完整选项在卡片和详情弹层里。
@@ -443,6 +523,10 @@ async function loadDashboard() {
     cards.value = mergeToolStates(d.cards || [], d.toolStates || []);
     sessions.value = d.sessions || [];
   } catch { /* 静默 */ }
+  // 断点续接卡片：独立拉取，失败不挡仪表盘
+  try { resumeCards.value = (await API.radar.resume()) || []; } catch { resumeCards.value = []; }
+  // 用量统计：独立拉取，失败不挡仪表盘
+  try { usage.value = (await API.radar.usage(14)) || usage.value; } catch { /* 静默 */ }
 }
 
 // ========== 交互 ==========
@@ -484,6 +568,15 @@ function fmtClock(ts: number): string {
   const d = new Date(ts);
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+/** 断点续接卡片日期：今年内只显示 MM-DD，跨年带年份 */
+function fmtDay(ts: number): string {
+  if (!ts) return '';
+  const d = new Date(ts);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const md = `${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  return d.getFullYear() === new Date().getFullYear() ? md : `${d.getFullYear()}-${md}`;
 }
 
 // 实时状态推送（防抖合并刷新）
@@ -694,6 +787,74 @@ onUnmounted(() => {
   overflow: hidden;
 }
 .row-empty { padding: 22px; text-align: center; font-size: 12.5px; }
+
+/* ===== ①½ 断点续接卡片 ===== */
+.sec-note { font-size: 11px; font-weight: 400; color: var(--text-muted); margin-left: 4px; }
+.resume-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 10px;
+}
+.resume-card {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  padding: 11px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  cursor: pointer;
+  transition: background 0.12s;
+}
+.resume-card:hover { background: var(--hover); }
+.rc-top { display: flex; align-items: center; gap: 8px; }
+.rc-name { font-size: 13px; font-weight: 600; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rc-time { margin-left: auto; flex-shrink: 0; font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); }
+.rc-body {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-all;
+}
+.rc-sub { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ===== ③ 用量统计 ===== */
+.usage-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+@media (max-width: 900px) { .usage-grid { grid-template-columns: minmax(0, 1fr); } }
+.usage-block {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  padding: 12px 14px;
+}
+.ub-label { font-size: 12px; font-weight: 600; color: var(--text-secondary); margin-bottom: 8px; }
+.ub-rows { display: flex; flex-direction: column; gap: 5px; }
+.ub-row { display: flex; align-items: center; gap: 8px; }
+.ub-date { width: 40px; flex-shrink: 0; font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); }
+.ub-bar { flex: 1; height: 10px; background: var(--hover); border-radius: 5px; overflow: hidden; }
+.ub-bar i { display: block; height: 100%; background: var(--primary); border-radius: 5px; transition: width 0.2s; }
+.ub-num { width: 44px; flex-shrink: 0; text-align: right; font-family: var(--font-mono); font-size: 11px; color: var(--text-secondary); }
+.ub-hours { display: flex; align-items: flex-end; gap: 3px; height: 56px; }
+.ub-hour { flex: 1; height: 100%; display: flex; align-items: flex-end; }
+.ub-hour i { display: block; width: 100%; background: var(--primary); opacity: 0.75; border-radius: 2px 2px 0 0; min-height: 2px; }
+.ub-hour-axis { display: flex; justify-content: space-between; font-family: var(--font-mono); font-size: 10px; color: var(--text-muted); margin-top: 3px; }
+.ub-tools { display: flex; flex-wrap: wrap; gap: 6px; }
+.ub-tool {
+  font-size: 11px;
+  color: var(--text-secondary);
+  background: var(--hover);
+  border-radius: 6px;
+  padding: 2px 8px;
+  font-variant-numeric: tabular-nums;
+}
 
 /* ===== ② 会话表 ===== */
 .session-row {

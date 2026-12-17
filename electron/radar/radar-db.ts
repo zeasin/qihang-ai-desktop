@@ -159,6 +159,16 @@ export class RadarDb {
         close_reason TEXT NOT NULL DEFAULT '',
         PRIMARY KEY (tool, session_id, round_no)
       );
+
+      -- 项目记忆元数据（2026-12-17，提炼层④）：按项目蒸馏轮次定稿的去重游标——
+      -- round_count 与 max_closed_at 都没变说明该项目没有新定稿，跳过重新蒸馏。
+      CREATE TABLE IF NOT EXISTS radar_project_memory (
+        project_key   TEXT PRIMARY KEY,
+        project_dir   TEXT NOT NULL DEFAULT '',
+        distilled_at  INTEGER NOT NULL DEFAULT 0,
+        round_count   INTEGER NOT NULL DEFAULT 0,
+        max_closed_at INTEGER NOT NULL DEFAULT 0
+      );
     `);
     // FTS5 单独处理：旧库结构不同时必须整表重建，见 ensureFtsSchema
     this.ensureFtsSchema();
@@ -495,6 +505,61 @@ export class RadarDb {
     } catch { return []; }
   }
 
+  /** 轮次定稿检索（问雷达一等素材）：关键词 LIKE 匹配定稿摘要/会话标题，最新闭合优先 */
+  searchRounds(q: string, limit = 6): any[] {
+    try {
+      const p = `%${this.likeEscape(String(q || '').trim())}%`;
+      if (String(q || '').trim().length < 2) return [];
+      return this.db.prepare(`
+        SELECT s.tool, s.session_id AS sessionId, s.title, s.project_dir AS projectDir,
+               r.round_no, r.summary, r.closed_at AS closedAt
+        FROM radar_session_round r
+        JOIN radar_session s ON s.tool = r.tool AND s.session_id = r.session_id
+        WHERE (r.summary LIKE ? ESCAPE '!' OR s.title LIKE ? ESCAPE '!') AND r.summary <> '' AND IFNULL(s.muted, 0) = 0
+        ORDER BY r.closed_at DESC LIMIT ?
+      `).all(p, p, Math.min(Math.max(limit, 1), 20)) as any[];
+    } catch { return []; }
+  }
+
+  /** 近期轮次定稿（遗留闭环原料）：供解析「结果与遗留」进今日待办候选，新鲜度按闭合时间 */
+  recentRounds(windowMs: number, limit = 100): any[] {
+    try {
+      return this.db.prepare(`
+        SELECT s.tool, s.session_id AS sessionId, s.title, r.summary, r.closed_at AS closedAt
+        FROM radar_session_round r
+        JOIN radar_session s ON s.tool = r.tool AND s.session_id = r.session_id
+        WHERE r.closed_at >= ? AND r.summary <> '' AND IFNULL(s.muted, 0) = 0 AND IFNULL(s.value_score, 0) >= 3
+        ORDER BY r.closed_at DESC LIMIT ?
+      `).all(Date.now() - windowMs, Math.min(Math.max(limit, 1), 300)) as any[];
+    } catch { return []; }
+  }
+
+  /**
+   * 用量统计（近 N 天，纯 SQL 零 AI）：每日消息数/会话数（按工具）、各工具分布、
+   * 消息时段分布（本地时间 0-23 点，工作节奏画像）。以消息 ts 为准（源活动时间）。
+   */
+  usageStats(days = 14): { since: number; daily: any[]; tools: any[]; hours: number[] } {
+    const since = Date.now() - days * 86_400_000;
+    // 每日分桶用本地日界（date() + localtime），按天 × 工具聚合
+    const daily = this.db.prepare(`
+      SELECT date(ts / 1000, 'unixepoch', 'localtime') AS date, tool,
+             count(*) AS messages, count(DISTINCT session_id) AS sessions
+      FROM radar_message WHERE ts >= ?
+      GROUP BY date, tool ORDER BY date DESC
+    `).all(since) as any[];
+    const tools = this.db.prepare(`
+      SELECT tool, count(*) AS messages, count(DISTINCT session_id) AS sessions
+      FROM radar_message WHERE ts >= ? GROUP BY tool ORDER BY messages DESC
+    `).all(since) as any[];
+    const hourRows = this.db.prepare(`
+      SELECT CAST(strftime('%H', ts / 1000, 'unixepoch', 'localtime') AS INTEGER) AS hour, count(*) AS c
+      FROM radar_message WHERE ts >= ? GROUP BY hour
+    `).all(since) as any[];
+    const hours = new Array(24).fill(0);
+    for (const r of hourRows) { const h = Number(r.hour) || 0; if (h >= 0 && h < 24) hours[h] = Number(r.c) || 0; }
+    return { since, daily, tools: tools.map((t) => ({ ...t, sessions: Number(t.sessions) || 0, messages: Number(t.messages) || 0 })), hours };
+  }
+
   /**
    * 未闭合轮次的会话（日界闭合扫描用，最新优先）：轮次游标（存档会话含终稿位置）之后
    * 还有内容，且工作结束于今天之前（今天仍活跃的等明天闭合）。非冻结会话只扫最近 7 天
@@ -521,6 +586,84 @@ export class RadarDb {
       ORDER BY s.source_updated_at DESC LIMIT ?
     `).all(todayStart, Date.now() - WINDOW_MS, minScore, graceCutoff, Math.min(limit, 500)) as any[];
     return rows.map(rowToSession);
+  }
+
+  /**
+   * 项目轮次定稿清单（跨工具聚合，按项目分组）：项目记忆蒸馏的原料。
+   * project_dir 做归一化分组（与 upsertSessionMeta 同口径：Windows 大小写折叠），
+   * 轮次按闭合时间升序——蒸馏 prompt 需要时间线顺序。
+   */
+  projectRounds(minScore: number): Map<string, { projectDir: string; rounds: any[] }> {
+    const rows = this.db.prepare(`
+      SELECT s.project_dir, s.tool, s.session_id, s.title,
+             r.round_no, r.summary, r.from_msg, r.to_msg, r.closed_at, r.close_reason
+      FROM radar_session_round r
+      JOIN radar_session s ON s.tool = r.tool AND s.session_id = r.session_id
+      WHERE IFNULL(s.muted, 0) = 0 AND s.value_score >= ? AND r.summary <> ''
+      ORDER BY s.project_dir, r.closed_at ASC
+    `).all(minScore) as any[];
+    const groups = new Map<string, { projectDir: string; rounds: any[] }>();
+    for (const r of rows) {
+      const key = RadarDb.normProject(r.project_dir);
+      if (!key) continue;
+      let g = groups.get(key);
+      if (!g) { g = { projectDir: r.project_dir, rounds: [] }; groups.set(key, g); }
+      g.rounds.push({
+        tool: r.tool, sessionId: r.session_id, title: r.title,
+        roundNo: r.round_no, summary: r.summary, closedAt: r.closed_at, closeReason: r.close_reason,
+      });
+    }
+    return groups;
+  }
+
+  /** 项目记忆蒸馏游标（去重判断用；无记录返回 null） */
+  projectMemory(projectKey: string): { distilledAt: number; roundCount: number; maxClosedAt: number } | null {
+    const r = this.db.prepare(
+      'SELECT distilled_at, round_count, max_closed_at FROM radar_project_memory WHERE project_key = ?',
+    ).get(projectKey) as any;
+    return r ? { distilledAt: r.distilled_at, roundCount: r.round_count, maxClosedAt: r.max_closed_at } : null;
+  }
+
+  /** 项目记忆蒸馏游标写回（worker 写入端专用；记录本轮蒸馏覆盖到哪些定稿） */
+  saveProjectMemory(projectKey: string, projectDir: string, roundCount: number, maxClosedAt: number): void {
+    this.db.prepare(`
+      INSERT INTO radar_project_memory (project_key, project_dir, distilled_at, round_count, max_closed_at)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(project_key) DO UPDATE SET
+        project_dir = excluded.project_dir,
+        distilled_at = excluded.distilled_at,
+        round_count = excluded.round_count,
+        max_closed_at = excluded.max_closed_at
+    `).run(projectKey, projectDir || '', Date.now(), roundCount || 0, maxClosedAt || 0);
+  }
+
+  /**
+   * 断点续接：每个项目最近一轮定稿（项目维度去重取最新，跨工具）。
+   * normProject 在 SQL 里用 lower() 复刻（Windows 大小写折叠）。
+   */
+  latestRoundPerProject(minScore: number, limit = 8): any[] {
+    const rows = this.db.prepare(`
+      SELECT s.project_dir, s.tool, s.session_id, s.title, s.value_score,
+             r.summary, r.closed_at
+      FROM radar_session_round r
+      JOIN radar_session s ON s.tool = r.tool AND s.session_id = r.session_id
+      WHERE IFNULL(s.muted, 0) = 0 AND s.value_score >= ? AND r.summary <> ''
+        AND r.closed_at = (
+          SELECT MAX(r2.closed_at) FROM radar_session_round r2
+          JOIN radar_session s2 ON s2.tool = r2.tool AND s2.session_id = r2.session_id
+          WHERE LOWER(s2.project_dir) = LOWER(s.project_dir)
+            AND IFNULL(s2.muted, 0) = 0 AND s2.value_score >= ? AND r2.summary <> ''
+        )
+      ORDER BY r.closed_at DESC LIMIT ?
+    `).all(minScore, minScore, Math.min(Math.max(limit, 1), 50)) as any[];
+    return rows.map((r) => ({
+      projectDir: r.project_dir,
+      tool: r.tool,
+      sessionId: r.session_id,
+      title: r.title,
+      summary: r.summary || '',
+      closedAt: r.closed_at,
+    }));
   }
 
   /** 所有已采集会话 id（缺失判定） */

@@ -17,6 +17,7 @@ import * as projectScan from '../services/project-scan';
 import { q } from '../services/database';
 import { agentRadar } from '../services/agent-radar';
 import { flushRoundClosures } from './radar-digest';
+import { distillProjectMemories, radarFollowups } from './radar-project-memory';
 import { extractDigest } from '../services/note-digest';
 import { generateWithPi } from '../services/ai-tools';
 import { pickTodayTodos, renderTodoCandidates, type PickedTodo, type TodoContextDoc } from './todo-picker';
@@ -259,10 +260,14 @@ function collectTodayTodos(digest: any, contextDocs: TodoContextDoc[], activeSin
   // 时效窗口默认 14 天，可在 config.json 里用 briefTodoWindowDays 调整
   let windowDays = 0;
   try { windowDays = Number(appConfig.getConfig('briefTodoWindowDays') || 0); } catch { windowDays = 0; }
+  // 雷达遗留：轮次定稿「结果与遗留」解析出的待跟进（前置闭合刚落的新定稿也在内）
+  let followups: ReturnType<typeof radarFollowups> = [];
+  try { followups = radarFollowups(Math.max(windowDays > 0 ? windowDays : 14, 7)); } catch { followups = []; }
   const picked = pickTodayTodos({
     digest: digest || { todos: [], followups: [], logs: [] },
     localTasks,
     contextDocs,
+    radarFollowups: followups,
     activeSince,
     windowDays: windowDays > 0 ? windowDays : undefined,
   });
@@ -534,6 +539,17 @@ export async function getBrief(force = false, model?: string): Promise<any> {
         if (closed) logger.info('[RadarBrief] 简报前置闭合 %s 个未闭合轮次', closed);
       } catch (e: any) {
         logger.warn('[RadarBrief] 前置闭合轮次失败（忽略，继续生成简报）: %s', e?.message || e);
+      }
+      // 项目记忆蒸馏：前置闭合落了新定稿，正好喂给项目档案（去重游标挡住无新定稿的项目）。
+      // 逐项目串行可能较慢，超时不阻塞简报；未完成的蒸馏在后台继续，下次触发自然续上。
+      try {
+        const distilled = await Promise.race([
+          distillProjectMemories(),
+          new Promise<number>((r) => setTimeout(() => r(0), 90_000)),
+        ]);
+        if (distilled) logger.info('[RadarBrief] 简报前置蒸馏 %s 个项目档案', distilled);
+      } catch (e: any) {
+        logger.warn('[RadarBrief] 项目记忆蒸馏失败（忽略，继续生成简报）: %s', e?.message || e);
       }
       const ai = collectAiSide(range);
       logger.info('[RadarBrief] 昨日会话：mtime 命中 %s 个，实际昨日有消息 %s 个', ai.touched, ai.count);

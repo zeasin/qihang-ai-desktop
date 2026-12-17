@@ -47,10 +47,18 @@ export interface TodoPickResult {
   rejected: Array<{ text: string; file: string; reason: string }>;  // 剔除明细（诊断用）
 }
 
+export interface RadarFollowup {
+  text: string;    // 遗留条目（来自轮次定稿「结果与遗留」）
+  date: number;    // 定稿闭合时间（时效闸的龄期锚）
+  file: string;    // 展示用来源（AI活动/会话/<会话标题>）
+}
+
 export interface TodoPickOptions {
   digest: DigestResult;
   localTasks: any[];
   contextDocs: TodoContextDoc[];
+  /** 雷达遗留：AI 会话定稿里解析出的待跟进事项（2026-12-17 遗留闭环接入） */
+  radarFollowups?: RadarFollowup[];
   now?: number;
   windowDays?: number;
   maxItems?: number;
@@ -394,6 +402,10 @@ export function pickTodayTodos(opts: TodoPickOptions): TodoPickResult {
     if (t.status === 'done') continue;
     const created = parseTs(t.created_at);
     push(String(t.title || t.content || ''), '应用', '应用任务', created, created, 22, '');
+  }
+  // 雷达遗留：AI 会话定稿「结果与遗留」解析出的待跟进（闭合时间即龄期，7 天内才算新鲜）
+  for (const f of opts.radarFollowups || []) {
+    push(String(f.text || ''), '雷达遗留', String(f.file || 'AI活动/会话'), f.date, f.date, 16, '');
   }
 
   stats.kept = pool.length;

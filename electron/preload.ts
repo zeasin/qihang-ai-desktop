@@ -115,6 +115,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     toolStats: () => ipcRenderer.invoke('radar:tool-stats'),
     brief: (force?: boolean, model?: string) => ipcRenderer.invoke('radar:brief', force === true, model || ''),
     dashboard: () => ipcRenderer.invoke('radar:dashboard'),
+    resume: () => ipcRenderer.invoke('radar:resume'),
+    usage: (days?: number) => ipcRenderer.invoke('radar:usage', days || 14),
+    memoryDistill: () => ipcRenderer.invoke('radar:memory-distill'),
     sessions: (opts?: { tool?: string; q?: string; page?: number; pageSize?: number }) =>
       ipcRenderer.invoke('radar:sessions', opts || {}),
     messages: (tool: string, sessionId: string) => ipcRenderer.invoke('radar:messages', { tool, sessionId }),

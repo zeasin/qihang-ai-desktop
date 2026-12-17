@@ -6,8 +6,12 @@
  * 返回 { answer, refs }，refs 为命中的会话列表（前端可点击跳转详情页）。
  * 上下文有字数预算，防止 prompt 爆炸；未开启雷达或无命中时不调 AI。
  */
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import * as db from '../services/database';
 import { agentRadar } from '../services/agent-radar';
 import { generateWithPi } from '../services/ai-tools';
+import { sanitizeName } from './radar-note-save';
 import logger from '../services/logger';
 
 const MAX_MESSAGES = 32;        // 带入上下文的最大消息条数
@@ -18,6 +22,9 @@ const MAX_KEYWORDS = 8;         // 最多检索的关键词数
 const PER_SESSION_LIMIT = 5;    // 单会话进上下文的消息上限：防高频会话刷屏挤掉其他会话
 const SUM_SESSIONS = 5;         // 摘要注入的会话数上限（标题/摘要命中）
 const SUM_CHARS = 400;          // 单条摘要截断（四段卡片 8 行内，400 字保住主体）
+const ROUND_HITS = 5;           // 轮次定稿注入上限（不可变定稿，可信度高于暂存稿）
+const ROUND_CHARS = 400;        // 单轮定稿截断
+const PROJECT_MEM_CHARS = 2000; // 项目档案注入截断（蒸馏后的全项目记忆）
 
 export interface AskRadarRef {
   tool: string;
@@ -110,8 +117,54 @@ function fmtTime(ts: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-/** 组装带来源编号的上下文片段（S1/S2…）：摘要命中排前（主题相关性最强），消息命中垫后；同会话不重复收录 */
-function buildContext(rows: any[], sumHits: any[] = []): { context: string; refs: AskRadarRef[] } {
+function dayLabel(ts: number): string {
+  const d = new Date(ts || Date.now());
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/** 项目名：目录 basename */
+function projectName(dir: string): string {
+  return String(dir || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() || dir || '';
+}
+
+/**
+ * 项目档案注入：问题关键词命中项目名时，读取笔记库「AI活动/项目/<项目>.md」作为最高优先级素材。
+ * 项目档案是跨会话蒸馏的项目级记忆（现状/已完成/关键决策/遗留），回答「这个项目怎么样了」类问题最直接。
+ * ref 挂到该项目最近一轮定稿的会话（前端可点击跳详情）。
+ */
+function loadProjectMemory(keywords: string[]): { project: string; content: string; latest: any } | null {
+  try {
+    const groups = agentRadar.projectRounds(0);
+    if (!groups.size) return null;
+    const lowerKws = keywords.map((k) => k.toLowerCase());
+    let best: { name: string; latest: any } | null = null;
+    for (const [, g] of groups) {
+      const name = projectName(g.projectDir);
+      const n = name.toLowerCase();
+      if (!lowerKws.some((k) => n.includes(k) || k.includes(n))) continue;
+      const latest = g.rounds[g.rounds.length - 1];
+      // 取名字最短（最具体）的命中项目，避免「项目」这种泛名撞一堆
+      if (!best || name.length < best.name.length) best = { name, latest };
+    }
+    if (!best) return null;
+    const proj = db.project.getDefault() || (db.project.list() as any[])[0] || null;
+    if (!proj?.dir) return null;
+    const abs = path.resolve(proj.dir, 'AI活动/项目', `${sanitizeName(best.name) || '未命名项目'}.md`);
+    if (!abs.startsWith(path.resolve(proj.dir)) || !fs.existsSync(abs)) return null;
+    const content = fs.readFileSync(abs, 'utf-8')
+      .replace(/^---\r?\n[\s\S]*?\r?\n---/, '')
+      .trim()
+      .slice(0, PROJECT_MEM_CHARS);
+    if (!content) return null;
+    return { project: best.name, content, latest: best.latest };
+  } catch {
+    return null;
+  }
+}
+
+/** 组装带来源编号的上下文片段（S1/S2…）：项目档案 → 轮次定稿 → 会话摘要 → 消息片段，同会话不重复收录 */
+function buildContext(rows: any[], sumHits: any[] = [], roundHits: any[] = [], memory: { project: string; content: string; latest: any } | null = null): { context: string; refs: AskRadarRef[] } {
   const refs: AskRadarRef[] = [];
   const refIdx = new Map<string, number>();
   const lines: string[] = [];
@@ -126,9 +179,27 @@ function buildContext(rows: any[], sumHits: any[] = []): { context: string; refs
     }
     return idx;
   };
-  // 摘要行：标题/摘要命中的会话，摘要本身就是高质量凝练素材，直接可答
+  const covered = new Set<string>();
+  // 项目档案：跨会话蒸馏的项目级记忆，最高优先级
+  if (memory?.latest) {
+    covered.add(`${memory.latest.tool}|${memory.latest.sessionId}`);
+    const line = `[S${refOf(memory.latest)}] 项目档案（${memory.project}，跨会话蒸馏）：${memory.content.replace(/\s+/g, ' ')}`;
+    budget -= line.length;
+    lines.push(line);
+  }
+  // 轮次定稿：不可变定稿按闭合时间排，比暂存稿可信（简报同款口径）
+  for (const r of roundHits) {
+    covered.add(`${r.tool}|${r.sessionId}`);
+    const text = String(r.summary || '').replace(/\s+/g, ' ').trim().slice(0, ROUND_CHARS);
+    const line = `[S${refOf(r)}] ${dayLabel(r.closedAt)} 轮次定稿（${r.title || '无标题'}）：${text}`;
+    if (line.length > budget) break;
+    budget -= line.length;
+    lines.push(line);
+  }
+  // 摘要行：标题/摘要命中的会话，摘要本身就是高质量凝练素材，直接可答（已被定稿/档案覆盖的会话跳过）
   const sumSet = new Set<string>();
   for (const s of sumHits) {
+    if (covered.has(`${s.tool}|${s.sessionId}`)) continue;
     sumSet.add(`${s.tool}|${s.sessionId}`);
     const summary = String(s.summary || '').replace(/\s+/g, ' ').trim().slice(0, SUM_CHARS);
     const line = summary
@@ -140,7 +211,7 @@ function buildContext(rows: any[], sumHits: any[] = []): { context: string; refs
   }
   // 消息行：已被摘要命中的会话跳过（摘要行已覆盖），省预算给别的会话
   for (const r of rows) {
-    if (sumSet.has(`${r.tool}|${r.sessionId}`)) continue;
+    if (sumSet.has(`${r.tool}|${r.sessionId}`) || covered.has(`${r.tool}|${r.sessionId}`)) continue;
     const content = String(r.content || '').replace(/\s+/g, ' ').trim().slice(0, PER_MSG_CHARS);
     if (!content) continue;
     const line = `[S${refOf(r)}] ${fmtTime(r.ts)} ${r.role === 'user' ? '用户' : 'AI'}：${content}`;
@@ -168,7 +239,22 @@ export async function askRadar(question: string, modelPattern?: string): Promise
   // 会话级兜底（摘要注入）：标题/摘要整串命中直接点名会话，不受消息级刷屏影响
   let sumHits: any[] = [];
   try { sumHits = agentRadar.searchSessionsByText(keywords, SUM_SESSIONS); } catch { /* 检索失败不阻塞消息级 */ }
-  if (!rows.length && !sumHits.length) {
+  // 轮次定稿检索：不可变定稿作一等素材（跨关键词合并去重，最新闭合优先）
+  const roundMap = new Map<string, any>();
+  for (const kw of keywords) {
+    let hits: any[] = [];
+    try { hits = agentRadar.searchRounds(kw, 6); } catch { /* 表未就绪时跳过 */ }
+    for (const r of hits) {
+      const key = `${r.tool}|${r.sessionId}|${r.round_no}`;
+      if (!roundMap.has(key)) roundMap.set(key, r);
+    }
+  }
+  const roundHits = [...roundMap.values()]
+    .sort((a, b) => (b.closedAt || 0) - (a.closedAt || 0))
+    .slice(0, ROUND_HITS);
+  // 项目档案：问题命中项目名时注入蒸馏后的项目级记忆
+  const memory = loadProjectMemory(keywords);
+  if (!rows.length && !sumHits.length && !roundHits.length && !memory) {
     return {
       answer: '没有在已采集的对话中找到相关内容。可以试试：\n- 换个关键词（工具名、项目名、功能名）\n- 先点「立即扫描」确保最新会话已入库',
       refs: [],
@@ -176,9 +262,9 @@ export async function askRadar(question: string, modelPattern?: string): Promise
     };
   }
 
-  const { context, refs } = buildContext(rows, sumHits);
+  const { context, refs } = buildContext(rows, sumHits, roundHits, memory);
   const prompt = [
-    '你是「问雷达」助手。下面是从本机 AI 编码工具（Pi / Claude Code / Codex 等）历史会话中检索到的材料，每段开头的 [S1] [S2] 是来源编号，与来源列表一一对应。以「会话摘要」开头的来源是该会话的 AI 提炼卡片（可信度高，可直接作答），其余是原始对话片段。',
+    '你是「问雷达」助手。下面是从本机 AI 编码工具（Pi / Claude Code / Codex 等）历史会话中检索到的材料，每段开头的 [S1] [S2] 是来源编号，与来源列表一一对应。以「项目档案」开头的来源是跨会话蒸馏的项目级记忆（可信度最高），以「轮次定稿」或「会话摘要」开头的来源是该会话的 AI 提炼卡片（可信度高，可直接作答），其余是原始对话片段。',
     '',
     '## 检索到的对话片段',
     context,
@@ -199,5 +285,5 @@ export async function askRadar(question: string, modelPattern?: string): Promise
   // 引用校验：模型偶尔编造 [S99] 这类越界编号（来源列表只有 refs.length 条），剔除防误导跳转
   const valid = new Set(refs.map((_, i) => i + 1));
   const answer = raw.replace(/\[S(\d+)\]/g, (m, n) => (valid.has(Number(n)) ? m : ''));
-  return { answer, refs, hits: rows.length + sumHits.length };
+  return { answer, refs, hits: rows.length + sumHits.length + roundHits.length + (memory ? 1 : 0) };
 }

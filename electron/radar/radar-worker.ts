@@ -28,6 +28,7 @@ type WorkerInMessage = StartPayload | { type: 'scan-now' } | { type: 'stop' }
   | { type: 'save-summary'; tool: string; sessionId: string; summary: string; msgCount: number; category?: string }
   | { type: 'save-archive-snapshot'; tool: string; sessionId: string; summary: string; msgCount: number }
   | { type: 'insert-round'; tool: string; sessionId: string; fromMsg: number; toMsg: number; summary: string; reason: string }
+  | { type: 'save-project-memory'; projectKey: string; projectDir: string; roundCount: number; maxClosedAt: number }
   | { type: 'save-title'; tool: string; sessionId: string; title: string }
   | { type: 'save-muted'; tool: string; sessionId: string; muted: boolean };
 
@@ -164,6 +165,10 @@ if (parentPort) {
         if (db && tool && sessionId) {
           db.insertRound(tool, sessionId, Number(msg.fromMsg) || 0, Number(msg.toMsg) || 0, String(msg.summary || ''), String(msg.reason || ''));
         }
+      } else if (msg.type === 'save-project-memory') {
+        // 项目记忆蒸馏游标写回：记录上次蒸馏覆盖的定稿数与最新闭合时间（去重判断）
+        const projectKey = String(msg.projectKey || '');
+        if (db && projectKey) db.saveProjectMemory(projectKey, String(msg.projectDir || ''), Number(msg.roundCount) || 0, Number(msg.maxClosedAt) || 0);
       } else if (msg.type === 'save-title') {
         const tool = String(msg.tool || '');
         const sessionId = String(msg.sessionId || '');

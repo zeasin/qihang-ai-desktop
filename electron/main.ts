@@ -60,6 +60,7 @@ import { askRadar } from './radar/radar-ask';
 import { getBrief } from './radar/radar-brief';
 import { startRadarDigest, backfillSummaries, requestDigest, requestDigestForce } from './radar/radar-digest';
 import { getWeekly } from './radar/radar-weekly';
+import { resumeCards, distillProjectsManual } from './radar/radar-project-memory';
 import { approver } from './approval/approver';
 import { stashFollowup } from './approval/task-notify';
 import { startMobileGateway, stopMobileGateway, mobileGatewayStatus, requestMobilePairCode, broadcastMobileEvent } from './mobile/gateway';
@@ -1446,6 +1447,12 @@ ipcMain.handle('radar:scan-now', async () => {
 ipcMain.handle('radar:tool-stats', () => agentRadar.toolStats());
 ipcMain.handle('radar:brief', (_, force, model) => getBrief(force === true, typeof model === 'string' ? model : undefined));
 ipcMain.handle('radar:dashboard', () => agentRadar.dashboard());
+// 断点续接卡片：每个项目最近一轮定稿，解析「结果与遗留」（今天页雷达区展示）
+ipcMain.handle('radar:resume', () => resumeCards(8));
+// 用量统计（近 N 天每日/工具/时段分布，纯 SQL 零 AI）
+ipcMain.handle('radar:usage', (_, days) => agentRadar.usageStats(Number(days) || 14));
+// 项目记忆蒸馏（手动触发）：忽略去重游标全部重蒸，落盘笔记库「AI活动/项目/」
+ipcMain.handle('radar:memory-distill', async () => distillProjectsManual());
 ipcMain.handle('radar:sessions', (_, { tool, q, page, pageSize }) => {
   try {
     if (q && String(q).trim()) {

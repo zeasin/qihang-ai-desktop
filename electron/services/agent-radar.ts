@@ -273,6 +273,54 @@ class AgentRadarService {
     }
   }
 
+  /** 项目记忆蒸馏游标写回（转交 worker 写入端；记录上次蒸馏覆盖的定稿范围，去重判断用） */
+  saveProjectMemory(projectKey: string, projectDir: string, roundCount: number, maxClosedAt: number): boolean {
+    if (!this.worker) return false;
+    try {
+      this.worker.postMessage({ type: 'save-project-memory', projectKey, projectDir, roundCount, maxClosedAt });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** 项目轮次定稿清单（跨工具聚合，按项目分组；项目记忆蒸馏原料） */
+  projectRounds(minScore = 3): Map<string, { projectDir: string; rounds: any[] }> {
+    const db = this.queryDb();
+    return db ? db.projectRounds(minScore) : new Map();
+  }
+
+  /** 项目记忆蒸馏游标（无记录返回 null） */
+  getProjectMemory(projectKey: string): { distilledAt: number; roundCount: number; maxClosedAt: number } | null {
+    const db = this.queryDb();
+    return db ? db.projectMemory(projectKey) : null;
+  }
+
+  /** 断点续接：每个项目最近一轮定稿（项目维度去重取最新） */
+  latestRoundPerProject(minScore = 3, limit = 8): any[] {
+    const db = this.queryDb();
+    return db ? db.latestRoundPerProject(minScore, limit) : [];
+  }
+
+  /** 轮次定稿检索（问雷达一等素材；表未迁移时回退空） */
+  searchRounds(q: string, limit = 6): any[] {
+    const db = this.queryDb();
+    return db ? db.searchRounds(q, limit) : [];
+  }
+
+  /** 近期轮次定稿（遗留闭环原料，按闭合时间新鲜度） */
+  recentRounds(windowMs: number, limit = 100): any[] {
+    const db = this.queryDb();
+    return db ? db.recentRounds(windowMs, limit) : [];
+  }
+
+  /** 用量统计（近 N 天每日/各工具/时段分布，纯 SQL 零 AI） */
+  usageStats(days = 14): { since: number; daily: any[]; tools: any[]; hours: number[] } {
+    const db = this.queryDb();
+    if (!db) return { since: 0, daily: [], tools: [], hours: new Array(24).fill(0) };
+    try { return db.usageStats(days); } catch { return { since: 0, daily: [], tools: [], hours: new Array(24).fill(0) }; }
+  }
+
   /** 无价值标记写回（转交 worker 写入端；worker 未运行时返回 false 由调用方提示） */
   setMuted(tool: string, sessionId: string, muted: boolean): boolean {
     if (!this.worker) return false;

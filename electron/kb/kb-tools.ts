@@ -1,7 +1,7 @@
 /**
  * 知识库 MCP —— 工具定义层（kb-tools.ts）
  *
- * 5 个只读工具：search（多源统一检索）/ get_note / list_notes / get_session / recent_activity。
+ * 6 个只读工具：search（多源统一检索）/ get_note / list_notes / get_session / recent_sessions / search_rounds。
  * 数据源：个人笔记（FTS5）、外部 AI 会话（radar.db 只读）、应用内对话（chat_message_fts）、
  * 历史报告与模块分析（ai_analysis LIKE）。
  *
@@ -14,6 +14,7 @@ import {
   searchSessions, searchChat, searchReports, radarAvailable,
   getSessionDetail, recentActivity,
 } from './kb-index';
+import { agentRadar } from '../services/agent-radar';
 import logger from '../services/logger';
 
 /** 统一的文本内容返回（MCP content block） */
@@ -239,6 +240,39 @@ export function registerKbTools(server: any): void {
         });
       } catch (e) {
         return errorResult(e, 'recent_sessions');
+      }
+    },
+  );
+
+  server.registerTool(
+    'search_rounds',
+    {
+      title: '检索 AI 会话定稿',
+      description:
+        '在「轮次定稿」中检索关键词——定稿是已闭合工作轮次的 AI 摘要卡（做了什么/关键决策/涉及文件/结果与遗留），' +
+        '比暂存摘要可信、比原始消息精炼。问「之前怎么做的 X / 某件事的结论 / 上次遗留了什么」优先用它；' +
+        '命中后可用 get_session（ref = radar:<tool>:<id>）读全会话，项目级总览可用 search/get_note 读「AI活动/项目/<项目名>.md」。',
+      inputSchema: {
+        query: z.string().min(2).describe('检索关键词（会匹配定稿摘要与会话标题）'),
+        limit: z.number().int().min(1).max(20).optional().describe('返回条数上限，默认 6'),
+      },
+    },
+    async (args: { query: string; limit?: number }) => {
+      try {
+        const rows = agentRadar.searchRounds(String(args.query || ''), args.limit || 6);
+        return textResult({
+          total: rows.length,
+          records: rows.map((r) => ({
+            ref: `radar:${r.tool}:${r.sessionId}`,
+            tool: r.tool,
+            title: r.title,
+            project: r.projectDir,
+            closed_at: fmtLocal(r.closedAt),
+            summary: r.summary,
+          })),
+        });
+      } catch (e) {
+        return errorResult(e, 'search_rounds');
       }
     },
   );
