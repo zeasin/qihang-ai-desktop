@@ -2,6 +2,7 @@
   <div class="config-view">
     <div class="content-header">
       <h1 class="content-title">设置</h1>
+      <span v-if="appVersion" class="version-badge" title="应用版本号（package.json version）">v{{ appVersion }}</span>
     </div>
 
     <div class="content-body">
@@ -724,6 +725,9 @@ import { promptDialog } from '@/composables/usePromptDialog';
 import MarkdownEditor from '@/components/MarkdownEditor.vue';
 
 const API = window.electronAPI;
+
+// 应用版本号（页头徽章，来源 app.getVersion()，即 package.json 的 version）
+const appVersion = ref('');
 
 // Agent 偏好记忆（笔记库根目录 Agent偏好.md，自动注入所有后台 AI 任务）
 const prefsModalOpen = ref(false);
@@ -1949,6 +1953,7 @@ async function applyFrpc(): Promise<void> {
 }
 
 onMounted(async () => {
+  try { if (API?.app?.version) appVersion.value = await API.app.version(); } catch { /* ignore */ }
   await loadConfig();
   await loadStartupSetting();
   await loadLlmConfig();
@@ -1975,6 +1980,15 @@ onMounted(async () => {
 .config-view { display: flex; flex-direction: column; height: 100%; }
 .content-header { padding: 16px 24px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; background: var(--surface); }
 .content-title { font-size: 18px; font-weight: 600; color: var(--text-primary); }
+.version-badge {
+  padding: 2px 10px;
+  border-radius: 20px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--primary);
+  background: rgba(var(--primary-rgb), 0.1);
+  border: 1px solid rgba(var(--primary-rgb), 0.2);
+}
 .content-body { flex: 1; overflow-y: auto; padding: 24px; }
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 20px; margin-bottom: 16px; }
 

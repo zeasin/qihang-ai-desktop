@@ -48,8 +48,9 @@
     <!-- 最底部（窄栏内纵向排列，引擎状态点贴住最底） -->
     <div class="foot">
       <router-link to="/log" class="foot-link" title="运行日志"><AppIcon name="terminal" :size="15" /></router-link>
-      <!-- 帮助入口已上移到顶栏右侧；浏览器模式下此处兜底显示 -->
-      <router-link v-if="isBrowser" to="/help" class="foot-link" title="帮助"><AppIcon name="circle-help" :size="15" /></router-link>
+      <!-- 帮助入口：Windows/Linux 在顶栏右侧（App.vue），mac 顶栏是系统原生红绿灯没有自绘区，
+           浏览器模式也没有顶栏——这两种场景在侧栏底部兜底显示 -->
+      <router-link v-if="isBrowser || isMac" to="/help" class="foot-link" title="帮助"><AppIcon name="circle-help" :size="15" /></router-link>
       <button class="foot-link" :title="isDark ? '切换到浅色模式' : '切换到暗色模式'" @click="toggleTheme">
         <AppIcon :name="isDark ? 'sun' : 'moon'" :size="15" />
       </button>
@@ -66,6 +67,7 @@ import { toggleTheme, useTheme } from '../composables/theme';
 
 const API = window.electronAPI;
 const isBrowser = !API;
+const isMac = API?.platform === 'darwin';
 const route = useRoute();
 const router = useRouter();
 const isDark = useTheme();
