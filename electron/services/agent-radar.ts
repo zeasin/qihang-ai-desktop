@@ -241,10 +241,21 @@ class AgentRadarService {
   }
 
   /** AI 摘要写回（转交 worker 写入端；worker 未运行时静默丢弃，下次收口会重新提炼） */
-  saveSummary(tool: string, sessionId: string, summary: string, msgCount: number): boolean {
+  saveSummary(tool: string, sessionId: string, summary: string, msgCount: number, category = ''): boolean {
     if (!this.worker) return false;
     try {
-      this.worker.postMessage({ type: 'save-summary', tool, sessionId, summary, msgCount });
+      this.worker.postMessage({ type: 'save-summary', tool, sessionId, summary, msgCount, category });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** 无价值标记写回（转交 worker 写入端；worker 未运行时返回 false 由调用方提示） */
+  setMuted(tool: string, sessionId: string, muted: boolean): boolean {
+    if (!this.worker) return false;
+    try {
+      this.worker.postMessage({ type: 'save-muted', tool, sessionId, muted });
       return true;
     } catch {
       return false;
@@ -362,8 +373,8 @@ class AgentRadarService {
     return db ? db.getSession(tool, sessionId) : null;
   }
 
-  /** 摘要分页列表（会话档案「摘要」视图；只读查询） */
-  summaries(opts: { tool?: string; q?: string; page?: number; pageSize?: number }): any {
+  /** 摘要分页列表（会话档案「摘要」视图；只读查询，支持工具/会话类型筛选） */
+  summaries(opts: { tool?: string; q?: string; category?: string; page?: number; pageSize?: number }): any {
     const db = this.queryDb();
     return db ? db.summariesPage(opts) : { total: 0, rows: [] };
   }

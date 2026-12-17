@@ -58,7 +58,8 @@ import * as projectScan from './services/project-scan';
 import { agentRadar } from './services/agent-radar';
 import { askRadar } from './radar/radar-ask';
 import { getBrief } from './radar/radar-brief';
-import { startRadarDigest, backfillSummaries, requestDigest } from './radar/radar-digest';
+import { startRadarDigest, backfillSummaries, requestDigest, requestDigestForce } from './radar/radar-digest';
+import { getWeekly } from './radar/radar-weekly';
 import { approver } from './approval/approver';
 import { stashFollowup } from './approval/task-notify';
 import { startMobileGateway, stopMobileGateway, mobileGatewayStatus, requestMobilePairCode, broadcastMobileEvent } from './mobile/gateway';
@@ -1482,6 +1483,7 @@ ipcMain.handle('radar:summaries', (_, opts) => {
     return { ok: true, ...agentRadar.summaries({
       tool: opts?.tool ? String(opts.tool) : undefined,
       q: opts?.q ? String(opts.q) : undefined,
+      category: opts?.category ? String(opts.category) : undefined,
       page: Number(opts?.page) || 1,
       pageSize: Number(opts?.pageSize) || 50,
     }) };
@@ -1527,6 +1529,32 @@ ipcMain.handle('radar:digest-backfill', () => {
     return { ok: true, count: backfillSummaries() };
   } catch (e: any) {
     return { ok: false, error: e && e.message ? e.message : String(e), count: 0 };
+  }
+});
+// 手动强制重摘（详情页「重新生成摘要」）：免门槛直接全文重摘
+ipcMain.handle('radar:summary-regen', (_, { tool, sessionId }) => {
+  try {
+    requestDigestForce(String(tool || ''), String(sessionId || ''));
+    return { ok: true };
+  } catch (e: any) {
+    return { ok: false, error: e && e.message ? e.message : String(e) };
+  }
+});
+// 无价值标记写回（详情页「标记无价值」）：muted=1 退出摘要队列与检索面，可随时取消
+ipcMain.handle('radar:set-muted', (_, { tool, sessionId, muted }) => {
+  try {
+    const ok = agentRadar.setMuted(String(tool || ''), String(sessionId || ''), muted === true);
+    return { ok, error: ok ? undefined : '雷达服务未运行，稍后重试' };
+  } catch (e: any) {
+    return { ok: false, error: e && e.message ? e.message : String(e) };
+  }
+});
+// 本周开发动态（周报）：聚合本周高价值会话摘要 → AI 汇总 → 落盘笔记库「AI活动/周报/」
+ipcMain.handle('radar:weekly', (_, force, model) => {
+  try {
+    return getWeekly(force === true, typeof model === 'string' ? model : undefined);
+  } catch (e: any) {
+    return { ok: false, error: e && e.message ? e.message : String(e) };
   }
 });
 // 雷达详情页/通知栈「插入对话」：把追问文本按 sessionId 暂存，由外部 agent 的扩展/插件取走注入原会话

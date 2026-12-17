@@ -417,6 +417,8 @@ export function searchSessions(q: string, limit = 10, opts: { agent?: string; da
   try {
     for (const s of rdb.findSessions(queryStr, Math.min(Math.max(lim * 3, 10), 60))) {
       if (!toolOk(s.tool)) continue;
+      // 无价值会话（人工标噪）不进 MCP 消费面；档案页浏览仍可见以便取消标记
+      if ((s as any).muted) continue;
       if (since && Number(s.sourceUpdatedAt) < since) continue;
       const key = `${s.tool}::${s.sessionId}`;
       const existing = out.get(key);

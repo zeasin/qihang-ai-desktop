@@ -18,6 +18,7 @@
               {{ state === 'running' ? '活跃' : '历史' }}
             </span>
             <span v-if="info?.frozen" class="badge badge-gray">冻结</span>
+            <span v-if="info?.muted" class="badge badge-gray">无价值</span>
             <span v-if="projectDir" class="sh-dir" :title="projectDir">{{ projectDir }}</span>
             <span>{{ messages.length }} 条消息</span>
           </div>
@@ -28,6 +29,12 @@
           <button class="seg-btn" :class="{ on: tab === 'messages' }" @click="tab = 'messages'">对话记录</button>
           <button class="seg-btn" :class="{ on: tab === 'timeline' }" @click="tab = 'timeline'">状态时间线</button>
         </div>
+        <button v-if="info" class="btn btn-secondary btn-sm" :disabled="regening" title="免门槛重新全文提炼 AI 摘要，完成后自动更新" @click="regenSummary">
+          {{ regening ? '重摘中…' : '重新生成摘要' }}
+        </button>
+        <button v-if="info" class="btn btn-secondary btn-sm" :title="info.muted ? '取消标记，恢复参与摘要与检索' : '标记为无价值：退出 AI 摘要与检索（问雷达/MCP），可随时取消'" @click="toggleMute">
+          {{ info.muted ? '取消无价值' : '标记无价值' }}
+        </button>
         <button v-if="info && !info.frozen" class="btn btn-secondary btn-sm" :disabled="freezing" title="存档后自动生成 AI 摘要，并暂停正文采集" @click="archive">
           {{ freezing ? '已存档' : '存档' }}
         </button>

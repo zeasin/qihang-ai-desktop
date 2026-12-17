@@ -25,8 +25,9 @@ interface StartPayload {
 type WorkerInMessage = StartPayload | { type: 'scan-now' } | { type: 'stop' }
   | { type: 'unfreeze'; tool: string; sessionId: string }
   | { type: 'set-frozen'; tool: string; sessionId: string }
-  | { type: 'save-summary'; tool: string; sessionId: string; summary: string; msgCount: number }
-  | { type: 'save-title'; tool: string; sessionId: string; title: string };
+  | { type: 'save-summary'; tool: string; sessionId: string; summary: string; msgCount: number; category?: string }
+  | { type: 'save-title'; tool: string; sessionId: string; title: string }
+  | { type: 'save-muted'; tool: string; sessionId: string; muted: boolean };
 
 const post = (msg: any): void => {
   try { parentPort?.postMessage(msg); } catch { /* 主进程已退出等场景 */ }
@@ -148,11 +149,16 @@ if (parentPort) {
         // 主进程 AI 摘要写回（主进程只持只读连接，写操作统一回到 worker 写入端）
         const tool = String(msg.tool || '');
         const sessionId = String(msg.sessionId || '');
-        if (db && tool && sessionId) db.saveSummary(tool, sessionId, String(msg.summary || ''), Number(msg.msgCount) || 0);
+        if (db && tool && sessionId) db.saveSummary(tool, sessionId, String(msg.summary || ''), Number(msg.msgCount) || 0, String(msg.category || ''));
       } else if (msg.type === 'save-title') {
         const tool = String(msg.tool || '');
         const sessionId = String(msg.sessionId || '');
         if (db && tool && sessionId) db.updateTitle(tool, sessionId, String(msg.title || ''));
+      } else if (msg.type === 'save-muted') {
+        // 无价值标记写回：muted=1 退出摘要队列与检索面（列表仍可见，可取消）
+        const tool = String(msg.tool || '');
+        const sessionId = String(msg.sessionId || '');
+        if (db && tool && sessionId) db.setMuted(tool, sessionId, msg.muted === true);
       } else if (msg.type === 'stop') {
         void stop().then(() => process.exit(0));
       }

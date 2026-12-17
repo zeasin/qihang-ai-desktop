@@ -120,13 +120,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
     messages: (tool: string, sessionId: string) => ipcRenderer.invoke('radar:messages', { tool, sessionId }),
     stateEvents: (tool: string, sessionId: string) => ipcRenderer.invoke('radar:state-events', { tool, sessionId }),
     sessionInfo: (tool: string, sessionId: string) => ipcRenderer.invoke('radar:session-info', { tool, sessionId }),
-    summaries: (opts?: { tool?: string; q?: string; page?: number; pageSize?: number }) =>
+    summaries: (opts?: { tool?: string; q?: string; category?: string; page?: number; pageSize?: number }) =>
       ipcRenderer.invoke('radar:summaries', opts || {}),
     unfreeze: (tool: string, sessionId: string) => ipcRenderer.invoke('radar:unfreeze', { tool, sessionId }),
     freeze: (tool: string, sessionId: string) => ipcRenderer.invoke('radar:freeze', { tool, sessionId }),
     search: (q: string, limit?: number) => ipcRenderer.invoke('radar:search', { q, limit }),
     ask: (question: string, model?: string) => ipcRenderer.invoke('radar:ask', { question, model }),
     digestBackfill: () => ipcRenderer.invoke('radar:digest-backfill'),
+    summaryRegen: (tool: string, sessionId: string) => ipcRenderer.invoke('radar:summary-regen', { tool, sessionId }),
+    setMuted: (tool: string, sessionId: string, muted: boolean) => ipcRenderer.invoke('radar:set-muted', { tool, sessionId, muted }),
+    weekly: (force?: boolean, model?: string) => ipcRenderer.invoke('radar:weekly', force === true, model || ''),
     followup: (tool: string, sessionId: string, text: string) =>
       ipcRenderer.invoke('radar:followup', { tool, sessionId, text }),
   },

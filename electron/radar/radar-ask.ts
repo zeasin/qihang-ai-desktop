@@ -71,7 +71,8 @@ export function extractKeywords(question: string): string[] {
   return kws;
 }
 
-/** 多关键词检索并按命中次数+时间排序合并（每条消息记录命中了几个关键词）；导出供评测脚本复用真实链路 */
+/** 多关键词检索并合并排序（每条消息记录命中了几个关键词）；导出供评测脚本复用真实链路。
+ *  排序：命中词数主序 → 会话价值分次序（同命中数下高价值会话的片段排前，压低水会话噪音）→ 时间。 */
 export function searchHits(keywords: string[]): any[] {
   const map = new Map<string, { row: any; hits: number }>();
   for (const kw of keywords) {
@@ -85,7 +86,9 @@ export function searchHits(keywords: string[]): any[] {
     }
   }
   const sorted = [...map.values()]
-    .sort((a, b) => (b.hits - a.hits) || ((b.row.ts || 0) - (a.row.ts || 0)));
+    .sort((a, b) => (b.hits - a.hits)
+      || ((b.row.valueScore || 0) - (a.row.valueScore || 0))
+      || ((b.row.ts || 0) - (a.row.ts || 0)));
   // 单会话配额后再截总量：一个高频会话最多 PER_SESSION_LIMIT 条，剩下的名额让给别的会话
   const perCount = new Map<string, number>();
   const out: any[] = [];

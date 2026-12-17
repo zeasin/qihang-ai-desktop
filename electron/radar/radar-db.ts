@@ -42,6 +42,10 @@ export interface SessionRow {
   summary?: string;
   summaryMsgCount?: number;
   summaryAt?: number;
+  /** 会话类型（摘要卡片「会话类型」行解析落列：功能开发/Bug修复/部署运维/调研讨论/环境配置/其他） */
+  category?: string;
+  /** 人工标记无价值：退出摘要队列、检索与问雷达（列表仍可见，可随时取消标记） */
+  muted?: number;
   /** 首条用户消息（未存档会话没有摘要，列表副标题用它占位） */
   firstUser?: string;
 }
@@ -143,6 +147,13 @@ export class RadarDb {
       this.db.exec("ALTER TABLE radar_session ADD COLUMN summary TEXT NOT NULL DEFAULT ''");
       this.db.exec("ALTER TABLE radar_session ADD COLUMN summary_msg_count INTEGER NOT NULL DEFAULT 0");
       this.db.exec("ALTER TABLE radar_session ADD COLUMN summary_at INTEGER NOT NULL DEFAULT 0");
+    }
+    // 增量迁移：会话类型（摘要卡片首行解析落列，供档案页筛选）+ 无价值标记（人工标噪：退出摘要与检索）
+    if (!cols.includes('category')) {
+      this.db.exec("ALTER TABLE radar_session ADD COLUMN category TEXT NOT NULL DEFAULT ''");
+    }
+    if (!cols.includes('muted')) {
+      this.db.exec('ALTER TABLE radar_session ADD COLUMN muted INTEGER NOT NULL DEFAULT 0');
     }
   }
 
@@ -510,12 +521,19 @@ export class RadarDb {
     return changed;
   }
 
-  /** AI 摘要写回（worker 写入端专用；summary_msg_count 用于判断会话又长出了多少新内容） */
-  saveSummary(tool: string, sessionId: string, summary: string, msgCount: number): void {
+  /** AI 摘要写回（worker 写入端专用；summary_msg_count 用于判断会话又长出了多少新内容；
+   *  category 从摘要卡「会话类型」行解析落列，供档案页筛选） */
+  saveSummary(tool: string, sessionId: string, summary: string, msgCount: number, category = ''): void {
     this.db.prepare(`
-      UPDATE radar_session SET summary = ?, summary_msg_count = ?, summary_at = ?
+      UPDATE radar_session SET summary = ?, summary_msg_count = ?, summary_at = ?, category = ?
       WHERE tool = ? AND session_id = ?
-    `).run(summary || '', msgCount || 0, Date.now(), tool, sessionId);
+    `).run(summary || '', msgCount || 0, Date.now(), String(category || '').slice(0, 40), tool, sessionId);
+  }
+
+  /** 无价值标记写回（worker 写入端专用）：muted=1 退出摘要队列与检索面，列表仍可见可取消 */
+  setMuted(tool: string, sessionId: string, muted: boolean): void {
+    this.db.prepare('UPDATE radar_session SET muted = ? WHERE tool = ? AND session_id = ?')
+      .run(muted ? 1 : 0, tool, sessionId);
   }
 
   /** 会话标题写回（worker 写入端专用；摘要驱动的低质标题升级，标题也参与会话级检索） */
@@ -527,8 +545,9 @@ export class RadarDb {
   /**
    * 需要补/重摘的「已终结」会话（存量补摘要用，最新优先）：终结 = 手动存档（冻结）
    * 或搁置超过静默期（source_updated_at 距今 ≥2 天，一轮工作事实上结束）。
-   * 门槛：没摘要的、摘要后新内容 ≥4 条的、或源被重采缩水的（摘要比消息还多，旧素材留底）。
-   * 阈值 4 与 radar-digest 的 MIN_NEW_MSGS 对齐；精确过滤（含静默期）在 digestOne 再兜一道。
+   * 门槛：没摘要的、摘要后新内容 ≥2 条的、或源被重采缩水的（摘要比消息还多，旧素材留底）。
+   * 阈值 2 与 radar-digest 的 MIN_NEW_MSGS 对齐；精确过滤（含静默期）在 digestOne 再兜一道。
+   * 无价值会话（muted）不参与补摘。
    */
   sessionsNeedingSummary(minScore: number, limit = 200): SessionRow[] {
     // 与 radar-digest 的 DIGEST_STALE_MS 对齐（不直接 import，避免 worker 读路径引入主进程依赖环）
@@ -539,8 +558,9 @@ export class RadarDb {
       FROM radar_session
       WHERE (frozen = 1 OR source_updated_at <= ?)
         AND value_score >= ?
+        AND muted = 0
         AND (summary = ''
-             OR message_count - summary_msg_count >= 4
+             OR message_count - summary_msg_count >= 2
              OR summary_msg_count > message_count)
       ORDER BY source_updated_at DESC LIMIT ?
     `).all(staleCutoff, minScore, Math.min(limit, 500)) as any[];
@@ -611,17 +631,20 @@ export class RadarDb {
     `).all(tool, sessionId, limit) as any[];
   }
 
-  /** 全文检索（消息级）。≥3 连续字符走 FTS5 trigram；更短的关键词回退 LIKE（中文 2 字词常见） */
+  /** 全文检索（消息级）。≥3 连续字符走 FTS5 trigram；更短的关键词回退 LIKE（中文 2 字词常见）。
+   *  无价值会话（muted）不参与检索；行带 valueScore 供问雷达加权排序。 */
   searchMessages(q: string, limit = 50, offset = 0): any[] {
     const term = this.ftsTerm(q);
     const raw = String(q || '').trim();
     if (!term) {
       const rows = this.db.prepare(`
         SELECT m.tool, m.session_id AS sessionId, m.seq, m.role, m.content, m.thinking,
-               m.ts, s.title, s.project_dir AS projectDir, ${this.stateExpr('s')} AS state
+               m.ts, s.title, s.project_dir AS projectDir, ${this.stateExpr('s')} AS state,
+               s.value_score AS valueScore
         FROM radar_message m
         LEFT JOIN radar_session s ON s.tool = m.tool AND s.session_id = m.session_id
         WHERE (m.content LIKE ? ESCAPE '!' OR m.thinking LIKE ? ESCAPE '!') AND m.content <> ''
+          AND IFNULL(s.muted, 0) = 0
         ORDER BY m.ts DESC LIMIT ? OFFSET ?
       `).all(`%${this.likeEscape(raw)}%`, `%${this.likeEscape(raw)}%`, limit, offset) as any[];
       return rows;
@@ -629,11 +652,11 @@ export class RadarDb {
     const rows = this.db.prepare(`
       SELECT m.tool, m.session_id AS sessionId, m.seq, m.role, m.content, m.thinking,
              m.ts, s.title, s.project_dir AS projectDir, ${this.stateExpr('s')} AS state,
-             bm25(radar_message_fts, 6.0) AS score
+             s.value_score AS valueScore, bm25(radar_message_fts, 6.0) AS score
       FROM radar_message_fts f
       JOIN radar_message m ON m.rowid = f.rowid
       LEFT JOIN radar_session s ON s.tool = m.tool AND s.session_id = m.session_id
-      WHERE radar_message_fts MATCH ? AND m.content <> ''
+      WHERE radar_message_fts MATCH ? AND m.content <> '' AND IFNULL(s.muted, 0) = 0
       ORDER BY score ASC, m.ts DESC LIMIT ? OFFSET ?
     `).all(term, limit, offset);
     const out = rows as any[];
@@ -644,10 +667,11 @@ export class RadarDb {
         const seen = new Set(out.map((r) => `${r.tool}|${r.sessionId}|${r.seq}`));
         const extra = this.db.prepare(`
           SELECT m.tool, m.session_id AS sessionId, m.seq, m.role, m.content, m.thinking,
-                 m.ts, s.title, s.project_dir AS projectDir, ${this.stateExpr('s')} AS state
+                 m.ts, s.title, s.project_dir AS projectDir, ${this.stateExpr('s')} AS state,
+                 s.value_score AS valueScore
           FROM radar_message m
           LEFT JOIN radar_session s ON s.tool = m.tool AND s.session_id = m.session_id
-          WHERE m.thinking LIKE ? ESCAPE '!' AND m.thinking <> ''
+          WHERE m.thinking LIKE ? ESCAPE '!' AND m.thinking <> '' AND IFNULL(s.muted, 0) = 0
           ORDER BY m.ts DESC LIMIT ?
         `).all(`%${this.likeEscape(raw)}%`, limit) as any[];
         for (const r of extra) {
@@ -664,14 +688,17 @@ export class RadarDb {
 
   /**
    * 摘要分页列表（会话档案「摘要」视图）：summary 非空，按提炼时间倒序；
-   * 支持工具筛选与「摘要/标题」关键词搜索（LIKE，含 likeEscape 防通配符注入）。
+   * 支持工具筛选、会话类型筛选与「摘要/标题」关键词搜索（LIKE，含 likeEscape 防通配符注入）。
+   * 无价值会话（muted）不出现在摘要视图。
    */
-  summariesPage(opts: { tool?: string; q?: string; page?: number; pageSize?: number }): { total: number; rows: SessionRow[] } {
+  summariesPage(opts: { tool?: string; q?: string; category?: string; page?: number; pageSize?: number }): { total: number; rows: SessionRow[] } {
     const page = Math.max(1, Number(opts.page) || 1);
     const pageSize = Math.min(Math.max(Number(opts.pageSize) || 50, 1), 200);
-    const conds: string[] = ["summary <> ''"];
+    const conds: string[] = ["summary <> ''", 'muted = 0'];
     const params: any[] = [];
     if (opts.tool) { conds.push('tool = ?'); params.push(String(opts.tool)); }
+    const cat = String(opts.category || '').trim();
+    if (cat) { conds.push('category LIKE ?'); params.push(`%${this.likeEscape(cat)}%`); }
     const q = String(opts.q || '').trim();
     if (q) {
       conds.push('(summary LIKE ? OR title LIKE ?)');
@@ -688,10 +715,10 @@ export class RadarDb {
     return { total: Number(total) || 0, rows: rows.map(rowToSession) };
   }
 
-  /** 会话级检索（摘要注入）：关键词 LIKE 匹配标题/摘要，按命中词数+更新时间排序。
+  /** 会话级检索（摘要注入）：关键词 LIKE 匹配标题/摘要，按命中词数+价值分+更新时间排序。
    *  消息级检索的兜底：高频主题词的消息命中被少数会话刷满时，标题/摘要整串命中能直接点名会话。
    *  会话表行数小（千级），LIKE 全表扫描毫秒级，无需 FTS。
-   *  含冻结会话：冻结只停采集，已沉淀的标题/摘要照常参与检索。 */
+   *  含冻结会话：冻结只停采集，已沉淀的标题/摘要照常参与检索；无价值（muted）不参与。 */
   searchSessionsByText(keywords: string[], limit = 8): any[] {
     const kws = (keywords || []).filter((k) => k && k.length >= 2);
     if (!kws.length) return [];
@@ -702,8 +729,9 @@ export class RadarDb {
       try {
         rows = this.db.prepare(`
           SELECT tool, session_id AS sessionId, title, project_dir AS projectDir, summary,
-                 message_count AS messageCount, source_updated_at AS sourceUpdatedAt
-          FROM radar_session WHERE title LIKE ? ESCAPE '!' OR summary LIKE ? ESCAPE '!'
+                 message_count AS messageCount, source_updated_at AS sourceUpdatedAt,
+                 value_score AS valueScore
+          FROM radar_session WHERE (title LIKE ? ESCAPE '!' OR summary LIKE ? ESCAPE '!') AND muted = 0
           LIMIT 500
         `).all(p, p) as any[];
       } catch { continue; }
@@ -715,7 +743,8 @@ export class RadarDb {
       }
     }
     return [...seen.values()]
-      .sort((a, b) => (b.hits - a.hits) || ((b.row.sourceUpdatedAt || 0) - (a.row.sourceUpdatedAt || 0)))
+      .sort((a, b) => (b.hits - a.hits) || ((b.row.valueScore || 0) - (a.row.valueScore || 0))
+        || ((b.row.sourceUpdatedAt || 0) - (a.row.sourceUpdatedAt || 0)))
       .slice(0, limit)
       .map((x) => ({ ...x.row, _hits: x.hits }));
   }
@@ -942,6 +971,7 @@ function rowToSession(r: any): SessionRow {
     frozenReason: r.frozen_reason, missingSince: r.missing_since,
     valueScore: r.value_score ?? 0, summary: r.summary || '',
     summaryMsgCount: r.summary_msg_count ?? 0, summaryAt: r.summary_at ?? 0,
+    category: r.category || '', muted: r.muted ?? 0,
     firstUser: String(r.first_user || '').replace(/\s+/g, ' ').trim(),
   };
 }
