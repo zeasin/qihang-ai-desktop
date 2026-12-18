@@ -60,10 +60,12 @@ import * as recurringTodo from './services/recurring-todo';
 import { agentRadar } from './services/agent-radar';
 import { askRadar } from './radar/radar-ask';
 import { getBrief } from './radar/radar-brief';
-import { startRadarDigest, backfillSummaries, requestDigest, requestDigestForce } from './radar/radar-digest';
+import { startRadarDigest, backfillSummaries, requestDigest, requestDigestForce, requestDigestForceBatch } from './radar/radar-digest';
 import { getWeekly } from './radar/radar-weekly';
 import { resumeCards, distillProjectsManual } from './radar/radar-project-memory';
 import { ensureNoteLayout } from './radar/note-layout';
+import { runNoteImport, ensureSessionWatch, startNoteImport, findSummaryNoteFile } from './radar/note-import';
+import { upgradeLegacySummaryNotes } from './radar/note-upgrade';
 import { approver } from './approval/approver';
 import { stashFollowup } from './approval/task-notify';
 import { startMobileGateway, stopMobileGateway, mobileGatewayStatus, requestMobilePairCode, broadcastMobileEvent } from './mobile/gateway';
@@ -848,6 +850,9 @@ ipcMain.handle('kb:setDir', (_, { dir }) => {
     db.project.setDefault(p.id);
     syncDefaultNotesDir();
     ensureNoteLayout(); // 新选笔记库：铺 qihang-work/ 布局（幂等）
+    ensureSessionWatch(); // 会话目录变了：重建 watcher 并立即回填一轮
+    try { upgradeLegacySummaryNotes('换库'); } catch { /* 升级失败不阻断换库 */ }
+    runNoteImport('换库');
     return db.project.get(p.id);
   }
   const d = db.project.getDefault() || projects[0];
@@ -855,6 +860,9 @@ ipcMain.handle('kb:setDir', (_, { dir }) => {
   db.project.update(d.id, { dir: abs });
   syncDefaultNotesDir();
   ensureNoteLayout(); // 换库/迁移库：同样铺布局（幂等）
+  ensureSessionWatch();
+  try { upgradeLegacySummaryNotes('换库'); } catch { /* 升级失败不阻断换库 */ }
+  runNoteImport('换库');
   return db.project.get(d.id);
 });
 
@@ -1575,6 +1583,30 @@ ipcMain.handle('radar:summary-regen', (_, { tool, sessionId }) => {
   try {
     requestDigestForce(String(tool || ''), String(sessionId || ''));
     return { ok: true };
+  } catch (e: any) {
+    return { ok: false, error: e && e.message ? e.message : String(e) };
+  }
+});
+// 批量强制重摘（摘要视图按筛选范围）：命中的摘要会话逐条免门槛全文重摘
+ipcMain.handle('radar:summary-regen-batch', (_, opts) => {
+  try {
+    const count = requestDigestForceBatch({
+      tool: opts?.tool ? String(opts.tool) : undefined,
+      q: opts?.q ? String(opts.q) : undefined,
+      category: opts?.category ? String(opts.category) : undefined,
+    });
+    return { ok: true, count };
+  } catch (e: any) {
+    return { ok: false, error: e && e.message ? e.message : String(e), count: 0 };
+  }
+});
+// 摘要落盘文件定位（摘要详情/会话详情「打开摘要文件」）：按会话短 id 找正本文件，跳笔记打开
+ipcMain.handle('radar:summary-note-file', (_, { sessionId }) => {
+  try {
+    const hit = findSummaryNoteFile(String(sessionId || ''));
+    if (!hit) return { ok: false, error: '还没有落盘摘要文件（会话收口定稿后自动生成）' };
+    const lib = db.project.getDefault() || (db.project.list() as any[])[0] || null;
+    return { ok: true, rel: hit.rel, fileName: hit.fileName, libId: lib?.id ?? null };
   } catch (e: any) {
     return { ok: false, error: e && e.message ? e.message : String(e) };
   }
@@ -2448,6 +2480,8 @@ app.whenReady().then(async () => {
     // 笔记库布局初始化契约：建 qihang-work/ 目录树 + README/AGENTS 初始文件（已有不覆盖）
     // + 旧位置（AI活动/、日报/AI活动/）存量 .md 一次性幂等迁入
     try { ensureNoteLayout(); } catch (e: any) { logger.warn('[NoteLayout] 初始化失败: %s', e?.message || e); }
+    // 索引回填管道：会话正本文件 → radar.db 影子索引（延迟后台跑首轮 + fs.watch 增量）
+    try { startNoteImport(); } catch (e: any) { logger.warn('[NoteImport] 启动失败: %s', e?.message || e); }
   });
 
   // 默认模型自愈：settings.json 的默认模型若指向已删除的接入点（或缺失），

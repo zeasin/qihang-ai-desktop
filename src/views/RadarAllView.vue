@@ -39,6 +39,17 @@
       <span class="view-sep"></span>
       <button class="filter-chip" :class="{ on: viewMode === 'sessions' }" @click="setViewMode('sessions')">会话</button>
       <button class="filter-chip" :class="{ on: viewMode === 'summaries' }" @click="setViewMode('summaries')">摘要</button>
+      <template v-if="viewMode === 'summaries'">
+        <span v-if="regenTip" class="regen-tip text-muted" :class="{ err: regenTipErr }">{{ regenTip }}</span>
+        <button
+          class="btn btn-secondary btn-sm regen-btn"
+          :disabled="regenning || !total"
+          title="按当前筛选范围（工具/关键词）命中的摘要逐条强制重新提炼：免门槛全文重摘，后台单次 AI 调用逐条排队"
+          @click="regenBatch"
+        >
+          <AppIcon :name="regenning ? 'loader' : 'refresh-cw'" :size="13" />{{ regenning ? '提交中…' : '批量重摘' }}
+        </button>
+      </template>
     </div>
 
     <!-- 会话列表视图 -->
@@ -177,6 +188,42 @@ function openSummary(s: any) {
   router.push({ path: `/radar/summary/${encodeURIComponent(s.tool)}/${encodeURIComponent(s.sessionId)}` });
 }
 
+// ========== 批量重摘（按当前筛选范围，免门槛全文重摘） ==========
+const regenning = ref(false);
+const regenTip = ref('');
+const regenTipErr = ref(false);
+let regenTipTimer: number | undefined;
+
+async function regenBatch() {
+  if (regenning.value) return;
+  const scope = `${toolFilter.value ? toolLabel(toolFilter.value) : '全部工具'}${keyword.value.trim() ? ` · 关键词「${keyword.value.trim()}」` : ''}`;
+  if (!window.confirm(`将对「${scope}」命中的摘要会话逐条强制重新提炼（免门槛全文重摘，后台单次 AI 调用逐条排队）。\n\n可能耗时较长，期间可继续浏览，确认继续？`)) return;
+  regenning.value = true;
+  if (regenTipTimer) { window.clearTimeout(regenTipTimer); regenTipTimer = undefined; }
+  regenTip.value = '';
+  try {
+    const r = await API.radar.summaryRegenBatch({ tool: toolFilter.value || undefined, q: keyword.value.trim() || undefined });
+    if (r?.ok) {
+      const n = Number(r.count) || 0;
+      regenTipErr.value = false;
+      regenTip.value = n
+        ? `已入队 ${n} 条${n >= 200 ? '（单批上限 200 条，剩余可再点一次）' : ''}，后台逐条重摘中`
+        : '当前筛选没有可重摘的摘要';
+      // 后台逐条消化，稍后自动刷新一次列表，让先完成的摘要先显示出来
+      if (n) window.setTimeout(() => { void load(); }, 8000);
+    } else {
+      regenTipErr.value = true;
+      regenTip.value = r?.error || '批量重摘提交失败';
+    }
+  } catch (e: any) {
+    regenTipErr.value = true;
+    regenTip.value = e?.message || String(e);
+  } finally {
+    regenning.value = false;
+    regenTipTimer = window.setTimeout(() => { regenTip.value = ''; }, 8000);
+  }
+}
+
 // ========== 搜索词高亮（与 findSessions 同口径：整词 + 中文 2 字词兜底） ==========
 const hlTerms = computed(() => {
   const kw = keyword.value.trim();
@@ -287,6 +334,9 @@ onMounted(load);
 .filter-chip:hover { color: var(--text-primary); border-color: var(--text-muted); }
 .filter-chip.on { background: var(--primary); border-color: var(--primary); color: #fff; font-weight: 600; }
 .view-sep { width: 1px; height: 16px; background: var(--border); margin: 0 4px; flex-shrink: 0; }
+.regen-btn { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; }
+.regen-tip { font-size: 12px; }
+.regen-tip.err { color: var(--danger); }
 
 .summary-list {
   flex: 1;

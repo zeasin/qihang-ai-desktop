@@ -7,6 +7,7 @@
  */
 import { parentPort, workerData } from 'node:worker_threads';
 import { RadarDb } from './radar-db';
+import type { NoteImportEntry } from './radar-db';
 import { FingerprintStore } from './fingerprint-store';
 import { RadarIngestLoop } from './radar-ingest';
 import { RadarMonitorLoop } from './radar-monitor';
@@ -31,7 +32,8 @@ type WorkerInMessage = StartPayload | { type: 'scan-now' } | { type: 'stop' }
   | { type: 'insert-round'; tool: string; sessionId: string; fromMsg: number; toMsg: number; summary: string; reason: string }
   | { type: 'save-project-memory'; projectKey: string; projectDir: string; roundCount: number; maxClosedAt: number }
   | { type: 'save-title'; tool: string; sessionId: string; title: string }
-  | { type: 'save-muted'; tool: string; sessionId: string; muted: boolean };
+  | { type: 'save-muted'; tool: string; sessionId: string; muted: boolean }
+  | { type: 'import-session-notes'; entries: NoteImportEntry[]; seenKeys: string[] };
 
 const post = (msg: any): void => {
   try { parentPort?.postMessage(msg); } catch { /* 主进程已退出等场景 */ }
@@ -184,6 +186,28 @@ if (parentPort) {
         const tool = String(msg.tool || '');
         const sessionId = String(msg.sessionId || '');
         if (db && tool && sessionId) db.setMuted(tool, sessionId, msg.muted === true);
+      } else if (msg.type === 'import-session-notes') {
+        // 笔记库会话文件回填（note-import 管道）：影子行/本机行差量 upsert + 影子清理（24h 宽限期）
+        const entries = Array.isArray(msg.entries) ? msg.entries : [];
+        const seenKeys = Array.isArray(msg.seenKeys) ? msg.seenKeys.map(String) : [];
+        if (db) {
+          let inserted = 0;
+          let updated = 0;
+          for (const e of entries) {
+            try {
+              const r = db.upsertSessionFromNote(e);
+              if (r === 'inserted') inserted++;
+              else if (r === 'updated') updated++;
+            } catch (err: any) {
+              LOG('import session note failed:', `${e?.tool}/${String(e?.sessionId || '').slice(0, 24)}`, String(err?.message || err));
+            }
+          }
+          let removed = 0;
+          try { removed = db.pruneShadowSessions(seenKeys); } catch (err: any) { LOG('prune shadow sessions failed:', String(err?.message || err)); }
+          if (inserted || updated || removed) {
+            LOG(`note import: scanned=${entries.length} inserted=${inserted} updated=${updated} removed=${removed}`);
+          }
+        }
       } else if (msg.type === 'stop') {
         void stop().then(() => process.exit(0));
       }

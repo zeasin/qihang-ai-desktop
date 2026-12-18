@@ -14,7 +14,8 @@ import * as db from '../services/database';
 import { searchNotes, searchSessions, radarAvailable } from './kb-index';
 import { agentRadar } from '../services/agent-radar';
 import { MEMORY_SAVE_DIR } from '../radar/radar-project-memory';
-import { MEMORY_DIR } from '../radar/note-layout';
+import { MEMORY_DIR, SESSIONS_DIR } from '../radar/note-layout';
+import { parseFrontmatter, parseTimeline, parseLegacyHead, type LegacyHead } from '../radar/radar-note-save';
 import { parseSections } from '../memory/memory-store';
 import logger from '../services/logger';
 
@@ -99,14 +100,77 @@ export interface MemoryFileInfo {
   latestMeta: string;  // 最新条目的「时间 [agent]」元信息
 }
 
-/** 项目记忆档案列表：MCP 记忆（主）+ 蒸馏项目档案（次），供项目记忆页展示与跳转笔记打开 */
+/** 会话摘要正本文件（qihang-work/会话/*.md，AI 沉淀页「会话摘要」分区） */
+export interface SessionFileInfo {
+  name: string;        // 会话标题（frontmatter title → 旧格式 `# 标题` → 文件名）
+  rel: string;         // 相对默认笔记库的路径（跳笔记打开用）
+  mtimeMs: number;
+  tool: string;        // 采集工具（trae/codex/...）
+  sessionId: string;   // frontmatter id（会话锚点；旧格式文件没有完整 id）
+  rounds: number;      // 已定稿轮数（新格式=时间线条目数；旧格式正文即 1 轮）
+  updatedLabel: string; // 最后落盘/会话更新时间
+}
+
+/**
+ * 列会话摘要正本文件：新格式解析 frontmatter + 轮次时间线计数；
+ * 旧格式（2026-12-18 结构升级前的存量文件，无 frontmatter/时间线）回退解析
+ * 正文头部「工具/项目/会话更新」，正文即唯一一轮定稿——否则列表只能显示「未知工具 · 0 轮」。
+ */
+export function listSessionFiles(): SessionFileInfo[] {
+  const files: SessionFileInfo[] = [];
+  let root = '';
+  try {
+    const lib = db.project.getDefault() || (db.project.list() as any[])[0] || null;
+    if (!lib?.dir || !fs.existsSync(lib.dir)) return files;
+    root = path.resolve(lib.dir);
+  } catch { return files; }
+  const dir = path.resolve(root, SESSIONS_DIR);
+  try {
+    if (!fs.existsSync(dir)) return files;
+    for (const f of fs.readdirSync(dir)) {
+      if (!f.endsWith('.md')) continue;
+      const abs = path.join(dir, f);
+      let st: fs.Stats;
+      try { st = fs.statSync(abs); } catch { continue; }
+      if (!st.isFile()) continue;
+      let fm: Record<string, string> = {};
+      let legacy: LegacyHead | null = null;
+      let rounds = 0;
+      try {
+        const raw = fs.readFileSync(abs, 'utf-8');
+        const parsed = parseFrontmatter(raw);
+        if (parsed) {
+          fm = parsed.fm;
+          rounds = parseTimeline(raw.slice(parsed.bodyStart)).length;
+        } else {
+          legacy = parseLegacyHead(raw);
+          rounds = legacy.summary ? 1 : 0;
+        }
+      } catch { /* 读失败仍列出 */ }
+      files.push({
+        name: String(fm.title || legacy?.title || '').trim() || f.replace(/\.md$/i, ''),
+        rel: path.relative(root, abs).replace(/\\/g, '/'),
+        mtimeMs: st.mtimeMs,
+        tool: String(fm.tool || legacy?.tool || '').trim(),
+        sessionId: String(fm.id || '').trim(),
+        rounds,
+        updatedLabel: String(fm.updated || legacy?.updated || '').trim(),
+      });
+    }
+  } catch (e: any) {
+    logger.warn('[KnowledgeSearch] 会话文件列表失败: %s', e?.message || e);
+  }
+  return files.sort((a, b) => b.mtimeMs - a.mtimeMs);
+}
+
+/** 项目记忆档案列表：会话摘要（AI 沉淀页首分区）+ MCP 记忆（主）+ 蒸馏项目档案（次） */
 export function listProjectMemories(): {
   ok: boolean; libId: number | null; libName: string;
-  files: ProjectMemoryFile[]; memories: MemoryFileInfo[]; error?: string;
+  files: ProjectMemoryFile[]; memories: MemoryFileInfo[]; sessionFiles: SessionFileInfo[]; error?: string;
 } {
   let lib: { id: number; name: string; dir: string } | null = null;
   try { lib = db.project.getDefault() || (db.project.list() as any[])[0] || null; } catch { /* 无笔记库 */ }
-  if (!lib?.dir || !fs.existsSync(lib.dir)) return { ok: true, libId: null, libName: '', files: [], memories: [] };
+  if (!lib?.dir || !fs.existsSync(lib.dir)) return { ok: true, libId: null, libName: '', files: [], memories: [], sessionFiles: [] };
   const root = path.resolve(lib.dir);
   const files: ProjectMemoryFile[] = [];
   const memories: MemoryFileInfo[] = [];
@@ -138,7 +202,7 @@ export function listProjectMemories(): {
       }
     }
   } catch (e: any) {
-    return { ok: false, libId: Number(lib.id), libName: lib.name, files: [], memories: [], error: e?.message || String(e) };
+    return { ok: false, libId: Number(lib.id), libName: lib.name, files: [], memories: [], sessionFiles: [], error: e?.message || String(e) };
   }
 
   // 次列表：雷达蒸馏项目档案（qihang-work/项目/*.md）
@@ -169,9 +233,10 @@ export function listProjectMemories(): {
       }
     }
   } catch (e: any) {
-    return { ok: false, libId: Number(lib.id), libName: lib.name, files: [], memories: [], error: e?.message || String(e) };
+    return { ok: false, libId: Number(lib.id), libName: lib.name, files: [], memories: [], sessionFiles: [], error: e?.message || String(e) };
   }
+  const sessionFiles = listSessionFiles();
   memories.sort((a, b) => b.mtimeMs - a.mtimeMs);
   files.sort((a, b) => b.mtimeMs - a.mtimeMs);
-  return { ok: true, libId: Number(lib.id), libName: lib.name, files, memories };
+  return { ok: true, libId: Number(lib.id), libName: lib.name, files, memories, sessionFiles };
 }

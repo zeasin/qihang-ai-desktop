@@ -132,6 +132,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ask: (question: string, model?: string) => ipcRenderer.invoke('radar:ask', { question, model }),
     digestBackfill: () => ipcRenderer.invoke('radar:digest-backfill'),
     summaryRegen: (tool: string, sessionId: string) => ipcRenderer.invoke('radar:summary-regen', { tool, sessionId }),
+    summaryRegenBatch: (opts?: { tool?: string; q?: string; category?: string }) =>
+      ipcRenderer.invoke('radar:summary-regen-batch', opts || {}),
+    summaryNoteFile: (tool: string, sessionId: string) =>
+      ipcRenderer.invoke('radar:summary-note-file', { tool, sessionId }),
     setMuted: (tool: string, sessionId: string, muted: boolean) => ipcRenderer.invoke('radar:set-muted', { tool, sessionId, muted }),
     weekly: (force?: boolean, model?: string) => ipcRenderer.invoke('radar:weekly', force === true, model || ''),
     followup: (tool: string, sessionId: string, text: string) =>

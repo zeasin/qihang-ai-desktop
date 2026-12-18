@@ -38,7 +38,7 @@ const tabs = [
   { path: '/knowledge/notes', label: '笔记', icon: 'library' },
   { path: '/knowledge/sessions', label: 'AI 会话', icon: 'message-square' },
   { path: '/knowledge/ask', label: '问雷达', icon: 'zap' },
-  { path: '/knowledge/memory', label: '项目记忆', icon: 'archive' },
+  { path: '/knowledge/memory', label: 'AI 沉淀', icon: 'archive' },
 ];
 
 // 会话详情页不在 tab 上，但语义属于知识库，保持「AI 会话」tab 高亮

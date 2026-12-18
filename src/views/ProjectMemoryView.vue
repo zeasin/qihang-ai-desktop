@@ -1,17 +1,18 @@
 <!--
-  ProjectMemoryView —— 知识库 · 项目记忆页（2026-12-18 改版：以 MCP 记忆为主）
-  主列表：各 AI 工具经记忆 MCP 沉淀的长期项目记忆（默认笔记库「qihang-work/项目记忆/*.md」，
-  一条记忆一节，同名追加不覆盖），点击跳笔记视图打开，行内「蒸馏」AI 提炼候选条目；
-  「手动补充记忆」弹窗直接写入记忆文件。
-  次级分区：雷达蒸馏项目档案（qihang-work/项目/*.md，自动生成、整文件覆盖）保留原展示与重新蒸馏。
+  ProjectMemoryView —— 知识库 · AI 沉淀页（2026-12-18 二次改版：会话摘要分区并入）
+  三个分区，全部落在默认笔记库 qihang-work/ 下、点击跳笔记视图打开：
+  ① 会话摘要：雷达 AI 会话定稿正本（会话/*.md，可在笔记中查看与编辑，人工修改会被保留）；
+  ② 项目记忆：各 AI 工具经记忆 MCP 沉淀的长期记忆（项目记忆/*.md，一条记忆一节，同名追加不覆盖），
+     行内「蒸馏」AI 提炼候选条目；「手动补充记忆」弹窗直接写入记忆文件；
+  ③ 蒸馏档案：雷达蒸馏项目档案（项目/*.md，自动生成、整文件覆盖）保留原展示与重新蒸馏。
 -->
 <template>
   <div class="pm-view">
     <div class="pm-head">
       <div>
-        <h2 class="pm-title">项目记忆</h2>
+        <h2 class="pm-title">AI 沉淀</h2>
         <div class="text-muted pm-sub">
-          各 AI 工具（Claude Code / Codex / Trae…）经记忆 MCP 沉淀的长期项目知识，落盘{{ libName ? `「${libName}」` : '笔记库' }}qihang-work/项目记忆/；点击卡片查看全文，行内「蒸馏」可从会话记录提炼新记忆
+          会话摘要、长期记忆与项目档案，全部落盘{{ libName ? `「${libName}」` : '笔记库' }}qihang-work/；点击卡片在笔记中查看全文，会话摘要与记忆的人工修改会被保留
         </div>
       </div>
       <button class="btn btn-secondary btn-sm" @click="openAdd">
@@ -21,58 +22,93 @@
 
     <div v-if="!libId && loaded" class="pm-empty">
       <AppIcon name="archive" :size="30" />
-      <p>没有可用的笔记库，项目记忆无处落盘</p>
+      <p>没有可用的笔记库，AI 沉淀无处落盘</p>
       <p class="text-muted">先在设置中添加至少一个笔记库</p>
     </div>
 
-    <div v-else-if="!memories.length && loaded" class="pm-empty">
+    <div v-else-if="!memories.length && !sessionFiles.length && loaded" class="pm-empty">
       <AppIcon name="brain" :size="30" />
-      <p>还没有项目记忆</p>
+      <p>还没有 AI 沉淀</p>
       <p class="text-muted">外部 AI 工具接上 qihang-kb 记忆 MCP 后用 memory_write 写入；也可以点右上角「手动补充记忆」</p>
     </div>
 
-    <div v-else class="pm-list">
-      <div
-        v-for="m in memories"
-        :key="m.rel"
-        class="pm-card"
-        :title="'在笔记中打开：' + m.rel"
-        @click="openFile(m)"
-      >
-        <div class="pm-icon"><AppIcon name="brain" :size="17" /></div>
-        <div class="pm-info">
-          <b class="pm-name">{{ m.name }}</b>
-          <span class="pm-meta text-muted">
-            {{ m.entries || '—' }} 条记忆<template v-if="m.latestMeta"> · 最新 {{ m.latestMeta }}</template>
-          </span>
+    <template v-else>
+      <!-- ① 会话摘要（雷达 AI 会话定稿正本） -->
+      <div v-if="sessionFiles.length" class="pm-archive">
+        <div class="pm-sec-head">
+          <h3 class="pm-sec-title">会话摘要 <span class="text-muted pm-sec-sub">雷达沉淀的 AI 会话定稿（qihang-work/会话/，笔记中可查看与编辑，人工修改会被保留）</span></h3>
         </div>
-        <button class="btn btn-secondary btn-sm pm-distill" title="AI 从该项目的会话定稿/项目档案提炼候选记忆，审阅后写入" @click.stop="openDistill(m.name)">
-          <AppIcon name="sparkles" :size="12" />蒸馏
-        </button>
-        <span class="pm-time text-muted">{{ fmtTime(m.mtimeMs) }}</span>
-        <AppIcon name="chevron-right" :size="14" class="pm-arrow" />
-      </div>
-    </div>
-
-    <div v-if="loaded && files.length" class="pm-archive">
-      <div class="pm-sec-head">
-        <h3 class="pm-sec-title">蒸馏档案 <span class="text-muted pm-sec-sub">雷达自动蒸馏的会话总结（qihang-work/项目/，整文件覆盖更新）</span></h3>
-        <button class="btn btn-secondary btn-sm" :disabled="distilling" title="忽略去重游标，全部项目重新蒸馏并覆盖档案文件" @click="distill">
-          <AppIcon :name="distilling ? 'loader' : 'refresh-cw'" :size="13" />{{ distilling ? '蒸馏中…' : '重新蒸馏' }}
-        </button>
-      </div>
-      <div class="pm-list">
-        <div v-for="f in files" :key="f.rel" class="pm-card" :title="'在笔记中打开：' + f.rel" @click="openFile(f)">
-          <div class="pm-icon dim"><AppIcon name="archive" :size="16" /></div>
-          <div class="pm-info">
-            <b class="pm-name">{{ f.name }}</b>
-            <span class="pm-meta text-muted">覆盖 {{ f.rounds || '—' }} 轮定稿<template v-if="f.updatedLabel"> · 档案更新 {{ f.updatedLabel }}</template></span>
+        <div class="pm-list">
+          <div
+            v-for="f in sessionFiles"
+            :key="f.rel"
+            class="pm-card"
+            :title="'在笔记中打开：' + f.rel"
+            @click="openFile(f)"
+          >
+            <div class="pm-icon"><AppIcon name="message-square" :size="16" /></div>
+            <div class="pm-info">
+              <b class="pm-name">{{ f.name }}</b>
+              <span class="pm-meta text-muted">
+                {{ toolLabel(f.tool) || '未知工具' }} · {{ f.rounds || '—' }} 轮定稿<template v-if="f.updatedLabel"> · 落盘 {{ f.updatedLabel }}</template>
+              </span>
+            </div>
+            <span class="pm-time text-muted">{{ fmtTime(f.mtimeMs) }}</span>
+            <AppIcon name="chevron-right" :size="14" class="pm-arrow" />
           </div>
-          <span class="pm-time text-muted">{{ fmtTime(f.mtimeMs) }}</span>
-          <AppIcon name="chevron-right" :size="14" class="pm-arrow" />
         </div>
       </div>
-    </div>
+
+      <!-- ② MCP 项目记忆 -->
+      <div v-if="memories.length" class="pm-archive">
+        <div class="pm-sec-head">
+          <h3 class="pm-sec-title">项目记忆 <span class="text-muted pm-sec-sub">各 AI 工具经记忆 MCP 沉淀的长期知识（qihang-work/项目记忆/）</span></h3>
+        </div>
+        <div class="pm-list">
+          <div
+            v-for="m in memories"
+            :key="m.rel"
+            class="pm-card"
+            :title="'在笔记中打开：' + m.rel"
+            @click="openFile(m)"
+          >
+            <div class="pm-icon"><AppIcon name="brain" :size="17" /></div>
+            <div class="pm-info">
+              <b class="pm-name">{{ m.name }}</b>
+              <span class="pm-meta text-muted">
+                {{ m.entries || '—' }} 条记忆<template v-if="m.latestMeta"> · 最新 {{ m.latestMeta }}</template>
+              </span>
+            </div>
+            <button class="btn btn-secondary btn-sm pm-distill" title="AI 从该项目的会话定稿/项目档案提炼候选记忆，审阅后写入" @click.stop="openDistill(m.name)">
+              <AppIcon name="sparkles" :size="12" />蒸馏
+            </button>
+            <span class="pm-time text-muted">{{ fmtTime(m.mtimeMs) }}</span>
+            <AppIcon name="chevron-right" :size="14" class="pm-arrow" />
+          </div>
+        </div>
+      </div>
+
+      <!-- ③ 蒸馏档案 -->
+      <div v-if="loaded && files.length" class="pm-archive">
+        <div class="pm-sec-head">
+          <h3 class="pm-sec-title">蒸馏档案 <span class="text-muted pm-sec-sub">雷达自动蒸馏的会话总结（qihang-work/项目/，整文件覆盖更新）</span></h3>
+          <button class="btn btn-secondary btn-sm" :disabled="distilling" title="忽略去重游标，全部项目重新蒸馏并覆盖档案文件" @click="distill">
+            <AppIcon :name="distilling ? 'loader' : 'refresh-cw'" :size="13" />{{ distilling ? '蒸馏中…' : '重新蒸馏' }}
+          </button>
+        </div>
+        <div class="pm-list">
+          <div v-for="f in files" :key="f.rel" class="pm-card" :title="'在笔记中打开：' + f.rel" @click="openFile(f)">
+            <div class="pm-icon dim"><AppIcon name="archive" :size="16" /></div>
+            <div class="pm-info">
+              <b class="pm-name">{{ f.name }}</b>
+              <span class="pm-meta text-muted">覆盖 {{ f.rounds || '—' }} 轮定稿<template v-if="f.updatedLabel"> · 档案更新 {{ f.updatedLabel }}</template></span>
+            </div>
+            <span class="pm-time text-muted">{{ fmtTime(f.mtimeMs) }}</span>
+            <AppIcon name="chevron-right" :size="14" class="pm-arrow" />
+          </div>
+        </div>
+      </div>
+    </template>
 
     <div v-if="tip" class="pm-tip" :class="{ ok: tipOk }">{{ tip }}</div>
 
@@ -145,11 +181,18 @@ const router = useRouter();
 const loaded = ref(false);
 const libId = ref<number | null>(null);
 const libName = ref('');
-const memories = ref<any[]>([]);   // MCP 记忆（主列表）
-const files = ref<any[]>([]);      // 蒸馏档案（次列表）
+const memories = ref<any[]>([]);   // MCP 记忆
+const sessionFiles = ref<any[]>([]); // 会话摘要正本文件
+const files = ref<any[]>([]);      // 蒸馏档案
 const distilling = ref(false);
 const tip = ref('');
 const tipOk = ref(false);
+
+const TOOL_LABELS: Record<string, string> = {
+  zcode: 'ZCode', 'claude-code': 'Claude Code', codex: 'Codex', opencode: 'OpenCode',
+  qoder: 'Qoder', trae: 'Trae', dsh: 'DSH', pi: 'Pi', mcode: 'MiniMax Code', autoclaw: 'AutoClaw', stepcode: 'StepCode',
+};
+const toolLabel = (t: string) => TOOL_LABELS[t] || t;
 
 // 手动补充
 const showAdd = ref(false);
@@ -181,9 +224,10 @@ async function load() {
     const r: any = await API.knowledge.memoryList();
     libId.value = r?.libId ?? null;
     libName.value = r?.libName || '';
+    sessionFiles.value = r?.sessionFiles || [];
     memories.value = r?.memories || [];
     files.value = r?.files || [];
-  } catch { memories.value = []; files.value = []; }
+  } catch { sessionFiles.value = []; memories.value = []; files.value = []; }
   loaded.value = true;
 }
 

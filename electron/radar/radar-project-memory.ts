@@ -73,7 +73,8 @@ export async function distillProjectMemories(force = false): Promise<number> {
   if (!agentRadar.isEnabled()) return 0;
   let groups: Map<string, { projectDir: string; rounds: any[] }>;
   try {
-    groups = agentRadar.projectRounds(MIN_SCORE);
+    // 单写者规则：项目档案蒸馏只取本机会话的轮次（影子轮次只参与检索/问雷达）
+    groups = agentRadar.projectRounds(MIN_SCORE, { localOnly: true });
   } catch (e: any) {
     logger.warn('[RadarProjectMemory] 项目轮次查询失败: %s', e?.message || e);
     return 0;

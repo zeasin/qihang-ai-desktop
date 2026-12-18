@@ -92,13 +92,51 @@ export function parseFrontmatter(raw: string): { fm: NoteFrontmatter; bodyStart:
   return { fm, bodyStart: end + 4 };
 }
 
-/** 正文以下内容（不含 frontmatter）的 sha1：人工编辑检测的基准 */
-function bodyHash(body: string): string {
+/** 旧格式摘要文件头部信息（无 frontmatter 的存量文件；2026-12-18 c53d45e 之前落盘的） */
+export interface LegacyHead {
+  title: string;      // `# 标题` 行
+  tool: string;       // 引用行「工具：xxx」
+  projectDir: string; // 引用行「项目：xxx」
+  updated: string;    // 「会话更新：YYYY-MM-DD HH:mm」
+  extracted: string;  // 「摘要提炼：YYYY-MM-DD HH:mm」（旧格式的落盘时刻）
+  summary: string;    // 头部之外的摘要正文（旧格式正文即唯一一轮定稿）
+}
+
+/**
+ * 解析旧格式摘要文件头部：`# 标题` + 引用行「智能体雷达自动归档 · 工具：X · 项目：Y」+「会话更新：…」。
+ * 新格式（有 frontmatter）不用本函数；旧文件没有完整会话 id，只能作展示用元数据与结构升级原料。
+ */
+export function parseLegacyHead(raw: string): LegacyHead {
+  const s = String(raw || '');
+  const title = (s.match(/^#\s+(.+)$/m)?.[1] || '').trim();
+  const meta = s.match(/^>\s*智能体雷达自动归档\s*·\s*工具：(.+?)\s*·\s*项目：(.*)$/m);
+  const updated = s.match(/会话更新：(\d{4}-\d{2}-\d{2} \d{2}:\d{2})/)?.[1] || '';
+  const extracted = s.match(/摘要提炼：(\d{4}-\d{2}-\d{2} \d{2}:\d{2})/)?.[1] || '';
+  const summary = s
+    .split(/\r?\n/)
+    .filter((l) => {
+      const t = l.trim();
+      return t && !/^#{1,6}\s/.test(t) && !t.startsWith('>');
+    })
+    .join('\n')
+    .trim();
+  return {
+    title,
+    tool: (meta?.[1] || '').trim(),
+    projectDir: (meta?.[2] || '').trim(),
+    updated,
+    extracted,
+    summary,
+  };
+}
+
+/** 正文以下内容（不含 frontmatter）的 sha1：人工编辑检测的基准（结构升级迁移也复用） */
+export function bodyHash(body: string): string {
   return crypto.createHash('sha1').update(String(body || ''), 'utf-8').digest('hex').slice(0, 16);
 }
 
-/** 组装完整文件：frontmatter（含正文 hash）+ 正文 */
-function composeFile(fm: NoteFrontmatter, body: string): string {
+/** 组装完整文件：frontmatter（含正文 hash）+ 正文（结构升级迁移也复用） */
+export function composeNoteFile(fm: NoteFrontmatter, body: string): string {
   const lines = Object.entries(fm).map(([k, v]) => `${k}: ${String(v).replace(/[\r\n]/g, ' ')}`);
   return `---\n${lines.join('\n')}\n---\n\n${body}`;
 }
@@ -231,7 +269,7 @@ export function saveSummaryNote(
 
   try {
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(file, composeFile(fm, body), 'utf-8');
+    fs.writeFileSync(file, composeNoteFile(fm, body), 'utf-8');
     const rel = path.relative(root, file).replace(/\\/g, '/');
     return { ok: true, rel, humanEdited };
   } catch (e: any) {

@@ -139,6 +139,10 @@ interface ElectronAPI {
     ask: (question: string, model?: string) => Promise<{ ok: boolean; answer?: string; refs?: any[]; hits?: number; error?: string }>;
     digestBackfill: () => Promise<{ ok: boolean; count?: number; error?: string }>;
     summaryRegen: (tool: string, sessionId: string) => Promise<{ ok: boolean; error?: string }>;
+    summaryRegenBatch: (opts?: { tool?: string; q?: string; category?: string }) =>
+      Promise<{ ok: boolean; count?: number; error?: string }>;
+    summaryNoteFile: (tool: string, sessionId: string) =>
+      Promise<{ ok: boolean; rel?: string; fileName?: string; libId?: number | null; error?: string }>;
     setMuted: (tool: string, sessionId: string, muted: boolean) => Promise<{ ok: boolean; error?: string }>;
     weekly: (force?: boolean, model?: string) =>
       Promise<{ ok: boolean; report?: string; weekKey?: string; generatedAt?: string; fromCache?: boolean; empty?: boolean; savedRel?: string; savedError?: string; error?: string }>;
@@ -146,7 +150,7 @@ interface ElectronAPI {
   };
   knowledge: {
     search: (q: string) => Promise<{ ok: boolean; notes: any[]; sessions: any[]; rounds: any[]; error?: string }>;
-    memoryList: () => Promise<{ ok: boolean; libId: number | null; libName: string; files: any[]; memories: any[]; error?: string }>;
+    memoryList: () => Promise<{ ok: boolean; libId: number | null; libName: string; files: any[]; memories: any[]; sessionFiles?: any[]; error?: string }>;
     memoryEntryAdd: (project: string, name: string, content: string, agent?: string) =>
       Promise<{ ok: boolean; message?: string; error?: string }>;
     memoryDistill: (project: string) =>

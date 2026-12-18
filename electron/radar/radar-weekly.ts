@@ -92,7 +92,8 @@ function sessionMaterial(s: any, range: { start: number; end: number }): string 
 
 /** 收集本周高价值会话素材行 */
 function collectWeekly(range: { start: number; end: number }): { lines: string[]; count: number } {
-  const { rows } = agentRadar.sessionsByRange(range.start, range.end, null);
+  // 单写者规则：影子会话（他机回填）不进本周报素材——周报按设备拆分，各设备只写自己的活动
+  const { rows } = agentRadar.sessionsByRange(range.start, range.end, null, { localOnly: true });
   const usable = rows
     .filter((s: any) => (Number(s.valueScore) || 0) >= MIN_SCORE && Number(s.muted) !== 1 && (Number(s.messageCount) || 0) > 0)
     .sort((a: any, b: any) => (b.sourceUpdatedAt || 0) - (a.sourceUpdatedAt || 0))

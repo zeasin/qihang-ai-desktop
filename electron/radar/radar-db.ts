@@ -54,10 +54,30 @@ export interface SessionRow {
   muted?: number;
   /** 首条用户消息（未存档会话没有摘要，列表副标题用它占位） */
   firstUser?: string;
+  /** 行来源：local=本机采集（生产面）；file=笔记库会话文件回填的影子行（只读参与消费面，
+   *  不进蒸馏/周报/补摘——见 docs/跨设备数据共享设计方案.md §4.5 单写者规则） */
+  origin?: string;
 }
 
 export function dbPath(root: string): string {
   return path.join(root, 'radar.db');
+}
+
+/** 笔记库会话文件回填条目（note-import.ts 扫描解析产出，worker 消费落库） */
+export interface NoteImportEntry {
+  tool: string;
+  sessionId: string;
+  projectDir: string;
+  title: string;
+  createdTs: number;
+  updatedTs: number;
+  /** 文件正文首段（最新轮摘要卡），人工编辑后的版本经它回流索引 */
+  summary: string;
+  category: string;
+  /** 文件当前内容的 summaryNoteMark 指纹（影子行还原 / 本机行对齐） */
+  mark: string;
+  /** 轮次时间线条目（closedTs/reason 从 label「2026-12-18 10:00 · 定稿」解析） */
+  rounds: Array<{ no: number; label: string; text: string; closedTs: number; reason: string }>;
 }
 
 /** 僵尸 running 判定窗口：running 超过该时长无同步心跳，读路径一律按 idle 展示 */
@@ -115,6 +135,8 @@ export class RadarDb {
         archive_summary TEXT NOT NULL DEFAULT '',
         archive_msg_count INTEGER NOT NULL DEFAULT 0,
         note_sync_mark TEXT NOT NULL DEFAULT '',
+        origin TEXT NOT NULL DEFAULT 'local',
+        shadow_missing_since INTEGER NOT NULL DEFAULT 0,
         missing_since   INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (tool, session_id)
       );
@@ -208,6 +230,15 @@ export class RadarDb {
     // 一致则补摘兜底不再重写笔记库文件（刷 mtime / git 假 modified 的根源）
     if (!cols.includes('note_sync_mark')) {
       this.db.exec("ALTER TABLE radar_session ADD COLUMN note_sync_mark TEXT NOT NULL DEFAULT ''");
+    }
+    // 增量迁移：跨设备影子索引（2026-12-18，见 docs/跨设备数据共享设计方案.md §4.2）——
+    // origin 标记行来源（file=笔记库会话文件回填的影子行）；shadow_missing_since 记影子文件
+    // 消失时刻（24h 宽限期防 git pull / 同步盘短暂缺失误删，满期才真正删行）
+    if (!cols.includes('origin')) {
+      this.db.exec("ALTER TABLE radar_session ADD COLUMN origin TEXT NOT NULL DEFAULT 'local'");
+    }
+    if (!cols.includes('shadow_missing_since')) {
+      this.db.exec('ALTER TABLE radar_session ADD COLUMN shadow_missing_since INTEGER NOT NULL DEFAULT 0');
     }
   }
 
@@ -640,14 +671,17 @@ export class RadarDb {
    * 项目轮次定稿清单（跨工具聚合，按项目分组）：项目记忆蒸馏的原料。
    * project_dir 做归一化分组（与 upsertSessionMeta 同口径：Windows 大小写折叠），
    * 轮次按闭合时间升序——蒸馏 prompt 需要时间线顺序。
+   * localOnly=true 只取本机采集会话的轮次（生产面：项目档案蒸馏/记忆蒸馏）；
+   * 缺省含影子轮次（消费面：问雷达素材），见跨设备方案 §4.5。
    */
-  projectRounds(minScore: number): Map<string, { projectDir: string; rounds: any[] }> {
+  projectRounds(minScore: number, opts: { localOnly?: boolean } = {}): Map<string, { projectDir: string; rounds: any[] }> {
+    const originCond = opts.localOnly ? " AND s.origin = 'local'" : '';
     const rows = this.db.prepare(`
       SELECT s.project_dir, s.tool, s.session_id, s.title,
              r.round_no, r.summary, r.from_msg, r.to_msg, r.closed_at, r.close_reason
       FROM radar_session_round r
       JOIN radar_session s ON s.tool = r.tool AND s.session_id = r.session_id
-      WHERE IFNULL(s.muted, 0) = 0 AND s.value_score >= ? AND r.summary <> ''
+      WHERE IFNULL(s.muted, 0) = 0 AND s.value_score >= ? AND r.summary <> ''${originCond}
       ORDER BY s.project_dir, r.closed_at ASC
     `).all(minScore) as any[];
     const groups = new Map<string, { projectDir: string; rounds: any[] }>();
@@ -887,6 +921,130 @@ export class RadarDb {
   }
 
   /**
+   * 按「工具 + 会话短锚」反查完整会话 id（旧格式摘要文件结构升级用：文件名只有短锚，
+   * 反查本机 radar.db 补 frontmatter.id；查不到返回 null，升级后 id 留空、不进影子索引）。
+   */
+  findSessionByTag(tool: string, tag: string): { sessionId: string; summary: string } | null {
+    const t = String(tag || '').replace(/[%_]/g, '').trim();
+    if (!tool || !t) return null;
+    try {
+      const row = this.db.prepare(
+        `SELECT session_id, summary FROM radar_session
+         WHERE tool = ? AND session_id LIKE ? ORDER BY source_updated_at DESC LIMIT 1`,
+      ).get(tool, `${t}%`) as any;
+      return row ? { sessionId: String(row.session_id), summary: String(row.summary || '') } : null;
+    } catch { return null; }
+  }
+
+  /**
+   * 笔记库会话文件回填单条（note-import 管道，worker 写入端专用，扫描与解析在 note-import.ts）：
+   *  - 无行 → 插影子会话（origin='file'：无正文无游标，仅元数据+摘要+轮次，供档案页/检索/问雷达消费）；
+   *  - 本机行（origin='local'）→ 不碰来源与元数据，只做内容同步：摘要以文件为准（人工编辑的摘要
+   *    经此回流索引），机器自写内容两边一致则零写入；
+   *  - 影子行 → 文件是正本，元数据+摘要全量跟随；
+   *  - 轮次按 round_no 覆盖式 upsert（文件时间线只随追加变多；已定稿轮次正文一致则不动）。
+   * 返回 'inserted' | 'updated' | 'unchanged'（供日志）。
+   */
+  upsertSessionFromNote(e: NoteImportEntry): 'inserted' | 'updated' | 'unchanged' {
+    const now = Date.now();
+    const row = this.db.prepare(
+      'SELECT origin, summary, note_sync_mark FROM radar_session WHERE tool = ? AND session_id = ?',
+    ).get(e.tool, e.sessionId) as any;
+    let result: 'inserted' | 'updated' | 'unchanged' = 'unchanged';
+    this.withTx(() => {
+      if (!row) {
+        this.db.prepare(`
+          INSERT INTO radar_session
+            (tool, session_id, project_dir, title, message_count, source_updated_at, source_created_at,
+             captured_at, synced_at, last_synced_seq, state, state_changed_at, summary, summary_msg_count,
+             summary_at, category, note_sync_mark, origin, missing_since)
+          VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, 0, 'file', ?, ?, 0, ?, ?, ?, 'file', 0)
+        `).run(e.tool, e.sessionId, RadarDb.normProject(e.projectDir), e.title || '',
+          e.updatedTs || now, e.createdTs || e.updatedTs || now, now, now,
+          e.updatedTs || now, e.summary || '', now, e.category || '', e.mark || '');
+        result = 'inserted';
+      } else if (row.origin === 'local') {
+        if (String(row.summary || '') !== e.summary) {
+          this.db.prepare(
+            'UPDATE radar_session SET summary = ?, summary_at = ?, category = ? WHERE tool = ? AND session_id = ?',
+          ).run(e.summary || '', now, e.category || '', e.tool, e.sessionId);
+          result = 'updated';
+        }
+        // 落盘指纹对齐文件当前内容：人工编辑后旧指纹会诱导补摘兜底反复重写文件
+        if (String(row.note_sync_mark || '') !== e.mark) {
+          this.db.prepare('UPDATE radar_session SET note_sync_mark = ? WHERE tool = ? AND session_id = ?')
+            .run(e.mark || '', e.tool, e.sessionId);
+          if (result === 'unchanged') result = 'updated';
+        }
+      } else {
+        this.db.prepare(`
+          UPDATE radar_session SET
+            project_dir = ?, title = ?, source_updated_at = ?,
+            source_created_at = CASE WHEN source_created_at = 0 THEN ? ELSE source_created_at END,
+            summary = ?, summary_msg_count = 0, summary_at = ?, category = ?, note_sync_mark = ?,
+            state = 'file', state_changed_at = ?, shadow_missing_since = 0
+          WHERE tool = ? AND session_id = ? AND origin = 'file'
+        `).run(RadarDb.normProject(e.projectDir), e.title || '', e.updatedTs || now,
+          e.createdTs || e.updatedTs || now, e.summary || '', now, e.category || '', e.mark || '',
+          e.updatedTs || now, e.tool, e.sessionId);
+        result = 'updated';
+      }
+      // 轮次时间线回填（影子/本机行都做）：文件时间线是追加正本
+      const upsert = this.db.prepare(`
+        INSERT INTO radar_session_round
+          (tool, session_id, round_no, summary, from_msg, to_msg, closed_at, close_reason)
+        VALUES (?, ?, ?, ?, 0, 0, ?, ?)
+        ON CONFLICT(tool, session_id, round_no) DO UPDATE SET
+          summary = excluded.summary, close_reason = excluded.close_reason
+        WHERE summary <> excluded.summary OR close_reason <> excluded.close_reason
+      `);
+      for (const r of e.rounds || []) {
+        if (!r.no || !r.text) continue;
+        upsert.run(e.tool, e.sessionId, r.no, r.text, r.closedTs || 0, r.reason || '');
+      }
+    });
+    return result;
+  }
+
+  /**
+   * 影子会话清理（文件消失 = 正本删除）：本轮扫描没看到的影子行先打缺失标记，
+   * 满 graceMs（默认 24h）宽限期才真正删行（防 git pull / 同步盘短暂缺失误删）；
+   * 重新出现则清标记。origin='local' 的行永不清理。返回本次实际删除的行数。
+   */
+  pruneShadowSessions(seenKeys: string[], graceMs = 24 * 3_600_000): number {
+    const seen = new Set(seenKeys);
+    const now = Date.now();
+    let rows: any[] = [];
+    try {
+      rows = this.db.prepare(
+        "SELECT tool, session_id, shadow_missing_since FROM radar_session WHERE origin = 'file'",
+      ).all() as any[];
+    } catch { return 0; }
+    let removed = 0;
+    this.withTx(() => {
+      const mark = this.db.prepare(
+        'UPDATE radar_session SET shadow_missing_since = ? WHERE tool = ? AND session_id = ? AND shadow_missing_since = 0');
+      const clear = this.db.prepare(
+        'UPDATE radar_session SET shadow_missing_since = 0 WHERE tool = ? AND session_id = ? AND shadow_missing_since <> 0');
+      const delRounds = this.db.prepare('DELETE FROM radar_session_round WHERE tool = ? AND session_id = ?');
+      const delSess = this.db.prepare("DELETE FROM radar_session WHERE tool = ? AND session_id = ? AND origin = 'file'");
+      for (const r of rows) {
+        if (seen.has(`${r.tool}/${r.session_id}`)) {
+          if (Number(r.shadow_missing_since) || 0) clear.run(r.tool, r.session_id);
+          continue;
+        }
+        const since = Number(r.shadow_missing_since) || 0;
+        if (!since) { mark.run(now, r.tool, r.session_id); continue; }
+        if (now - since >= graceMs) {
+          delRounds.run(r.tool, r.session_id);
+          removed += Number(delSess.run(r.tool, r.session_id).changes || 0);
+        }
+      }
+    });
+    return removed;
+  }
+
+  /**
    * 需要补/重摘的「已终结」会话（存量补摘要用，最新优先）：终结 = 手动存档（冻结）
    * 或搁置超过静默期（source_updated_at 距今 ≥2 天，一轮工作事实上结束）。
    * 门槛：没摘要的、摘要后新内容 ≥2 条的、或源被重采缩水的（摘要比消息还多，旧素材留底）。
@@ -937,10 +1095,15 @@ export class RadarDb {
     return { total, rows: rows.map(rowToSession) };
   }
 
-  /** 按源会话更新时间范围查询，先过滤再限量；limit=null 返回范围内全部会话 */
-  sessionsByRange(start: number, end: number, limit: number | null = 20): { total: number; rows: SessionRow[] } {
+  /**
+   * 按源会话更新时间范围查询，先过滤再限量；limit=null 返回范围内全部会话。
+   * localOnly=true 只取本机采集的会话（origin='local'）——简报/周报等「生产面」素材用
+   * （影子会话 origin='file' 只参与展示与检索，不进生产，见跨设备方案 §4.5 单写者规则）。
+   */
+  sessionsByRange(start: number, end: number, limit: number | null = 20, opts: { localOnly?: boolean } = {}): { total: number; rows: SessionRow[] } {
+    const originCond = opts.localOnly ? " AND s.origin = 'local'" : '';
     const total = (this.db.prepare(
-      'SELECT count(*) c FROM radar_session WHERE source_updated_at >= ? AND source_updated_at < ?',
+      `SELECT count(*) c FROM radar_session s WHERE s.source_updated_at >= ? AND s.source_updated_at < ?${originCond}`,
     ).get(start, end) as any).c;
     const limitClause = limit === null ? '' : 'LIMIT ?';
     const params: any[] = [start, end];
@@ -950,7 +1113,7 @@ export class RadarDb {
         SELECT count(*) FROM radar_message m WHERE m.tool = s.tool AND m.session_id = s.session_id
       ) AS actual_count
       FROM radar_session s
-      WHERE s.source_updated_at >= ? AND s.source_updated_at < ?
+      WHERE s.source_updated_at >= ? AND s.source_updated_at < ?${originCond}
       ORDER BY s.source_updated_at DESC ${limitClause}
     `).all(...params) as any[];
     return { total: Number(total) || 0, rows: rows.map(rowToSession) };
@@ -1330,5 +1493,6 @@ function rowToSession(r: any): SessionRow {
     summaryMsgCount: r.summary_msg_count ?? 0, summaryAt: r.summary_at ?? 0,
     category: r.category || '', muted: r.muted ?? 0,
     firstUser: String(r.first_user || '').replace(/\s+/g, ' ').trim(),
+    origin: r.origin || 'local',
   };
 }

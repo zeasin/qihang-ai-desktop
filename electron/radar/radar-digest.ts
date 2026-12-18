@@ -181,6 +181,27 @@ export function requestDigestForce(tool: string, sessionId: string): void {
   void pump();
 }
 
+/**
+ * 批量强制重摘（摘要视图按筛选范围「批量重摘」）：对当前筛选命中的摘要会话逐条免门槛全文重摘。
+ * 走同一串行队列（单次 AI 调用逐条消化）；单批最多 200 条（与摘要分页上限一致，超出部分不重复入队）。
+ * 返回本次实际入队的条数（UI 据此提示，必然等于真正排队的数量）。
+ */
+export function requestDigestForceBatch(opts: { tool?: string; q?: string; category?: string } = {}): number {
+  if (!agentRadar.isEnabled()) return 0;
+  const { rows } = agentRadar.summaries({
+    tool: opts.tool || undefined,
+    q: opts.q || undefined,
+    category: opts.category || undefined,
+    page: 1,
+    pageSize: 200,
+  });
+  for (const r of rows) enqueue(r.tool, r.sessionId, true, 'finalize', true);
+  void pump();
+  logger.info('[RadarDigest] 批量强制重摘入队 %s 个会话（筛选 tool=%s q=%s category=%s）',
+    rows.length, opts.tool || '-', opts.q || '-', opts.category || '-');
+  return rows.length;
+}
+
 /** 循环消化队列直到取空；处理中新入队的任务也会被顺带取走，调用方 pump 一次即可 */
 async function processNext(): Promise<void> {
   for (;;) {

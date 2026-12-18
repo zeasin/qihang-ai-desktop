@@ -1,0 +1,220 @@
+/**
+ * 索引回填管道（文件 → radar.db，跨设备方案前置，见 docs/跨设备数据共享设计方案.md §4.2）：
+ * 扫描默认笔记库「qihang-work/会话/*.md」正本文件 → 解析 frontmatter + 轮次时间线 →
+ * 经 worker 差量回填本机 radar.db（影子会话 origin='file' / 本机行内容同步 / 轮次 upsert）。
+ *
+ * 职责边界：
+ *  - 本模块只做文件扫描与解析（复用 radar-note-save 的 parseFrontmatter/parseTimeline/summaryNoteMark，
+ *    不新增解析逻辑），落库写操作统一走 worker 写入端（主进程只持只读连接的约定不破坏）；
+ *  - 触发：启动延迟后台跑一遍 + fs.watch 会话目录防抖（本机编辑摘要/另一设备同步进来的文件都走这里）
+ *    + 手动重建索引顺带执行；
+ *  - 删除语义：本轮扫描没看到的影子行打缺失标记，满 24h 宽限期才真正删行（worker 端实现）；
+ *  - 雷达未启用（worker 不存在）时跳过，只记日志。
+ */
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { SESSIONS_DIR, resolveNoteDir, getDefaultNoteRoot } from './note-layout';
+import { parseFrontmatter, parseTimeline, summaryNoteMark } from './radar-note-save';
+import { parseCategory } from './radar-digest';
+import type { NoteImportEntry } from './radar-db';
+import { upgradeLegacySummaryNotes } from './note-upgrade';
+import { agentRadar } from '../services/agent-radar';
+import logger from '../services/logger';
+
+const TIMELINE_HEADING = '## 轮次时间线';
+
+/** fs.watch 变更防抖（ms）：合并 bursts，也给编辑器完成写盘与同步盘拉取留时间 */
+const WATCH_DEBOUNCE_MS = 5_000;
+/** 启动后台回填延迟：等 worker 就绪与首轮采集安定 */
+const STARTUP_DELAY_MS = 60_000;
+/** label「YYYY-MM-DD HH:mm · 原因」解析 */
+const LABEL_RE = /^(\d{4}-\d{2}-\d{2}) (\d{2}):(\d{2})(?:\s*·\s*(.+))?$/;
+
+/** 「YYYY-MM-DD HH:mm」（本机时区）→ { ts, reason }；解析失败返回 null */
+function matchLabel(s: string): { ts: number; reason: string } | null {
+  const m = String(s || '').trim().match(LABEL_RE);
+  if (!m) return null;
+  const [y, mo, d] = String(m[1]).split('-').map(Number);
+  const ts = new Date(y, mo - 1, d, Number(m[2]), Number(m[3])).getTime();
+  return Number.isFinite(ts) ? { ts, reason: (m[4] || '').trim() } : null;
+}
+
+/**
+ * 正文首段（最新一轮定稿摘要卡）：跳过开头的标题行与引用行（`#` / `>`），
+ * 取到「## 轮次时间线」之前的内容。摘要本身含标题或引用时内部行不受影响。
+ */
+function extractTopSummary(body: string): string {
+  const s = String(body || '');
+  const idx = s.indexOf(TIMELINE_HEADING);
+  const top = (idx >= 0 ? s.slice(0, idx) : s).trim();
+  const lines = top.split(/\r?\n/);
+  let i = 0;
+  while (i < lines.length) {
+    const t = lines[i].trim();
+    if (!t || t.startsWith('#') || t.startsWith('>')) { i++; continue; }
+    break;
+  }
+  return lines.slice(i).join('\n').trim();
+}
+
+/** 解析单个会话文件为回填条目；结构不完整（缺 id/tool）返回 null */
+function parseSessionFile(abs: string): NoteImportEntry | null {
+  let raw = '';
+  try { raw = fs.readFileSync(abs, 'utf-8'); } catch { return null; }
+  const parsed = parseFrontmatter(raw);
+  if (!parsed) return null;
+  const fm = parsed.fm;
+  const sessionId = String(fm.id || '').trim();
+  const tool = String(fm.tool || '').trim();
+  if (!sessionId || !tool) return null;  // 非会话正本（缺锚点）不回填
+  const body = raw.slice(parsed.bodyStart);
+  const entries = parseTimeline(body);
+  // 最新轮摘要卡 = 正文首段（UI 展示口径）；无时间线的旧格式退回最后一个时间线条目
+  let summary = extractTopSummary(body);
+  if (!summary && entries.length) summary = entries[entries.length - 1].text.trim();
+  if (!summary) return null;
+  const title = String(fm.title || '').trim();
+  const projectDir = String(fm.project || '').trim();
+  const createdTs = matchLabel(fm.created || '')?.ts || 0;
+  const updatedTs = matchLabel(fm.updated || '')?.ts || createdTs;
+  const info = { tool, sessionId, title, projectDir, sourceUpdatedAt: updatedTs };
+  return {
+    tool,
+    sessionId,
+    projectDir,
+    title,
+    createdTs,
+    updatedTs,
+    summary,
+    category: parseCategory(summary),
+    mark: summaryNoteMark(info, summary),
+    rounds: entries.map((e) => {
+      const m = matchLabel(e.label);
+      return {
+        no: e.no,
+        label: e.label,
+        text: e.text,
+        closedTs: m?.ts || 0,
+        reason: m?.reason || String(e.label || ''),
+      };
+    }),
+  };
+}
+
+export interface NoteImportResult {
+  ok: boolean;
+  scanned: number;    // 扫到并解析成功的会话文件数
+  skipped?: string;   // 环境性跳过原因（无笔记库 / 雷达未启用）
+  error?: string;
+}
+
+/**
+ * 执行一轮回填（幂等，可随时重入）。扫描与解析在主进程（小文件、毫秒级），
+ * 落库统一发 worker（异步 fire-and-forget，新增/更新/清理明细由 worker 记日志）；
+ * worker 不在线（雷达未启用）时静默跳过。
+ */
+export function runNoteImport(reason: string): NoteImportResult {
+  const empty: NoteImportResult = { ok: true, scanned: 0 };
+  try {
+    const dir = resolveNoteDir(SESSIONS_DIR);
+    if (!dir || !fs.existsSync(dir)) return { ...empty, skipped: '没有可用的笔记库会话目录' };
+    let files: string[] = [];
+    try { files = fs.readdirSync(dir).filter((f) => f.toLowerCase().endsWith('.md')); } catch { /* 目录暂不可读 */ }
+    const entries: NoteImportEntry[] = [];
+    const seenKeys: string[] = [];
+    for (const f of files) {
+      const abs = path.join(dir, f);
+      try { if (!fs.statSync(abs).isFile()) continue; } catch { continue; }
+      const e = parseSessionFile(abs);
+      if (!e) continue;
+      entries.push(e);
+      seenKeys.push(`${e.tool}/${e.sessionId}`);
+    }
+    // 目录没有可回填的文件也要跑清理：影子文件可能已全部同步删除（宽限期保护，不会立即删）
+    if (!agentRadar.importSessionNotes(entries, seenKeys)) {
+      return { ...empty, scanned: entries.length, skipped: '雷达服务未运行' };
+    }
+    logger.info('[NoteImport] 会话文件回填已提交（%s）: 解析 %d 个文件（明细见 worker 日志）', reason, entries.length);
+    return { ok: true, scanned: entries.length };
+  } catch (e: any) {
+    logger.warn('[NoteImport] 会话文件回填失败（%s）: %s', reason, e?.message || e);
+    return { ok: false, scanned: 0, error: e?.message || String(e) };
+  }
+}
+
+// ==================== fs.watch 增量 ====================
+
+let watcher: fs.FSWatcher | null = null;
+let watchedDir: string | null = null;
+let debounceTimer: NodeJS.Timeout | null = null;
+let startupTimer: NodeJS.Timeout | null = null;
+
+/**
+ * 对会话目录开 fs.watch（幂等；目录/笔记库变更时重建 watcher）。
+ * 防抖后执行一轮回填——本机编辑摘要保存、另一设备的会话文件同步进来都从这里回流索引。
+ * watcher 挂掉只记日志，正确性由启动/手动触发兜底（与 kb-index 同策略）。
+ */
+export function ensureSessionWatch(): void {
+  const dir = resolveNoteDir(SESSIONS_DIR);
+  if (!dir) return;
+  if (watcher && watchedDir === dir) return;
+  stopSessionWatch();
+  try {
+    watchedDir = dir;
+    watcher = fs.watch(dir, (_event, filename) => {
+      if (filename && !String(filename).toLowerCase().endsWith('.md')) return;
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => { debounceTimer = null; runNoteImport('文件变更'); }, WATCH_DEBOUNCE_MS);
+    });
+    watcher.on('error', (e: any) => {
+      logger.warn('[NoteImport] fs.watch 失效，后续靠启动/手动触发兜底: %s', e?.message || e);
+      stopSessionWatch();
+    });
+    logger.info('[NoteImport] 会话目录 watcher 已就绪: %s', dir);
+  } catch (e: any) {
+    logger.warn('[NoteImport] fs.watch 建立失败: %s', e?.message || e);
+    watcher = null;
+    watchedDir = null;
+  }
+}
+
+export function stopSessionWatch(): void {
+  if (debounceTimer) { clearTimeout(debounceTimer); debounceTimer = null; }
+  if (startupTimer) { clearTimeout(startupTimer); startupTimer = null; }
+  if (watcher) { try { watcher.close(); } catch { /* 已关闭 */ } }
+  watcher = null;
+  watchedDir = null;
+}
+
+/** 启动后台首轮回填：先做存量旧格式结构升级，再建 watcher 并回填索引（延迟避开启动关键路径） */
+export function startNoteImport(): void {
+  if (startupTimer) clearTimeout(startupTimer);
+  startupTimer = setTimeout(() => {
+    startupTimer = null;
+    // 结构升级先行：升级后的文件才带 frontmatter，索引回填才能识别（失败不影响回填）
+    try { upgradeLegacySummaryNotes('启动'); } catch (e: any) { logger.warn('[NoteUpgrade] 启动升级失败: %s', e?.message || e); }
+    ensureSessionWatch();
+    runNoteImport('启动');
+  }, STARTUP_DELAY_MS);
+}
+
+/**
+ * 按会话短 id 定位落盘正本文件（目录里找 `-<短id>.md`，幂等定位规则与 radar-note-save 一致）。
+ * 返回 { rel, fileName }（rel 为笔记库内相对路径，跳笔记视图打开用）；找不到返回 null。
+ */
+export function findSummaryNoteFile(sessionId: string): { rel: string; fileName: string } | null {
+  const dir = resolveNoteDir(SESSIONS_DIR);
+  if (!dir) return null;
+  const tag = String(sessionId || '').replace(/[^a-zA-Z0-9]/g, '').slice(0, 8);
+  if (!tag) return null;
+  try {
+    const hit = fs.readdirSync(dir).find((f) => f.toLowerCase().endsWith(`-${tag.toLowerCase()}.md`));
+    if (!hit) return null;
+    const root = getDefaultNoteRoot();
+    if (!root) return null;
+    return {
+      rel: path.relative(root, path.join(dir, hit)).replace(/\\/g, '/'),
+      fileName: hit,
+    };
+  } catch { return null; }
+}

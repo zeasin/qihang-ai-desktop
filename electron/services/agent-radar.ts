@@ -15,7 +15,7 @@ import * as fs from 'fs';
 import * as appConfig from './app-config';
 import logger from './logger';
 import { ALL_TOOLS, ensureDataDir, radarDataDir, type RadarConfig } from '../radar/radar-config';
-import { RadarDb, dbPath, type SessionRow } from '../radar/radar-db';
+import { RadarDb, dbPath, type SessionRow, type NoteImportEntry } from '../radar/radar-db';
 import type { RoundStat } from '../radar/radar-ingest';
 import type { StateEvent } from '../radar/radar-monitor';
 
@@ -301,10 +301,27 @@ class AgentRadarService {
     }
   }
 
-  /** 项目轮次定稿清单（跨工具聚合，按项目分组；项目记忆蒸馏原料） */
-  projectRounds(minScore = 3): Map<string, { projectDir: string; rounds: any[] }> {
+  /** 按「工具 + 会话短锚」反查完整会话 id（旧格式摘要文件结构升级用） */
+  findSessionByTag(tool: string, tag: string): { sessionId: string; summary: string } | null {
     const db = this.queryDb();
-    return db ? db.projectRounds(minScore) : new Map();
+    return db ? db.findSessionByTag(tool, tag) : null;
+  }
+
+  /** 笔记库会话文件回填（note-import 管道，转交 worker 写入端；异步执行，明细见 worker 日志） */
+  importSessionNotes(entries: NoteImportEntry[], seenKeys: string[]): boolean {
+    if (!this.worker) return false;
+    try {
+      this.worker.postMessage({ type: 'import-session-notes', entries, seenKeys });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** 项目轮次定稿清单（跨工具聚合，按项目分组；项目记忆蒸馏原料） */
+  projectRounds(minScore = 3, opts: { localOnly?: boolean } = {}): Map<string, { projectDir: string; rounds: any[] }> {
+    const db = this.queryDb();
+    return db ? db.projectRounds(minScore, opts) : new Map();
   }
 
   /** 项目记忆蒸馏游标（无记录返回 null） */
@@ -422,9 +439,9 @@ class AgentRadarService {
     return db.listSessions({ tool: opts.tool || undefined, limit: pageSize, offset: (page - 1) * pageSize });
   }
 
-  sessionsByRange(start: number, end: number, limit: number | null = 20): { total: number; rows: SessionRow[] } {
+  sessionsByRange(start: number, end: number, limit: number | null = 20, opts: { localOnly?: boolean } = {}): { total: number; rows: SessionRow[] } {
     const db = this.queryDb();
-    return db ? db.sessionsByRange(start, end, limit) : { total: 0, rows: [] };
+    return db ? db.sessionsByRange(start, end, limit, opts) : { total: 0, rows: [] };
   }
 
   findSessions(q: string): any[] {

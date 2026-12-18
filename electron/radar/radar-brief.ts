@@ -105,7 +105,8 @@ function isNoiseMsg(t: string): boolean {
  * 因此以消息 ts 是否有昨日数据判定「昨天真的动过」，内容也只取昨日新增的请求与最后一条结论。
  */
 function collectAiSide(range: { start: number; end: number }): { lines: string[]; count: number; docs: TodoContextDoc[]; touched: number } {
-  const result = agentRadar.sessionsByRange(range.start, range.end, null);
+  // 单写者规则：简报是本机活动记录（按 日期-设备名 落盘），影子会话（他机回填）不进素材
+  const result = agentRadar.sessionsByRange(range.start, range.end, null, { localOnly: true });
   const lines: string[] = [];
   const docs: TodoContextDoc[] = [];
   let active = 0;

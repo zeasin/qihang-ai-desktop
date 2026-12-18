@@ -22,6 +22,10 @@
         </div>
       </div>
       <div class="header-actions">
+        <span v-if="noteTip" class="rs-tip text-muted" :class="{ err: noteTipErr }">{{ noteTip }}</span>
+        <button class="btn btn-secondary btn-sm" :disabled="openingNote" title="在笔记中打开这份摘要的正本文件（人工修改会被保留）" @click="openNoteFile">
+          <AppIcon name="file-text" :size="13" />{{ openingNote ? '定位中…' : '打开摘要文件' }}
+        </button>
         <button class="btn btn-secondary btn-sm" @click="openSession">
           <AppIcon name="chevron-right" :size="13" style="transform: rotate(180deg);" />
           查看对话原文
@@ -115,6 +119,34 @@ function openSession() {
   router.push({ path: `/radar/session/${encodeURIComponent(tool.value)}/${encodeURIComponent(sessionId.value)}` });
 }
 
+// ========== 打开摘要文件：定位笔记库正本 → 跳笔记视图打开 ==========
+const openingNote = ref(false);
+const noteTip = ref('');
+const noteTipErr = ref(false);
+let noteTipTimer: number | undefined;
+
+async function openNoteFile() {
+  if (openingNote.value) return;
+  openingNote.value = true;
+  noteTip.value = '';
+  try {
+    const r = await API.radar.summaryNoteFile(tool.value, sessionId.value);
+    if (r?.ok && r.rel && r.libId) {
+      router.push({ path: '/knowledge/notes', query: { lib: String(r.libId), file: r.rel } });
+    } else {
+      noteTipErr.value = true;
+      noteTip.value = r?.error || '没有找到摘要文件';
+      if (noteTipTimer) window.clearTimeout(noteTipTimer);
+      noteTipTimer = window.setTimeout(() => { noteTip.value = ''; }, 4000);
+    }
+  } catch (e: any) {
+    noteTipErr.value = true;
+    noteTip.value = e?.message || String(e);
+  } finally {
+    openingNote.value = false;
+  }
+}
+
 onMounted(async () => {
   try {
     const res = await API.radar.sessionInfo(tool.value, sessionId.value);
@@ -136,6 +168,8 @@ onMounted(async () => {
 .tool-tag { font-weight: 600; color: var(--text-primary); }
 .rs-ts { font-family: var(--font-mono); font-size: 11px; }
 .rs-dir { max-width: 260px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rs-tip { font-size: 12px; }
+.rs-tip.err { color: var(--danger); }
 
 .rsummary-body {
   flex: 1;
