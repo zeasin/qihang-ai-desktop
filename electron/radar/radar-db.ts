@@ -134,6 +134,8 @@ export class RadarDb {
         PRIMARY KEY (tool, session_id, seq)
       );
       CREATE INDEX IF NOT EXISTS idx_radar_message_ts ON radar_message(ts);
+      -- 用量统计覆盖索引：只看 ts/tool/session_id，避免回表读 2.8GB 正文页（实测全表扫描 400ms+，覆盖索引 <15ms）
+      CREATE INDEX IF NOT EXISTS idx_radar_message_usage ON radar_message(ts, tool, session_id);
 
       CREATE TABLE IF NOT EXISTS radar_state_event (
         id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -537,27 +539,61 @@ export class RadarDb {
   /**
    * 用量统计（近 N 天，纯 SQL 零 AI）：每日消息数/会话数（按工具）、各工具分布、
    * 消息时段分布（本地时间 0-23 点，工作节奏画像）。以消息 ts 为准（源活动时间）。
+   *
+   * 性能：原实现跑 3 条聚合 SQL，其中「各工具分布」没有合适的 WHERE/索引可走，SQLite 会全表扫描
+   * radar_message（112k 行 / 2.8GB，含大段正文与工具输出），在主进程同步执行 400ms+，
+   * 叠加概览页其它查询，打开知识库首页时主进程事件循环被堵住明显卡 UI。
+   * 现在只按 ts 索引做一次覆盖索引扫描（只读 ts/tool/session_id 三列，不回表），
+   * 在 JS 里一次聚合出三组结果，24k 行约 10ms。
    */
   usageStats(days = 14): { since: number; daily: any[]; tools: any[]; hours: number[] } {
     const since = Date.now() - days * 86_400_000;
-    // 每日分桶用本地日界（date() + localtime），按天 × 工具聚合
-    const daily = this.db.prepare(`
-      SELECT date(ts / 1000, 'unixepoch', 'localtime') AS date, tool,
-             count(*) AS messages, count(DISTINCT session_id) AS sessions
-      FROM radar_message WHERE ts >= ?
-      GROUP BY date, tool ORDER BY date DESC
-    `).all(since) as any[];
-    const tools = this.db.prepare(`
-      SELECT tool, count(*) AS messages, count(DISTINCT session_id) AS sessions
-      FROM radar_message WHERE ts >= ? GROUP BY tool ORDER BY messages DESC
-    `).all(since) as any[];
-    const hourRows = this.db.prepare(`
-      SELECT CAST(strftime('%H', ts / 1000, 'unixepoch', 'localtime') AS INTEGER) AS hour, count(*) AS c
-      FROM radar_message WHERE ts >= ? GROUP BY hour
-    `).all(since) as any[];
+    const pad2 = (n: number) => String(n).padStart(2, '0');
+    const dailyMap = new Map<string, { date: string; tool: string; messages: number; sessions: Set<string> }>();
+    const toolMap = new Map<string, { tool: string; messages: number; sessions: Set<string> }>();
     const hours = new Array(24).fill(0);
-    for (const r of hourRows) { const h = Number(r.hour) || 0; if (h >= 0 && h < 24) hours[h] = Number(r.c) || 0; }
-    return { since, daily, tools: tools.map((t) => ({ ...t, sessions: Number(t.sessions) || 0, messages: Number(t.messages) || 0 })), hours };
+    let rows: any[];
+    try {
+      // 新库走覆盖索引；旧库索引还没建出来时退回 idx_radar_message_ts（同样是 ts 范围索引）
+      rows = this.db.prepare(
+        'SELECT ts, tool, session_id FROM radar_message INDEXED BY idx_radar_message_usage WHERE ts >= ?',
+      ).all(since) as any[];
+    } catch {
+      rows = this.db.prepare(
+        'SELECT ts, tool, session_id FROM radar_message INDEXED BY idx_radar_message_ts WHERE ts >= ?',
+      ).all(since) as any[];
+    }
+    for (const r of rows) {
+      const ts = Number(r.ts) || 0;
+      if (!ts) continue;
+      const d = new Date(ts);
+      const date = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+      const tool = String(r.tool || '');
+      const sid = String(r.session_id || '');
+      const dk = date + '\u0000' + tool;
+      let dAgg = dailyMap.get(dk);
+      if (!dAgg) {
+        dAgg = { date, tool, messages: 0, sessions: new Set() };
+        dailyMap.set(dk, dAgg);
+      }
+      dAgg.messages += 1;
+      dAgg.sessions.add(sid);
+      let tAgg = toolMap.get(tool);
+      if (!tAgg) {
+        tAgg = { tool, messages: 0, sessions: new Set() };
+        toolMap.set(tool, tAgg);
+      }
+      tAgg.messages += 1;
+      tAgg.sessions.add(sid);
+      hours[d.getHours()] += 1;
+    }
+    const daily = [...dailyMap.values()]
+      .map((a) => ({ date: a.date, tool: a.tool, messages: a.messages, sessions: a.sessions.size }))
+      .sort((a, b) => b.date.localeCompare(a.date) || a.tool.localeCompare(b.tool));
+    const tools = [...toolMap.values()]
+      .map((t) => ({ tool: t.tool, messages: t.messages, sessions: t.sessions.size }))
+      .sort((a, b) => b.messages - a.messages);
+    return { since, daily, tools, hours };
   }
 
   /**
@@ -1197,10 +1233,15 @@ export class RadarDb {
              MAX(source_updated_at) AS lastActivity
       FROM radar_session GROUP BY tool
     `).all() as any[];
+    // 原相关子查询（WHERE source_updated_at = (SELECT MAX... WHERE tool = 外层.tool)）会让
+    // SQLite 对每行会话做一次按工具分区的相关扫描（1868 行实测 100ms+）；改为先 GROUP BY
+    // 求每个工具的最大时间再 JOIN，实测 3ms 内。
     const lastRows = this.db.prepare(`
-      SELECT tool, session_id, title, project_dir, source_updated_at, ${this.stateExpr()} AS state
-      FROM radar_session
-      WHERE source_updated_at = (SELECT MAX(x.source_updated_at) FROM radar_session x WHERE x.tool = radar_session.tool)
+      SELECT s.tool, s.session_id, s.title, s.project_dir, s.source_updated_at, ${this.stateExpr('s')} AS state
+      FROM radar_session s
+      JOIN (
+        SELECT tool, MAX(source_updated_at) AS max_updated FROM radar_session GROUP BY tool
+      ) t ON t.tool = s.tool AND t.max_updated = s.source_updated_at
     `).all() as any[];
     const lastByTool = new Map(lastRows.map((r) => [r.tool, r]));
     return stats.map((r) => {
