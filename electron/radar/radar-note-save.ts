@@ -23,6 +23,7 @@ import * as path from 'node:path';
 import * as crypto from 'node:crypto';
 import * as db from '../services/database';
 import { SESSIONS_DIR } from './note-layout';
+import { agentRadar } from '../services/agent-radar';
 import logger from '../services/logger';
 
 const SAVE_DIR = SESSIONS_DIR;
@@ -268,9 +269,38 @@ function rebuildBody(
   return `${head}\n${renderTimeline(entries)}`;
 }
 
-/** digest 收尾的落盘接线：只做日志汇报，结果不影响摘要主链路 */
-export function reportSummaryNote(info: SummaryNoteInfo, summary: string, forceRewrite = false): void {
+/**
+ * 摘要落盘指纹（增量同步去重，2026-12-18）：sha1(工具+会话id+标题+项目+摘要)。
+ * radar_session.note_sync_mark 记上次落盘指纹，一致 → 跳过重写。
+ * 补摘兜底（启动 90s + 每 6h）扫到老会话时不再反复重写文件刷 mtime / 触发 git 假 modified。
+ * 指纹含标题与项目：标题升级、项目重判也会触发一次重写，之后重新稳定。
+ */
+export function summaryNoteMark(info: SummaryNoteInfo, summary: string): string {
+  return crypto.createHash('sha1').update([
+    info.tool || '',
+    info.sessionId || '',
+    String(info.title || '').trim(),
+    info.projectDir || '',
+    String(summary || '').trim(),
+  ].join('\n'), 'utf-8').digest('hex').slice(0, 16);
+}
+
+/**
+ * digest 收尾的落盘接线：指纹一致直接跳过（不再重写文件）；只做日志汇报，结果不影响摘要主链路。
+ * 返回落盘结果（ok=true 表示已落盘或确认无需写入）。
+ */
+export function reportSummaryNote(
+  info: SummaryNoteInfo,
+  summary: string,
+  forceRewrite = false,
+): { ok: boolean; rel?: string; humanEdited?: boolean; skipped?: string; error?: string } {
+  const mark = summaryNoteMark(info, summary);
+  if (!forceRewrite && agentRadar.getNoteSyncMark(info.tool, info.sessionId) === mark) {
+    // 摘要与元数据都没变化：不动文件（用户手动删掉落盘文件后，摘要不变也不会被重新生成——删了就是删了）
+    return { ok: true, skipped: '摘要无变化，跳过落盘' };
+  }
   const r = saveSummaryNote(info, summary, { forceRewrite });
+  if (r.ok) agentRadar.saveNoteSyncMark(info.tool, info.sessionId, mark);
   if (r.ok) {
     logger.info('[RadarDigest] 摘要已落盘笔记库: %s%s', r.rel, r.humanEdited ? '（人工修改保护：仅追加轮次）' : '');
   } else if (r.error) {
@@ -279,4 +309,5 @@ export function reportSummaryNote(info: SummaryNoteInfo, summary: string, forceR
     skipLogged.add(r.skipped);
     logger.info('[RadarDigest] 摘要落盘跳过（%s），本原因不再重复提示', r.skipped);
   }
+  return r;
 }

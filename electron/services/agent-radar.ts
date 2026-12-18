@@ -251,6 +251,23 @@ class AgentRadarService {
     }
   }
 
+  /** 上次摘要落盘笔记库的指纹（只读连接查；无记录返回空串） */
+  getNoteSyncMark(tool: string, sessionId: string): string {
+    const db = this.queryDb();
+    return db ? db.getNoteSyncMark(tool, sessionId) : '';
+  }
+
+  /** 摘要落盘指纹写回（转交 worker 写入端；落盘成功后调用，下次一致即跳过重写） */
+  saveNoteSyncMark(tool: string, sessionId: string, mark: string): boolean {
+    if (!this.worker) return false;
+    try {
+      this.worker.postMessage({ type: 'save-note-sync-mark', tool, sessionId, mark });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   /** 存档终稿写回（转交 worker 写入端；存档时点的定稿，之后新一轮摘要不覆盖它） */
   saveArchiveSnapshot(tool: string, sessionId: string, summary: string, msgCount: number): boolean {
     if (!this.worker) return false;

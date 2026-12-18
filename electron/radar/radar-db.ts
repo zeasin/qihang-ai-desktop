@@ -114,6 +114,7 @@ export class RadarDb {
         frozen_at       INTEGER NOT NULL DEFAULT 0,
         archive_summary TEXT NOT NULL DEFAULT '',
         archive_msg_count INTEGER NOT NULL DEFAULT 0,
+        note_sync_mark TEXT NOT NULL DEFAULT '',
         missing_since   INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (tool, session_id)
       );
@@ -202,6 +203,11 @@ export class RadarDb {
       this.db.exec("ALTER TABLE radar_session ADD COLUMN archive_msg_count INTEGER NOT NULL DEFAULT 0");
       this.db.exec(`UPDATE radar_session SET frozen_at = CASE WHEN state_changed_at > 0 THEN state_changed_at ELSE source_updated_at END WHERE frozen = 1 AND frozen_at = 0`);
       this.db.exec(`UPDATE radar_session SET archive_summary = summary, archive_msg_count = message_count WHERE frozen = 1 AND summary <> ''`);
+    }
+    // 增量迁移：摘要落盘笔记库指纹（2026-12-18）——记上次落盘时（摘要+标题+工具+项目）的 sha1，
+    // 一致则补摘兜底不再重写笔记库文件（刷 mtime / git 假 modified 的根源）
+    if (!cols.includes('note_sync_mark')) {
+      this.db.exec("ALTER TABLE radar_session ADD COLUMN note_sync_mark TEXT NOT NULL DEFAULT ''");
     }
   }
 
@@ -852,6 +858,20 @@ export class RadarDb {
       UPDATE radar_session SET summary = ?, summary_msg_count = ?, summary_at = ?, category = ?
       WHERE tool = ? AND session_id = ?
     `).run(summary || '', msgCount || 0, Date.now(), String(category || '').slice(0, 40), tool, sessionId);
+  }
+
+  /** 上次摘要落盘笔记库的指纹（增量同步去重：与当前指纹一致则跳过落盘；无记录返回空串） */
+  getNoteSyncMark(tool: string, sessionId: string): string {
+    try {
+      const r = this.db.prepare('SELECT note_sync_mark FROM radar_session WHERE tool = ? AND session_id = ?').get(tool, sessionId) as any;
+      return String((r && r.note_sync_mark) || '');
+    } catch { return ''; }
+  }
+
+  /** 摘要落盘指纹写回（worker 写入端专用；落盘成功或确认无需写入后调用） */
+  saveNoteSyncMark(tool: string, sessionId: string, mark: string): void {
+    this.db.prepare('UPDATE radar_session SET note_sync_mark = ? WHERE tool = ? AND session_id = ?')
+      .run(String(mark || ''), tool, sessionId);
   }
 
   /** 无价值标记写回（worker 写入端专用）：muted=1 退出摘要队列与检索面，列表仍可见可取消 */

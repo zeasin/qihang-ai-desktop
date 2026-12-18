@@ -26,6 +26,7 @@ type WorkerInMessage = StartPayload | { type: 'scan-now' } | { type: 'stop' }
   | { type: 'unfreeze'; tool: string; sessionId: string }
   | { type: 'set-frozen'; tool: string; sessionId: string }
   | { type: 'save-summary'; tool: string; sessionId: string; summary: string; msgCount: number; category?: string }
+  | { type: 'save-note-sync-mark'; tool: string; sessionId: string; mark: string }
   | { type: 'save-archive-snapshot'; tool: string; sessionId: string; summary: string; msgCount: number }
   | { type: 'insert-round'; tool: string; sessionId: string; fromMsg: number; toMsg: number; summary: string; reason: string }
   | { type: 'save-project-memory'; projectKey: string; projectDir: string; roundCount: number; maxClosedAt: number }
@@ -153,6 +154,11 @@ if (parentPort) {
         const tool = String(msg.tool || '');
         const sessionId = String(msg.sessionId || '');
         if (db && tool && sessionId) db.saveSummary(tool, sessionId, String(msg.summary || ''), Number(msg.msgCount) || 0, String(msg.category || ''));
+      } else if (msg.type === 'save-note-sync-mark') {
+        // 摘要落盘笔记库指纹写回（增量同步去重：一致则下次跳过重写）
+        const tool = String(msg.tool || '');
+        const sessionId = String(msg.sessionId || '');
+        if (db && tool && sessionId) db.saveNoteSyncMark(tool, sessionId, String(msg.mark || ''));
       } else if (msg.type === 'save-archive-snapshot') {
         // 存档终稿写回：存档时点的定稿，之后新一轮摘要不覆盖它
         const tool = String(msg.tool || '');
