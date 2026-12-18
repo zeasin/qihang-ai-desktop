@@ -2063,7 +2063,6 @@ function purgeLegacyDailyReport() {
   try {
     const tasks = db.q("SELECT id FROM plan_tasks WHERE task_type = 'daily_report'") as any[];
     for (const t of tasks) db.task.remove(t.id);
-    db.run("DELETE FROM ai_analysis WHERE type = 'daily_report'");
     if (tasks.length) logger.info('[Startup] 已清理综合日报遗留任务 %d 个', tasks.length);
   } catch (e: any) {
     logger.warn('[Startup] 清理综合日报遗留数据失败: ' + (e.message || e));
@@ -2089,13 +2088,6 @@ ipcMain.handle('insights:stats', async () => {
 });
 ipcMain.handle('insights:recentFiles', (_, limit?: number) =>
   pageData.getRecentFiles(Math.min(Math.max(Number(limit) || 6, 1), 100)));
-ipcMain.handle('insights:weeklyReports', () => {
-  return db.q("SELECT id, type, report_date, content, substr(content, 1, 100) as summary, created_at FROM ai_analysis WHERE type = 'weekly_report' ORDER BY created_at DESC LIMIT 10");
-});
-ipcMain.handle('insights:subProjects', () => {
-  // 实时扫盘：按项目根下的一级子目录归类（原先读索引表 kb_documents）
-  return pageData.getSubProjects();
-});
 ipcMain.handle('insights:tags', () => {
   // 实时扫盘：frontmatter tags + 正文 #话题（原先读索引表内容副本）
   return pageData.getTags();

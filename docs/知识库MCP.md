@@ -11,7 +11,8 @@
 | 笔记库 | 各「笔记」类型项目下的 `.md` 文件 | `kb_note_fts`（FTS5 trigram，中文免分词） |
 | 外部 AI 会话 | 雷达已采集的 Claude Code / Codex / Trae / Qoder / opencode / DSH / pi 会话与 AI 摘要 | `radar.db` 只读（消息级 FTS + 会话标题/摘要） |
 | 应用内对话 | 工作台自己的对话消息 | `chat_message_fts`（触发器自动同步） |
-| 日报/周报/模块分析 | `ai_analysis` 表 | `LIKE` 检索 |
+
+> 历史报告/模块分析数据源（`ai_analysis` 表）已于 2026-12-18 退役：写入方全部下线（综合日报下线、周报改落笔记库 `qihang-work/周报/`），`search` 的 `reports` scope 一并移除。
 
 知识检索工具全部**只读**；记忆工具（迁移自 mcp4j/ProjectMemory，2026-12-15）可读写：
 长期记忆（用户级/项目级）以笔记库 md 为权威（`用户记忆.md`、`项目记忆/<项目名>.md`），
@@ -39,7 +40,7 @@
 | 参数 | 说明 |
 |---|---|
 | `query` | 检索词，中英文均可；少于 3 字符时笔记只匹配标题 |
-| `scope` | `all`（默认）/ `notes` / `sessions` / `chat` / `reports` |
+| `scope` | `all`（默认）/ `notes` / `sessions` / `chat` |
 | `agent` | 仅 sessions：按工具过滤（`claude`、`codex`、`trae`、`qoder`、`opencode`、`dsh`、`pi`） |
 | `days` | 只检索最近 N 天 |
 | `limit` | 每个数据源返回上限，默认 10，最大 50 |
@@ -71,7 +72,7 @@
 
 ### `recent_sessions(days?, limit?)`（原 recent_activity）
 
-最近 N 天（默认 7）活跃的外部 AI 会话（含摘要截断）与最近生成的日报周报。
+最近 N 天（默认 7）活跃的外部 AI 会话（含摘要截断）。
 2026-12-15 记忆工具并入本服务后由 `recent_activity` 改名而来，`recent_activity` 现在是记忆工具（跨项目活动时间线）。
 
 ## 3.1 记忆工具（11 个，迁移自 mcp4j/ProjectMemory）

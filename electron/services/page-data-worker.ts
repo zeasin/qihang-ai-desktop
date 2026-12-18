@@ -8,11 +8,10 @@ import { extractDigest } from './note-digest';
 
 type WorkerRequest = {
   id: number;
-  type: 'stats' | 'recent-files' | 'per-project' | 'sub-projects' | 'tags' | 'heatmap' | 'digest';
+  type: 'stats' | 'recent-files' | 'per-project' | 'tags' | 'heatmap' | 'digest';
   projects: any[];
   limit?: number | null;
   range?: { start: number; end: number };
-  analyses?: any[];
 };
 
 const SCAN_CACHE_TTL_MS = 30_000;
@@ -45,8 +44,6 @@ function run(req: WorkerRequest): unknown {
       return projectScan.collectRecentFiles(req.limit ?? 6, req.range, req.projects, files);
     case 'per-project':
       return projectScan.collectPerProject(req.projects, files);
-    case 'sub-projects':
-      return projectScan.collectSubProjects(req.projects, files, req.analyses || []);
     case 'tags':
       return projectScan.collectTags(req.projects, files);
     case 'heatmap':

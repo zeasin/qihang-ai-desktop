@@ -2,9 +2,10 @@
  * 数据库服务（database.ts）
  *
  * 本地 SQLite（better-sqlite3）单存储：会话、项目、提醒、任务、工单（tickets）、
- * AI 分析、工具历史、知识库索引全部保存在用户主目录 .qihang-ai-desktop 下。
+ * 工具历史、知识库索引全部保存在用户主目录 .qihang-ai-desktop 下。
  * （2026-11-21：data_center 三层与 plan_todos 退役——工单迁入 tickets 专表、
- * 待办并入 tickets（类型='待办'），见 migrateDataCenterToTickets / migrateTodosIntoTickets）
+ * 待办并入 tickets（类型='待办'），见 migrateDataCenterToTickets / migrateTodosIntoTickets；
+ * 2026-12-18：ai_analysis 退役——写入方全部下线，直接 DROP，见 initSchema 注释）
  */
 import * as path from 'path';
 import * as fs from 'fs';
@@ -200,19 +201,6 @@ function initSchema() {
       priority INTEGER DEFAULT 100,
       enabled INTEGER DEFAULT 1,
       created_at TEXT DEFAULT (datetime('now', '+8 hours'))
-    );
-
-    CREATE TABLE IF NOT EXISTS ai_analysis (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      project_id INTEGER REFERENCES prj_projects(id),
-      module_id TEXT,
-      type TEXT,
-      content TEXT,
-      prompt TEXT,
-      dir_path TEXT,
-      report_date TEXT,
-      created_at TEXT DEFAULT (datetime('now', '+8 hours')),
-      updated_at TEXT DEFAULT (datetime('now', '+8 hours'))
     );
 
     CREATE TABLE IF NOT EXISTS plan_reminders (
@@ -418,7 +406,9 @@ function initSchema() {
     END;
 
   `);
-  try { getDb().exec("ALTER TABLE ai_analysis ADD COLUMN module_id TEXT"); } catch (e) {}
+  // ai_analysis 表已废弃（2026-12-18）：写入方全部下线（综合日报 2026-11-24 下线、模块分析下线、
+  // 周报改走 radar-weekly 落盘笔记库 qihang-work/周报/），死代码一并清除，存量表直接 DROP。
+  try { getDb().exec('DROP TABLE IF EXISTS ai_analysis'); } catch (e) {}
   try { getDb().exec("ALTER TABLE plan_tasks ADD COLUMN task_type TEXT DEFAULT ''"); } catch (e) {}
   try { getDb().exec("ALTER TABLE plan_tasks ADD COLUMN output_type TEXT DEFAULT ''"); } catch (e) {}
   try { getDb().exec("ALTER TABLE plan_tasks ADD COLUMN dataset_id TEXT DEFAULT ''"); } catch (e) {}
@@ -847,7 +837,6 @@ const project = {
     }
   },
   remove: (id) => {
-    run('DELETE FROM ai_analysis WHERE project_id = ?', id);
     let sessions: any[] = [];
     try { sessions = q('SELECT session_id FROM prj_sessions WHERE project_id = ?', id); } catch {}
     for (const s of sessions) {
@@ -931,20 +920,6 @@ const chat = {
     run("INSERT INTO prj_messages (session_id, role, content, mode, images, thinking, duration_ms) VALUES (?, ?, ?, ?, ?, ?, ?)", sessionId, role, content, mode || 'general', imagesJson, thinking || '', Math.max(0, Math.round(Number(durationMs) || 0)));
     run("UPDATE prj_sessions SET updated_at = datetime('now', '+8 hours') WHERE session_id = ?", sessionId);
   },
-};
-
-// ========== AI Analysis ==========
-const aa = {
-  listByModule: (moduleId) => q("SELECT * FROM ai_analysis WHERE module_id = ? AND type = 'module_analysis' ORDER BY created_at DESC LIMIT 5", moduleId),
-  latestByModule: (moduleId) => qOne("SELECT * FROM ai_analysis WHERE module_id = ? AND type = 'module_analysis' ORDER BY created_at DESC LIMIT 1", moduleId),
-  save: (moduleId, type, content, prompt, reportDate) => {
-    run("INSERT INTO ai_analysis (module_id, type, content, prompt, report_date, created_at, updated_at) VALUES (?, ?, ?, ?, ?, datetime('now', '+8 hours'), datetime('now', '+8 hours'))",
-      moduleId, type, content, prompt || '', reportDate || '');
-    const r = qOne<{id: number}>("SELECT id FROM ai_analysis WHERE module_id = ? AND type = ? ORDER BY id DESC LIMIT 1", moduleId, type);
-    return r ? r.id : null;
-  },
-  get: (id) => qOne('SELECT * FROM ai_analysis WHERE id = ?', id),
-  remove: (id) => run('DELETE FROM ai_analysis WHERE id = ?', id),
 };
 
 // ========== Reminders ==========
@@ -1113,4 +1088,4 @@ const taskExecution = {
   get: (id: number) => qOne('SELECT * FROM plan_executions WHERE id = ?', id),
 };
 
-export { getDb, close, q, qOne, run, runInsertId, runRaw, transaction, save, project, chat, aa, reminder, task, taskExecution, aitoolHistory, feishuContext };
+export { getDb, close, q, qOne, run, runInsertId, runRaw, transaction, save, project, chat, reminder, task, taskExecution, aitoolHistory, feishuContext };

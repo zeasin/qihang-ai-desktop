@@ -637,40 +637,6 @@ export function searchChat(q: string, limit = 10, opts: { days?: number } = {}):
      ORDER BY m.rowid DESC LIMIT ?`, `%${esc}%`, ...dayParams, lim) as ChatHit[];
 }
 
-export interface ReportHit {
-  id: number;
-  type: string;
-  moduleId: string;
-  reportDate: string;
-  snippet: string;
-}
-
-/** 历史报告/模块分析检索（ai_analysis，个人量级用 LIKE） */
-export function searchReports(q: string, limit = 10, opts: { days?: number } = {}): ReportHit[] {
-  const queryStr = String(q || '').trim();
-  if (!queryStr) return [];
-  const lim = Math.min(Math.max(limit, 1), 50);
-  const esc = queryStr.replace(/[\\%_]/g, (c) => '\\' + c);
-  const params: any[] = [`%${esc}%`];
-  let dayCond = '';
-  if (opts.days && opts.days > 0) {
-    dayCond = 'AND report_date >= ?';
-    params.push(sinceLocal(opts.days).slice(0, 10));
-  }
-  const rows = db.q(`
-    SELECT id, type, module_id AS moduleId, report_date AS reportDate, content
-      FROM ai_analysis
-     WHERE content LIKE ? ESCAPE '\\' ${dayCond}
-     ORDER BY report_date DESC, id DESC LIMIT ?`, ...params, lim) as any[];
-  return rows.map((r) => ({
-    id: Number(r.id),
-    type: r.type || '',
-    moduleId: r.moduleId || '',
-    reportDate: r.reportDate || '',
-    snippet: aroundKeyword(String(r.content || ''), queryStr, 200),
-  }));
-}
-
 /** 取命中词附近片段（避免预览永远只是开头） */
 function aroundKeyword(text: string, kw: string, width: number): string {
   const flat = text.replace(/\s+/g, ' ').trim();
@@ -718,8 +684,8 @@ export function getSessionDetail(sessionId: string, messages = 0):
   };
 }
 
-/** 最近活跃（recent_activity 工具）：外部会话 + 最近报告 */
-export function recentActivity(days = 7, limit = 20): { sessions: any[]; reports: any[] } {
+/** 最近活跃（recent_sessions 工具）：外部 AI 会话（历史报告已随 ai_analysis 表退役） */
+export function recentActivity(days = 7, limit = 20): { sessions: any[] } {
   const lim = Math.min(Math.max(Number(limit) || 20, 1), 100);
   const d = Math.min(Math.max(Number(days) || 7, 1), 365);
   const end = Date.now();
@@ -744,10 +710,5 @@ export function recentActivity(days = 7, limit = 20): { sessions: any[]; reports
       logger.warn('[KbIndex] 最近会话查询失败: %s', e?.message || e);
     }
   }
-  const reports = db.q(`
-    SELECT id, type, module_id AS moduleId, report_date AS reportDate, substr(content, 1, 200) AS preview
-      FROM ai_analysis
-     WHERE updated_at >= ?
-     ORDER BY updated_at DESC LIMIT ?`, sinceLocal(d), lim) as any[];
-  return { sessions, reports };
+  return { sessions };
 }

@@ -87,14 +87,6 @@ export function getPerProject(): Promise<any[]> {
   return post('per-project');
 }
 
-export function getSubProjects(): Promise<any[]> {
-  let analyses: any[] = [];
-  try {
-    analyses = db.q("SELECT dir_path, content FROM ai_analysis WHERE type = 'project_analysis'") as any[];
-  } catch { /* 老库缺表时返回空分析 */ }
-  return post('sub-projects', { analyses });
-}
-
 export function getTags(): Promise<any[]> {
   return post('tags');
 }

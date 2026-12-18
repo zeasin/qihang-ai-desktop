@@ -141,33 +141,18 @@ export function collectRecentFiles(limit: number | null = 6, range?: { start: nu
   return limit === null ? out : out.slice(0, limit);
 }
 
-/**
- * 子目录分布：按项目根下的一级子目录归类。
- * 保留 analysis / hasAnalysis 字段 —— 项目分析结果仍存在 ai_analysis 表里，按目录名对齐。
- */
-export function collectSubProjects(projects?: any[], files?: ScanFile[], analyses?: any[] | null): Array<{ name: string; fileCount: number; totalSize: number; files: string[]; analysis?: string; hasAnalysis: boolean }> {
+/** 子目录分布：按项目根下的一级子目录归类 */
+export function collectSubProjects(projects?: any[], files?: ScanFile[]): Array<{ name: string; fileCount: number; totalSize: number; files: string[] }> {
   const all = files || scanAllProjects(projects);
-  const dirMap: Record<string, { name: string; fileCount: number; totalSize: number; files: string[]; analysis?: string; hasAnalysis: boolean }> = {};
+  const dirMap: Record<string, { name: string; fileCount: number; totalSize: number; files: string[] }> = {};
   for (const f of all) {
     const key = f.subDir;
-    if (!dirMap[key]) dirMap[key] = { name: key, fileCount: 0, totalSize: 0, files: [], hasAnalysis: false };
+    if (!dirMap[key]) dirMap[key] = { name: key, fileCount: 0, totalSize: 0, files: [] };
     dirMap[key].fileCount++;
     dirMap[key].totalSize += f.size;
     dirMap[key].files.push(f.rel);
   }
-  const result = Object.values(dirMap).sort((a, b) => b.fileCount - a.fileCount);
-  let analysisRows: any[] = [];
-  if (analyses === undefined) {
-    try { analysisRows = db.q("SELECT dir_path, content FROM ai_analysis WHERE type = 'project_analysis'"); } catch {}
-  } else {
-    analysisRows = analyses || [];
-  }
-  for (const p of result) {
-    const a = analysisRows.find(x => x.dir_path === p.name);
-    if (a) p.analysis = a.content;
-    p.hasAnalysis = !!a;
-  }
-  return result;
+  return Object.values(dirMap).sort((a, b) => b.fileCount - a.fileCount);
 }
 
 /**

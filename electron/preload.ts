@@ -323,8 +323,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
   insights: {
     stats: () => ipcRenderer.invoke('insights:stats'),
     recentFiles: (limit = 6) => ipcRenderer.invoke('insights:recentFiles', limit),
-    weeklyReports: () => ipcRenderer.invoke('insights:weeklyReports'),
-    subProjects: () => ipcRenderer.invoke('insights:subProjects'),
     tags: () => ipcRenderer.invoke('insights:tags'),
     heatmap: () => ipcRenderer.invoke('insights:heatmap'),
     libraryStats: () => ipcRenderer.invoke('insights:libraryStats'),
