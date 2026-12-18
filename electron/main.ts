@@ -1608,11 +1608,19 @@ ipcMain.handle('radar:summaries', (_, opts) => {
       tool: opts?.tool ? String(opts.tool) : undefined,
       q: opts?.q ? String(opts.q) : undefined,
       category: opts?.category ? String(opts.category) : undefined,
+      date: opts?.date ? String(opts.date) : undefined,
       page: Number(opts?.page) || 1,
       pageSize: Number(opts?.pageSize) || 50,
     }) };
   } catch (e: any) {
     return { ok: false, error: e && e.message ? e.message : String(e), rows: [], total: 0 };
+  }
+});
+ipcMain.handle('radar:summary-dates', (_, opts) => {
+  try {
+    return { ok: true, dates: agentRadar.summaryDateCounts({ tool: opts?.tool ? String(opts.tool) : undefined }) };
+  } catch (e: any) {
+    return { ok: false, error: e && e.message ? e.message : String(e), dates: [] };
   }
 });
 ipcMain.handle('radar:unfreeze', (_, { tool, sessionId }) => {
@@ -1671,6 +1679,7 @@ ipcMain.handle('radar:summary-regen-batch', (_, opts) => {
       tool: opts?.tool ? String(opts.tool) : undefined,
       q: opts?.q ? String(opts.q) : undefined,
       category: opts?.category ? String(opts.category) : undefined,
+      date: opts?.date ? String(opts.date) : undefined,
     });
     return { ok: true, count };
   } catch (e: any) {

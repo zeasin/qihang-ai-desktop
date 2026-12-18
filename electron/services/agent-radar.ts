@@ -494,10 +494,16 @@ class AgentRadarService {
     return db ? db.getSession(tool, sessionId) : null;
   }
 
-  /** 摘要分页列表（会话档案「摘要」视图；只读查询，支持工具/会话类型筛选） */
-  summaries(opts: { tool?: string; q?: string; category?: string; page?: number; pageSize?: number }): any {
+  /** 摘要分页列表（会话档案「摘要」视图；只读查询，支持工具/会话类型/日期筛选，按 AI 对话时间倒序） */
+  summaries(opts: { tool?: string; q?: string; category?: string; date?: string; page?: number; pageSize?: number }): any {
     const db = this.queryDb();
     return db ? db.summariesPage(opts) : { total: 0, rows: [] };
+  }
+
+  /** 摘要日期分布计数（摘要日历用：按 AI 对话时间归到东八区自然日） */
+  summaryDateCounts(opts: { tool?: string } = {}): { date: string; count: number }[] {
+    const db = this.queryDb();
+    return db ? db.summaryDateCounts(opts) : [];
   }
 
   /** 高价值但还没摘要的会话（存量补摘要用） */

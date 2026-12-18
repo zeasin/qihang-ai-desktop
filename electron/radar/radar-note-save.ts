@@ -36,6 +36,13 @@ const TITLE_CHARS = 40;   // 文件名里标题段的上限
 const TIMELINE_HEADING = '## 轮次时间线';
 const skipLogged = new Set<string>();   // 同一跳过原因只提示一次，避免补摘要刷屏
 
+/** 「YYYY-MM-DD HH:mm」本机时区 → epoch 毫秒；解析失败返回 0 */
+function parseFmtTs(s: string): number {
+  const m = String(s || '').trim().match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/);
+  if (!m) return 0;
+  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5])).getTime();
+}
+
 /** 本地日期键 YYYY-MM-DD（本机时区，不用 toISOString） */
 function dateKey(ts: number): string {
   const d = new Date(ts || Date.now());
@@ -241,9 +248,19 @@ export function saveSummaryNote(
   ].filter(Boolean).join('-') + '.md');
 
   const now = Date.now();
-  // 摘要时间 = 摘要所覆盖内容的会话时间（会话最近活动时刻），不是机器写入/重摘的时刻：
-  // 补录/重摘很久以前的会话时，摘要时间仍应是那个会话的历史时间，否则旧摘要会「更新时间变成今天」。
-  const summaryTs = Number(info.sourceUpdatedAt) || now;
+  let rawExisting = '';
+  if (existing) { try { rawExisting = fs.readFileSync(existing, 'utf-8'); } catch { rawExisting = ''; } }
+  const parsedExisting = rawExisting ? parseFrontmatter(rawExisting) : null;
+  const fmOld: NoteFrontmatter = parsedExisting?.fm || {};
+  const bodyOldExisting = parsedExisting ? rawExisting.slice(parsedExisting.bodyStart) : rawExisting;
+  // 三个时间字段严格分离（2026-12-18）：
+  //   chatTime   = AI 对话时间（原始 AI 会话最近活动时间）——列表排序与展示的主时间
+  //   created    = 摘要创建时间（摘要文件/记录首次生成）
+  //   updated    = 摘要更新时间（摘要内容最近一次写入）
+  // 补录/重摘老会话时，对话时间仍是那个会话的历史时间，不能写成今天。
+  const summaryTs = Number(info.sourceUpdatedAt)
+    || parseFmtTs(fmOld.chatTime || fmOld.summaryTime || '')
+    || now;
   const roundLabel = `${fmtTs(summaryTs)} · ${opts?.roundLabel || '定稿'}`;
   const draft = opts?.draft === true;
   let body: string;
@@ -251,10 +268,7 @@ export function saveSummaryNote(
 
   if (existing) {
     // 已有文件：解析 frontmatter 与既有时间线，判定人工编辑
-    const raw = (() => { try { return fs.readFileSync(existing, 'utf-8'); } catch { return ''; } })();
-    const parsed = parseFrontmatter(raw);
-    const fmOld = parsed?.fm || {};
-    const bodyOld = parsed ? raw.slice(parsed.bodyStart) : raw;
+    const bodyOld = bodyOldExisting;
     humanEdited = !!opts?.forceRewrite
       ? false
       : !!fmOld.hash && fmOld.hash !== bodyHash(bodyOld);
@@ -299,6 +313,13 @@ export function saveSummaryNote(
     body = rebuildBody('', info, s, draft ? [] : [{ no: 1, label: roundLabel, text: s }], true, summaryTs);
   }
 
+  // 摘要创建时间：新文件 = 现在；已有文件沿用已有 created（旧格式文件的 created 实际是对话时间，
+  // 此时退回 old updated = 首次落盘/生成时间——存量文件另有 migrateSummaryNoteTimes 统一迁移）
+  const createdTs = existing
+    ? (fmOld.chatTime
+        ? (parseFmtTs(fmOld.created) || now)
+        : (parseFmtTs(fmOld.updated) || parseFmtTs(fmOld.created) || now))
+    : now;
   const fm: NoteFrontmatter = {
     app: 'qihang-work',
     type: 'session',
@@ -306,10 +327,9 @@ export function saveSummaryNote(
     tool: info.tool || '',
     project: info.projectDir || '',
     title: String(info.title || '').trim(),
-    created: fmtTs(info.sourceUpdatedAt || now),
-    // summaryTime = 摘要对应的会话时间（展示/排序用）；updated = 文件最近写入时间
-    summaryTime: fmtTs(summaryTs),
+    created: fmtTs(createdTs),
     updated: fmtTs(now),
+    chatTime: fmtTs(summaryTs),
     humanEdited: humanEdited ? 'true' : 'false',
     hash: bodyHash(body),
   };
@@ -346,7 +366,7 @@ function rebuildBody(
     `# ${String(info.title || '（无标题）').trim()}`,
     '',
     `> 智能体雷达自动归档 · 工具：${info.tool} · 项目：${info.projectDir || '未知'}`,
-    `> 会话更新：${fmtTs(info.sourceUpdatedAt)} · 摘要时间：${fmtTs(summaryTs)}`,
+    `> AI对话时间：${fmtTs(summaryTs)}`,
     `> 人工修改会被保留：会话有新内容时只追加轮次，不重写已修改的摘要；显式「重建摘要」才会整体刷新`,
     '',
     summary,
@@ -403,6 +423,88 @@ export function reportSummaryNote(
     logger.info('[RadarDigest] 摘要落盘跳过（%s），本原因不再重复提示', r.skipped);
   }
   return r;
+}
+
+// ==================== 三时间字段迁移（创建时间 / 更新时间 / AI对话时间） ====================
+
+export interface SummaryTimeMigrateResult {
+  scanned: number;
+  migrated: number;
+  failed: number;
+  skipped?: string;
+}
+
+/**
+ * 存量摘要文件补齐三个显式时间字段（幂等，可重入；启动时自动跑一遍）：
+ *   - chatTime = AI 对话时间（原始 AI 会话时间）：优先 frontmatter.chatTime/summaryTime，
+ *     其次正文「会话更新：…」，再退回旧 created（旧版 created 实际存的就是会话时间）/ updated；
+ *   - created  = 摘要创建时间：旧文件用旧 updated（首次落盘/生成时刻）；已有 chatTime 的直接沿用 created；
+ *   - updated  = 摘要更新时间：沿用旧 updated。
+ * 只改 frontmatter，不动正文与 hash（人工修改保护/内容指纹不受影响）；文件 mtime 对齐到
+ * AI 对话时间（偏差超过 5 分钟才调），避免补录的老会话在「最近更新」里显示成今天。
+ */
+export function migrateSummaryNoteTimes(reason = ''): SummaryTimeMigrateResult {
+  const res: SummaryTimeMigrateResult = { scanned: 0, migrated: 0, failed: 0 };
+  let dir = '';
+  try {
+    const root = getDefaultNoteRoot();
+    if (!root) return { ...res, skipped: '没有可用的笔记库' };
+    dir = path.resolve(root, SAVE_DIR);
+  } catch { return { ...res, skipped: '没有可用的笔记库' }; }
+  if (!fs.existsSync(dir)) return res;
+  let names: string[] = [];
+  try { names = fs.readdirSync(dir).filter((f) => f.toLowerCase().endsWith('.md')); } catch { return res; }
+  for (const f of names) {
+    const abs = path.join(dir, f);
+    try {
+      if (!fs.statSync(abs).isFile()) continue;
+      const raw = fs.readFileSync(abs, 'utf-8').replace(/\r\n/g, '\n');
+      const parsed = parseFrontmatter(raw);
+      if (!parsed) continue; // 无 frontmatter 的旧格式：交给 note-upgrade 先升级
+      res.scanned++;
+      const fm = parsed.fm;
+      if (fm.chatTime && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(fm.created || '') && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(fm.updated || '')) {
+        continue; // 已是三时间字段格式
+      }
+      const body = raw.slice(parsed.bodyStart);
+      const bodyUpdated = body.match(/会话更新：(\d{4}-\d{2}-\d{2} \d{2}:\d{2})/)?.[1]
+        || body.match(/AI对话时间：(\d{4}-\d{2}-\d{2} \d{2}:\d{2})/)?.[1]
+        || '';
+      const oldCreatedTs = parseFmtTs(fm.created || '');
+      const oldUpdatedTs = parseFmtTs(fm.updated || '');
+      const chatTs = parseFmtTs(fm.chatTime || '') || parseFmtTs(fm.summaryTime || '') || parseFmtTs(bodyUpdated)
+        || oldCreatedTs || oldUpdatedTs;
+      if (!chatTs) continue;
+      // 已有显式 chatTime 的文件：created 就是摘要创建时间；旧文件：旧 created 是会话时间，摘要创建取旧 updated
+      const createdTs = fm.chatTime
+        ? (oldCreatedTs || oldUpdatedTs || chatTs)
+        : (oldUpdatedTs || chatTs);
+      const updatedTs = oldUpdatedTs || createdTs || chatTs;
+
+      const fmNew: NoteFrontmatter = {
+        ...fm,
+        created: fmtTs(createdTs),
+        updated: fmtTs(updatedTs),
+        chatTime: fmtTs(chatTs),
+      };
+      delete fmNew.summaryTime;
+      const next = composeNoteFile(fmNew, body);
+      if (next === raw) continue;
+      fs.writeFileSync(abs, next, 'utf-8');
+      // 文件 mtime 对齐 AI 对话时间，避免老会话出现在「最近更新」顶部
+      if (Math.abs(Date.now() - chatTs) > 5 * 60_000) {
+        try { fs.utimesSync(abs, new Date(chatTs), new Date(chatTs)); } catch {}
+      }
+      res.migrated++;
+    } catch (e: any) {
+      res.failed++;
+      logger.warn('[RadarDigest] 摘要时间字段迁移失败 %s: %s', f, e?.message || e);
+    }
+  }
+  if (res.migrated || res.failed) {
+    logger.info('[RadarDigest] 摘要时间字段迁移（%s）：扫描 %d，迁移 %d，失败 %d', reason || '启动', res.scanned, res.migrated, res.failed);
+  }
+  return res;
 }
 
 // ==================== 存量摘要补落盘（2026-12-18 断链修复） ====================

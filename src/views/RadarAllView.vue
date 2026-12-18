@@ -15,7 +15,7 @@
           <h1>{{ viewMode === 'summaries' ? 'AI 会话摘要' : '原始对话记录' }}</h1>
           <div class="text-muted header-sub">
             {{ viewMode === 'summaries'
-              ? `这里是 AI 提炼过的会话摘要，不是原始对话 · 共 ${total} 条 · 点卡片看摘要详情，可再跳原文`
+              ? `这里是 AI 提炼过的会话摘要，不是原始对话 · ${dateFilter ? dateFilter + ' · ' : ''}共 ${total} 条 · 点卡片看摘要详情，可再跳原文`
               : `雷达采集的原始对话列表 · 共 ${total} 个会话 · 点行看消息全文` }}
           </div>
         </div>
@@ -52,11 +52,52 @@
       <button class="filter-chip" :class="{ on: viewMode === 'summaries' }" @click="setViewMode('summaries')">摘要</button>
       <button class="filter-chip" :class="{ on: viewMode === 'sessions' }" @click="setViewMode('sessions')">原始对话</button>
       <template v-if="viewMode === 'summaries'">
+        <div class="date-filter-wrap">
+          <button
+            class="filter-chip date-chip"
+            :class="{ on: !!dateFilter }"
+            title="按 AI 对话时间筛选某一天的摘要"
+            @click="toggleCalendar"
+          >
+            <AppIcon name="calendar" :size="12" />{{ dateFilter ? dateFilterLabel : '按日期筛选' }}
+          </button>
+          <button v-if="dateFilter" class="date-clear" title="清除日期筛选" @click="clearDateFilter">✕</button>
+          <div v-if="calendarOpen" class="cal-mask" @click="calendarOpen = false"></div>
+          <div v-if="calendarOpen" class="cal-pop" @click.stop>
+            <div class="cal-head">
+              <button class="cal-nav" title="上个月" @click="shiftCalMonth(-1)">‹</button>
+              <span class="cal-title">{{ calYear }} 年 {{ calMonth + 1 }} 月</span>
+              <button class="cal-nav" title="下个月" @click="shiftCalMonth(1)">›</button>
+            </div>
+            <div class="cal-quick">
+              <button class="cal-quick-btn" @click="pickDate(todayKey())">今天</button>
+              <button class="cal-quick-btn" @click="pickDate(yesterdayKey())">昨天</button>
+              <button class="cal-quick-btn" @click="clearDateFilter()">清除</button>
+            </div>
+            <div class="cal-week">
+              <span v-for="w in ['日', '一', '二', '三', '四', '五', '六']" :key="w">{{ w }}</span>
+            </div>
+            <div class="cal-grid">
+              <button
+                v-for="(c, i) in calCells"
+                :key="i"
+                class="cal-cell"
+                :class="{ blank: !c.date, on: c.date === dateFilter, today: c.date === todayKey(), has: !!c.count }"
+                :disabled="!c.date"
+                :title="c.date ? `${c.date} · ${c.count || 0} 条摘要` : ''"
+                @click="c.date && pickDate(c.date)"
+              >
+                <span class="cal-day">{{ c.day }}</span>
+                <span v-if="c.count" class="cal-badge">{{ c.count }}</span>
+              </button>
+            </div>
+          </div>
+        </div>
         <span v-if="regenTip" class="regen-tip text-muted" :class="{ err: regenTipErr }">{{ regenTip }}</span>
         <button
           class="btn btn-secondary btn-sm regen-btn"
           :disabled="regenning || !total"
-          title="按当前筛选范围（工具/关键词）命中的摘要逐条强制重新提炼：免门槛全文重摘，后台单次 AI 调用逐条排队"
+          title="按当前筛选范围（工具/关键词/日期）命中的摘要逐条强制重新提炼：免门槛全文重摘，后台单次 AI 调用逐条排队"
           @click="regenBatch"
         >
           <AppIcon :name="regenning ? 'loader' : 'refresh-cw'" :size="13" />{{ regenning ? '提交中…' : '批量重摘' }}
@@ -97,7 +138,7 @@
           <span class="sc-title">
             <template v-for="(seg, i) in hlSegments(s.title || '（无标题）')" :key="i"><mark v-if="seg.hit" class="hl">{{ seg.t }}</mark><template v-else>{{ seg.t }}</template></template>
           </span>
-          <span class="sc-ts text-muted" title="摘要时间（摘要对应的会话最近活动时间）">{{ fmtClock(s.summaryAt) }}</span>
+          <span class="sc-ts text-muted" title="AI 对话时间（原始 AI 会话时间；列表按它排序）">{{ fmtClock(s.summaryAt) }}</span>
         </div>
         <div class="sc-body text-muted">
           <div v-for="(line, i) in summaryLines(s.summary)" :key="i" class="sc-line">
@@ -149,6 +190,77 @@ const tableEl = ref<HTMLElement | null>(null);
 const viewMode = ref<'sessions' | 'summaries'>('summaries'); // 摘要为主，原始对话为辅
 let searchTimer: number | undefined;
 
+// ========== 摘要日历：按 AI 对话时间筛选某一天（如看昨天做了什么） ==========
+const dateFilter = ref('');            // YYYY-MM-DD，空 = 不过滤
+const calendarOpen = ref(false);
+const calYear = ref(new Date().getFullYear());
+const calMonth = ref(new Date().getMonth());
+const dateCounts = ref<Record<string, number>>({});
+const dateFilterLabel = computed(() => {
+  const d = dateFilter.value;
+  if (!d) return '按日期筛选';
+  if (d === todayKey()) return `今天 ${d.slice(5)}`;
+  if (d === yesterdayKey()) return `昨天 ${d.slice(5)}`;
+  return d;
+});
+
+function dkey(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+function todayKey(): string { return dkey(new Date()); }
+function yesterdayKey(): string { const d = new Date(); d.setDate(d.getDate() - 1); return dkey(d); }
+
+const calCells = computed(() => {
+  const first = new Date(calYear.value, calMonth.value, 1);
+  const startPad = first.getDay();
+  const daysInMonth = new Date(calYear.value, calMonth.value + 1, 0).getDate();
+  const cells: Array<{ date: string; day: number | string; count: number }> = [];
+  for (let i = 0; i < startPad; i++) cells.push({ date: '', day: '', count: 0 });
+  for (let d = 1; d <= daysInMonth; d++) {
+    const key = `${calYear.value}-${String(calMonth.value + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    cells.push({ date: key, day: d, count: dateCounts.value[key] || 0 });
+  }
+  while (cells.length % 7 !== 0) cells.push({ date: '', day: '', count: 0 });
+  return cells;
+});
+
+async function loadDateCounts() {
+  try {
+    const r = await API.radar.summaryDates({ tool: toolFilter.value || undefined });
+    const map: Record<string, number> = {};
+    for (const it of r?.dates || []) map[it.date] = Number(it.count) || 0;
+    dateCounts.value = map;
+  } catch { dateCounts.value = {}; }
+}
+
+function toggleCalendar() {
+  calendarOpen.value = !calendarOpen.value;
+  if (calendarOpen.value) {
+    const d = dateFilter.value ? new Date(dateFilter.value + 'T00:00:00') : new Date();
+    if (!isNaN(d.getTime())) { calYear.value = d.getFullYear(); calMonth.value = d.getMonth(); }
+    void loadDateCounts();
+  }
+}
+function shiftCalMonth(delta: number) {
+  const d = new Date(calYear.value, calMonth.value + delta, 1);
+  calYear.value = d.getFullYear();
+  calMonth.value = d.getMonth();
+}
+function pickDate(key: string) {
+  if (!key) return;
+  dateFilter.value = key;
+  calendarOpen.value = false;
+  page.value = 1;
+  void load();
+}
+function clearDateFilter() {
+  if (!dateFilter.value) { calendarOpen.value = false; return; }
+  dateFilter.value = '';
+  calendarOpen.value = false;
+  page.value = 1;
+  void load();
+}
+
 /** 笔记库里有、还没入库的会话文件数（>0 时按钮上带数字） */
 const gapCount = ref(0);
 const backfilling = ref(false);
@@ -193,7 +305,13 @@ async function load() {
   loading.value = true;
   try {
     if (viewMode.value === 'summaries') {
-      const res = await API.radar.summaries({ tool: toolFilter.value || undefined, q: keyword.value.trim() || undefined, page: page.value, pageSize });
+      const res = await API.radar.summaries({
+        tool: toolFilter.value || undefined,
+        q: keyword.value.trim() || undefined,
+        date: dateFilter.value || undefined,
+        page: page.value,
+        pageSize,
+      });
       rows.value = res.rows || [];
       total.value = Number(res.total) || 0;
     } else {
@@ -212,6 +330,7 @@ function setToolFilter(key: string) {
   toolFilter.value = key;
   page.value = 1;
   void load();
+  if (viewMode.value === 'summaries') void loadDateCounts();
 }
 function setViewMode(mode: 'sessions' | 'summaries') {
   if (viewMode.value === mode) return;
@@ -247,13 +366,13 @@ let regenTipTimer: number | undefined;
 
 async function regenBatch() {
   if (regenning.value) return;
-  const scope = `${toolFilter.value ? toolLabel(toolFilter.value) : '全部工具'}${keyword.value.trim() ? ` · 关键词「${keyword.value.trim()}」` : ''}`;
+  const scope = `${toolFilter.value ? toolLabel(toolFilter.value) : '全部工具'}${dateFilter.value ? ` · ${dateFilter.value}` : ''}${keyword.value.trim() ? ` · 关键词「${keyword.value.trim()}」` : ''}`;
   if (!window.confirm(`将对「${scope}」命中的摘要会话逐条强制重新提炼（免门槛全文重摘，后台单次 AI 调用逐条排队）。\n\n可能耗时较长，期间可继续浏览，确认继续？`)) return;
   regenning.value = true;
   if (regenTipTimer) { window.clearTimeout(regenTipTimer); regenTipTimer = undefined; }
   regenTip.value = '';
   try {
-    const r = await API.radar.summaryRegenBatch({ tool: toolFilter.value || undefined, q: keyword.value.trim() || undefined });
+    const r = await API.radar.summaryRegenBatch({ tool: toolFilter.value || undefined, q: keyword.value.trim() || undefined, date: dateFilter.value || undefined });
     if (r?.ok) {
       const n = Number(r.count) || 0;
       regenTipErr.value = false;
@@ -340,6 +459,7 @@ function shortDir(dir: string): string {
 onMounted(() => {
   load();
   void loadGap();
+  void loadDateCounts();
 });
 </script>
 
@@ -458,6 +578,88 @@ onMounted(() => {
   flex-shrink: 0;
 }
 .pager-info { font-size: 12px; font-variant-numeric: tabular-nums; }
+
+/* ========== 摘要日历（按日期筛选） ========== */
+.date-filter-wrap { position: relative; display: inline-flex; align-items: center; gap: 4px; }
+.date-chip { display: inline-flex; align-items: center; gap: 5px; }
+.date-clear {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+  border-radius: 999px;
+  width: 24px; height: 24px;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+.date-clear:hover { color: var(--danger); border-color: var(--danger); }
+.cal-mask { position: fixed; inset: 0; z-index: 40; }
+.cal-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 41;
+  width: 268px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.16);
+  box-sizing: border-box;
+}
+.cal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.cal-title { font-size: 13px; font-weight: 600; color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.cal-nav {
+  border: none; background: transparent; color: var(--text-secondary);
+  font-size: 18px; line-height: 1; width: 28px; height: 28px; border-radius: 7px; cursor: pointer;
+}
+.cal-nav:hover { background: var(--hover); color: var(--text-primary); }
+.cal-quick { display: flex; gap: 6px; margin-bottom: 10px; }
+.cal-quick-btn {
+  flex: 1;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-secondary);
+  border-radius: 7px;
+  padding: 4px 0;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.cal-quick-btn:hover { border-color: var(--primary); color: var(--primary); background: var(--primary-soft); }
+.cal-week { display: grid; grid-template-columns: repeat(7, 1fr); margin-bottom: 4px; }
+.cal-week span { text-align: center; font-size: 11px; color: var(--text-muted); padding: 2px 0; }
+.cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.cal-cell {
+  position: relative;
+  height: 34px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+.cal-cell.blank { cursor: default; pointer-events: none; }
+.cal-cell:not(.blank):hover { background: var(--primary-soft); color: var(--primary); }
+.cal-cell.today { box-shadow: inset 0 0 0 1px var(--primary); }
+.cal-cell.has { font-weight: 600; }
+.cal-cell.on { background: var(--primary); color: #fff; }
+.cal-cell.on .cal-badge { color: #fff; opacity: 0.9; }
+.cal-badge {
+  position: absolute;
+  right: 3px;
+  top: 2px;
+  font-size: 9px;
+  line-height: 1;
+  color: var(--primary);
+  font-weight: 600;
+}
 
 mark.hl {
   background: color-mix(in srgb, var(--primary) 16%, transparent);

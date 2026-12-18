@@ -205,12 +205,13 @@ export function requestDigestForce(tool: string, sessionId: string): void {
  * 走同一串行队列（单次 AI 调用逐条消化）；单批最多 200 条（与摘要分页上限一致，超出部分不重复入队）。
  * 返回本次实际入队的条数（UI 据此提示，必然等于真正排队的数量）。
  */
-export function requestDigestForceBatch(opts: { tool?: string; q?: string; category?: string } = {}): number {
+export function requestDigestForceBatch(opts: { tool?: string; q?: string; category?: string; date?: string } = {}): number {
   if (!agentRadar.isEnabled()) return 0;
   const { rows } = agentRadar.summaries({
     tool: opts.tool || undefined,
     q: opts.q || undefined,
     category: opts.category || undefined,
+    date: opts.date || undefined,
     page: 1,
     pageSize: 200,
   });

@@ -47,7 +47,12 @@ export interface SessionRow {
   /** AI 会话摘要（存档后提炼：做了什么/关键决策/涉及文件/结果） */
   summary?: string;
   summaryMsgCount?: number;
+  /** 摘要：AI 对话时间 = 摘要对应的原始 AI 会话时间（会话最近活动时刻），排序/展示主时间 */
   summaryAt?: number;
+  /** 摘要创建时间（摘要记录首次生成） */
+  summaryCreatedAt?: number;
+  /** 摘要更新时间（摘要内容最近一次更新） */
+  summaryUpdatedAt?: number;
   /** 会话类型（摘要卡片「会话类型」行解析落列：功能开发/Bug修复/部署运维/调研讨论/环境配置/其他） */
   category?: string;
   /** 人工标记无价值：退出摘要队列、检索与问雷达（列表仍可见，可随时取消标记） */
@@ -72,8 +77,12 @@ export interface NoteImportEntry {
   createdTs: number;
   /** 会话最近活动时间（取自 会话更新 行 / created / updated；不是文件写入时间） */
   updatedTs: number;
-  /** 摘要时间 = 摘要对应的会话时间（取自 frontmatter summaryTime / 会话更新 行；不是导入时间） */
+  /** 摘要时间 = AI 对话时间（摘要对应的原始会话时间；不是导入/提炼时刻） */
   summaryAt: number;
+  /** 摘要创建时间（来自 frontmatter.created；旧格式文件退回落盘时刻） */
+  summaryCreatedAt: number;
+  /** 摘要更新时间（来自 frontmatter.updated） */
+  summaryUpdatedAt: number;
   /** 文件正文首段（最新轮摘要卡），人工编辑后的版本经它回流索引 */
   summary: string;
   category: string;
@@ -240,6 +249,14 @@ export class RadarDb {
     if (!cols.includes('note_sync_mark')) {
       this.db.exec("ALTER TABLE radar_session ADD COLUMN note_sync_mark TEXT NOT NULL DEFAULT ''");
     }
+    // 增量迁移：摘要三时间字段（2026-12-18）——summary_at 已定为 AI 对话时间；
+    // summary_created_at / summary_updated_at 是摘要自身的创建/更新时间
+    if (!cols.includes('summary_created_at')) {
+      this.db.exec("ALTER TABLE radar_session ADD COLUMN summary_created_at INTEGER NOT NULL DEFAULT 0");
+    }
+    if (!cols.includes('summary_updated_at')) {
+      this.db.exec("ALTER TABLE radar_session ADD COLUMN summary_updated_at INTEGER NOT NULL DEFAULT 0");
+    }
     // 增量迁移：跨设备影子索引（2026-12-18，见 docs/跨设备数据共享设计方案.md §4.2）——
     // origin 标记行来源（file=笔记库会话文件回填的影子行）；shadow_missing_since 记影子文件
     // 消失时刻（24h 宽限期防 git pull / 同步盘短暂缺失误删，满期才真正删行）
@@ -282,6 +299,17 @@ export class RadarDb {
           INSERT OR REPLACE INTO radar_meta (key, value) VALUES ('time_semantics_2026_12_18', '1');
         `);
       } catch { /* 某个表还没建好时下次启动重试 */ }
+    }
+    if (!done('summary_time_fields_2026_12_18')) {
+      try {
+        this.db.exec(`
+          UPDATE radar_session
+             SET summary_created_at = CASE WHEN summary_created_at > 0 THEN summary_created_at ELSE COALESCE(NULLIF(summary_at, 0), source_updated_at, 0) END,
+                 summary_updated_at = CASE WHEN summary_updated_at > 0 THEN summary_updated_at ELSE COALESCE(NULLIF(summary_at, 0), source_updated_at, 0) END
+           WHERE summary <> '' AND (summary_created_at = 0 OR summary_updated_at = 0);
+          INSERT OR REPLACE INTO radar_meta (key, value) VALUES ('summary_time_fields_2026_12_18', '1');
+        `);
+      } catch { /* 下次启动重试 */ }
     }
   }
 
@@ -931,12 +959,18 @@ export class RadarDb {
 
   /** AI 摘要写回（worker 写入端专用；summary_msg_count 用于判断会话又长出了多少新内容；
    *  category 从摘要卡「会话类型」行解析落列，供档案页筛选；
-   *  summaryAt = 摘要对应的会话时间（0 时兜底当前时间）——绝不能用「提炼发生时刻」冒充摘要时间） */
-  saveSummary(tool: string, sessionId: string, summary: string, msgCount: number, category = '', summaryAt = 0): void {
+   *  summaryAt = AI 对话时间（摘要对应的原始会话时间，0 时兜底当前时间）；
+   *  summaryUpdatedAt = 摘要更新时间（0 时取当前时间）；摘要创建时间首次写入时落定后不再改 */
+  saveSummary(tool: string, sessionId: string, summary: string, msgCount: number, category = '', summaryAt = 0, summaryUpdatedAt = 0): void {
+    const now = Date.now();
+    const updatedAt = summaryUpdatedAt > 0 ? summaryUpdatedAt : now;
     this.db.prepare(`
-      UPDATE radar_session SET summary = ?, summary_msg_count = ?, summary_at = ?, category = ?
+      UPDATE radar_session SET summary = ?, summary_msg_count = ?, summary_at = ?, category = ?,
+        summary_updated_at = ?,
+        summary_created_at = CASE WHEN summary_created_at > 0 THEN summary_created_at ELSE ? END
       WHERE tool = ? AND session_id = ?
-    `).run(summary || '', msgCount || 0, summaryAt > 0 ? summaryAt : Date.now(), String(category || '').slice(0, 40), tool, sessionId);
+    `).run(summary || '', msgCount || 0, summaryAt > 0 ? summaryAt : now, String(category || '').slice(0, 40),
+      updatedAt, updatedAt, tool, sessionId);
   }
 
   /** 上次摘要落盘笔记库的指纹（增量同步去重：与当前指纹一致则跳过落盘；无记录返回空串） */
@@ -1002,10 +1036,13 @@ export class RadarDb {
    */
   upsertSessionFromNote(e: NoteImportEntry): 'inserted' | 'updated' | 'unchanged' {
     const now = Date.now();
-    // 摘要时间用文件解析出的会话时间（e.summaryAt），不是导入时刻；缺失时才退回会话更新时间/当前时间
+    // 三个时间字段（正本 frontmatter 为准，绝不拿导入时刻冒充）：
+    //   summaryAt = AI 对话时间；summaryCreatedAt = 摘要创建时间；summaryUpdatedAt = 摘要更新时间
     const summaryAt = Number(e.summaryAt) || Number(e.updatedTs) || now;
+    const summaryCreatedAt = Number(e.summaryCreatedAt) || summaryAt;
+    const summaryUpdatedAt = Number(e.summaryUpdatedAt) || summaryAt;
     const row = this.db.prepare(
-      'SELECT origin, summary, summary_at, note_sync_mark FROM radar_session WHERE tool = ? AND session_id = ?',
+      'SELECT origin, summary, summary_at, summary_created_at, summary_updated_at, note_sync_mark FROM radar_session WHERE tool = ? AND session_id = ?',
     ).get(e.tool, e.sessionId) as any;
     let result: 'inserted' | 'updated' | 'unchanged' = 'unchanged';
     this.withTx(() => {
@@ -1014,18 +1051,23 @@ export class RadarDb {
           INSERT INTO radar_session
             (tool, session_id, project_dir, title, message_count, source_updated_at, source_created_at,
              captured_at, synced_at, last_synced_seq, state, state_changed_at, summary, summary_msg_count,
-             summary_at, category, note_sync_mark, origin, missing_since)
-          VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, 0, 'file', ?, ?, 0, ?, ?, ?, 'file', 0)
+             summary_at, summary_created_at, summary_updated_at, category, note_sync_mark, origin, missing_since)
+          VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, 0, 'file', ?, ?, 0, ?, ?, ?, ?, ?, 'file', 0)
         `).run(e.tool, e.sessionId, RadarDb.normProject(e.projectDir), e.title || '',
           e.updatedTs || now, e.createdTs || e.updatedTs || now, now, now,
-          e.updatedTs || now, e.summary || '', summaryAt, e.category || '', e.mark || '');
+          e.updatedTs || now, e.summary || '', summaryAt, summaryCreatedAt, summaryUpdatedAt,
+          e.category || '', e.mark || '');
         result = 'inserted';
       } else if (row.origin === 'local') {
-        // 本机行：摘要/摘要时间以文件为准（人工编辑或补写落盘回流索引）；会话元数据与来源不碰
-        if (String(row.summary || '') !== e.summary || Number(row.summary_at || 0) !== summaryAt) {
+        // 本机行：摘要/三时间字段以文件为准（人工编辑或补写落盘回流索引）；会话元数据与来源不碰
+        const diff = String(row.summary || '') !== e.summary
+          || Number(row.summary_at || 0) !== summaryAt
+          || Number(row.summary_created_at || 0) !== summaryCreatedAt
+          || Number(row.summary_updated_at || 0) !== summaryUpdatedAt;
+        if (diff) {
           this.db.prepare(
-            'UPDATE radar_session SET summary = ?, summary_at = ?, category = ? WHERE tool = ? AND session_id = ?',
-          ).run(e.summary || '', summaryAt, e.category || '', e.tool, e.sessionId);
+            'UPDATE radar_session SET summary = ?, summary_at = ?, summary_created_at = ?, summary_updated_at = ?, category = ? WHERE tool = ? AND session_id = ?',
+          ).run(e.summary || '', summaryAt, summaryCreatedAt, summaryUpdatedAt, e.category || '', e.tool, e.sessionId);
           result = 'updated';
         }
         // 落盘指纹对齐文件当前内容：人工编辑后旧指纹会诱导补摘兜底反复重写文件
@@ -1039,12 +1081,13 @@ export class RadarDb {
           UPDATE radar_session SET
             project_dir = ?, title = ?, source_updated_at = ?,
             source_created_at = CASE WHEN source_created_at = 0 THEN ? ELSE source_created_at END,
-            summary = ?, summary_msg_count = 0, summary_at = ?, category = ?, note_sync_mark = ?,
+            summary = ?, summary_msg_count = 0, summary_at = ?, summary_created_at = ?, summary_updated_at = ?,
+            category = ?, note_sync_mark = ?,
             state = 'file', state_changed_at = ?, shadow_missing_since = 0
           WHERE tool = ? AND session_id = ? AND origin = 'file'
         `).run(RadarDb.normProject(e.projectDir), e.title || '', e.updatedTs || now,
-          e.createdTs || e.updatedTs || now, e.summary || '', summaryAt, e.category || '', e.mark || '',
-          e.updatedTs || now, e.tool, e.sessionId);
+          e.createdTs || e.updatedTs || now, e.summary || '', summaryAt, summaryCreatedAt, summaryUpdatedAt,
+          e.category || '', e.mark || '', e.updatedTs || now, e.tool, e.sessionId);
         result = 'updated';
       }
       // 轮次时间线回填（影子/本机行都做）：文件时间线是追加正本
@@ -1258,16 +1301,22 @@ export class RadarDb {
   }
 
   /**
-   * 摘要分页列表（会话档案「摘要」视图）：summary 非空，按提炼时间倒序；
-   * 支持工具筛选、会话类型筛选与「摘要/标题」关键词搜索（LIKE，含 likeEscape 防通配符注入）。
+   * 摘要分页列表（会话档案「摘要」视图）：summary 非空，按 **AI 对话时间** 倒序
+   * （COALESCE(summary_at, source_updated_at)，不是摘要写入/导入时间）；
+   * 支持工具筛选、会话类型筛选、关键词搜索与按日期筛选（date=YYYY-MM-DD，东八区自然日）。
    * 无价值会话（muted）不出现在摘要视图。
    */
-  summariesPage(opts: { tool?: string; q?: string; category?: string; page?: number; pageSize?: number }): { total: number; rows: SessionRow[] } {
+  summariesPage(opts: { tool?: string; q?: string; category?: string; date?: string; page?: number; pageSize?: number }): { total: number; rows: SessionRow[] } {
     const page = Math.max(1, Number(opts.page) || 1);
     const pageSize = Math.min(Math.max(Number(opts.pageSize) || 50, 1), 200);
     const conds: string[] = ["summary <> ''", 'muted = 0'];
     const params: any[] = [];
     if (opts.tool) { conds.push('tool = ?'); params.push(String(opts.tool)); }
+    const range = this.dayRangeMs(String(opts.date || ''));
+    if (range) {
+      conds.push('COALESCE(NULLIF(summary_at, 0), source_updated_at) >= ? AND COALESCE(NULLIF(summary_at, 0), source_updated_at) < ?');
+      params.push(range.start, range.end);
+    }
     const cat = String(opts.category || '').trim();
     if (cat) { conds.push('category LIKE ?'); params.push(`%${this.likeEscape(cat)}%`); }
     const q = String(opts.q || '').trim();
@@ -1281,9 +1330,35 @@ export class RadarDb {
     const rows = this.db.prepare(`
       SELECT *, ${this.stateExpr()} AS effective_state
       FROM radar_session ${where}
-      ORDER BY summary_at DESC, source_updated_at DESC LIMIT ? OFFSET ?
+      ORDER BY COALESCE(NULLIF(summary_at, 0), source_updated_at) DESC, summary_created_at DESC, source_updated_at DESC LIMIT ? OFFSET ?
     `).all(...params, pageSize, (page - 1) * pageSize) as any[];
     return { total: Number(total) || 0, rows: rows.map(rowToSession) };
+  }
+
+  /** 某自然日（东八区）[start, end) 的 epoch 毫秒边界；格式非法返回 null */
+  private dayRangeMs(dateStr: string): { start: number; end: number } | null {
+    const m = String(dateStr || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return null;
+    const start = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), -8, 0, 0);
+    return { start, end: start + 86_400_000 };
+  }
+
+  /** 摘要按 AI 对话时间（东八区自然日）聚合计数：摘要日历标点/日期筛选用 */
+  summaryDateCounts(opts: { tool?: string } = {}): { date: string; count: number }[] {
+    try {
+      const conds: string[] = ["summary <> ''", 'muted = 0'];
+      const params: any[] = [];
+      if (opts.tool) { conds.push('tool = ?'); params.push(String(opts.tool)); }
+      const rows = this.db.prepare(`
+        SELECT date((COALESCE(NULLIF(summary_at, 0), source_updated_at)) / 1000, 'unixepoch', '+8 hours') AS d,
+               COUNT(*) AS c
+        FROM radar_session WHERE ${conds.join(' AND ')}
+        GROUP BY d ORDER BY d DESC
+      `).all(...params) as any[];
+      return rows
+        .map((r) => ({ date: String(r.d || ''), count: Number(r.c) || 0 }))
+        .filter((x) => /^\d{4}-\d{2}-\d{2}$/.test(x.date));
+    } catch { return []; }
   }
 
   /** 会话级检索（摘要注入）：关键词 LIKE 匹配标题/摘要，按命中词数+价值分+更新时间排序。
@@ -1549,6 +1624,7 @@ function rowToSession(r: any): SessionRow {
     missingSince: r.missing_since,
     valueScore: r.value_score ?? 0, summary: r.summary || '',
     summaryMsgCount: r.summary_msg_count ?? 0, summaryAt: r.summary_at ?? 0,
+    summaryCreatedAt: r.summary_created_at ?? 0, summaryUpdatedAt: r.summary_updated_at ?? 0,
     category: r.category || '', muted: r.muted ?? 0,
     firstUser: String(r.first_user || '').replace(/\s+/g, ' ').trim(),
     origin: r.origin || 'local',

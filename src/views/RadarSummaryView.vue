@@ -15,7 +15,9 @@
           <h1 class="sh-title">{{ info?.title || '（无标题）' }}</h1>
           <div class="sh-sub text-muted">
             <span class="tool-tag">{{ toolLabel(tool) }}</span>
-            <span v-if="summaryAtText" class="rs-ts">摘要时间 {{ summaryAtText }}</span>
+            <span v-if="chatTimeText" class="rs-ts" title="原始 AI 会话的时间（列表按它排序）">AI对话时间 {{ chatTimeText }}</span>
+            <span v-if="createdTimeText" class="rs-ts" title="摘要首次生成的时间">创建时间 {{ createdTimeText }}</span>
+            <span v-if="updatedTimeText" class="rs-ts" title="摘要内容最近一次更新的时间">更新时间 {{ updatedTimeText }}</span>
             <span v-if="info?.messageCount">{{ info.messageCount }} 条消息</span>
             <span v-if="projectDir" class="rs-dir" :title="projectDir">{{ projectDir }}</span>
           </div>
@@ -88,13 +90,18 @@ const TOOL_LABELS: Record<string, string> = {
 const toolLabel = (t: string) => TOOL_LABELS[t] || t;
 
 const projectDir = computed(() => info.value?.projectDir || '');
-const summaryAtText = computed(() => {
-  const ts = Number(info.value?.summaryAt) || 0;
-  if (!ts) return '';
-  const d = new Date(ts);
-  const p = (n: number) => String(n).padStart(2, '0');
+function fmtTsText(ts: any): string {
+  const n = Number(ts) || 0;
+  if (!n) return '';
+  const d = new Date(n);
+  const p = (x: number) => String(x).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
-});
+}
+/** AI 对话时间（原始 AI 会话时间；summaryAt 已按此口径归一） */
+const chatTimeText = computed(() => fmtTsText(info.value?.summaryAt || info.value?.sourceUpdatedAt));
+/** 摘要创建时间 / 更新时间（来自笔记库正本 frontmatter，导入时落索引） */
+const createdTimeText = computed(() => fmtTsText(info.value?.summaryCreatedAt));
+const updatedTimeText = computed(() => fmtTsText(info.value?.summaryUpdatedAt));
 
 // 渲染前清洗模板噪音（codex 照抄的 Task handoff 开头）
 const summaryHtml = computed(() => {

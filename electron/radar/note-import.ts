@@ -14,7 +14,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { SESSIONS_DIR, resolveNoteDir, getDefaultNoteRoot } from './note-layout';
-import { parseFrontmatter, parseTimeline, summaryNoteMark, extractTopSummary } from './radar-note-save';
+import { parseFrontmatter, parseTimeline, summaryNoteMark, extractTopSummary, migrateSummaryNoteTimes } from './radar-note-save';
 import { parseCategory } from './radar-digest';
 import type { NoteImportEntry } from './radar-db';
 import { upgradeLegacySummaryNotes } from './note-upgrade';
@@ -66,15 +66,25 @@ export function parseSessionFile(abs: string): NoteImportEntry | null {
   if (!summary) return null;
   const title = String(fm.title || '').trim();
   const projectDir = String(fm.project || '').trim();
-  const createdTs = matchLabel(fm.created || '')?.ts || 0;
+  const hasChatField = !!fm.chatTime;
+  const fmCreatedTs = matchLabel(fm.created || '')?.ts || 0;
   const fileUpdatedTs = matchLabel(fm.updated || '')?.ts || 0;
-  // 会话活动时间：优先正文引用行「会话更新：…」（旧/新格式都有），其次 created，最后才是文件 updated
-  // （updated 是文件写入时刻，补录/重摘老会话时会被刷成今天，不能当会话时间）
-  const bodyUpdated = body.match(/会话更新：(\d{4}-\d{2}-\d{2} \d{2}:\d{2})/)?.[1] || '';
-  const updatedTs = (matchLabel(bodyUpdated)?.ts || 0) || createdTs || fileUpdatedTs;
-  // 摘要时间 = 摘要对应的会话时间：优先 frontmatter summaryTime（新格式显式写入），否则会话活动时间
-  const summaryTimeTs = matchLabel(fm.summaryTime || '')?.ts || 0;
-  const summaryAt = summaryTimeTs || updatedTs || fileUpdatedTs;
+  // AI 对话时间（原始 AI 会话时间）：新格式取 frontmatter.chatTime（兼容 summaryTime），
+  // 旧格式取正文引用行「会话更新：…」或旧 created（旧版 created 实际存的就是会话时间）
+  const bodyUpdated = body.match(/(?:会话更新|AI对话时间)：(\d{4}-\d{2}-\d{2} \d{2}:\d{2})/)?.[1] || '';
+  const chatTs = (matchLabel(fm.chatTime || fm.summaryTime || '')?.ts || 0)
+    || (matchLabel(bodyUpdated)?.ts || 0)
+    || (!hasChatField ? fmCreatedTs : 0)
+    || fileUpdatedTs;
+  const updatedTs = chatTs || fileUpdatedTs; // 会话最近活动时间（= AI 对话时间）
+  const createdTs = hasChatField ? (chatTs || fileUpdatedTs) : (fmCreatedTs || chatTs); // 会话创建时间（近似）
+  // 三个显式时间（见 radar-note-save.ts 头注释）：
+  //   summaryAt = AI 对话时间；summaryCreatedAt = 摘要创建时间；summaryUpdatedAt = 摘要更新时间
+  const summaryAt = chatTs || fileUpdatedTs;
+  const summaryCreatedAt = hasChatField
+    ? (fmCreatedTs || fileUpdatedTs || chatTs)
+    : (fileUpdatedTs || chatTs); // 旧格式：created 是会话时间，last write(updated) 才是摘要创建时刻
+  const summaryUpdatedAt = fileUpdatedTs || summaryCreatedAt || chatTs;
   const info = { tool, sessionId, title, projectDir, sourceUpdatedAt: updatedTs };
   return {
     tool,
@@ -84,6 +94,8 @@ export function parseSessionFile(abs: string): NoteImportEntry | null {
     createdTs,
     updatedTs,
     summaryAt,
+    summaryCreatedAt,
+    summaryUpdatedAt,
     summary,
     category: parseCategory(summary),
     mark: summaryNoteMark(info, summary),
@@ -95,7 +107,7 @@ export function parseSessionFile(abs: string): NoteImportEntry | null {
         no: e.no,
         label: e.label,
         text: e.text,
-        closedTs: isBackfill ? (updatedTs || m?.ts || 0) : (m?.ts || 0),
+        closedTs: isBackfill ? (chatTs || m?.ts || 0) : (m?.ts || 0),
         reason: m?.reason || String(e.label || ''),
       };
     }),
@@ -234,6 +246,8 @@ export function startNoteImport(): void {
     startupTimer = null;
     // 结构升级先行：升级后的文件才带 frontmatter，索引回填才能识别（失败不影响回填）
     try { upgradeLegacySummaryNotes('启动'); } catch (e: any) { logger.warn('[NoteUpgrade] 启动升级失败: %s', e?.message || e); }
+    // 三时间字段迁移：给存量摘要补上 created(摘要创建)/updated(摘要更新)/chatTime(AI对话时间)
+    try { migrateSummaryNoteTimes('启动'); } catch (e: any) { logger.warn('[RadarDigest] 摘要时间字段迁移失败: %s', e?.message || e); }
     ensureSessionWatch();
     runNoteImport('启动');
   }, STARTUP_DELAY_MS);

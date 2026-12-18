@@ -156,15 +156,17 @@ interface ElectronAPI {
     messages: (tool: string, sessionId: string) => Promise<{ ok: boolean; rows: any[] }>;
     stateEvents: (tool: string, sessionId: string) => Promise<{ ok: boolean; rows: any[] }>;
     sessionInfo: (tool: string, sessionId: string) => Promise<{ ok: boolean; info: any }>;
-    summaries: (opts?: { tool?: string; q?: string; category?: string; page?: number; pageSize?: number }) =>
+    summaries: (opts?: { tool?: string; q?: string; category?: string; date?: string; page?: number; pageSize?: number }) =>
       Promise<{ ok?: boolean; total: number; rows: any[]; error?: string }>;
+    summaryDates: (opts?: { tool?: string }) =>
+      Promise<{ ok?: boolean; dates: Array<{ date: string; count: number }>; error?: string }>;
     unfreeze: (tool: string, sessionId: string) => Promise<{ ok: boolean; error?: string }>;
     freeze: (tool: string, sessionId: string) => Promise<{ ok: boolean; error?: string }>;
     search: (q: string, limit?: number) => Promise<{ ok: boolean; rows: any[] }>;
     ask: (question: string, model?: string) => Promise<{ ok: boolean; answer?: string; refs?: any[]; hits?: number; error?: string }>;
     digestBackfill: () => Promise<{ ok: boolean; count?: number; error?: string }>;
     summaryRegen: (tool: string, sessionId: string) => Promise<{ ok: boolean; error?: string }>;
-    summaryRegenBatch: (opts?: { tool?: string; q?: string; category?: string }) =>
+    summaryRegenBatch: (opts?: { tool?: string; q?: string; category?: string; date?: string }) =>
       Promise<{ ok: boolean; count?: number; error?: string }>;
     summaryNoteFile: (tool: string, sessionId: string) =>
       Promise<{ ok: boolean; rel?: string; fileName?: string; libId?: number | null; error?: string }>;

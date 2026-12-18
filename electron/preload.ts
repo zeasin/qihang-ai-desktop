@@ -128,15 +128,17 @@ contextBridge.exposeInMainWorld('electronAPI', {
     messages: (tool: string, sessionId: string) => ipcRenderer.invoke('radar:messages', { tool, sessionId }),
     stateEvents: (tool: string, sessionId: string) => ipcRenderer.invoke('radar:state-events', { tool, sessionId }),
     sessionInfo: (tool: string, sessionId: string) => ipcRenderer.invoke('radar:session-info', { tool, sessionId }),
-    summaries: (opts?: { tool?: string; q?: string; category?: string; page?: number; pageSize?: number }) =>
+    summaries: (opts?: { tool?: string; q?: string; category?: string; date?: string; page?: number; pageSize?: number }) =>
       ipcRenderer.invoke('radar:summaries', opts || {}),
+    summaryDates: (opts?: { tool?: string }) =>
+      ipcRenderer.invoke('radar:summary-dates', opts || {}),
     unfreeze: (tool: string, sessionId: string) => ipcRenderer.invoke('radar:unfreeze', { tool, sessionId }),
     freeze: (tool: string, sessionId: string) => ipcRenderer.invoke('radar:freeze', { tool, sessionId }),
     search: (q: string, limit?: number) => ipcRenderer.invoke('radar:search', { q, limit }),
     ask: (question: string, model?: string) => ipcRenderer.invoke('radar:ask', { question, model }),
     digestBackfill: () => ipcRenderer.invoke('radar:digest-backfill'),
     summaryRegen: (tool: string, sessionId: string) => ipcRenderer.invoke('radar:summary-regen', { tool, sessionId }),
-    summaryRegenBatch: (opts?: { tool?: string; q?: string; category?: string }) =>
+    summaryRegenBatch: (opts?: { tool?: string; q?: string; category?: string; date?: string }) =>
       ipcRenderer.invoke('radar:summary-regen-batch', opts || {}),
     summaryNoteFile: (tool: string, sessionId: string) =>
       ipcRenderer.invoke('radar:summary-note-file', { tool, sessionId }),
