@@ -3,7 +3,8 @@
  *
  * 11 个记忆工具并入 8792 知识库 MCP 服务（迁移自 mcp4j/ProjectMemory，2026-12-15）。
  * 工具名与参数签名和 Java 版完全一致，各 agent 的 AGENTS.md 会话规则零改动。
- * 存储分层见 memory-store.ts 头注释：长期知识=笔记库 md 权威，过程数据=本地 SQLite。
+ * 存储见 memory-store.ts 头注释：长期记忆与过程记忆都落笔记库 qihang-work/（文件即权威），
+ * 本地 SQLite 只留全局活动时间线 pm_activity。
  */
 import { z } from 'zod';
 import {
@@ -109,7 +110,8 @@ export function registerMemoryTools(server: any): void {
       description:
         '随手记一条工作上下文笔记（只追加，带时间戳）：过程中每完成一个有意义的动作时调用，' +
         '如"刚改完 X 文件""调试到第几步""换了思路""下一步打算做什么"。' +
-        '与 memory_write 不同：本工具面向高频过程记录，不用整理成文，一句白话即可。',
+        '与 memory_write 不同：本工具面向高频过程记录，不用整理成文，一句白话即可。' +
+        '落盘笔记库「qihang-work/过程记忆/<项目名>.md」，随笔记库跨设备同步。',
       inputSchema: {
         projectRoot: z.string().min(1).describe('当前项目的根目录绝对路径，例如 D:/projects/your-project'),
         content: z.string().min(1).describe('笔记内容，一句白话，如：正在修 LoginController 的空指针，怀疑是 token 未判空'),
@@ -149,7 +151,8 @@ export function registerMemoryTools(server: any): void {
       title: '会话交接',
       description:
         '会话结束或完成一个阶段任务时调用：记录交接摘要（本次完成了什么、接下来做什么），' +
-        '并同时登记到全局活动记录，供其他 AI 工具跨项目查询"上次做了什么项目、进行到哪里"。',
+        '落盘笔记库「qihang-work/过程记忆/<项目名>.md」，并同时登记到全局活动记录（本地库 pm_activity），' +
+        '供其他 AI 工具跨项目查询"上次做了什么项目、进行到哪里"。',
       inputSchema: {
         projectRoot: z.string().min(1).describe('当前项目的根目录绝对路径'),
         done: z.string().min(1).describe('本次完成了什么（可多条，Markdown）'),

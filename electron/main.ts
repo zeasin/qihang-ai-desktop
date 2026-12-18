@@ -73,7 +73,7 @@ import { startFrpc, stopFrpc, restartFrpc, frpcStatus, resolveFrpcPaths } from '
 import { startKbMcpServer, stopKbMcpServer, kbServerStatus, regenKbToken, manualReindex } from './kb/kb-server';
 import * as kbIndex from './kb/kb-index';
 import { knowledgeSearch, listProjectMemories } from './kb/knowledge-search';
-import { migrateMemoryIntoWork, addProjectEntryByName } from './memory/memory-store';
+import { migrateMemoryIntoWork, migrateProcessEntriesToFiles, addProjectEntryByName } from './memory/memory-store';
 import { distillProjectMemoryDraft } from './memory/memory-distill';
 import logger from './services/logger';
 import { syncCheckedDone, checkDigestTodo, checkDigestFollowup } from './services/note-digest';
@@ -2480,6 +2480,12 @@ app.whenReady().then(async () => {
     // 笔记库布局初始化契约：建 qihang-work/ 目录树 + README/AGENTS 初始文件（已有不覆盖）
     // + 旧位置（AI活动/、日报/AI活动/）存量 .md 一次性幂等迁入
     try { ensureNoteLayout(); } catch (e: any) { logger.warn('[NoteLayout] 初始化失败: %s', e?.message || e); }
+    // 记忆存储收口：pm_entries（随手记/交接摘要）一次性导出到 qihang-work/过程记忆/ 后删表
+    // （依赖 qihang-work 目录已就绪；无笔记库时保留旧表，下次启动重试）
+    try {
+      const mr = migrateProcessEntriesToFiles();
+      if (mr.entries || mr.error) logger.info('[MemoryStore] 过程记忆迁移：%d 条 / %d 个文件%s', mr.entries, mr.files, mr.error ? `（${mr.error}）` : '');
+    } catch (e: any) { logger.warn('[MemoryStore] 过程记忆迁移失败: %s', e?.message || e); }
     // 索引回填管道：会话正本文件 → radar.db 影子索引（延迟后台跑首轮 + fs.watch 增量）
     try { startNoteImport(); } catch (e: any) { logger.warn('[NoteImport] 启动失败: %s', e?.message || e); }
   });

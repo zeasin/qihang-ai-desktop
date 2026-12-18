@@ -11,6 +11,7 @@
  *     周报/        本周开发动态（锚：周一日期）
  *     工单/        工单镜像（App 按数据库自动同步，锚：工单号）
  *     项目记忆/    各 AI 工具沉淀的项目长期记忆（锚：项目名）
+ *     过程记忆/    随手记与会话交接摘要（锚：项目名，按时间追加）
  *     用户记忆.md  用户级全局记忆（分节存储）
  *
  * 规则：
@@ -33,6 +34,7 @@ export const BRIEFS_DIR = 'qihang-work/简报';
 export const WEEKLIES_DIR = 'qihang-work/周报';
 export const TICKETS_DIR = 'qihang-work/工单';
 export const MEMORY_DIR = 'qihang-work/项目记忆';
+export const PROCESS_DIR = 'qihang-work/过程记忆';
 export const USER_MEMORY_FILE = 'qihang-work/用户记忆.md';
 export const README_FILE = 'qihang-work/README.md';
 export const AGENTS_FILE = 'qihang-work/AGENTS.md';
@@ -74,6 +76,7 @@ const README_TEMPLATE = `# qihang-work · 启航 AI 工作区
 | 周报/ | 本周开发动态 | 周一日期 |
 | 工单/ | 工单镜像（App 按数据库自动同步） | 工单号（文件名前缀） |
 | 项目记忆/ | 各 AI 工具与工作台沉淀的项目长期记忆（MCP memory_* 工具读写） | 项目名 |
+| 过程记忆/ | 随手记与会话交接摘要（按时间追加，一条一节） | 项目名 |
 | 用户记忆.md | 用户级全局记忆（跨项目跨工具共享） | 分节名称 |
 
 使用约定：
@@ -97,6 +100,7 @@ const AGENTS_TEMPLATE = `# qihang-work 使用规则（供 AI 工具阅读）
 - \`周报/\`：每周开发动态汇总。
 - \`工单/\`：工单镜像，文件名格式 \`<工单号>-<标题>.md\`，App 按数据库自动同步（手改会被覆盖），查工单状态/内容可直接读这里。
 - \`项目记忆/\`：项目长期记忆，按项目名命名（\`<项目名>.md\`，一条记忆一节）。各 AI 工具经记忆 MCP（qihang-kb 的 memory_overview / memory_read / memory_search / memory_write）读写；新会话开始时建议先 memory_overview 了解项目沉淀。
+- \`过程记忆/\`：随手记（memory_note）与会话交接摘要（memory_handoff），按项目名一个文件，按时间追加（\`## 名称（时间 [agent]）\`）。新会话开始时用 memory_notes_recent 恢复"刚才做到哪、下一步做什么"。
 - \`用户记忆.md\`：用户级全局记忆（跨项目跨工具共享，分节存储），经 user_memory_read / user_memory_write 读写。
 
 ## 使用建议
@@ -127,7 +131,7 @@ export function ensureNoteLayout(): EnsureResult {
     if (!root) return { ...res, error: '没有可用的笔记库' };
     res.root = root;
 
-    for (const rel of [WORK_ROOT, SESSIONS_DIR, PROJECTS_DIR, BRIEFS_DIR, WEEKLIES_DIR, TICKETS_DIR, MEMORY_DIR]) {
+    for (const rel of [WORK_ROOT, SESSIONS_DIR, PROJECTS_DIR, BRIEFS_DIR, WEEKLIES_DIR, TICKETS_DIR, MEMORY_DIR, PROCESS_DIR]) {
       const abs = path.resolve(root, rel);
       if (!abs.startsWith(root)) continue;
       if (!fs.existsSync(abs)) {

@@ -1,12 +1,12 @@
 /**
- * 记忆存储（memory-store.ts）
+ * 记忆存储（memory-store.ts）—— 记忆的唯一数据层（MCP 工具 / 记忆蒸馏 / 知识库页 / 启动迁移都只调这里）
  *
- * 迁移自 mcp4j/ProjectMemory（Java, localhost:8090, 2026-12-15 一步退役），并入 8792 知识库 MCP 服务。
- * 存储分层（拍板 2026-12-15，权威=文件原则）：
- *   - 用户级记忆 → 笔记库「qihang-work/用户记忆.md」（2026-12-18 迁入 qihang-work），## 名称 分节，写=整节替换；
- *   - 项目级记忆（长期知识，同名追加）→ 笔记库「qihang-work/项目记忆/<项目名>.md」，一条记忆一节（时间戳+agent）；
- *   - 随手记（memory_note）/交接摘要（memory_handoff）→ 工作台 SQLite pm_entries（高频追加型过程数据）；
- *   - 全局活动时间线 → SQLite pm_activity（只追加）。
+ * 存储分层（2026-12-18 二次拍板：记忆只存文件一份权威，不再写 SQLite）：
+ *   - 用户级记忆 → 笔记库「qihang-work/用户记忆.md」，## 名称 分节，写=整节替换；
+ *   - 项目级长期记忆（memory_write）→ 笔记库「qihang-work/项目记忆/<项目名>.md」，一条记忆一节（时间戳+agent）；
+ *   - 项目级过程记忆（memory_note 随手记 / memory_handoff 交接摘要）→ 笔记库「qihang-work/过程记忆/<项目名>.md」，
+ *     同一套「## 名称（时间 [agent]）」分节追加，与长期记忆只是目录不同；
+ *   - 全局活动时间线 → SQLite pm_activity（pm_entries 已废弃：存量一次性导出到文件后删表）。
  *
  * 路径归一对齐 Java 版 RootPaths：Windows 盘符路径统一小写正斜杠，保证迁移数据路径无缝沿用。
  * md 写入全部在主进程内串行执行（node:http stateless 每请求处理完才返回），无并发窗口。
@@ -15,11 +15,12 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { q, qOne, run } from '../services/database';
 import * as agentPrefs from '../services/agent-prefs';
-import { MEMORY_DIR, USER_MEMORY_FILE } from '../radar/note-layout';
+import { MEMORY_DIR, PROCESS_DIR, USER_MEMORY_FILE } from '../radar/note-layout';
 import logger from '../services/logger';
 
-/** 笔记库里的记忆目录（qihang-work/项目记忆）与用户记忆文件（qihang-work/用户记忆.md），常量收口在 note-layout */
+/** 笔记库里的记忆目录与用户记忆文件，常量收口在 note-layout */
 const PROJECT_MEMORY_DIR = MEMORY_DIR;
+const PROCESS_MEMORY_DIR = PROCESS_DIR;
 /** 工具内部写入用的固定名称（对齐 Java 版 MemoryStore） */
 export const NOTE_NAME = '随手记';
 export const HANDOFF_NAME = '交接摘要';
@@ -98,14 +99,24 @@ function preview(content: string, maxLines = 8): string {
   return out;
 }
 
-// ---- 项目级记忆（笔记库 项目记忆/<项目名>.md） ----
+// ---- 记忆目录与分节文件（项目长期记忆 / 过程记忆同一套分节格式） ----
+
+/** 笔记库内记忆目录（不存在则建） */
+function memoryDirOf(dirRel: string): string {
+  const root = notesRoot();
+  const dir = path.join(root, dirRel);
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
 
 /** 笔记库 qihang-work/项目记忆 目录（不存在则建） */
 function projectMemoryDir(): string {
-  const root = notesRoot();
-  const dir = path.join(root, PROJECT_MEMORY_DIR);
-  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-  return dir;
+  return memoryDirOf(PROJECT_MEMORY_DIR);
+}
+
+/** 笔记库 qihang-work/过程记忆 目录（不存在则建） */
+function processMemoryDir(): string {
+  return memoryDirOf(PROCESS_MEMORY_DIR);
 }
 
 function projectMemoryFile(canonRoot: string): string {
@@ -123,19 +134,19 @@ function projectMemoryFile(canonRoot: string): string {
   return file;
 }
 
-/** 追加一条记忆分节（同名不覆盖，文件追加序=旧→新）；返回成功提示文案 */
-function appendEntryToFile(file: string, name: string, content: string, agent: string): string {
-  const ts = fmtLocal();
+/** 追加一条记忆分节（同名不覆盖，文件追加序=旧→新）；ts 可指定（存量迁移保留原始时间） */
+function appendEntryToFile(file: string, name: string, content: string, agent: string, ts = fmtLocal()): string {
   const raw = fs.existsSync(file) ? fs.readFileSync(file, 'utf-8') : '';
   const base = raw.replace(/\s*$/, '');
   const block = `## ${name}（${ts}${agent ? ` [${agent}]` : ''}）\n\n${content}\n`;
   fs.writeFileSync(file, (base ? base + '\n\n' : '') + block, 'utf-8');
-  return `已记录「${name}」（${ts}，笔记库 ${PROJECT_MEMORY_DIR}/${path.basename(file)}）`;
+  return ts;
 }
 
 function appendProjectEntry(canonRoot: string, name: string, content: string, agent: string): string {
   const file = projectMemoryFile(canonRoot);
-  return appendEntryToFile(file, name, content, agent);
+  const ts = appendEntryToFile(file, name, content, agent);
+  return `已记录「${name}」（${ts}，笔记库 ${PROJECT_MEMORY_DIR}/${path.basename(file)}）`;
 }
 
 /**
@@ -186,18 +197,35 @@ function userMemoryFile(): string {
   return file;
 }
 
-// ---- SQLite 过程数据（pm_entries / pm_activity，表见 database.ts） ----
+// ---- 过程记忆（笔记库 过程记忆/<项目名>.md，与长期记忆同一套「## 名称（时间 [agent]）」分节） ----
 
-function insertEntry(canonRoot: string, name: string, content: string, agent: string): void {
-  run(`INSERT INTO pm_entries (root_path, name, content, agent) VALUES (?, ?, ?, ?)`,
-    canonRoot, name, content, agent);
+/** 过程记忆文件（不存在则按模板建头）；返回绝对路径 */
+function processMemoryFile(canonRoot: string): string {
+  const dir = processMemoryDir();
+  const file = path.join(dir, safeFileName(projectName(canonRoot)) + '.md');
+  if (!fs.existsSync(file)) {
+    fs.writeFileSync(file,
+      `# 过程记忆 — ${projectName(canonRoot)}\n\n`
+      + `> 项目根：${canonRoot}\n`
+      + `> 随手记（memory_note）与会话交接摘要（memory_handoff）：一条一节，按时间追加（同名不覆盖），可直接在笔记库中编辑。\n`,
+      'utf-8');
+    logger.info('[MemoryStore] 已创建过程记忆文件: %s', file);
+  }
+  return file;
 }
 
-function entriesOf(canonRoot: string, name?: string, limit = 100): any[] {
-  if (name) {
-    return q(`SELECT * FROM pm_entries WHERE root_path = ? AND name = ? ORDER BY id DESC LIMIT ?`, canonRoot, name, limit);
-  }
-  return q(`SELECT * FROM pm_entries WHERE root_path = ? ORDER BY id DESC LIMIT ?`, canonRoot, limit);
+function readProcessSections(canonRoot: string): MdSection[] {
+  const file = processMemoryFile(canonRoot);
+  if (!fs.existsSync(file)) return [];
+  try { return parseSections(fs.readFileSync(file, 'utf-8')); }
+  catch (e: any) { logger.warn('[MemoryStore] 读过程记忆失败: %s', e.message); return []; }
+}
+
+/** 过程记忆小节筛选 + 时间倒序（meta 形如「2026-12-18 10:00 [agent]」，字符串倒序即时间倒序） */
+function procSectionsNewestFirst(canonRoot: string, name?: string): MdSection[] {
+  return readProcessSections(canonRoot)
+    .filter((s) => !name || s.name === name)
+    .sort((a, b) => (a.meta < b.meta ? 1 : a.meta > b.meta ? -1 : 0));
 }
 
 // ---- 11 个工具的实现（签名对齐 Java 版 MemoryStore / ActivityRegistry） ----
@@ -213,26 +241,23 @@ export function memoryRead(projectRoot: string, name?: string): string {
   const canon = normalizeRoot(projectRoot);
   const n = String(name || '').trim();
   if (!n) return memoryOverview(projectRoot);
-  // 笔记库 md 分节（文件追加序=旧→新，读时倒序） + SQLite 条目（查询已新→旧）
-  const mdHits = readProjectSections(canon).filter((s) => s.name === n).reverse();
-  const dbHits = entriesOf(canon, n);
-  if (!mdHits.length && !dbHits.length) {
+  // 长期记忆 + 过程记忆都在笔记库：合并后按小节时间新→旧
+  const hits = [
+    ...readProjectSections(canon).filter((s) => s.name === n),
+    ...procSectionsNewestFirst(canon, n),
+  ].sort((a, b) => (a.meta < b.meta ? 1 : a.meta > b.meta ? -1 : 0));
+  if (!hits.length) {
     return `（没有名为 "${n}" 的记忆，用 memory_overview 查看全部）`;
   }
-  const parts: string[] = [`记忆「${n}」共 ${mdHits.length + dbHits.length} 条（新→旧）：`];
-  for (const row of dbHits) {
-    parts.push(`\n## ${row.ts}${row.agent ? ` [${row.agent}]` : ''}\n\n${row.content}`);
-  }
-  for (const s of mdHits) {
-    parts.push(`\n## ${s.meta || ''}\n\n${s.content}`);
-  }
+  const parts: string[] = [`记忆「${n}」共 ${hits.length} 条（新→旧）：`];
+  for (const s of hits) parts.push(`\n## ${s.meta || ''}\n\n${s.content}`);
   return parts.join('\n').replace(/\s+$/, '');
 }
 
 export function memoryOverview(projectRoot: string): string {
   const canon = normalizeRoot(projectRoot);
-  const sb: string[] = [`项目：${canon}（长期记忆存笔记库，过程记忆存本地库）`];
-  // md 分组：同名多条只显示最新预览
+  const sb: string[] = [`项目：${canon}（长期记忆/过程记忆都在笔记库 qihang-work/，文件即权威）`];
+  // 长期记忆分组：同名多条只显示最新预览
   const byName = new Map<string, MdSection[]>();
   for (const s of readProjectSections(canon)) {
     if (!byName.has(s.name)) byName.set(s.name, []);
@@ -244,16 +269,23 @@ export function memoryOverview(projectRoot: string): string {
     sb.push(`\n===== ${name}（${list.length} 条，最新 ${latest.meta || ''}）=====\n${preview(latest.content)}`);
     if (list.length > 1) sb.push(`…（另有 ${list.length - 1} 条更早记录，用 memory_read("${name}") 查看）`);
   }
-  // SQLite 过程数据分组
-  const procRows = q(
-    `SELECT name, COUNT(*) AS c, MAX(ts) AS latest FROM pm_entries WHERE root_path = ? GROUP BY name ORDER BY MAX(id) DESC`,
-    canon) as any[];
-  for (const r of procRows) {
-    sb.push(`\n===== ${r.name}（${Number(r.c)} 条过程记录，最新 ${r.latest}）=====`);
-    const last = entriesOf(canon, r.name, 1)[0];
-    if (last) sb.push(preview(last.content));
+  // 过程记忆分组（随手记/交接摘要）：同名多条只显示最新一条
+  const procByName = new Map<string, MdSection[]>();
+  for (const s of readProcessSections(canon)) {
+    if (!procByName.has(s.name)) procByName.set(s.name, []);
+    procByName.get(s.name)!.push(s);
+  }
+  for (const [name, list] of procByName) {
+    const latest = procByNameNewest(list);
+    sb.push(`\n===== ${name}（${list.length} 条过程记录，最新 ${latest.meta || ''}）=====\n${preview(latest.content)}`);
+    if (list.length > 1) sb.push(`…（另有 ${list.length - 1} 条更早记录，用 memory_read("${name}") 查看）`);
   }
   return sb.join('\n');
+}
+
+/** 取一组小节里时间最新的一条（meta 字符串比较即可，格式固定） */
+function procByNameNewest(list: MdSection[]): MdSection {
+  return [...list].sort((a, b) => (a.meta < b.meta ? 1 : a.meta > b.meta ? -1 : 0))[0];
 }
 
 export function memorySearch(projectRoot: string, keyword: string): string[] {
@@ -261,26 +293,12 @@ export function memorySearch(projectRoot: string, keyword: string): string[] {
   const kw = String(keyword || '').trim().toLowerCase();
   if (!kw) return [];
   const hits: string[] = [];
-  // md 全文
-  for (const s of readProjectSections(canon)) {
+  // 长期记忆 + 过程记忆全文（都在笔记库 md 里）
+  for (const s of [...readProjectSections(canon), ...readProcessSections(canon)]) {
     const lines = s.content.split('\n');
     for (let i = 0; i < lines.length; i++) {
       if (lines[i].toLowerCase().includes(kw)) {
         hits.push(`${s.name}:${i + 1}: ${lines[i].trim()}`);
-        if (hits.length >= 50) return hits;
-      }
-    }
-  }
-  // SQLite 过程数据
-  const like = `%${kw.replace(/[\\%_]/g, (c) => '\\' + c)}%`;
-  const rows = q(
-    `SELECT name, content FROM pm_entries WHERE root_path = ? AND LOWER(content) LIKE ? ESCAPE '\\' ORDER BY name, id`,
-    canon, like) as any[];
-  for (const row of rows) {
-    const lines = String(row.content || '').split('\n');
-    for (let i = 0; i < lines.length; i++) {
-      if (lines[i].toLowerCase().includes(kw)) {
-        hits.push(`${row.name}:${i + 1}: ${lines[i].trim()}`);
         if (hits.length >= 50) return hits;
       }
     }
@@ -290,27 +308,29 @@ export function memorySearch(projectRoot: string, keyword: string): string[] {
 
 export function memoryNote(projectRoot: string, content: string, agent?: string): string {
   const canon = normalizeRoot(projectRoot);
-  insertEntry(canon, NOTE_NAME, String(content ?? '（无内容）').trim() || '（无内容）', String(agent || '').trim());
-  return `笔记已记录（${fmtLocal()} by ${String(agent || '').trim() || 'unknown'}）`;
+  const who = String(agent || '').trim();
+  const ts = appendEntryToFile(processMemoryFile(canon), NOTE_NAME,
+    String(content ?? '（无内容）').trim() || '（无内容）', who);
+  return `笔记已记录（${ts} by ${who || 'unknown'}，笔记库 ${PROCESS_MEMORY_DIR}/${projectName(canon)}.md）`;
 }
 
 export function memoryNotesRecent(projectRoot: string, limit?: number): string[] {
   const canon = normalizeRoot(projectRoot);
   const n = Math.max(1, Math.min(limit || 20, 100));
-  const rows = q(
-    `SELECT ts, agent, content FROM pm_entries WHERE root_path = ? AND name = ? ORDER BY id DESC LIMIT ${n}`,
-    canon, NOTE_NAME) as any[];
-  return rows.map((r) => `[${r.ts} ${r.agent || 'unknown'}] ${r.content}`);
+  return procSectionsNewestFirst(canon, NOTE_NAME)
+    .slice(0, n)
+    .map((s) => `[${s.meta}] ${s.content}`);
 }
 
 export function memoryHandoff(projectRoot: string, done: string, next: string, agent?: string): string {
   const canon = normalizeRoot(projectRoot);
   const who = String(agent || '').trim() || 'unknown';
-  const text = `# 交接摘要\n\n- 交接时间：${fmtLocal()}\n- 交接 Agent：${who}\n\n## 已完成\n\n${String(done ?? '').trim() || '（无内容）'}\n\n## 接下来\n\n${String(next ?? '').trim() || '（无内容）'}\n`;
-  insertEntry(canon, HANDOFF_NAME, text, who);
+  // 小节内部用 ### 标题：## 是分节边界，不能被交接内容打断
+  const text = `### 已完成\n\n${String(done ?? '').trim() || '（无内容）'}\n\n### 接下来\n\n${String(next ?? '').trim() || '（无内容）'}`;
+  const ts = appendEntryToFile(processMemoryFile(canon), HANDOFF_NAME, text, who);
   run(`INSERT INTO pm_activity (root_path, project, agent, done, next) VALUES (?, ?, ?, ?, ?)`,
     canon, projectName(canon), who, String(done ?? '').trim(), String(next ?? '').trim());
-  return `交接完成：交接摘要已记录（${projectName(canon)}），并已登记全局活动。`;
+  return `交接完成：交接摘要已记录（${projectName(canon)}，过程记忆 ${ts}），并已登记全局活动。`;
 }
 
 export function recentActivity(limit?: number): any[] {
@@ -319,24 +339,82 @@ export function recentActivity(limit?: number): any[] {
 }
 
 export function projectList(): any[] {
-  // 每个项目：最后活跃时间 + 最新交接摘要（done/next）；无交接但有记忆条目的也列出
-  const roots = q(`
-    SELECT root_path, MAX(id) AS last_id FROM (
-      SELECT root_path, id FROM pm_activity
-      UNION ALL
-      SELECT root_path, id FROM pm_entries
-    ) GROUP BY root_path ORDER BY last_id DESC`) as any[];
-  return roots.map((r) => {
-    const act = qOne(`SELECT * FROM pm_activity WHERE root_path = ? ORDER BY id DESC LIMIT 1`, r.root_path) as any;
-    return {
+  // 每个项目：最后活跃时间 + 最新交接摘要（done/next）——以 pm_activity 为准
+  const rows = q(`SELECT * FROM pm_activity ORDER BY id DESC`) as any[];
+  const map = new Map<string, any>();
+  for (const r of rows) {
+    if (map.has(r.root_path)) continue;
+    map.set(r.root_path, {
       root_path: r.root_path,
       project: projectName(r.root_path),
-      last_activity: act ? act.ts : '',
-      agent: act ? act.agent : '',
-      done: act ? act.done : '',
-      next: act ? act.next : '',
-    };
-  });
+      last_activity: r.ts || '',
+      agent: r.agent || '',
+      done: r.done || '',
+      next: r.next || '',
+    });
+  }
+  // 只有过程记忆文件、没有交接活动的项目也列出（项目根从文件头取，活跃时间取最新小节）
+  try {
+    const dir = path.join(notesRoot(), PROCESS_MEMORY_DIR);
+    if (fs.existsSync(dir)) {
+      for (const f of fs.readdirSync(dir)) {
+        if (!f.endsWith('.md')) continue;
+        let raw = '';
+        try { raw = fs.readFileSync(path.join(dir, f), 'utf-8'); } catch { continue; }
+        const root = (raw.match(/^>\s*项目根：(.+)$/m)?.[1] || '').trim();
+        if (!root || map.has(root)) continue;
+        const sections = parseSections(raw);
+        const latest = sections.length ? procByNameNewest(sections) : null;
+        map.set(root, {
+          root_path: root,
+          project: projectName(root),
+          last_activity: latest?.meta || '',
+          agent: '', done: '', next: '',
+        });
+      }
+    }
+  } catch { /* 无笔记库：只返回活动记录 */ }
+  return [...map.values()].sort((a, b) => String(b.last_activity).localeCompare(String(a.last_activity)));
+}
+
+/** 记忆文件列表（知识库「AI 沉淀」页数据源）：解析条目数与最新小节时间 */
+export interface MemoryFileInfo {
+  name: string;
+  rel: string;
+  mtimeMs: number;
+  entries: number;
+  latestMeta: string;
+}
+
+/** 列出笔记库某记忆目录（qihang-work/项目记忆 或 过程记忆）下的全部记忆文件 */
+export function listMemoryFiles(dirRel: string): MemoryFileInfo[] {
+  const out: MemoryFileInfo[] = [];
+  const root = agentPrefs.root();
+  if (!root || !fs.existsSync(root)) return out;
+  const dir = path.join(root, dirRel);
+  if (!fs.existsSync(dir)) return out;
+  for (const f of fs.readdirSync(dir)) {
+    if (!f.endsWith('.md')) continue;
+    const abs = path.join(dir, f);
+    let st: fs.Stats;
+    try { st = fs.statSync(abs); } catch { continue; }
+    if (!st.isFile()) continue;
+    let entries = 0;
+    let latestMeta = '';
+    try {
+      const sections = parseSections(fs.readFileSync(abs, 'utf-8'));
+      entries = sections.length;
+      latestMeta = entries ? procByNameNewest(sections).meta : '';
+    } catch { /* 解析失败仍列出，条目按 0 */ }
+    out.push({
+      name: f.replace(/\.md$/i, ''),
+      rel: path.relative(root, abs).replace(/\\/g, '/'),
+      mtimeMs: st.mtimeMs,
+      entries,
+      latestMeta,
+    });
+  }
+  return out;
 }
 
 // ---- 一次性迁移（幂等）：旧位置 → qihang-work（2026-12-18 拍板「MCP 记忆统一迁入 qihang-work」） ----
@@ -378,6 +456,96 @@ export function migrateMemoryIntoWork(): { moved: number } {
     logger.warn('[MemoryStore] 记忆迁移失败: ' + (e?.message || e));
   }
   return { moved };
+}
+
+// ---- 一次性迁移（幂等）：SQLite pm_entries → 笔记库过程记忆文件（2026-12-18 二次拍板「记忆只存文件一份」） ----
+
+/** 旧交接摘要正文里的小节降级为 ###：## 是分节边界，留在正文里会把一条交接拆成多个小节 */
+function normalizeHandoffContent(text: string): string {
+  return String(text || '')
+    .split(/\r?\n/)
+    .map((l) => {
+      const t = l.trim();
+      if (/^#{1,2}\s*交接摘要\s*$/.test(t)) return '';
+      if (/^-\s*(交接时间|交接 Agent)[:：]/.test(t)) return '';
+      if (/^##\s*(已完成|接下来)\s*$/.test(t)) return `### ${t.replace(/^##\s*/, '')}`;
+      return l;
+    })
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+export interface ProcessMigrateResult {
+  ok: boolean;
+  entries: number;   // 本次导出到文件的条目数
+  files: number;     // 涉及的过程记忆文件数
+  skipped?: string;  // 无需迁移/暂不迁移的原因
+  error?: string;
+}
+
+/**
+ * 存量 pm_entries 一次性导出到「qihang-work/过程记忆/<项目名>.md」，导完删表（只留文件一份权威）。
+ * 幂等：按「名称 + 小节 meta」去重，即使中途失败重跑也不会重复；没有旧表直接跳过。
+ * 没有可用笔记库时不导出也不删表（避免丢数据），下次启动重试。
+ */
+export function migrateProcessEntriesToFiles(): ProcessMigrateResult {
+  const res: ProcessMigrateResult = { ok: false, entries: 0, files: 0 };
+  let tableExists = false;
+  try {
+    tableExists = !!qOne(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'pm_entries'`);
+  } catch (e: any) {
+    return { ...res, error: e?.message || String(e) };
+  }
+  if (!tableExists) return { ...res, ok: true, skipped: '没有旧表' };
+
+  let rows: any[] = [];
+  try { rows = q(`SELECT * FROM pm_entries ORDER BY id ASC`) as any[]; }
+  catch (e: any) { return { ...res, error: e?.message || String(e) }; }
+  if (!rows.length) {
+    try { run('DROP TABLE pm_entries'); } catch { /* 空表删不掉也不影响 */ }
+    return { ...res, ok: true, skipped: '旧表为空' };
+  }
+  if (!agentPrefs.root()) return { ...res, skipped: '没有可用笔记库，暂不迁移（保留旧表）' };
+
+  try {
+    const byRoot = new Map<string, any[]>();
+    for (const r of rows) {
+      const root = normalizeRoot(String(r.root_path || ''));
+      if (!byRoot.has(root)) byRoot.set(root, []);
+      byRoot.get(root)!.push(r);
+    }
+    for (const [root, list] of byRoot) {
+      const file = processMemoryFile(root);
+      const seen = new Set(parseSections(fs.readFileSync(file, 'utf-8')).map((s) => `${s.name}\u0000${s.meta}`));
+      for (const r of list) {
+        const name = String(r.name || '').trim();
+        const ts = String(r.ts || '').trim();
+        if (!name || !ts) continue;
+        const agent = String(r.agent || '').trim();
+        const meta = `${ts}${agent ? ` [${agent}]` : ''}`;
+        const key = `${name}\u0000${meta}`;
+        if (seen.has(key)) continue;
+        const content = name === HANDOFF_NAME
+          ? normalizeHandoffContent(String(r.content || ''))
+          : String(r.content || '');
+        appendEntryToFile(file, name, content, agent, ts);
+        seen.add(key);
+        res.entries++;
+      }
+      res.files++;
+    }
+  } catch (e: any) {
+    return { ...res, error: `导出失败（旧表保留）: ${e?.message || e}` };
+  }
+
+  try {
+    run('DROP TABLE pm_entries');
+  } catch (e: any) {
+    return { ...res, ok: true, error: `已导出但删表失败: ${e?.message || e}` };
+  }
+  logger.info('[MemoryStore] pm_entries 已导出到过程记忆文件：%d 条 / %d 个文件，旧表已删除', res.entries, res.files);
+  return { ...res, ok: true };
 }
 
 // ---- 用户级记忆（用户记忆.md，同名=整节替换） ----

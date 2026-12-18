@@ -361,18 +361,9 @@ function initSchema() {
       decided_at TEXT DEFAULT ''
     );
 
-    -- 记忆 MCP 过程数据（迁移自 mcp4j/ProjectMemory，2026-12-15 并入 8792 服务）：
-    -- 长期知识（用户级/项目级）以笔记库 md 为权威，这里只存高频追加型过程数据
-    CREATE TABLE IF NOT EXISTS pm_entries (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      root_path TEXT NOT NULL,
-      name TEXT NOT NULL,
-      content TEXT DEFAULT '',
-      agent TEXT DEFAULT '',
-      ts TEXT DEFAULT (datetime('now', '+8 hours'))
-    );
-    CREATE INDEX IF NOT EXISTS idx_pm_entries_root ON pm_entries(root_path, name);
-
+    -- 记忆 MCP 全局活动时间线（迁移自 mcp4j/ProjectMemory）：
+    -- 记忆正文全部落笔记库 md（项目记忆/过程记忆/用户记忆），SQLite 只留这张活动时间线；
+    -- pm_entries（随手记/交接摘要）已废弃——2026-12-18 一次性导出到 qihang-work/过程记忆/ 后删表
     CREATE TABLE IF NOT EXISTS pm_activity (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       root_path TEXT NOT NULL,

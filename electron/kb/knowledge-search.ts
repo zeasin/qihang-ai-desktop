@@ -16,7 +16,7 @@ import { agentRadar } from '../services/agent-radar';
 import { MEMORY_SAVE_DIR } from '../radar/radar-project-memory';
 import { MEMORY_DIR, SESSIONS_DIR } from '../radar/note-layout';
 import { parseFrontmatter, parseTimeline, parseLegacyHead, type LegacyHead } from '../radar/radar-note-save';
-import { parseSections } from '../memory/memory-store';
+import { listMemoryFiles } from '../memory/memory-store';
 import logger from '../services/logger';
 
 export interface KnowledgeSearchResult {
@@ -175,32 +175,9 @@ export function listProjectMemories(): {
   const files: ProjectMemoryFile[] = [];
   const memories: MemoryFileInfo[] = [];
 
-  // 主列表：MCP 项目长期记忆（qihang-work/项目记忆/<项目名>.md，一条记忆一节）
-  const memDir = path.resolve(root, MEMORY_DIR);
+  // 主列表：MCP 项目长期记忆（qihang-work/项目记忆/<项目名>.md，一条记忆一节）——解析收口在 memory-store
   try {
-    if (fs.existsSync(memDir)) {
-      for (const f of fs.readdirSync(memDir)) {
-        if (!f.endsWith('.md')) continue;
-        const abs = path.join(memDir, f);
-        let st: fs.Stats;
-        try { st = fs.statSync(abs); } catch { continue; }
-        if (!st.isFile()) continue;
-        let entries = 0;
-        let latestMeta = '';
-        try {
-          const sections = parseSections(fs.readFileSync(abs, 'utf-8'));
-          entries = sections.length;
-          latestMeta = sections.length ? sections[sections.length - 1].meta : '';
-        } catch { /* 解析失败仍列出，条目按 0 */ }
-        memories.push({
-          name: f.replace(/\.md$/i, ''),
-          rel: path.relative(root, abs).replace(/\\/g, '/'),
-          mtimeMs: st.mtimeMs,
-          entries,
-          latestMeta,
-        });
-      }
-    }
+    memories.push(...listMemoryFiles(MEMORY_DIR));
   } catch (e: any) {
     return { ok: false, libId: Number(lib.id), libName: lib.name, files: [], memories: [], sessionFiles: [], error: e?.message || String(e) };
   }

@@ -209,10 +209,10 @@
         <table class="help-table">
           <thead><tr><th>工具</th><th>用途</th><th>存储</th></tr></thead>
           <tbody>
-            <tr><td><code>memory_overview / memory_read / memory_search</code></td><td>项目记忆总览 / 读全文 / 关键词搜索</td><td>笔记库「qihang-work/项目记忆/&lt;项目名&gt;.md」+ 本地库</td></tr>
+            <tr><td><code>memory_overview / memory_read / memory_search</code></td><td>项目记忆总览 / 读全文 / 关键词搜索（长期记忆 + 过程记忆）</td><td>笔记库「qihang-work/项目记忆/」「qihang-work/过程记忆/」</td></tr>
             <tr><td><code>memory_write</code></td><td>写一条项目记忆（名称+内容，同名追加不覆盖）</td><td>笔记库「qihang-work/项目记忆/&lt;项目名&gt;.md」</td></tr>
-            <tr><td><code>memory_note / memory_notes_recent</code></td><td>随手记工作上下文 / 读最近笔记（高频过程记录）</td><td>本地库 pm_entries</td></tr>
-            <tr><td><code>memory_handoff</code></td><td>会话交接：记录交接摘要并登记全局活动</td><td>本地库 pm_entries + pm_activity</td></tr>
+            <tr><td><code>memory_note / memory_notes_recent</code></td><td>随手记工作上下文 / 读最近笔记（高频过程记录）</td><td>笔记库「qihang-work/过程记忆/&lt;项目名&gt;.md」（一条一节）</td></tr>
+            <tr><td><code>memory_handoff</code></td><td>会话交接：记录交接摘要并登记全局活动</td><td>笔记库「qihang-work/过程记忆/」+ 本地库 pm_activity</td></tr>
             <tr><td><code>recent_activity / project_list</code></td><td>跨项目活动时间线 / 项目盘点（原 ProjectMemory 服务）</td><td>本地库 pm_activity</td></tr>
             <tr><td><code>user_memory_write / user_memory_read</code></td><td>用户级全局记忆（我是谁、偏好、环境），同名整节替换</td><td>笔记库「qihang-work/用户记忆.md」</td></tr>
           </tbody>
