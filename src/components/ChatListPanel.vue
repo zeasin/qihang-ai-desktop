@@ -27,44 +27,24 @@
         <input v-model="keyword" type="text" placeholder="搜索对话标题…" />
       </div>
 
-      <!-- 对话树 -->
+      <!-- 对话列表（单笔记库：不再按项目分组，扁平按最近活跃排序） -->
       <div class="tree">
-        <template v-for="grp in visibleGroups" :key="grp.key">
-          <div class="prj-row" :title="grp.dir || grp.name" @click="toggleProject(grp.key)">
-            <AppIcon :name="isProjectOpen(grp.key) ? 'folder-open' : 'folder'" :size="13" class="f-ic" />
-            <span class="nm">{{ grp.name }}</span>
-          </div>
-          <template v-if="isProjectOpen(grp.key)">
-            <div
-              v-for="s in sliceSessions(grp)"
-              :key="sid(s)"
-              class="leaf"
-              :class="{ cur: sid(s) === currentSid }"
-              :title="s.title || '新对话'"
-              @click="openSession(s)"
-            >
-              <AppIcon name="message-square" :size="13" class="l-ic" />
-              <span v-if="s.source === 'feishu'" class="fs-badge" title="来自飞书">飞书</span>
-              <span v-else-if="s.source === 'mobile'" class="fs-badge" title="来自移动端">手机</span>
-              <span class="nm">{{ s.title || '新对话' }}</span>
-              <span class="tm">{{ fmtRelTime(s) }}</span>
-              <button class="leaf-del" title="删除对话" @click.stop="removeSession(s)">×</button>
-            </div>
-            <button
-              v-if="!keyword.trim() && grp.sessions.length > PROJECT_LIMIT"
-              class="more-btn inline"
-              type="button"
-              @click="toggleMore(grp.key)"
-            >
-              {{ isMoreExpanded(grp.key) ? '收起' : `更多 ${grp.sessions.length - PROJECT_LIMIT} 条` }}
-            </button>
-            <div v-if="!grp.sessions.length" class="tree-empty">{{ searchOpen ? '无匹配对话' : '暂无对话' }}</div>
-          </template>
-        </template>
-        <div v-if="!treeGroups.length" class="tree-empty">{{ searchOpen ? '无匹配对话' : '还没有对话' }}</div>
-        <button v-if="hasMoreProjects" class="more-btn" type="button" @click="showAll = !showAll">
-          {{ showAll ? '收起' : '显示更多' }}
-        </button>
+        <div
+          v-for="s in filteredSessions"
+          :key="sid(s)"
+          class="leaf"
+          :class="{ cur: sid(s) === currentSid }"
+          :title="s.title || '新对话'"
+          @click="openSession(s)"
+        >
+          <AppIcon name="message-square" :size="13" class="l-ic" />
+          <span v-if="s.source === 'feishu'" class="fs-badge" title="来自飞书">飞书</span>
+          <span v-else-if="s.source === 'mobile'" class="fs-badge" title="来自移动端">手机</span>
+          <span class="nm">{{ s.title || '新对话' }}</span>
+          <span class="tm">{{ fmtRelTime(s) }}</span>
+          <button class="leaf-del" title="删除对话" @click.stop="removeSession(s)">×</button>
+        </div>
+        <div v-if="!filteredSessions.length" class="tree-empty">{{ searchOpen ? '无匹配对话' : '还没有对话' }}</div>
       </div>
     </template>
     <button v-else class="unfold" title="展开对话列表" @click="toggleFold">
@@ -94,17 +74,10 @@ function toggleFold() {
   try { localStorage.setItem(FOLD_KEY, folded.value ? '1' : '0'); } catch {}
 }
 
-// ========== 对话树 ==========
-/** 每个项目默认最多显示的会话条数，超出部分折叠到「更多」 */
-const PROJECT_LIMIT = 6;
-const projects = ref<any[]>([]);
+// ========== 对话列表（单笔记库：扁平列表，按最近活跃倒序） ==========
 const sessions = ref<any[]>([]);
 const searchOpen = ref(false);
 const keyword = ref('');
-const showAll = ref(false);
-const collapsedProjects = ref<string[]>([]);
-/** 已展开「更多」的项目 key 集合 */
-const expandedMore = ref<string[]>([]);
 const currentSid = ref('');
 
 // 与 ChatView 共享的当前会话标识（chat_home_state 由 ChatView.saveState 写入）
@@ -139,84 +112,15 @@ function fmtRelTime(s: any): string {
   return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-interface TreeGroup { key: string; name: string; dir: string; sessions: any[] }
-
-const treeGroups = computed<TreeGroup[]>(() => {
+const filteredSessions = computed(() => {
   const kw = keyword.value.trim().toLowerCase();
-  const sorted = [...sessions.value]
+  return [...sessions.value]
     .filter((s) => !kw || String(s.title || '').toLowerCase().includes(kw) || String(s.last_message || '').toLowerCase().includes(kw))
     .sort((a, b) => sessionTime(b) - sessionTime(a));
-  const groups: TreeGroup[] = projects.value.map((p: any) => ({
-    key: 'p' + p.id,
-    name: p.name,
-    dir: p.dir || '',
-    sessions: [] as any[],
-  }));
-  const byId = new Map(groups.map((g) => [Number(g.key.slice(1)), g]));
-  const loose: any[] = [];
-  for (const s of sorted) {
-    const pid = s.project_id === null || s.project_id === undefined ? null : Number(s.project_id);
-    const g = pid !== null ? byId.get(pid) : undefined;
-    (g ? g.sessions : loose).push(s);
-  }
-  // 搜索时只保留有匹配的组；未分组对话挂在末尾的「未分组」
-  if (loose.length || (!kw && !projects.value.length)) {
-    groups.push({ key: 'loose', name: '未分组', dir: '', sessions: loose });
-  } else if (!kw && loose.length) {
-    groups.push({ key: 'loose', name: '未分组', dir: '', sessions: loose });
-  }
-  return kw ? groups.filter((g) => g.sessions.length) : groups;
 });
-
-// 项目数超过 5 个时默认折叠，用「显示更多」展开（搜索时不限量）
-const visibleGroups = computed(() => {
-  if (showAll.value || keyword.value.trim() || treeGroups.value.length <= 5) return treeGroups.value;
-  return treeGroups.value.slice(0, 5);
-});
-const hasMoreProjects = computed(() =>
-  !keyword.value.trim() && treeGroups.value.length > 5,
-);
-
-function isProjectOpen(key: string): boolean {
-  return !collapsedProjects.value.includes(key);
-}
-function toggleProject(key: string) {
-  collapsedProjects.value = isProjectOpen(key)
-    ? collapsedProjects.value.concat(key)
-    : collapsedProjects.value.filter((k) => k !== key);
-}
-
-/** 当前项目内要展示的会话（超出 PROJECT_LIMIT 时截断，搜索时不截断） */
-function sliceSessions(grp: TreeGroup): any[] {
-  if (keyword.value.trim()) return grp.sessions;
-  if (expandedMore.value.includes(grp.key) || grp.sessions.length <= PROJECT_LIMIT) return grp.sessions;
-  return grp.sessions.slice(0, PROJECT_LIMIT);
-}
-function isMoreExpanded(key: string): boolean {
-  return expandedMore.value.includes(key);
-}
-function toggleMore(key: string) {
-  expandedMore.value = isMoreExpanded(key)
-    ? expandedMore.value.filter((k) => k !== key)
-    : expandedMore.value.concat(key);
-}
-
-/** 默认展开当前会话所在项目（含「更多」折叠区，确保当前会话可见） */
-function expandProjectOf(sidValue: string) {
-  for (const g of treeGroups.value) {
-    if (g.sessions.some((s) => sid(s) === sidValue)) {
-      collapsedProjects.value = collapsedProjects.value.filter((k) => k !== g.key);
-      if (!expandedMore.value.includes(g.key)) {
-        expandedMore.value = expandedMore.value.concat(g.key);
-      }
-      return;
-    }
-  }
-}
 
 async function openSession(s: any) {
   currentSid.value = sid(s);
-  expandProjectOf(currentSid.value);
   router.push({ path: '/chat', query: { session: currentSid.value } });
 }
 
@@ -247,7 +151,6 @@ async function loadChatTree() {
       (s: any) => s.source === 'feishu' || s.source === 'mobile' || s.mode === 'general' || !s.project_id,
     );
   } catch { sessions.value = []; }
-  try { projects.value = (await API.project.list()) || []; } catch { projects.value = []; }
 }
 
 function toggleSearch() {

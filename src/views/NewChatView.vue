@@ -26,17 +26,6 @@
               <button class="nc-img-del" @click="removeImage(i)">×</button>
             </div>
           </div>
-          <div class="nc-top-row">
-            <span class="proj-pick" title="选择归属项目（发送后不可更换）">
-              <AppIcon name="folder" :size="14" />
-              <select class="nc-project" v-model="selectedProjectId" :disabled="sending" @change="onProjectChange">
-                <option :value="null">不绑定项目</option>
-                <option v-for="p in workProjects" :key="p.id" :value="p.id">{{ p.name }}</option>
-                <option :value="NEW_PROJECT">＋ 新建项目…</option>
-              </select>
-              <AppIcon name="chevron-down" :size="12" />
-            </span>
-          </div>
           <textarea
             ref="ncInputRef"
             v-model="inputText"
@@ -74,18 +63,11 @@ import { useRouter } from 'vue-router';
 import NotesGate from '@/components/NotesGate.vue';
 import ChatListPanel from '@/components/ChatListPanel.vue';
 import AppIcon from '@/components/AppIcon.vue';
-import { promptDialog } from '@/composables/usePromptDialog';
 
 const API = window.electronAPI;
 const router = useRouter();
 
-// ========== 项目（会话归属在发送时一次性确定） ==========
-const workProjects = ref<any[]>([]);
-const NEW_PROJECT = '__new__';
-const PROJECT_PICK_KEY = 'chat_home_project';
-const selectedProjectId = ref<number | null | typeof NEW_PROJECT>(null);
-
-// ========== 门禁与数据 ==========
+// ========== 门禁与数据（对话统一以单笔记库为上下文，不再选择项目） ==========
 const kbLibraries = ref<any[]>([]);
 const kbLoaded = ref(false);
 const piModels = ref<{ provider: string; providerLabel: string; id: string; name: string; pattern: string; configured: boolean }[]>([]);
@@ -94,9 +76,6 @@ const selectedModel = ref('');
 const modelsLoading = ref(false);
 const CHAT_MODEL_KEY = 'chat_home_model_pi';
 
-async function loadWorkProjects() {
-  try { workProjects.value = (await API.project.list()) || []; } catch { workProjects.value = []; }
-}
 async function loadKbLibraries() {
   try { kbLibraries.value = await API.kb.list(); } catch { kbLibraries.value = []; }
   kbLoaded.value = true;
@@ -121,8 +100,7 @@ async function loadPiModels() {
 }
 
 async function onGateReady() {
-  await Promise.all([loadKbLibraries(), loadWorkProjects(), loadPiModels()]);
-  restoreProjectPick();
+  await Promise.all([loadKbLibraries(), loadPiModels()]);
   nextTick(() => ncInputRef.value?.focus());
 }
 
@@ -135,55 +113,6 @@ const greetingText = computed(() => {
   if (h < 18) return '下午好，继续保持节奏';
   return '晚上好，今天辛苦了';
 });
-
-// ========== 项目选择 ==========
-function rememberProjectPick() {
-  try {
-    if (typeof selectedProjectId.value === 'number') localStorage.setItem(PROJECT_PICK_KEY, String(selectedProjectId.value));
-    else localStorage.removeItem(PROJECT_PICK_KEY);
-  } catch {}
-}
-function restoreProjectPick() {
-  const saved = Number(localStorage.getItem(PROJECT_PICK_KEY) || '');
-  if (Number.isFinite(saved) && workProjects.value.some((p: any) => p.id === saved)) selectedProjectId.value = saved;
-}
-function savedProjectPick(): number | null {
-  const n = Number(localStorage.getItem(PROJECT_PICK_KEY) || '');
-  return Number.isFinite(n) && workProjects.value.some((p: any) => p.id === n) ? n : null;
-}
-
-async function onProjectChange() {
-  if (selectedProjectId.value === NEW_PROJECT) {
-    await createProjectFromPicker();
-    return;
-  }
-  rememberProjectPick();
-}
-
-async function createProjectFromPicker() {
-  const previous = savedProjectPick();
-  try {
-    const dir = await API.dialog.openDirectory();
-    if (!dir) { selectedProjectId.value = previous; return; }
-    const base = String(dir).replace(/[\\/]+$/, '').split(/[\\/]/).pop() || '新项目';
-    const input = await promptDialog({
-      title: '新建项目',
-      label: '给这个项目起个名字（留空则用目录名）',
-      defaultValue: base,
-      placeholder: base,
-      allowEmpty: true,
-    });
-    if (input === null) { selectedProjectId.value = previous; return; } // 取消则不建
-    const name = input.trim() || base;
-    const p = await API.project.add(name, 'note', dir, '', '');
-    await loadWorkProjects();
-    selectedProjectId.value = p.id;
-    rememberProjectPick();
-  } catch (e: any) {
-    selectedProjectId.value = previous;
-    alert('创建项目失败: ' + (e?.message || e));
-  }
-}
 
 // ========== 图片 ==========
 const pendingImages = ref<{ data: string; mimeType: string }[]>([]);
@@ -240,13 +169,9 @@ async function sendMessage() {
   const text = inputText.value.trim();
   if ((!text && !pendingImages.value.length) || sending.value) return;
   sending.value = true;
-  const pid = selectedProjectId.value === NEW_PROJECT
-    ? null
-    : (typeof selectedProjectId.value === 'number' ? selectedProjectId.value : null);
   const id = 'session_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
   try {
-    await API.chat.createSession(id, pid, '新对话', 'general', 'general', 'ui');
-    rememberProjectPick();
+    await API.chat.createSession(id, null, '新对话', 'general', 'general', 'ui');
     const images = pendingImages.value.map((img) => ({ data: img.data, mimeType: img.mimeType }));
     // 首条消息交给详情页发送：它的 chat 事件监听已就绪，流式回包不丢
     try { sessionStorage.setItem(HANDOFF_KEY, JSON.stringify({ sessionId: id, text, images })); } catch {}
@@ -262,8 +187,7 @@ async function sendMessage() {
 
 // ========== 生命周期 ==========
 onMounted(async () => {
-  await Promise.all([loadKbLibraries(), loadWorkProjects(), loadPiModels()]);
-  restoreProjectPick();
+  await Promise.all([loadKbLibraries(), loadPiModels()]);
   nextTick(() => ncInputRef.value?.focus());
 });
 </script>

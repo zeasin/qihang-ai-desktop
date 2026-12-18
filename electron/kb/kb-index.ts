@@ -7,7 +7,7 @@
  *   - 检索：searchNotes（MATCH+bm25，短词降级标题 LIKE）/ getNoteContent / listNoteProjects / listProjectFiles
  *
  * 口径说明：
- *   - 笔记项目 = prj_projects 里 type='note' 的项目（config.notesDir 只是默认库指针，多库都在这里）
+ *   - 单笔记库（2026-12-18）：唯一根目录取 config.notesDir（getNoteLibrary()）；不再遍历 prj_projects 多库
  *   - 只收 .md（复用 project-scan.ts 的 walkMd，含 SYSTEM_IGNORED / 点目录 / 项目自定义 ignore 口径）
  *   - 单文件更新 = 删 + 插（个人量级毫秒级），不搞增量管道 —— 上次索引路线作废的教训是维护成本
  */
@@ -17,7 +17,16 @@ import * as db from '../services/database';
 import { walkMd, splitIgnore } from '../services/project-scan';
 import { RadarDb, dbPath } from '../radar/radar-db';
 import { radarDataDir } from '../radar/radar-config';
+import { getNoteLibrary } from '../radar/note-layout';
 import logger from '../services/logger';
+
+/** 单笔记库项目视图（兼容原「多笔记库列表」调用点：最多一个元素） */
+function noteProjects(): any[] {
+  try {
+    const lib = getNoteLibrary();
+    return lib ? [lib] : [];
+  } catch { return []; }
+}
 
 /** 单文件索引上限：超过不读正文（trigram 索引没必要吃超大文件） */
 const MAX_INDEX_BYTES = 5 * 1024 * 1024;
@@ -133,7 +142,7 @@ export interface SyncResult {
  *    分块后每块只占主线程百来毫秒，用户无感。
  */
 export async function syncNotes(force = false): Promise<SyncResult> {
-  const projects = (db.project.list('note') || []) as any[];
+  const projects = noteProjects();
   const existing = db.q('SELECT abs_path, size, mtime_ms FROM kb_note_docs') as any[];
   const byPath = new Map<string, any>(existing.map((r) => [r.abs_path, r]));
   const seen = new Set<string>();
@@ -216,7 +225,7 @@ export async function syncNotes(force = false): Promise<SyncResult> {
  * 只读扫描，不写库——供 UI 一键补齐前先看差多少。
  */
 export function reportIndexGap(): { scanned: number; total: number; missing: Array<{ project: string; rel: string; abs: string }> } {
-  const projects = (db.project.list('note') || []) as any[];
+  const projects = noteProjects();
   const existing = new Set((db.q('SELECT abs_path FROM kb_note_docs') as any[]).map((r) => String(r.abs_path).toLowerCase()));
   const missing: Array<{ project: string; rel: string; abs: string }> = [];
   let scanned = 0;
@@ -240,7 +249,7 @@ const pending = new Map<string, Set<string>>();   // 项目根 -> 待重索引�
 const timers = new Map<string, NodeJS.Timeout>(); // 项目根 -> 防抖定时器
 
 function findProjectByDir(dir: string): any | null {
-  return ((db.project.list('note') || []) as any[]).find((p) => p.dir && path.resolve(p.dir) === path.resolve(dir)) || null;
+  return noteProjects().find((p) => p.dir && path.resolve(p.dir) === path.resolve(dir)) || null;
 }
 
 function flushProject(dirKey: string): void {
@@ -282,7 +291,7 @@ function flushProject(dirKey: string): void {
 /** 对所有笔记项目开 fs.watch（recursive，Windows/macOS 支持）。出错只记日志，正确性由启动差量兜底 */
 export function ensureWatchers(): void {
   stopWatchers();
-  for (const proj of (db.project.list('note') || []) as any[]) {
+  for (const proj of noteProjects()) {
     if (!proj.dir || !fs.existsSync(proj.dir)) continue;
     const root = path.resolve(proj.dir);
     try {
@@ -423,16 +432,13 @@ export function searchNotes(query: string, limit = 10): { hits: NoteHit[]; mode:
   return { hits: rows.map((r) => ({ absPath: r.absPath, project: r.project, rel: r.rel, title: r.title, snippet: r.snippet || '', mtimeMs: Number(r.mtimeMs) || 0, score: Number(r.score) || 0 })), mode: 'title-like' };
 }
 
-/** 笔记项目列表（带已索引篇数） */
+/** 笔记库列表（单笔记库：返回唯一库及已索引篇数） */
 export function listNoteProjects(): Array<{ projectId: number; name: string; dir: string; docCount: number }> {
-  const rows = db.q(`
-    SELECT p.id AS projectId, p.name AS name, COALESCE(p.dir, '') AS dir, COUNT(d.id) AS docCount
-      FROM prj_projects p
-      LEFT JOIN kb_note_docs d ON d.project_id = p.id
-     WHERE p.type = 'note'
-     GROUP BY p.id
-     ORDER BY p.sort_order ASC, p.created_at DESC`) as any[];
-  return rows.map((r) => ({ projectId: Number(r.projectId), name: r.name, dir: r.dir || '', docCount: Number(r.docCount) || 0 }));
+  const lib = noteProjects()[0];
+  if (!lib) return [];
+  let docCount = 0;
+  try { docCount = Number((db.qOne('SELECT COUNT(*) AS c FROM kb_note_docs') || {}).c) || 0; } catch {}
+  return [{ projectId: Number(lib.id) || 0, name: lib.name || '', dir: lib.dir || '', docCount }];
 }
 
 /** 单项目的已索引文件清单 */
@@ -451,8 +457,9 @@ export function listProjectFiles(projectId: number, limit = 200): { files: Array
 /** 把传入 path 解析到某个笔记项目根下；返回 {proj, abs} 或 null（越权/不认识） */
 function resolveToProject(p: string): { proj: any; abs: string } | null {
   const candidates = [p];
-  // 支持「项目名/相对路径」写法
-  const projects = (db.project.list('note') || []) as any[];
+  const projects = noteProjects();
+  if (!projects.length) return null;
+  // 支持「项目名/相对路径」写法（兼容旧调用）
   const firstSeg = p.split(/[\\/]/)[0];
   const byName = projects.find((x) => x.name === firstSeg);
   if (byName && byName.dir) candidates.push(path.join(byName.dir, p.slice(firstSeg.length).replace(/^[\\/]+/, '')));

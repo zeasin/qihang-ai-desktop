@@ -6,6 +6,7 @@ import * as pageData from './page-data';
 import * as tickets from './tickets';
 import * as prefDrafts from './pref-drafts';
 import { agentRadar } from './agent-radar';
+import { getDefaultNoteRoot } from '../radar/note-layout';
 import logger from './logger';
 
 // typebox 是 ESM-only 包，而本文件编译为 CJS，用 Function 构造器保留运行时真正的动态 import()
@@ -111,8 +112,8 @@ function appendTodoNote(projectId: any, title: string): { ok: boolean; rel?: str
     const pid = Number.isFinite(n) ? Math.trunc(n) : 0;
     let proj: any = pid ? db.project.get(pid) : null;
     if (!proj || !proj.dir || !fs.existsSync(proj.dir)) {
-      const d = db.project.getDefault() || db.project.list()[0] || null;
-      proj = d && d.dir && fs.existsSync(d.dir) ? d : null;
+      const root = getDefaultNoteRoot();
+      proj = root ? { dir: root } : null;
     }
     if (!proj) return { ok: false, error: '没有可用的项目目录' };
     const target = safeNotePath(proj.dir, TODO_NOTE_NAME);

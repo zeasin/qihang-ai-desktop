@@ -63,7 +63,7 @@ import { getBrief } from './radar/radar-brief';
 import { startRadarDigest, backfillSummaries, requestDigest, requestDigestForce, requestDigestForceBatch } from './radar/radar-digest';
 import { getWeekly } from './radar/radar-weekly';
 import { resumeCards, distillProjectsManual } from './radar/radar-project-memory';
-import { ensureNoteLayout } from './radar/note-layout';
+import { ensureNoteLayout, getDefaultNoteRoot, getNoteLibrary } from './radar/note-layout';
 import { runNoteImport, ensureSessionWatch, startNoteImport, findSummaryNoteFile, reportSessionGap } from './radar/note-import';
 import { hasSummaryNotesDir, summariesFromNotes, summaryDateCountsFromNotes, findSummaryNote } from './radar/note-summaries';
 import { upgradeLegacySummaryNotes } from './radar/note-upgrade';
@@ -575,9 +575,7 @@ const feishuMessageHandler = async (msg) => {
       // 工单本身点名了项目（「…金箔雲项目工单…」）→ 落到该项目；
       // 认不出来时退回默认项目，不阻断工单记录（工单里已单独存了标题）。
       const woTarget = resolveFeishuTarget({ text: `项目：${wo.project}`, chatId: msg.chatId, chatType: msg.chatType, db });
-      const noteProj = woTarget.project
-        || db.project.list().find(p => p.dir === (appConfig.getConfig('notesDir') || ''))
-        || db.project.list()[0] || null;
+      const noteProj = woTarget.project || (() => { const l = getNoteLibrary(); return l ? { id: l.id } : null; })();
       // 会话化（2026-10-31）：工单记录也是纯会话，不落 plan_tasks
       const sessionId = 'feishu_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
       try { db.chat.createSession(sessionId, noteProj ? noteProj.id : null, msg.text.slice(0, 30), 'kb', 'pi', 'feishu', msg.chatId || ''); } catch {}
@@ -789,120 +787,65 @@ function startFeishu(configData) {
 
 // ========== IPC Handlers ==========
 
-// --- Knowledge Base（多笔记库；config.notesDir = 默认库目录指针） ---
+// --- Knowledge Base（单笔记库：唯一根目录 config.notesDir） ---
 
-/** 维持不变量：config.notesDir ≡ 默认项目 dir；无项目则清空 */
-function syncDefaultNotesDir() {
-  const projects = db.project.list();
-  const d = db.project.getDefault() || projects[0] || null;
-  if (d) {
-    db.project.setDefault(d.id);
-    appConfig.setNotesDir(d.dir || '');
-  } else {
-    db.project.setDefault(0);
-    appConfig.setNotesDir('');
-  }
-}
-
-/** 启动迁移：旧版单库（config.notesDir）转正为默认项目；缺默认指针则补齐 */
+/** 启动迁移（幂等）：旧版多笔记库只保留默认笔记库目录，写入 config.notesDir 作为唯一根目录 */
 function ensureNotesLibraryMigration() {
-  const projects = db.project.list();
-  const cfgDir = appConfig.getNotesDir();
-  if (!projects.length && cfgDir) {
-    db.project.add(path.basename(cfgDir) || '项目', 'note', cfgDir, '', '');
-  }
-  syncDefaultNotesDir();
+  if (appConfig.getNotesDir()) return;
+  try {
+    const legacy = (db.project.getDefault() || (db.project.list('note') as any[])[0]) as any;
+    if (legacy && legacy.dir && fs.existsSync(legacy.dir)) {
+      appConfig.setNotesDir(String(legacy.dir));
+      logger.info('[Kb] 单笔记库迁移：沿用原默认笔记库目录 %s', legacy.dir);
+    }
+  } catch (e: any) { logger.warn('[Kb] 单笔记库迁移失败: %s', e?.message || e); }
 }
 
-/** 项目目录变更后无需重建索引 —— 概览看板改为实时扫盘，索引路线已整体下线 */
-
-ipcMain.handle('kb:getDir', () => appConfig.getNotesDir());
-
-ipcMain.handle('kb:list', async () => {
-  const defaultId = (db.project.getDefault() || {}).id;
-  const stats = await pageData.getPerProject();
-  const countByProject = new Map(stats.map((s: any) => [Number(s.projectId), Number(s.docCount) || 0]));
-  return db.project.list().map((p: any) => ({
-    ...p,
-    // 实时文件数（原先读索引表 kb_documents，索引路线已下线）
-    docCount: countByProject.get(Number(p.id)) || 0,
-    isDefault: p.id === defaultId,
-  }));
-});
-
-ipcMain.handle('kb:add', (_, { name, path: dirPath }) => {
-  if (!dirPath) return { error: '请选择目录' };
-  if (!fs.existsSync(dirPath)) return { error: '目录不存在' };
-  const abs = path.resolve(dirPath);
-  if (db.project.list().some((p: any) => p.dir && path.resolve(p.dir) === abs)) return { error: '该目录已在项目列表中' };
-  const isFirst = !db.project.list().length;
-  const r = db.project.add((name || '').trim() || path.basename(abs), 'note', abs, '', '');
-  if (isFirst) db.project.setDefault(r.id);
-  syncDefaultNotesDir();
-  return db.project.get(r.id);
-});
-
-ipcMain.handle('kb:update', (_, { id, name, dir }) => {
-  const p = db.project.get(id);
-  if (!p) return { error: '项目不存在' };
-  const patch: any = {};
-  if (name !== undefined && String(name).trim()) patch.name = String(name).trim();
-  if (dir !== undefined && dir) {
-    const abs = path.resolve(dir);
-    if (!fs.existsSync(abs)) return { error: '目录不存在' };
-    if (db.project.list().some((x: any) => x.id !== id && x.dir && path.resolve(x.dir) === abs)) return { error: '该目录已被其他项目使用' };
-    patch.dir = abs;
-  }
-  if (!Object.keys(patch).length) return p;
-  db.project.update(id, patch);
-  if (patch.dir) {
-    syncDefaultNotesDir();
-  }
-  return db.project.get(id);
-});
-
-ipcMain.handle('kb:setDir', (_, { dir }) => {
-  // 兼容旧入口（首次配置门禁 NotesGate/WelcomeGuide）：无项目则建默认项目；有默认项目则改其目录
-  if (!dir) return null;
-  const projects = db.project.list();
+/** 切换单笔记库根目录：写入配置、铺布局、重建监听并回填 */
+function applyNotesDir(dir: string): any {
+  if (!dir) return { error: '请选择目录' };
+  if (!fs.existsSync(dir)) return { error: '目录不存在' };
   const abs = path.resolve(dir);
-  if (!projects.length) {
-    const p = db.project.add(path.basename(abs) || '项目', 'note', abs, '', '');
-    db.project.setDefault(p.id);
-    syncDefaultNotesDir();
-    ensureNoteLayout(); // 新选笔记库：铺 qihang-work/ 布局（幂等）
-    ensureSessionWatch(); // 会话目录变了：重建 watcher 并立即回填一轮
-    try { upgradeLegacySummaryNotes('换库'); } catch { /* 升级失败不阻断换库 */ }
-    runNoteImport('换库');
-    return db.project.get(p.id);
-  }
-  const d = db.project.getDefault() || projects[0];
-  if (d.dir && path.resolve(d.dir) === abs) return db.project.get(d.id);
-  db.project.update(d.id, { dir: abs });
-  syncDefaultNotesDir();
-  ensureNoteLayout(); // 换库/迁移库：同样铺布局（幂等）
+  const prev = appConfig.getNotesDir();
+  const same = !!prev && path.resolve(prev) === abs;
+  if (same) return getNoteLibrary();
+  appConfig.setNotesDir(abs);
+  ensureNoteLayout();
   ensureSessionWatch();
   try { upgradeLegacySummaryNotes('换库'); } catch { /* 升级失败不阻断换库 */ }
   runNoteImport('换库');
-  return db.project.get(d.id);
+  pageData.invalidateDigest();
+  try { void kbIndex.syncNotes().catch(() => {}); } catch {}
+  return getNoteLibrary();
+}
+
+ipcMain.handle('kb:getDir', () => getDefaultNoteRoot() || appConfig.getNotesDir() || '');
+
+ipcMain.handle('kb:list', async () => {
+  const lib = getNoteLibrary();
+  if (!lib) return [];
+  let docCount = 0;
+  try {
+    const stats = await pageData.getPerProject();
+    docCount = Number(stats[0]?.docCount) || 0;
+  } catch { /* 统计失败不影响列表 */ }
+  return [{ ...lib, docCount, isDefault: true }];
 });
 
-ipcMain.handle('kb:remove', (_, { id }) => {
-  if (db.project.get(id)) {
-    db.project.remove(id);
-    syncDefaultNotesDir();
-  }
-  return { ok: true };
+ipcMain.handle('kb:add', () => ({ error: '单笔记库模式：请直接更换笔记库目录' }));
+
+ipcMain.handle('kb:update', (_, { dir }) => {
+  if (dir !== undefined && dir) return applyNotesDir(dir);
+  return getNoteLibrary();
 });
 
-ipcMain.handle('kb:setDefault', (_, { id }) => {
-  if (!db.project.get(id)) return { error: '项目不存在' };
-  db.project.setDefault(id);
-  syncDefaultNotesDir();
-  return { ok: true };
-});
+ipcMain.handle('kb:setDir', (_, { dir }) => applyNotesDir(String(dir || '')));
 
-ipcMain.handle('kb:getDefault', () => db.project.getDefault() || db.project.list()[0] || null);
+ipcMain.handle('kb:remove', () => ({ ok: false, error: '单笔记库模式不支持删除笔记库' }));
+
+ipcMain.handle('kb:setDefault', () => ({ ok: true }));
+
+ipcMain.handle('kb:getDefault', () => getNoteLibrary());
 // 手动触发笔记库布局初始化（设置页入口）：建 qihang-work/ 目录树 + README/AGENTS + 旧位置迁移，幂等
 ipcMain.handle('kb:ensureLayout', () => ensureNoteLayout());
 
@@ -1307,7 +1250,7 @@ async function runChatTurn(
 
     // ===== 项目前置检查 =====
     // 查询事务/笔记/记录等本地知识类问题，若未添加项目则先引导用户配置，不再调用 AI
-    if (!scopedServer && isKBQuery(question) && !db.project.list().length) {
+    if (!scopedServer && isKBQuery(question) && !getDefaultNoteRoot()) {
       emit('chat:status', { sessionId: sid, text: '需要项目支持...' });
       const guide = [
         '🤖 我需要先添加一个本地项目目录，才能查询这类本地知识/事务类内容。',
@@ -1713,7 +1656,7 @@ ipcMain.handle('radar:summary-note-file', (_, { sessionId }) => {
   try {
     const hit = findSummaryNoteFile(String(sessionId || ''));
     if (!hit) return { ok: false, error: '还没有生成摘要文件（会话收口定稿后自动生成；也可在摘要列表点「批量重摘」强制生成）' };
-    const lib = db.project.getDefault() || (db.project.list() as any[])[0] || null;
+    const lib = getNoteLibrary();
     return { ok: true, rel: hit.rel, fileName: hit.fileName, libId: lib?.id ?? null };
   } catch (e: any) {
     return { ok: false, error: e && e.message ? e.message : String(e) };
@@ -2104,7 +2047,7 @@ ipcMain.handle('insights:stats', async () => {
   // 文件相关数字改为实时扫盘（索引路线已下线，kb_documents / kb_chunks 不再是数据源）
   const scan = await pageData.getStats();
   const totalChats = (db.qOne("SELECT COUNT(*) as c FROM prj_messages") || {}).c || 0;
-  const projectCount = (db.qOne("SELECT COUNT(*) as c FROM prj_projects") || {}).c || 0;
+  const projectCount = getNoteLibrary() ? 1 : 0;
   const todoPending = (db.qOne("SELECT COUNT(*) as c FROM plan_tasks WHERE status IN ('pending','in_progress') AND IFNULL(task_type, '') != 'coding'") || {}).c || 0;
   const todoOverdue = (db.qOne("SELECT COUNT(*) as c FROM plan_tasks WHERE scheduled_start != '' AND scheduled_start < datetime('now', '+8 hours') AND status IN ('pending','in_progress') AND IFNULL(task_type, '') != 'coding'") || {}).c || 0;
   const remindersActive = (db.qOne("SELECT COUNT(*) as c FROM plan_reminders WHERE enabled = 1") || {}).c || 0;
@@ -2313,15 +2256,15 @@ ipcMain.handle('aitool:generate', async (event, { tool, prompt, sessionId, name,
     // 笔记库工具：PPT / 周报日报 基于所有项目内容（后端直接读取笔记内容注入 prompt，AI 有真实素材）
     let kbPrompt = prompt;
     if (tool === 'ppt' || tool === 'report') {
-      const libs = db.project.list().filter((p: any) => p.dir && fs.existsSync(p.dir));
-      if (libs.length) {
-        const notesText = aitool.collectNotesTextAll(libs.map((p: any) => p.dir), 25000);
+      const notesRoot = getDefaultNoteRoot();
+      if (notesRoot) {
+        const notesText = aitool.collectNotesTextAll([notesRoot], 25000);
         const fileCount = notesText ? (notesText.match(/【/g) || []).length : 0;
         const notesBlock = notesText
-          ? `以下是 ${libs.length} 个项目中的文件内容（共 ${fileCount} 个文件，内容来自你的真实笔记，创作时请引用其中具体的项目、数据、名称）：\n\n${notesText}\n\n`
+          ? `以下是笔记库中的文件内容（共 ${fileCount} 个文件，内容来自你的真实笔记，创作时请引用其中具体的项目、数据、名称）：\n\n${notesText}\n\n`
           : '';
         const kbTools: any[] = [];
-        kbTools.push(...(await buildDataToolDefs(appConfig.getNotesDir() || libs[0].dir, { noWeb: true })));
+        kbTools.push(...(await buildDataToolDefs(notesRoot, { noWeb: true })));
         if (tool === 'report') kbTools.unshift(...(await buildReportToolDefs(undefined)));
         customTools = kbTools;
         kbPrompt = `${notesBlock}${prompt}`;

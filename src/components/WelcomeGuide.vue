@@ -91,14 +91,9 @@ async function setupNotesDir() {
     const dir = await API.dialog.openDirectory();
     if (!dir) return;
     kbDirLoading.value = true;
-    let r: any = null;
-    if (kbCount.value === 0) {
-      await API.kb.setDir(dir); // 首个库：创建并设为默认
-    } else {
-      r = await API.kb.add('', dir); // 已有库：追加新库
-      if (r && r.error) { alert('添加失败: ' + r.error); return; }
-    }
-    kbDir.value = dir;
+    const r: any = await API.kb.setDir(dir);
+    if (r && r.error) { alert('配置失败: ' + r.error); return; }
+    kbDir.value = r?.dir || dir;
     await refreshKb();
   } catch (e: any) {
     alert('配置失败: ' + (e.message || e));
@@ -111,7 +106,7 @@ async function refreshKb() {
   try {
     const libs = (await API.kb.list()) || [];
     kbCount.value = libs.length;
-    kbDir.value = (libs.find((l: any) => l.isDefault) || libs[0])?.dir || '';
+    kbDir.value = (libs[0] as any)?.dir || '';
   } catch { kbCount.value = 0; kbDir.value = ''; }
 }
 

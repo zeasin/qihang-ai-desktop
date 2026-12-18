@@ -11,6 +11,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as db from './database';
+import { getDefaultNoteRoot } from '../radar/note-layout';
 import logger from './logger';
 
 const PREFS_FILE = 'Agent偏好.md';
@@ -30,12 +31,11 @@ const TEMPLATE = `# Agent 偏好
 - （示例）工单标题格式：模块 + 动作，如「登录-修复验证码失效」
 `;
 
-/** 笔记库根目录（取法与工单镜像一致：默认笔记库 → 第一个笔记库项目）；记忆 MCP 也复用 */
+/** 笔记库根目录（单笔记库：config.notesDir）；记忆 MCP 也复用 */
 export function root(): string | null {
   try {
-    const p = (db.project.getDefault && db.project.getDefault()) || (db.project.list('note') || [])[0];
-    const dir = p && p.dir ? String(p.dir) : '';
-    if (dir && fs.existsSync(dir)) return dir;
+    const dir = getDefaultNoteRoot();
+    if (dir) return dir;
   } catch (e: any) {
     logger.warn('[AgentPrefs] 取笔记库失败: ' + (e && e.message));
   }

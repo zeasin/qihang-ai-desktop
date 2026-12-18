@@ -7,28 +7,24 @@
 
     <div class="content-body">
 
-      <!-- Project Management -->
+      <!-- 单笔记库 -->
       <div class="card">
-        <h2>📁 项目</h2>
-        <div class="text-muted mb-2">项目就是本地目录。AI 对话按所选项目目录运行，AI 直接读取项目目录里的 Markdown 文件作答；飞书派活、任务结果存档与数据归档默认写入<b>默认项目</b>。</div>
-        <div v-if="!kbLibraries.length" class="text-muted mb-2" style="font-size:13px;">尚未添加任何项目。添加后 AI 对话、任务执行、知识库浏览方可使用。</div>
-        <div v-for="lib in kbLibraries" :key="lib.id" class="kb-lib-row">
+        <h2>📚 笔记库</h2>
+        <div class="text-muted mb-2">全应用只使用一个笔记库根目录：AI 摘要、工单、项目档案、记忆、简报等都写在这里。更换目录只改变应用读取的位置，不会移动磁盘上的文件。</div>
+        <div v-if="!kbLibraries.length" class="text-muted mb-2" style="font-size:13px;">尚未配置笔记库。选择一个本地目录后，AI 对话、AI 摘要、工单与知识库方可使用。</div>
+        <div v-for="lib in kbLibraries" :key="lib.id || lib.dir" class="kb-lib-row">
           <div class="kb-lib-main">
-            <span class="kb-lib-name">📁 {{ lib.name }}</span>
-            <span v-if="lib.isDefault" class="kb-lib-badge">默认</span>
+            <span class="kb-lib-name">📚 {{ lib.name }}</span>
             <span class="kb-lib-dir text-muted">{{ lib.dir }}</span>
             <span class="text-muted kb-lib-count">{{ lib.docCount || 0 }} 个笔记文件</span>
           </div>
           <div class="kb-lib-actions">
-            <button v-if="!lib.isDefault" class="text-btn" @click="setDefaultLib(lib)">设为默认</button>
-            <button class="text-btn" @click="renameLib(lib)">重命名</button>
-            <button class="text-btn" @click="changeLibDir(lib)">换目录</button>
-            <button class="text-btn" style="color:var(--danger);" @click="removeLib(lib)">删除</button>
+            <button class="text-btn" @click="changeLibDir(lib)">更换目录</button>
           </div>
         </div>
         <div style="margin-top:10px;display:flex;align-items:center;gap:10px;">
-          <button class="btn btn-primary" @click="addLib">➕ 添加项目</button>
-          <button class="btn" :disabled="kbLayoutBusy" @click="ensureLayout" title="在默认项目下创建 qihang-work/ AI 工作区：目录树 + README + AGENTS 规则文件，并把旧版 AI活动/、日报/AI活动/ 的存量文件迁入（幂等，可重复执行）">{{ kbLayoutBusy ? '初始化中…' : '初始化 AI 工作区' }}</button>
+          <button class="btn btn-primary" @click="changeLibDir(kbLibraries[0])">{{ kbLibraries.length ? '📂 更换笔记库目录' : '📂 选择笔记库目录' }}</button>
+          <button class="btn" :disabled="kbLayoutBusy" @click="ensureLayout" title="在笔记库下创建 qihang-work/ AI 工作区：目录树 + README + AGENTS 规则文件，并把旧版 AI活动/、日报/AI活动/ 的存量文件迁入（幂等，可重复执行）">{{ kbLayoutBusy ? '初始化中…' : '初始化 AI 工作区' }}</button>
           <span v-if="notesDirStatus" class="text-muted" :style="{ color: notesDirStatus.startsWith('✅') ? 'var(--success)' : 'var(--danger)' }">{{ notesDirStatus }}</span>
         </div>
         <div v-if="kbLayoutResult" class="kb-layout-result">
@@ -1396,56 +1392,17 @@ function kbFlash(msg: string) {
   notesDirStatus.value = msg;
   setTimeout(() => notesDirStatus.value = '', 4000);
 }
-async function addLib() {
-  try {
-    const dir = await API.dialog.openDirectory();
-    if (!dir) return;
-    const input = await promptDialog({
-      title: '添加项目',
-      label: '为这个项目起个名字（留空则用目录名）',
-      defaultValue: dir.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || '',
-      allowEmpty: true,
-    });
-    if (input === null) return;
-    const name = input;
-    const r = await API.kb.add(name.trim(), dir);
-    if (r?.error) { kbFlash('❌ ' + r.error); return; }
-    kbFlash('✅ 已添加项目「' + (r?.name || '') + '」');
-    await loadKbLibraries();
-    await loadProjects();
-  } catch (e: any) { kbFlash('❌ ' + (e.message || '添加失败')); }
-}
-async function renameLib(lib: any) {
-  const input = await promptDialog({ title: '重命名项目', defaultValue: lib.name });
-  if (input === null) return;
-  const name = input;
-  if (!name.trim() || name.trim() === lib.name) return;
-  const r = await API.kb.update(lib.id, { name: name.trim() });
-  if (r?.error) { kbFlash('❌ ' + r.error); return; }
-  await loadKbLibraries();
-}
 async function changeLibDir(lib: any) {
   try {
     const dir = await API.dialog.openDirectory();
-    if (!dir || dir === lib.dir) return;
-    if (!confirm(`项目「${lib.name}」将改指向新目录，磁盘上的文件不受影响。继续？`)) return;
-    const r = await API.kb.update(lib.id, { dir });
+    if (!dir) return;
+    if (lib?.dir && dir === lib.dir) return;
+    if (lib?.dir && !confirm(`笔记库目录将改为新目录（磁盘上的文件不受影响，应用会改读新目录）。继续？`)) return;
+    const r = await API.kb.setDir(dir);
     if (r?.error) { kbFlash('❌ ' + r.error); return; }
-    kbFlash('✅ 已更新目录');
+    kbFlash('✅ 已更新笔记库目录');
     await loadKbLibraries();
-  } catch {}
-}
-async function setDefaultLib(lib: any) {
-  await API.kb.setDefault(lib.id);
-  await loadKbLibraries();
-  kbFlash('✅ 已将「' + lib.name + '」设为默认项目');
-}
-async function removeLib(lib: any) {
-  if (!confirm(`删除项目「${lib.name}」？\n\n· 磁盘上的文件不会被删除\n· 该项目的执行结果归档记录会一并清除\n· 该项目下的对话会变为未分组`)) return;
-  await API.kb.remove(lib.id);
-  await loadKbLibraries();
-  await loadProjects();
-  kbFlash('✅ 已删除「' + lib.name + '」');
+  } catch (e: any) { kbFlash('❌ ' + (e?.message || '更换失败')); }
 }
 
 // ===== qihang-work AI 工作区初始化 =====

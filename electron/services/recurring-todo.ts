@@ -13,6 +13,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as db from './database';
+import { getDefaultNoteRoot, getNoteLibrary } from '../radar/note-layout';
 import { todoKey, loadOverlay, type TodayTodo, type HiddenTodo } from './note-todo';
 import logger from './logger';
 
@@ -232,10 +233,9 @@ export function restoreOccurrence(key: string, occurrence: string): { ok: boolea
 /** 确保默认笔记库有「循环待办.md」模板文件（首次启动时创建，已有则不覆盖） */
 export function ensureRecurringFile(): { created: boolean; file?: string } {
   try {
-    const projects = db.project.list() as any[];
-    const proj = db.project.getDefault() || projects.find((p) => p.type !== 'code' && p.dir);
-    if (!proj?.dir || !fs.existsSync(proj.dir)) return { created: false };
-    const full = path.join(proj.dir, RECURRING_FILE);
+    const root = getDefaultNoteRoot();
+    if (!root) return { created: false };
+    const full = path.join(root, RECURRING_FILE);
     if (fs.existsSync(full)) return { created: false };
     fs.writeFileSync(full, RECURRING_TEMPLATE, 'utf-8');
     logger.info('[RecurringTodo] 已创建循环待办文件：%s', full);
@@ -263,7 +263,7 @@ export function buildRecurringView(opts: { now?: number } = {}): RecurringView {
   const seen = new Set<string>();
 
   let projects: any[] = [];
-  try { projects = db.project.list() as any[]; } catch { projects = []; }
+  try { const lib = getNoteLibrary(); projects = lib ? [{ ...lib, dir: lib.dir }] : []; } catch { projects = []; }
 
   for (const proj of projects) {
     if (proj.type === 'code' || !proj.dir) continue;

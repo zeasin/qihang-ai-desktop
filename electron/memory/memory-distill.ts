@@ -12,7 +12,7 @@ import * as appConfig from '../services/app-config';
 import * as db from '../services/database';
 import { agentRadar } from '../services/agent-radar';
 import { generateWithPi } from '../services/ai-tools';
-import { PROJECTS_DIR } from '../radar/note-layout';
+import { PROJECTS_DIR, getDefaultNoteRoot } from '../radar/note-layout';
 import { projectMemorySections } from './memory-store';
 import logger from '../services/logger';
 
@@ -82,9 +82,9 @@ export async function distillProjectMemoryDraft(
   // 素材 2：蒸馏项目档案（qihang-work/项目/<项目名>.md）
   let archive = '';
   try {
-    const proj = db.project.getDefault() || (db.project.list() as any[])[0] || null;
-    if (proj?.dir) {
-      const abs = path.join(proj.dir, PROJECTS_DIR, `${name}.md`);
+    const root = getDefaultNoteRoot();
+    if (root) {
+      const abs = path.join(root, PROJECTS_DIR, `${name}.md`);
       if (fs.existsSync(abs)) archive = fs.readFileSync(abs, 'utf-8').slice(0, 4000);
     }
   } catch { /* 无笔记库时忽略 */ }

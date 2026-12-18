@@ -25,6 +25,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as db from '../services/database';
+import * as appConfig from '../services/app-config';
 import logger from '../services/logger';
 
 export const WORK_ROOT = 'qihang-work';
@@ -47,12 +48,41 @@ const LEGACY_DIRS: Array<{ src: string; dst: string }> = [
   { src: '日报/AI活动', dst: BRIEFS_DIR },
 ];
 
-/** 默认笔记库根目录（绝对路径；无笔记库返回 null） */
+/** 默认笔记库根目录（绝对路径；无笔记库返回 null）
+ *  2026-12-18 单笔记库：唯一根目录是 config.notesDir；旧版多库数据仅在配置为空时回退兼容读取。 */
 export function getDefaultNoteRoot(): string | null {
-  let proj: any = null;
-  try { proj = db.project.getDefault() || (db.project.list() as any[])[0] || null; } catch { /* 无笔记库 */ }
-  if (!proj?.dir || !fs.existsSync(proj.dir)) return null;
-  return path.resolve(proj.dir);
+  let dir = '';
+  try { dir = appConfig.getNotesDir(); } catch { /* 配置不可用 */ }
+  if (!dir) {
+    try {
+      const proj: any = db.project.getDefault() || (db.project.list('note') as any[])[0] || null;
+      dir = (proj && proj.dir) ? String(proj.dir) : '';
+    } catch { /* 无笔记库 */ }
+  }
+  if (!dir || !fs.existsSync(dir)) return null;
+  return path.resolve(dir);
+}
+
+/**
+ * 单笔记库的「库」信息（兼容旧接口形状：id/name/dir/isDefault）。
+ * 不依赖多库列表：根目录取 config.notesDir；旧项目 id 仅用于历史索引行 project_id 关联，找不到则 0。
+ */
+export function getNoteLibrary(): { id: number; name: string; dir: string; isDefault: boolean; type: string; ignore_dirs: string; ignore_files: string } | null {
+  const root = getDefaultNoteRoot();
+  if (!root) return null;
+  let legacy: any = null;
+  try {
+    legacy = (db.project.list('note') as any[]).find((p) => p && p.dir && path.resolve(String(p.dir)) === root) || null;
+  } catch { /* 忽略 */ }
+  return {
+    id: legacy ? Number(legacy.id) || 0 : 0,
+    name: legacy?.name ? String(legacy.name) : (path.basename(root) || '笔记库'),
+    dir: root,
+    isDefault: true,
+    type: 'note',
+    ignore_dirs: legacy?.ignore_dirs || '',
+    ignore_files: legacy?.ignore_files || '',
+  };
 }
 
 /** 布局相对路径 → 笔记库内绝对路径（带越界保护；无笔记库返回 null） */

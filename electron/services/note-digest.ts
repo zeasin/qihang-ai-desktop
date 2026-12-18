@@ -106,7 +106,10 @@ export function extractDigest(projects?: any[]): DigestResult {
   const RECENT_DOC_DAYS = 7;
   const recentDocsSince = Date.now() - RECENT_DOC_DAYS * 86_400_000;
 
-  for (const proj of (projects || db.project.list() as any[])) {
+  // 注意：extractDigest 会被 page-data-worker 线程调用，不能静态依赖 note-layout/app-config（worker 无 electron app）；
+  // 根目录统一由主进程通过 projects 传入
+  const scanProjects = projects || [];
+  for (const proj of scanProjects) {
     // 笔记提炼只认笔记库：代码仓库（type=code）里的 CONTRIBUTING 检查清单这类文档
     // 不是用户的待办，混进概览「等你处理」会误导出处（那边标的是「来自笔记」）
     if (proj.type === 'code') continue;
@@ -241,9 +244,10 @@ export function extractDigest(projects?: any[]): DigestResult {
 
 /** 勾选/取消勾选笔记待办：把状态回写到笔记文件里的复选框；行号漂移时按文本全文兜底查找 */
 export function checkDigestTodo(projectId: number, rel: string, line: number, text: string, done: boolean): { ok: boolean; error?: string; line?: number } {
-  const proj = (db.project.list() as any[]).find(p => p.id === projectId);
-  if (!proj?.dir) return { ok: false, error: '找不到来源笔记库' };
-  const full = path.join(proj.dir, rel);
+  // 懒加载（本函数只在主进程调用；避免 note-layout/app-config 被打进 worker 线程依赖链）
+  const root = (require('../radar/note-layout') as typeof import('../radar/note-layout')).getDefaultNoteRoot();
+  if (!root) return { ok: false, error: '找不到来源笔记库' };
+  const full = path.join(root, rel);
   if (!fs.existsSync(full)) return { ok: false, error: '笔记文件不存在：' + rel };
   let content = '';
   try { content = fs.readFileSync(full, 'utf-8'); } catch (e: any) { return { ok: false, error: e?.message || String(e) }; }
@@ -276,9 +280,9 @@ export function checkDigestTodo(projectId: number, rel: string, line: number, te
 /** 结清跟进清单里的一条跟进：在跟进.md / 跟进事项.md 的 bullet 前回写 [x]；行号漂移时按文本全文兜底 */
 export function checkDigestFollowup(projectId: number, rel: string, line: number, text: string): { ok: boolean; error?: string; line?: number } {
   if (!/(^|\/)(跟进|跟进事项)\.md$/i.test(rel)) return { ok: false, error: '只有跟进清单（跟进.md / 跟进事项.md）里的条目支持勾选结清' };
-  const proj = (db.project.list() as any[]).find(p => p.id === projectId);
-  if (!proj?.dir) return { ok: false, error: '找不到来源笔记库' };
-  const full = path.join(proj.dir, rel);
+  const root = (require('../radar/note-layout') as typeof import('../radar/note-layout')).getDefaultNoteRoot();
+  if (!root) return { ok: false, error: '找不到来源笔记库' };
+  const full = path.join(root, rel);
   if (!fs.existsSync(full)) return { ok: false, error: '笔记文件不存在：' + rel };
   let content = '';
   try { content = fs.readFileSync(full, 'utf-8'); } catch (e: any) { return { ok: false, error: e?.message || String(e) }; }

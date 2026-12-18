@@ -12,7 +12,7 @@ import * as db from '../services/database';
 import { agentRadar } from '../services/agent-radar';
 import { generateWithPi } from '../services/ai-tools';
 import { sanitizeName } from './radar-note-save';
-import { PROJECTS_DIR } from './note-layout';
+import { PROJECTS_DIR, getDefaultNoteRoot } from './note-layout';
 import logger from '../services/logger';
 
 const MAX_MESSAGES = 32;        // 带入上下文的最大消息条数
@@ -149,10 +149,10 @@ function loadProjectMemory(keywords: string[]): { project: string; content: stri
       if (!best || name.length < best.name.length) best = { name, latest };
     }
     if (!best) return null;
-    const proj = db.project.getDefault() || (db.project.list() as any[])[0] || null;
-    if (!proj?.dir) return null;
-    const abs = path.resolve(proj.dir, PROJECTS_DIR, `${sanitizeName(best.name) || '未命名项目'}.md`);
-    if (!abs.startsWith(path.resolve(proj.dir)) || !fs.existsSync(abs)) return null;
+    const root = getDefaultNoteRoot();
+    if (!root) return null;
+    const abs = path.resolve(root, PROJECTS_DIR, `${sanitizeName(best.name) || '未命名项目'}.md`);
+    if (!abs.startsWith(root) || !fs.existsSync(abs)) return null;
     const content = fs.readFileSync(abs, 'utf-8')
       .replace(/^---\r?\n[\s\S]*?\r?\n---/, '')
       .trim()

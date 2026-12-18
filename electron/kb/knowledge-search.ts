@@ -15,7 +15,7 @@ import * as db from '../services/database';
 import { searchNotes, searchSessions, radarAvailable } from './kb-index';
 import { agentRadar } from '../services/agent-radar';
 import { MEMORY_SAVE_DIR } from '../radar/radar-project-memory';
-import { MEMORY_DIR } from '../radar/note-layout';
+import { MEMORY_DIR, getNoteLibrary } from '../radar/note-layout';
 import { listMemoryFiles } from '../memory/memory-store';
 import logger from '../services/logger';
 
@@ -27,13 +27,11 @@ export interface KnowledgeSearchResult {
   rounds: Array<{ tool: string; sessionId: string; title: string; projectDir?: string; roundNo?: number; summary: string; closedAt: number }>;
 }
 
-/** 笔记命中 → 定位所属笔记库 id（统一检索点击后带 lib+file 跳笔记视图打开） */
+/** 笔记命中 → 单笔记库固定 id（统一检索点击后带 file 跳笔记视图打开） */
 function resolveLibId(absPath: string): number | null {
   try {
-    const libs = db.project.list() as Array<{ id: number; dir: string }>;
-    for (const l of libs) {
-      if (l.dir && absPath.startsWith(path.resolve(l.dir))) return Number(l.id);
-    }
+    const lib = getNoteLibrary();
+    if (lib && lib.dir && absPath.startsWith(path.resolve(lib.dir))) return Number(lib.id) || 0;
   } catch { /* 无笔记库 */ }
   return null;
 }
@@ -106,7 +104,7 @@ export function listProjectMemories(): {
   files: ProjectMemoryFile[]; memories: MemoryFileInfo[]; error?: string;
 } {
   let lib: { id: number; name: string; dir: string } | null = null;
-  try { lib = db.project.getDefault() || (db.project.list() as any[])[0] || null; } catch { /* 无笔记库 */ }
+  try { lib = getNoteLibrary(); } catch { /* 无笔记库 */ }
   if (!lib?.dir || !fs.existsSync(lib.dir)) return { ok: true, libId: null, libName: '', files: [], memories: [] };
   const root = path.resolve(lib.dir);
   const files: ProjectMemoryFile[] = [];

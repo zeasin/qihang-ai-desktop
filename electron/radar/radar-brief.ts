@@ -23,7 +23,7 @@ import { flushRoundClosures } from './radar-digest';
 import { distillProjectMemories, radarFollowups } from './radar-project-memory';
 import { generateWithPi } from '../services/ai-tools';
 import { pickTodayTodos, renderTodoCandidates, type PickedTodo, type TodoContextDoc } from './todo-picker';
-import { BRIEFS_DIR } from './note-layout';
+import { BRIEFS_DIR, getDefaultNoteRoot } from './note-layout';
 import logger from '../services/logger';
 
 const SHARD_THRESHOLD = 20;    // 昨日会话超过该数量后分片（文档走笔记库子助手，不计入分片）
@@ -308,13 +308,13 @@ function collectTodayTodos(digest: any, contextDocs: TodoContextDoc[], activeSin
 /** 落盘：默认笔记库「qihang-work/简报/YYYY-MM-DD-<设备名>.md」，路径收敛在项目目录内 */
 function saveToNote(brief: string, dk: string): { ok: boolean; rel?: string; error?: string } {
   try {
-    const proj = db.project.getDefault() || (db.project.list() as any[])[0] || null;
-    if (!proj?.dir || !fs.existsSync(proj.dir)) return { ok: false, error: '没有可用的笔记库' };
-    const abs = path.resolve(proj.dir, SAVE_DIR, `${dk}-${deviceTag()}.md`);
-    if (!abs.startsWith(path.resolve(proj.dir))) return { ok: false, error: '非法路径' };
+    const root = getDefaultNoteRoot();
+    if (!root) return { ok: false, error: '没有可用的笔记库' };
+    const abs = path.resolve(root, SAVE_DIR, `${dk}-${deviceTag()}.md`);
+    if (!abs.startsWith(root)) return { ok: false, error: '非法路径' };
     fs.mkdirSync(path.dirname(abs), { recursive: true });
     fs.writeFileSync(abs, `# 昨日简报 · ${dk}\n\n> 由 AI 汇总生成于 ${dateKey()} ${timeLabel()}（设备：${deviceTag()}）；刷新今天页会重新生成并覆盖本文件。\n\n${brief}\n`, 'utf-8');
-    const rel = path.relative(proj.dir, abs).replace(/\\/g, '/');
+    const rel = path.relative(root, abs).replace(/\\/g, '/');
     return { ok: true, rel };
   } catch (e: any) {
     return { ok: false, error: e?.message || String(e) };
@@ -348,13 +348,13 @@ async function pushFeishu(brief: string, dk: string): Promise<{ ok: boolean; err
  */
 function loadBriefFromFile(dk: string): { brief: string; generatedAt: string } | null {
   try {
-    const proj = db.project.getDefault() || (db.project.list() as any[])[0] || null;
-    if (!proj?.dir || !fs.existsSync(proj.dir)) return null;
-    const dir = path.resolve(proj.dir, SAVE_DIR);
+    const root = getDefaultNoteRoot();
+    if (!root) return null;
+    const dir = path.resolve(root, SAVE_DIR);
     const candidates = [path.resolve(dir, `${dk}-${deviceTag()}.md`), path.resolve(dir, `${dk}.md`)];
     let abs: string | null = null;
     for (const c of candidates) {
-      if (c.startsWith(path.resolve(proj.dir)) && fs.existsSync(c)) { abs = c; break; }
+      if (c.startsWith(root) && fs.existsSync(c)) { abs = c; break; }
     }
     if (!abs || !fs.existsSync(abs)) return null;
     const lines = fs.readFileSync(abs, 'utf-8').split('\n');

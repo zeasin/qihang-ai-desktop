@@ -19,7 +19,7 @@
               class="chat-source-badge"
               title="来自飞书 · 在软件内回复不会推送到飞书"
             >飞书</span>
-            <span v-if="currentProject" class="chat-project-badge" :title="currentProject.dir || ''">📁 {{ currentProject.name }}</span>
+            <span v-if="notesLib" class="chat-project-badge" :title="notesDir">📚 {{ notesLib.name || '笔记库' }}</span>
           </div>
           <div class="chat-header-right">
             <span class="agent-status-dot" :class="isStreaming ? 'busy' : 'ready'"></span>
@@ -74,7 +74,7 @@
             <textarea
               v-model="inputText"
               class="chat-input"
-              :placeholder="currentProject ? '输入问题，Enter 发送... (项目：' + currentProject.name + '，工作目录：' + (currentProject.dir || '未设置') + ')' : '输入问题，Enter 发送...'"
+              :placeholder="notesDir ? '输入问题，Enter 发送... (笔记库：' + notesDir + ')' : '输入问题，Enter 发送...'"
               @keydown.enter.exact.prevent="sendMessage"
               @paste="handlePaste"
               @compositionstart="composing = true"
@@ -178,14 +178,9 @@ const inputText = ref('');
 const composing = ref(false);
 const kbLibraries = ref<any[]>([]);
 const kbLoaded = ref(false);
-// ===== 项目（本地目录；笔记库也是项目，统一管理；详情页只读） =====
-const workProjects = ref<any[]>([]);
-const selectedProjectId = ref<number | null>(null);
-const currentProject = computed(() => {
-  const id = Number(selectedProjectId.value);
-  return Number.isFinite(id) ? workProjects.value.find((p: any) => p.id === id) || null : null;
-});
-const defaultKb = computed(() => kbLibraries.value.find((l: any) => l.isDefault) || kbLibraries.value[0] || null);
+// 单笔记库：对话统一以唯一笔记库目录作为工作目录（不再选择项目）
+const notesLib = computed(() => kbLibraries.value[0] || null);
+const notesDir = computed(() => String(notesLib.value?.dir || ''));
 // 会话活跃时间：进入对话页默认展示最近活跃一条的排序依据（updated_at 为最后一条消息落库时间）
 function sessionTime(s: any): number {
   const raw = String(s.updated_at || s.created_at || '').replace(' ', 'T');
@@ -278,38 +273,9 @@ const CHAT_STATE_KEY = 'chat_home_state';
 const CHAT_MODEL_KEY = 'chat_home_model_pi';
 
 // ========== 加载数据 ==========
-// ===== 项目：会话通过 project_id 归属，项目目录即 AI 的工作目录（详情页只读，项目在新建对话时选定） =====
-
-/** 当前会话绑定的项目（历史会话可能挂在项目或 null） */
-function sessionProjectId(): number | null {
-  const pid = currentSession.value?.project_id;
-  if (pid === null || pid === undefined) return null;
-  const n = Number(pid);
-  return Number.isFinite(n) && workProjects.value.some((p: any) => p.id === n) ? n : null;
-}
-
-function syncProjectFromSession() {
-  selectedProjectId.value = sessionProjectId();
-}
-
-/** 会话这一轮的工作目录：项目目录即该项目的库目录；日常对话沿用默认项目 */
+/** 会话这一轮的工作目录：统一取唯一笔记库目录 */
 function chatContext(): { projectDir: string } {
-  const proj = currentProject.value;
-  if (proj) {
-    const kb = kbLibraries.value.find((l: any) => sameDir(l.dir, proj.dir));
-    return { projectDir: proj.dir || kb?.dir || '' };
-  }
-  const boundKb = kbLibraries.value.find((l: any) => l.id === Number(currentSession.value?.project_id));
-  const kb = boundKb || defaultKb.value;
-  return { projectDir: kb?.dir || '' };
-}
-function sameDir(a: string, b: string): boolean {
-  const norm = (s: string) => String(s || '').replace(/[\\/]+/g, '/').replace(/\/+$/, '').toLowerCase();
-  return !!a && !!b && norm(a) === norm(b);
-}
-
-async function loadWorkProjects() {
-  try { workProjects.value = (await API.project.list()) || []; } catch { workProjects.value = []; }
+  return { projectDir: notesDir.value };
 }
 async function loadKbLibraries() {
   try { kbLibraries.value = await API.kb.list(); } catch { kbLibraries.value = []; }
@@ -338,7 +304,7 @@ async function loadPiModels() {
 }
 
 async function onGateReady() {
-  await Promise.all([loadKbLibraries(), loadWorkProjects(), loadSessions(), loadPiModels()]);
+  await Promise.all([loadKbLibraries(), loadSessions(), loadPiModels()]);
 }
 
 async function loadSessions() {
@@ -389,7 +355,6 @@ async function selectSession(session: any) {
   }
   currentSessionId.value = sid;
   currentSession.value = session;
-  syncProjectFromSession();
   await loadMessages(sid);
   saveState();
 }
@@ -643,7 +608,7 @@ const autoResizeTextarea = () => {
 
 // ========== 生命周期 ==========
 onMounted(async () => {
-  await Promise.all([loadKbLibraries(), loadWorkProjects(), loadSessions(), loadPiModels()]);
+  await Promise.all([loadKbLibraries(), loadSessions(), loadPiModels()]);
 
   const qs = typeof route.query.session === 'string' ? route.query.session : '';
   if (qs) {

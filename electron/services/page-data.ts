@@ -8,6 +8,7 @@ import * as db from './database';
 import * as appConfig from './app-config';
 import { buildTodayView, DEFAULT_WINDOW_DAYS } from './note-todo';
 import { buildRecurringView } from './recurring-todo';
+import { getNoteLibrary } from '../radar/note-layout';
 
 const WORKER_PATH = path.join(__dirname, 'page-data-worker.js');
 const DIGEST_CACHE_TTL_MS = 60_000;
@@ -27,15 +28,18 @@ let digestCacheAt = 0;
 let digestInflight: Promise<any> | null = null;
 
 function projectConfig(): any[] {
-  return (db.project.list() as any[]).map((p) => ({
-    id: Number(p.id),
-    name: p.name || '',
-    type: p.type || 'note',
-    dir: p.dir || '',
-    ignore_dirs: p.ignore_dirs || '',
-    ignore_files: p.ignore_files || '',
-    is_default: p.is_default || 0,
-  }));
+  // 单笔记库：只扫描 config.notesDir 这一个根目录（不再扫描多笔记库/代码项目）
+  const lib = getNoteLibrary();
+  if (!lib) return [];
+  return [{
+    id: Number(lib.id) || 0,
+    name: lib.name || '',
+    type: 'note',
+    dir: lib.dir || '',
+    ignore_dirs: lib.ignore_dirs || '',
+    ignore_files: lib.ignore_files || '',
+    is_default: 1,
+  }];
 }
 
 function startWorker(): Worker {

@@ -18,7 +18,7 @@ import * as db from '../services/database';
 import { agentRadar } from '../services/agent-radar';
 import { generateWithPi } from '../services/ai-tools';
 import { sanitizeName } from './radar-note-save';
-import { PROJECTS_DIR, SESSIONS_DIR } from './note-layout';
+import { PROJECTS_DIR, SESSIONS_DIR, getDefaultNoteRoot } from './note-layout';
 import logger from '../services/logger';
 
 /** 项目档案落盘目录（知识库「项目记忆」页枚举同一目录） */
@@ -49,10 +49,8 @@ function dateLabel(ts: number): string {
 function saveMemoryNote(name: string, content: string): { ok: boolean; rel?: string; skipped?: string; error?: string } {
   const body = String(content || '').trim();
   if (!body) return { ok: false, skipped: '空档案' };
-  let proj: any = null;
-  try { proj = db.project.getDefault() || (db.project.list() as any[])[0] || null; } catch { /* 无笔记库 */ }
-  if (!proj?.dir || !fs.existsSync(proj.dir)) return { ok: false, skipped: '没有可用的笔记库' };
-  const root = path.resolve(proj.dir);
+  const root = getDefaultNoteRoot();
+  if (!root) return { ok: false, skipped: '没有可用的笔记库' };
   const abs = path.resolve(root, SAVE_DIR, `${sanitizeName(name) || '未命名项目'}.md`);
   if (!abs.startsWith(root)) return { ok: false, error: '非法路径' };
   try {
@@ -67,10 +65,8 @@ function saveMemoryNote(name: string, content: string): { ok: boolean; rel?: str
 /** 档案文件当前是否存在（游标去重前的存在性校验：文件没了就该重蒸） */
 function projectArchiveExists(name: string): boolean {
   try {
-    let proj: any = null;
-    try { proj = db.project.getDefault() || (db.project.list() as any[])[0] || null; } catch { /* 无笔记库 */ }
-    if (!proj?.dir || !fs.existsSync(proj.dir)) return false;
-    const root = path.resolve(proj.dir);
+    const root = getDefaultNoteRoot();
+    if (!root) return false;
     const abs = path.resolve(root, SAVE_DIR, `${sanitizeName(name) || '未命名项目'}.md`);
     if (!abs.startsWith(root)) return false;
     return fs.existsSync(abs);

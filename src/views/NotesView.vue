@@ -1,6 +1,6 @@
 ﻿<template>
   <div class="notes-view">
-    <!-- 一个项目都没有：AI 功能门禁 -->
+    <!-- 未配置笔记库：AI 功能门禁 -->
     <NotesGate v-if="notesLoaded && !libs.length" @ready="onGateReady" />
 
     <!-- ========== 文件浏览 ========== -->
@@ -10,13 +10,11 @@
           <div class="panel-title">文件浏览</div>
         </div>
         <div class="project-bar">
-          <select v-if="libs.length" class="proj-select" v-model.number="currentLibId" @change="onLibChange">
-            <option v-for="l in libs" :key="l.id" :value="l.id">{{ l.name }}{{ l.isDefault ? '（默认）' : '' }}</option>
-          </select>
-          <span v-else class="proj-name text-muted">未选择项目</span>
+          <span v-if="notesDir" class="proj-name" :title="notesDir">📚 {{ currentLibName || '笔记库' }}</span>
+          <span v-else class="proj-name text-muted">未配置笔记库</span>
         </div>
         <div class="search-bar">
-          <input v-model="searchQuery" class="search-input" placeholder="搜索当前项目..." @keydown.enter="doSearch" />
+          <input v-model="searchQuery" class="search-input" placeholder="搜索笔记库..." @keydown.enter="doSearch" />
           <button class="btn-icon" @click="doSearch" title="搜索">🔍</button>
           <button v-if="searchActive" class="btn-icon" @click="clearSearch" title="返回文件树">✕</button>
         </div>
@@ -100,6 +98,7 @@ const router = useRouter();
 const libs = ref<any[]>([]);
 const currentLibId = ref<number | null>(null);
 const notesDir = ref('');
+const currentLibName = computed(() => String(libs.value[0]?.name || ''));
 const notesLoaded = ref(false);
 const treeData = ref<TreeNode[]>([]);
 const selectedFile = ref<any>(null);
@@ -137,15 +136,13 @@ const renderedContent = computed(() => {
 
 async function loadLibraries() {
   try { libs.value = (await API.kb.list()) || []; } catch { libs.value = []; }
-  if (!libs.value.some((l) => l.id === currentLibId.value)) {
-    currentLibId.value = (libs.value.find((l) => l.isDefault) || libs.value[0])?.id ?? null;
-  }
+  currentLibId.value = libs.value[0]?.id ?? null;
   await applyCurrentLib();
   notesLoaded.value = true;
 }
 
 async function applyCurrentLib() {
-  const lib = libs.value.find((l) => l.id === currentLibId.value);
+  const lib = libs.value[0];
   notesDir.value = lib?.dir || '';
   searchResults.value = [];
   if (!searchActive.value) {
@@ -157,10 +154,6 @@ async function applyCurrentLib() {
   }
   if (notesDir.value) await loadFileTree();
   else treeData.value = [];
-}
-
-async function onLibChange() {
-  await applyCurrentLib();
 }
 
 async function loadFileTree() {
@@ -270,15 +263,13 @@ function openSearchResult(r: any) {
   selectFile({ name: r.name, path: r.path, type: 'file' });
 }
 
-// 概览页「跟进事项」/今天页待办跳转过来：定位到来源项目并打开文件，用完即清 query 防刷新重复跳；
-// 带 edit=1（如今天页待办）时直接进入编辑态，并把光标定位到 line 指定的行
+// 概览页「跟进事项」/今天页待办跳转过来：定位到笔记库文件并打开，用完即清 query 防刷新重复跳；
+// 带 edit=1（如今天页待办）时直接进入编辑态，并把光标定位到 line 指定的行（单笔记库：忽略旧 lib 参数）
 async function consumeOpenQuery() {
-  const qlib = Number(route.query.lib);
   const qfile = String(route.query.file || '');
   const qline = Number(route.query.line) || 0;
   const qedit = String(route.query.edit || '') === '1';
-  if (!qlib || !qfile) return;
-  if (libs.value.some((l) => l.id === qlib)) { currentLibId.value = qlib; await applyCurrentLib(); }
+  if (!qfile) return;
   await selectFile({ name: qfile.split('/').pop() || qfile, path: qfile, type: 'file' });
   if (qedit && canEdit.value) {
     focusLine.value = qline;

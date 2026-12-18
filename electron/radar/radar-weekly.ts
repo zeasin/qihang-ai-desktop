@@ -15,7 +15,7 @@ import * as appConfig from '../services/app-config';
 import * as db from '../services/database';
 import { agentRadar } from '../services/agent-radar';
 import { generateWithPi } from '../services/ai-tools';
-import { WEEKLIES_DIR } from './note-layout';
+import { WEEKLIES_DIR, getDefaultNoteRoot } from './note-layout';
 import logger from '../services/logger';
 
 const SAVE_DIR = WEEKLIES_DIR;
@@ -108,13 +108,13 @@ function collectWeekly(range: { start: number; end: number }): { lines: string[]
 /** 落盘：笔记库「qihang-work/周报/<周一日期>.md」，路径收敛在项目目录内 */
 function saveToNote(report: string, wk: string): { ok: boolean; rel?: string; error?: string } {
   try {
-    const proj = db.project.getDefault() || (db.project.list() as any[])[0] || null;
-    if (!proj?.dir || !fs.existsSync(proj.dir)) return { ok: false, error: '没有可用的笔记库' };
-    const abs = path.resolve(proj.dir, SAVE_DIR, `${wk}.md`);
-    if (!abs.startsWith(path.resolve(proj.dir))) return { ok: false, error: '非法路径' };
+    const root = getDefaultNoteRoot();
+    if (!root) return { ok: false, error: '没有可用的笔记库' };
+    const abs = path.resolve(root, SAVE_DIR, `${wk}.md`);
+    if (!abs.startsWith(root)) return { ok: false, error: '非法路径' };
     fs.mkdirSync(path.dirname(abs), { recursive: true });
     fs.writeFileSync(abs, `# 本周开发动态 · ${wk} 起\n\n> 由 AI 汇总生成于 ${dateKey()} ${timeLabel()}；重新生成会覆盖本文件。\n\n${report}\n`, 'utf-8');
-    const rel = path.relative(proj.dir, abs).replace(/\\/g, '/');
+    const rel = path.relative(root, abs).replace(/\\/g, '/');
     return { ok: true, rel };
   } catch (e: any) {
     return { ok: false, error: e?.message || String(e) };
@@ -124,10 +124,10 @@ function saveToNote(report: string, wk: string): { ok: boolean; rel?: string; er
 /** 从落盘文件恢复缓存（App 重启后内存缓存清空，避免重复调 AI） */
 function loadFromFile(wk: string): { report: string; generatedAt: string } | null {
   try {
-    const proj = db.project.getDefault() || (db.project.list() as any[])[0] || null;
-    if (!proj?.dir || !fs.existsSync(proj.dir)) return null;
-    const abs = path.resolve(proj.dir, SAVE_DIR, `${wk}.md`);
-    if (!abs.startsWith(path.resolve(proj.dir)) || !fs.existsSync(abs)) return null;
+    const root = getDefaultNoteRoot();
+    if (!root) return null;
+    const abs = path.resolve(root, SAVE_DIR, `${wk}.md`);
+    if (!abs.startsWith(root) || !fs.existsSync(abs)) return null;
     const lines = fs.readFileSync(abs, 'utf-8').split('\n');
     let genAt = '';
     let i = 0;

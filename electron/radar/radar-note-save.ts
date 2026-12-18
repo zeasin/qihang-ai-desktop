@@ -230,7 +230,7 @@ export function saveSummaryNote(
   if (!s) return { ok: false, skipped: '空摘要' };
   let proj: any = null;
   try {
-    proj = db.project.getDefault() || (db.project.list() as any[])[0] || null;
+    proj = { dir: getDefaultNoteRoot() || '' };
   } catch { /* 数据库不可用时按无笔记库跳过 */ }
   if (!proj?.dir || !fs.existsSync(proj.dir)) return { ok: false, skipped: '没有可用的笔记库' };
 

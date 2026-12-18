@@ -20,7 +20,7 @@ import * as path from 'path';
 import * as os from 'os';
 import * as crypto from 'crypto';
 import * as db from './database';
-import { TICKETS_DIR } from '../radar/note-layout';
+import { TICKETS_DIR, getDefaultNoteRoot } from '../radar/note-layout';
 import logger from './logger';
 
 /** 笔记库里的专属文件夹（qihang-work/工单 + 附件子目录）与旧版顶层目录 */
@@ -79,12 +79,11 @@ function ticketFilePattern(id: number): RegExp {
   return new RegExp(`^${id}-.*\\.md$`);
 }
 
-/** 默认笔记库根目录（没有笔记库返回 null：退回纯 SQLite 存储） */
+/** 默认笔记库根目录（单笔记库：config.notesDir；没有笔记库返回 null：退回纯 SQLite 存储） */
 export function notesRoot(): string | null {
   try {
-    const p = (db.project.getDefault && db.project.getDefault()) || (db.project.list('note') || [])[0];
-    const dir = p && p.dir ? String(p.dir) : '';
-    if (dir && fs.existsSync(dir)) return dir;
+    const dir = getDefaultNoteRoot();
+    if (dir) return dir;
   } catch (e: any) {
     logger.warn('[TicketNotes] 取笔记库失败: ' + (e && e.message));
   }
