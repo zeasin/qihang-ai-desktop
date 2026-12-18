@@ -177,17 +177,27 @@ export async function startKbMcpServer(portOverride?: number): Promise<{ ok: boo
       listenPort = port;
       lastError = '';
       logger.info('[KbMcp] 知识库 MCP 已启动: http://127.0.0.1:%d/mcp', port);
-      // 首次差量同步 + 文件监听放后台，不阻塞启动返回
-      void refreshIndex().then((r) => {
-        logger.info('[KbMcp] 笔记索引就绪：%d 个项目 / %d 篇', r.projects, r.total);
-        // 应用内对话 FTS 回填：只做一次，再延后 2s 让启动高峰过去
-        setTimeout(() => {
-          try { ensureChatIndex(); } catch (e: any) { logger.error('[KbMcp] 对话索引回填失败: %s', e?.message || e); }
-        }, 2000);
-      }).catch((e: any) => logger.error('[KbMcp] 首次索引失败: %s', e?.message || e));
+      // 索引同步不在这里跑：syncNotes 是同步的，会把 Electron 主线程堵住数秒，
+      // 连带推迟窗口 ready-to-show（用户看到的就是「打开就卡住」）。
+      // 改由 main.ts 在窗口显示后调 bootstrapKbIndex()。
       resolve({ ok: true, port });
     });
   });
+}
+
+/**
+ * 笔记索引 bootstrap（窗口显示后调用）：差量同步 + 文件监听 + 应用内对话 FTS 回填。
+ * 与 MCP server 启动解耦——MCP 先起来也能用，只是索引还没建好时检索命中会少。
+ */
+export async function bootstrapKbIndex(reason = '启动'): Promise<{ projects: number; indexed: number; removed: number; total: number; scanned: number; missingBefore: number }> {
+  const r = await refreshIndex();
+  logger.info('[KbIndex] 笔记索引就绪（%s）：%d 个项目 / %d 篇（更新 %d，清理 %d，补齐前缺口 %d）',
+    reason, r.projects, r.total, r.indexed, r.removed, r.missingBefore);
+  // 应用内对话 FTS 回填：只做一次，再延后 2s 让启动高峰过去
+  setTimeout(() => {
+    try { ensureChatIndex(); } catch (e: any) { logger.error('[KbMcp] 对话索引回填失败: %s', e?.message || e); }
+  }, 2000);
+  return r;
 }
 
 export async function stopKbMcpServer(): Promise<void> {
@@ -225,6 +235,6 @@ export function kbServerStatus() {
 }
 
 /** 手动重建索引（UI 按钮 / IPC 用） */
-export async function manualReindex(): Promise<{ projects: number; indexed: number; removed: number; total: number }> {
+export async function manualReindex(): Promise<{ projects: number; indexed: number; removed: number; total: number; scanned: number; missingBefore: number }> {
   return reindexNotes();
 }

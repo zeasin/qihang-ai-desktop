@@ -1,7 +1,7 @@
 <!--
-  RadarAllView —— 会话档案页（全部对话记录）
-  浏览雷达沉淀的所有会话：工具筛选 + 全文搜索 + 分页；点击行进入会话详情。
-  「摘要」视图：所有已提炼摘要按提炼时间倒序卡片展示，支持摘要/标题关键词搜索。
+  RadarAllView —— 会话档案页（AI 会话：摘要为主，原始对话为辅）
+  默认展示「摘要」视图：所有已提炼摘要按提炼时间倒序卡片展示，支持摘要/标题关键词搜索、按筛选批量重摘；
+  切到「原始对话」可浏览雷达沉淀的全部会话（工具筛选 + 全文搜索 + 分页），点击行进入会话详情。
   数据全部来自本地 radar 库（API.radar.sessions / API.radar.summaries）。
 -->
 <template>
@@ -12,9 +12,11 @@
           <AppIcon name="chevron-right" :size="13" style="transform: rotate(180deg);" />
         </button>
         <div>
-          <h1>会话档案</h1>
+          <h1>{{ viewMode === 'summaries' ? 'AI 会话摘要' : '原始对话记录' }}</h1>
           <div class="text-muted header-sub">
-            {{ viewMode === 'sessions' ? `雷达沉淀的全部 AI 工具对话 · 共 ${total} 个会话` : `已提炼 AI 会话摘要 · 共 ${total} 条` }}
+            {{ viewMode === 'summaries'
+              ? `这里是 AI 提炼过的会话摘要，不是原始对话 · 共 ${total} 条 · 点卡片看摘要详情，可再跳原文`
+              : `雷达采集的原始对话列表 · 共 ${total} 个会话 · 点行看消息全文` }}
           </div>
         </div>
       </div>
@@ -25,6 +27,15 @@
         :placeholder="viewMode === 'sessions' ? '全文搜索所有对话…' : '搜索摘要与标题…'"
         @input="onSearchInput"
       >
+      <button
+        class="btn btn-secondary btn-sm backfill-btn"
+        :disabled="backfilling"
+        title="笔记库里的会话摘要文件如果还没入库，这个列表就看不到它们。点此扫描笔记库，把缺的补进会话库"
+        @click="backfillSessions"
+      >
+        <AppIcon :name="backfilling ? 'loader' : 'download'" :size="13" />
+        {{ backfilling ? '扫描中…' : (gapCount > 0 ? `补齐入库 ${gapCount}` : '补齐入库') }}
+      </button>
     </div>
 
     <!-- 工具筛选 + 视图切换 -->
@@ -37,8 +48,9 @@
         @click="setToolFilter(t.key)"
       >{{ t.label }}</button>
       <span class="view-sep"></span>
-      <button class="filter-chip" :class="{ on: viewMode === 'sessions' }" @click="setViewMode('sessions')">会话</button>
+      <span class="view-label text-muted">看</span>
       <button class="filter-chip" :class="{ on: viewMode === 'summaries' }" @click="setViewMode('summaries')">摘要</button>
+      <button class="filter-chip" :class="{ on: viewMode === 'sessions' }" @click="setViewMode('sessions')">原始对话</button>
       <template v-if="viewMode === 'summaries'">
         <span v-if="regenTip" class="regen-tip text-muted" :class="{ err: regenTipErr }">{{ regenTip }}</span>
         <button
@@ -80,6 +92,7 @@
     <div v-else ref="tableEl" class="summary-list">
       <div v-for="s in rows" :key="s.tool + '/' + s.sessionId" class="summary-card" @click="openSummary(s)">
         <div class="sc-head">
+          <span class="badge badge-primary sc-badge">摘要</span>
           <span class="sm-tool">{{ toolLabel(s.tool) }}</span>
           <span class="sc-title">
             <template v-for="(seg, i) in hlSegments(s.title || '（无标题）')" :key="i"><mark v-if="seg.hit" class="hl">{{ seg.t }}</mark><template v-else>{{ seg.t }}</template></template>
@@ -99,7 +112,7 @@
     <!-- 分页（会话搜索模式下为全量结果，无分页；摘要模式搜索也走后端分页） -->
     <div v-if="total > 0 && (viewMode === 'summaries' || !keyword.trim())" class="pager">
       <button class="btn btn-secondary btn-sm" :disabled="page <= 1" @click="goPage(page - 1)">上一页</button>
-      <span class="text-muted pager-info">第 {{ page }} / {{ totalPages }} 页</span>
+      <span class="text-muted pager-info">共 {{ total }} {{ viewMode === 'summaries' ? '条' : '个会话' }} · 第 {{ page }} / {{ totalPages }} 页</span>
       <button class="btn btn-secondary btn-sm" :disabled="page >= totalPages" @click="goPage(page + 1)">下一页</button>
     </div>
   </div>
@@ -133,8 +146,46 @@ const toolFilter = ref('');
 const keyword = ref('');
 const loading = ref(false);
 const tableEl = ref<HTMLElement | null>(null);
-const viewMode = ref<'sessions' | 'summaries'>('sessions');
+const viewMode = ref<'sessions' | 'summaries'>('summaries'); // 摘要为主，原始对话为辅
 let searchTimer: number | undefined;
+
+/** 笔记库里有、还没入库的会话文件数（>0 时按钮上带数字） */
+const gapCount = ref(0);
+const backfilling = ref(false);
+
+/** 探测未入库数量（只读） */
+async function loadGap() {
+  try {
+    const r: any = await API.kb.gap();
+    gapCount.value = (Number(r?.notes) || 0) + (Number(r?.sessions) || 0);
+  } catch { gapCount.value = 0; }
+}
+
+/** 扫描笔记库并补齐入库：笔记库里有、会话库没记录的文件补进会话库 */
+async function backfillSessions() {
+  if (backfilling.value) return;
+  backfilling.value = true;
+  try {
+    const r: any = await API.kb.backfill();
+    if (!r?.ok) {
+      alert('补齐失败：' + (r?.error || '未知错误'));
+      return;
+    }
+    const before = r.before || { notes: 0, sessions: 0 };
+    const after = r.after || { notes: 0, sessions: 0 };
+    gapCount.value = (Number(after.notes) || 0) + (Number(after.sessions) || 0);
+    const beforeAll = (Number(before.notes) || 0) + (Number(before.sessions) || 0);
+    const afterAll = (Number(after.notes) || 0) + (Number(after.sessions) || 0);
+    alert(beforeAll === 0
+      ? `扫描完成：笔记库里的文件都已入库（${r.index?.total ?? 0} 篇笔记、${before.sessions} 条会话），没有需要补的`
+      : `补齐完成：补进 ${beforeAll - afterAll} 个（笔记 ${before.notes} 个、会话 ${before.sessions} 条）；仍未入库 ${afterAll} 个`);
+    await load();
+  } catch (e: any) {
+    alert('补齐失败：' + (e?.message || e));
+  } finally {
+    backfilling.value = false;
+  }
+}
 
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize)));
 
@@ -286,7 +337,10 @@ function shortDir(dir: string): string {
   return parts.length > 2 ? parts.slice(-2).join('/') : d;
 }
 
-onMounted(load);
+onMounted(() => {
+  load();
+  void loadGap();
+});
 </script>
 
 <style scoped>
@@ -318,6 +372,7 @@ onMounted(load);
   padding: 5px 7px;
 }
 .search-input { width: 260px; font-size: 12.5px; }
+.backfill-btn { flex-shrink: 0; display: inline-flex; align-items: center; gap: 5px; }
 
 .filter-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .filter-chip {
@@ -334,6 +389,7 @@ onMounted(load);
 .filter-chip:hover { color: var(--text-primary); border-color: var(--text-muted); }
 .filter-chip.on { background: var(--primary); border-color: var(--primary); color: #fff; font-weight: 600; }
 .view-sep { width: 1px; height: 16px; background: var(--border); margin: 0 4px; flex-shrink: 0; }
+.view-label { font-size: 12px; flex-shrink: 0; }
 .regen-btn { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; }
 .regen-tip { font-size: 12px; }
 .regen-tip.err { color: var(--danger); }
@@ -358,6 +414,7 @@ onMounted(load);
 }
 .summary-card:hover { border-color: var(--primary); }
 .sc-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+.sc-badge { flex-shrink: 0; font-size: 10px; padding: 1px 6px; }
 .sc-title { flex: 1; min-width: 0; font-weight: 600; color: var(--text-primary); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sc-ts { font-family: var(--font-mono); font-size: 11px; flex-shrink: 0; }
 .sc-body { font-size: 12px; line-height: 1.7; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }

@@ -2,8 +2,8 @@
  * 雷达提炼层②：AI 会话摘要（主进程）。暂存稿 + 轮次闭合相结合。
  *  - 暂存稿（realtime）：会话收口（idle）触发，只要有新内容就「滚动修订」radar_session.summary——
  *    旧摘要 + 新增片段增量更新，单次成本 ∝ 新增量，摘要跟随会话最新状态（问雷达/检索随时可用）；
- *    只写暂存稿，不闭合轮次、不落盘导出；
- *  - 轮次闭合（finalize）：只有闭合才产生不可变定稿（radar_session_round 一行）并导出笔记库。
+ *    只写暂存稿不闭合轮次；暂存稿同步落盘（draft：只刷文件顶部摘要卡，不追加轮次时间线）；
+ *  - 轮次闭合（finalize）：只有闭合才产生不可变定稿（radar_session_round 一行）并把定稿刷进笔记库文件。
  *    闭合事件三类：① 手动存档（冻结）立即；② 日界闭合——工作结束于今天之前的未闭合内容自动闭合；
  *    ③ 搁置静默兜底（与②统一由补摘扫描处理）。
  *  - 轮次游标：MAX(round.to_msg)（存档会话至少推进到终稿位置），游标之后的内容属于
@@ -17,7 +17,7 @@
  */
 import { agentRadar } from '../services/agent-radar';
 import { generateWithPi } from '../services/ai-tools';
-import { reportSummaryNote } from './radar-note-save';
+import { reportSummaryNote, backfillSummaryNotes } from './radar-note-save';
 import logger from '../services/logger';
 import * as appConfig from '../services/app-config';
 
@@ -29,8 +29,9 @@ const DIGEST_FAILURE_LIMIT = 3;
 const DIGEST_FAILURE_COOLDOWN_MS = 30 * 60_000;
 const ROUND_WINDOW_MS = 7 * 86_400_000;      // 常规轮次回溯窗（非冻结会话）
 const BOOTSTRAP_WINDOW_MS = 3650 * 86_400_000; // 引导期全量回溯窗（10 年 ≈ 不设限）
-/** 轮次闭合引导游标：功能上线后的首次补摘扫描不设时间窗、全量回溯历史积压会话；
- *  跑完即写标记，此后恢复常规 7 天窗口（避免每次启动都重扫全部历史） */
+/** 轮次闭合引导：功能上线后的补摘扫描不设时间窗、全量回溯历史积压会话；
+ *  一轮扫到 0 才落标记（消化完才算完成，防止重启丢队列后历史积压永远扫不到），
+ *  此后恢复常规 7 天窗口（避免每次启动都重扫全部历史） */
 const ROUNDS_BOOTSTRAP_KEY = 'roundsBootstrapDone';
 const USER_CHARS = 300;       // 对话稿里用户消息截断（用户输入是摘要的核心素材，给足）
 const AI_CHARS = 400;         // AI 输出截断：太短会把结论拦腰截掉，总量由 MAX_TRANS_CHARS 兜住
@@ -66,7 +67,7 @@ interface DigestTask { tool: string; sessionId: string; at: number; mode: Digest
  * 摘要触发分两种（相结合）：
  *  - realtime：会话收口（idle）触发，只要有新内容就「滚动修订」暂存稿——不重读全文，只把
  *    旧摘要 + 新增片段喂给 AI 增量更新（单次成本 ∝ 新增量），摘要始终贴近会话最新状态，
- *    服务问雷达/检索等随时消费方；不闭合轮次、不落盘导出；
+ *    服务问雷达/检索等随时消费方；不闭合轮次；暂存稿以 draft 落盘（只刷文件顶部摘要卡）；
  *  - finalize：轮次闭合——手动存档立即，或补摘扫描发现「游标之后还有未定稿内容且工作
  *    已结束于今天之前」（日界/搁置兜底）时，把新片段提炼成定稿并闭合一轮。
  */
@@ -100,6 +101,17 @@ export function startRadarDigest(): void {
 
 function runBackfill(reason: string): void {
   if (Date.now() < digestCircuitOpenUntil) return;
+  // 存量补落盘先行：把补摘扫描永远够不到的断链会话（旧冻结存档 / 出窗老会话）补成正本并推进
+  // 游标，之后的未闭合扫描就不会再捞它们触发无谓的 AI 重摘（幂等：指纹/文件在即跳过）
+  try {
+    const stock = backfillSummaryNotes();
+    if (stock.written || stock.marked || stock.failed) {
+      logger.info('[RadarDigest] 存量摘要补落盘（%s）: 扫描 %s 条，新建 %s，补指纹 %s，补快照 %s，失败 %s',
+        reason, stock.checked, stock.written, stock.marked, stock.snapshots, stock.failed);
+    }
+  } catch (e: any) {
+    logger.warn('[RadarDigest] 存量摘要补落盘失败（%s）: %s', reason, e?.message || e);
+  }
   try {
     const n = backfillSummaries();
     if (n) logger.info('[RadarDigest] 自动补摘入队 %s 个会话（%s）', n, reason);
@@ -141,8 +153,15 @@ export function backfillSummaries(): number {
     for (const r of rounds) enqueue(r.tool, r.sessionId, true, 'finalize');
     unclosed = rounds.length;
     if (!bootstrapped) {
-      appConfig.saveConfig({ roundsBootstrapDone: true });
-      logger.info('[RadarDigest] 轮次闭合引导：首次扫描全量回溯 %s 个历史会话（此后走 %s 天窗口）', unclosed, ROUND_WINDOW_MS / 86_400_000);
+      // 引导标记收敛：等历史积压真正消化完（一轮扫描扫不到未闭合会话）才落标记。
+      // 此前「扫描即写标记」：标记落了而内存队列还没消化，应用重启清空队列后，
+      // 出窗的历史会话永远扫不到（2026-12-18 复盘的断链根因）。
+      if (unclosed) {
+        logger.info('[RadarDigest] 轮次闭合引导：全量回溯扫描到 %s 个未闭合会话（消化完毕前不落引导标记）', unclosed);
+      } else {
+        appConfig.saveConfig({ roundsBootstrapDone: true });
+        logger.info('[RadarDigest] 轮次闭合引导完成：历史积压已清零，此后走 %s 天窗口', ROUND_WINDOW_MS / 86_400_000);
+      }
     }
   } catch { /* 轮次表未迁移（只读连接早于 worker 迁移打开）时跳过 */ }
   if (queue.length) void pump();
@@ -399,7 +418,14 @@ export async function digestOne(tool: string, sessionId: string, mode: DigestMod
   agentRadar.saveSummary(tool, sessionId, finalText, msgCount, parseCategory(summary));
   const title = upgradeTitle(tool, sessionId, summary, info.title || '');
   if (mode === 'realtime') {
-    // 实时模式只滚动暂存稿：不闭合轮次、不落盘导出（导出闸门 = 闭合定稿）
+    // 实时模式：滚动暂存稿 + 暂存稿落盘（draft：只刷文件顶部摘要卡，不闭合轮次、不追加时间线；
+    // 人工改过的文件自动跳过）。时间线里的 R 轮仍只有闭合定稿才产生。
+    reportSummaryNote(
+      { tool, sessionId, title, projectDir: info.projectDir || '', sourceUpdatedAt: info.sourceUpdatedAt || 0 },
+      summary,
+      false,
+      true,
+    );
     logger.info('[RadarDigest] 暂存稿滚动更新: %s/%s %s字', tool, sessionId.slice(0, 24), summary.length);
     return;
   }

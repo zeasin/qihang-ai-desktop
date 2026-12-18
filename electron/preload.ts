@@ -72,6 +72,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     remove: (id: number) => ipcRenderer.invoke('kb:remove', { id }),
     search: (dir: string, query: string) => ipcRenderer.invoke('kb:search', { dir, query }),
     setDefault: (id: number) => ipcRenderer.invoke('kb:setDefault', { id }),
+    /** 缺口报告：笔记库有文件但 SQLite 没记录的数量与清单 */
+    gap: () => ipcRenderer.invoke('kb:gap'),
+    /** 一键补齐：把笔记库里有、SQLite 里缺的文件补进索引/会话表 */
+    backfill: () => ipcRenderer.invoke('kb:backfill'),
     getDefault: () => ipcRenderer.invoke('kb:getDefault'),
     ensureLayout: () => ipcRenderer.invoke('kb:ensureLayout'),
   },

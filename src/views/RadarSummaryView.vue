@@ -22,7 +22,6 @@
         </div>
       </div>
       <div class="header-actions">
-        <span v-if="noteTip" class="rs-tip text-muted" :class="{ err: noteTipErr }">{{ noteTip }}</span>
         <button class="btn btn-secondary btn-sm" :disabled="openingNote" title="在笔记中打开这份摘要的正本文件（人工修改会被保留）" @click="openNoteFile">
           <AppIcon name="file-text" :size="13" />{{ openingNote ? '定位中…' : '打开摘要文件' }}
         </button>
@@ -35,6 +34,10 @@
 
     <!-- 正文：居中阅读列 -->
     <div class="rsummary-body">
+      <div v-if="noteTip" class="rs-notice" :class="{ err: noteTipErr }">
+        <AppIcon name="circle-help" :size="14" />
+        <span>{{ noteTip }}</span>
+      </div>
       <div v-if="!info && !loading" class="state-note">
         <p class="text-muted">会话不存在或链接无效。</p>
         <button class="btn btn-secondary btn-sm" @click="goBack">返回</button>
@@ -163,19 +166,47 @@ onMounted(async () => {
   height: 100%;
   min-height: 0;
 }
-.sh-title { font-size: 15px; font-weight: 600; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 52vw; }
-.sh-sub { display: flex; align-items: center; gap: 8px; font-size: 12px; margin-top: 2px; }
+.content-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 4px 4px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.sh-left { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
+.back-btn { flex-shrink: 0; margin-top: 2px; }
+.sh-info { min-width: 0; }
+.sh-title { font-size: 18px; font-weight: 650; line-height: 1.4; margin: 0; color: var(--text-primary); }
+.sh-sub { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 12px; margin-top: 6px; color: var(--text-muted); }
+.sh-sub > span + span::before { content: '·'; margin-right: 8px; color: var(--text-muted); opacity: 0.7; }
 .tool-tag { font-weight: 600; color: var(--text-primary); }
 .rs-ts { font-family: var(--font-mono); font-size: 11px; }
-.rs-dir { max-width: 260px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.rs-tip { font-size: 12px; }
-.rs-tip.err { color: var(--danger); }
+.rs-dir { max-width: 280px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: var(--font-mono); font-size: 11px; }
+.header-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; flex-shrink: 0; align-self: center; }
+
+/* 「打开摘要文件」失败的提示：正文顶部一条，不挤在按钮行里 */
+.rs-notice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 900px;
+  margin: 0 auto 14px;
+  padding: 7px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.rs-notice.err { border-color: var(--danger); color: var(--danger); }
 
 .rsummary-body {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 20px 0 40px;
+  padding: 24px 24px 48px;
+  box-sizing: border-box;
 }
 .state-note {
   max-width: 640px;
@@ -188,29 +219,40 @@ onMounted(async () => {
 }
 
 .summary-article {
-  max-width: 720px;
+  max-width: 900px;
+  width: 100%;
   margin: 0 auto;
-  padding: 0 20px;
+  box-sizing: border-box;
 }
 .sum-tag {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 8px;
   font-size: 12px;
   font-weight: 600;
-  color: var(--text-primary);
-  margin-bottom: 10px;
+  color: var(--primary);
+  white-space: nowrap;
+  margin-bottom: 12px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--primary-soft);
 }
-.sum-tag .bar { width: 3px; height: 13px; border-radius: 2px; background: var(--primary); }
+.sum-tag .bar { display: none; }
 .sum-body {
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--surface);
-  padding: 18px 22px;
-  font-size: 13.5px;
-  line-height: 1.85;
+  padding: 24px 30px;
+  font-size: 14px;
+  line-height: 1.9;
+  color: var(--text-primary);
 }
-.archive-tag { margin-top: 22px; }
+.sum-body :deep(p) { margin: 0 0 14px; }
+.sum-body :deep(p:last-child) { margin-bottom: 0; }
+.sum-body :deep(strong) { color: var(--text-primary); font-weight: 650; }
+.sum-body :deep(code) { font-family: var(--font-mono); font-size: 12.5px; padding: 1px 5px; border-radius: 4px; background: var(--surface-2, var(--hover)); }
+.sum-body :deep(ul), .sum-body :deep(ol) { margin: 0 0 14px; padding-left: 20px; }
+.archive-tag { margin-top: 24px; }
 .archive-body {
   background: var(--surface-2, var(--surface));
   color: var(--text-secondary);

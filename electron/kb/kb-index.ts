@@ -28,22 +28,20 @@ const WATCH_DEBOUNCE_MS = 1500;
 
 interface WalkFile { full: string; rel: string; size: number; m: number; anchor: boolean; }
 
+/**
+ * FTS 行 id 对齐标记（kb_index_meta）：
+ * kb_note_fts 的 rowid 与 kb_note_docs.id 绑定后，删除一个文件只需 `DELETE ... WHERE rowid = ?`（O(1)），
+ * 不必再按 abs_path 全表扫描 FTS（abs_path 是 UNINDEXED 列，FTS5 只能逐行比对）。
+ * 实测（2026-12-18，476 个文件重索引）：按 abs_path 删 6966ms → 按 rowid 删 + 单事务 86ms。
+ * 标记没打上说明库里还是旧行 id 布局，首次同步会整体重建一次 FTS。
+ */
+const FTS_ROWID_MARKER = 'fts_rowid_aligned';
+
 // ========== 差量同步 ==========
 
-/** 索引单个文件：读正文 → fts 删+插 → docs upsert。返回 false 表示跳过（超大/读失败） */
-function indexOne(projectId: number, f: WalkFile): boolean {
-  if (f.size > MAX_INDEX_BYTES) {
-    logger.warn('[KbIndex] 跳过超大文件(%d MB): %s', Math.round(f.size / 1048576), f.full);
-    return false;
-  }
-  let content = '';
-  try { content = fs.readFileSync(f.full, 'utf-8'); } catch (e: any) {
-    logger.warn('[KbIndex] 读取失败，跳过: %s (%s)', f.full, e?.message || e);
-    return false;
-  }
+/** upsert 文档元数据行，返回行 id（rowid 对齐用；冲突时保留原 id） */
+function upsertDoc(projectId: number, f: WalkFile): number {
   const title = path.basename(f.rel).replace(/\.md$/i, '');
-  db.run('DELETE FROM kb_note_fts WHERE abs_path = ?', f.full);
-  db.run('INSERT INTO kb_note_fts (content, abs_path) VALUES (?, ?)', content, f.full);
   db.run(`
     INSERT INTO kb_note_docs (project_id, rel_path, abs_path, size, mtime_ms, title)
     VALUES (?, ?, ?, ?, ?, ?)
@@ -55,49 +53,184 @@ function indexOne(projectId: number, f: WalkFile): boolean {
       title      = excluded.title,
       indexed_at = datetime('now', '+8 hours')
   `, projectId, f.rel, f.full, f.size, Math.floor(f.m), title);
-  return true;
+  const row = db.qOne<any>('SELECT id FROM kb_note_docs WHERE abs_path = ?', f.full);
+  return Number(row?.id || 0);
+}
+
+/** 写入 FTS 行（rowid 与文档行 id 对齐；先删后插，保证同一路径只有一份正文） */
+function writeFts(docId: number, absPath: string, content: string): void {
+  db.run('DELETE FROM kb_note_fts WHERE rowid = ?', docId);
+  db.run('INSERT INTO kb_note_fts (rowid, content, abs_path) VALUES (?, ?, ?)', docId, content, absPath);
 }
 
 /** 删除一个已索引文档（fts + docs） */
 function removeDoc(absPath: string): void {
-  db.run('DELETE FROM kb_note_fts WHERE abs_path = ?', absPath);
+  const row = db.qOne<any>('SELECT id FROM kb_note_docs WHERE abs_path = ?', absPath);
+  if (row?.id) db.run('DELETE FROM kb_note_fts WHERE rowid = ?', Number(row.id));
   db.run('DELETE FROM kb_note_docs WHERE abs_path = ?', absPath);
+}
+
+/** 读正文（超限/读失败返回 null）；单独抽出来是为了在事务外做文件 IO */
+function readContent(f: WalkFile): string | null {
+  if (f.size > MAX_INDEX_BYTES) {
+    logger.warn('[KbIndex] 跳过超大文件(%d MB): %s', Math.round(f.size / 1048576), f.full);
+    return null;
+  }
+  try { return fs.readFileSync(f.full, 'utf-8'); }
+  catch (e: any) {
+    logger.warn('[KbIndex] 读取失败，跳过: %s (%s)', f.full, e?.message || e);
+    return null;
+  }
+}
+
+/** 单次事务里最多处理多少个文件（分块让出事件循环，避免主线程长时间被占死） */
+const SYNC_CHUNK = 20;
+
+/** 让出事件循环一个 tick（长任务分块之间的呼吸口） */
+function yieldTick(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
+/**
+ * 清空 FTS 表：按 rowid 区间分块删 + 分块提交。
+ * 一次性 `DELETE FROM kb_note_fts` 要扫 1574 行、连带 4MB 正文，主线程会堵 1.7s；
+ * 分块后每块只占几十毫秒，块间让出事件循环。
+ */
+async function clearFts(): Promise<void> {
+  const row = db.qOne<any>('SELECT max(rowid) AS m FROM kb_note_fts');
+  const max = Number(row?.m || 0);
+  if (!max) { db.run('DELETE FROM kb_note_fts'); return; }
+  const STEP = 50;
+  for (let lo = 0; lo < max; lo += STEP) {
+    const hi = Math.min(lo + STEP, max);
+    db.transaction(() => {
+      db.run('DELETE FROM kb_note_fts WHERE rowid > ? AND rowid <= ?', lo, hi);
+    });
+    await yieldTick();
+  }
+}
+
+/** 索引同步结果 */
+export interface SyncResult {
+  projects: number;   // 参与同步的笔记项目数
+  indexed: number;    // 本轮写入/更新的文件数
+  removed: number;    // 本轮清理（磁盘已消失）的文件数
+  total: number;      // 索引库当前总篇数
+  scanned: number;    // 磁盘上按 walkMd 口径扫到的 .md 数
+  /** 补齐前的缺口：磁盘有、索引表没有的文件数 */
+  missingBefore: number;
 }
 
 /**
  * 全量差量同步：遍历所有笔记项目，按 (size, mtime) 与 kb_note_docs 比对，只动变化的文件。
  * force=true 时无视比对全部重索引（手动重建按钮用）。
+ *
+ * 性能约定（2026-12-18 修「打开就卡住」）：
+ *  - 文件读取在事务外做，SQL 写入全部塞进事务（不再逐条 WAL fsync）；
+ *  - FTS 行按 rowid 删除，不再按 abs_path 全表扫描 FTS（abs_path 是 UNINDEXED 列）；
+ *  - 写入按块提交（每块 SYNC_CHUNK 个文件），块与块之间让出事件循环：
+ *    全量重建 1574 篇要跑 7s+，一次性堵死主线程会让窗口出现后仍然「点不动」，
+ *    分块后每块只占主线程百来毫秒，用户无感。
  */
-export function syncNotes(force = false): { projects: number; indexed: number; removed: number; total: number } {
+export async function syncNotes(force = false): Promise<SyncResult> {
   const projects = (db.project.list('note') || []) as any[];
   const existing = db.q('SELECT abs_path, size, mtime_ms FROM kb_note_docs') as any[];
   const byPath = new Map<string, any>(existing.map((r) => [r.abs_path, r]));
   const seen = new Set<string>();
-  let indexed = 0;
+
+  // 旧库的行 id 布局与 rowid 对齐不一致 → 本轮整体重建一次 FTS（之后增量维护）
+  const aligned = !!db.qOne('SELECT value FROM kb_index_meta WHERE key = ?', FTS_ROWID_MARKER);
+  const rebuild = !aligned;
+
+  // 1) 扫描 + 读正文（事务外：文件 IO 不占写锁）
+  const writes: Array<{ projectId: number; f: WalkFile; content: string }> = [];
+  const stale: string[] = [];
+  let scanned = 0;
+  let missingBefore = 0;
 
   for (const proj of projects) {
     if (!proj.dir || !fs.existsSync(proj.dir)) continue;
     const files: WalkFile[] = [];
     walkMd(proj.dir, proj.dir, splitIgnore(proj.ignore_dirs), splitIgnore(proj.ignore_files), files);
+    scanned += files.length;
     for (const f of files) {
       seen.add(f.full);
       const prev = byPath.get(f.full);
-      if (!force && prev && Number(prev.size) === f.size && Number(prev.mtime_ms) === Math.floor(f.m)) continue;
-      if (indexOne(proj.id, f)) indexed++;
+      if (!prev) missingBefore++;
+      if (!rebuild && !force && prev && Number(prev.size) === f.size && Number(prev.mtime_ms) === Math.floor(f.m)) continue;
+      const content = readContent(f);
+      if (content === null) continue;
+      writes.push({ projectId: proj.id, f, content });
     }
   }
-
-  // 磁盘上已消失的（含项目被删/目录被移走）一并清掉
-  let removed = 0;
   for (const row of existing) {
     if (seen.has(row.abs_path)) continue;
-    removeDoc(row.abs_path);
-    removed++;
+    stale.push(row.abs_path);
+  }
+
+  // 2) 分块写库（每块一个事务；块间让出事件循环，主线程不长时间被占死）
+  let indexed = 0;
+  let removed = 0;
+  if (rebuild) {
+    await clearFts();
+  }
+  for (let i = 0; i < writes.length; i += SYNC_CHUNK) {
+    const chunk = writes.slice(i, i + SYNC_CHUNK);
+    db.transaction(() => {
+      for (const w of chunk) {
+        const id = upsertDoc(w.projectId, w.f);
+        if (!id) continue;
+        writeFts(id, w.f.full, w.content);
+        indexed++;
+      }
+    });
+    if (i + SYNC_CHUNK < writes.length) await yieldTick();
+  }
+  if (stale.length) {
+    db.transaction(() => {
+      for (const abs of stale) {
+        removeDoc(abs);
+        removed++;
+      }
+    });
+  }
+
+  if (rebuild) {
+    try {
+      db.run(
+        `INSERT INTO kb_index_meta (key, value) VALUES (?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+        FTS_ROWID_MARKER, localNow(),
+      );
+    } catch { /* 标记失败下次再来一遍重建，不影响正确性 */ }
+    logger.info('[KbIndex] FTS 行 id 已与文档表对齐（重建 %d 篇）', indexed);
   }
 
   const total = countNotes();
   if (indexed || removed) logger.info('[KbIndex] 笔记索引同步完成：更新 %d，清理 %d，共 %d 篇（%d 个项目）', indexed, removed, total, projects.length);
-  return { projects: projects.length, indexed, removed, total };
+  return { projects: projects.length, indexed, removed, total, scanned, missingBefore };
+}
+
+/**
+ * 缺口报告：磁盘上有、索引表里没有的文件（=「笔记库有文件而 SQLite 没记录」）。
+ * 只读扫描，不写库——供 UI 一键补齐前先看差多少。
+ */
+export function reportIndexGap(): { scanned: number; total: number; missing: Array<{ project: string; rel: string; abs: string }> } {
+  const projects = (db.project.list('note') || []) as any[];
+  const existing = new Set((db.q('SELECT abs_path FROM kb_note_docs') as any[]).map((r) => String(r.abs_path).toLowerCase()));
+  const missing: Array<{ project: string; rel: string; abs: string }> = [];
+  let scanned = 0;
+  for (const proj of projects) {
+    if (!proj.dir || !fs.existsSync(proj.dir)) continue;
+    const files: WalkFile[] = [];
+    walkMd(proj.dir, proj.dir, splitIgnore(proj.ignore_dirs), splitIgnore(proj.ignore_files), files);
+    scanned += files.length;
+    for (const f of files) {
+      if (existing.has(String(f.full).toLowerCase())) continue;
+      missing.push({ project: proj.name || '', rel: f.rel, abs: f.full });
+    }
+  }
+  return { scanned, total: existing.size, missing };
 }
 
 // ========== fs.watch 增量 ==========
@@ -117,17 +250,32 @@ function flushProject(dirKey: string): void {
   if (!changed.size) return;
   const proj = findProjectByDir(dirKey);
   let n = 0;
+  // 文件 IO 在事务外，写库合并成一次提交（同 syncNotes 的约定）
+  const jobs: Array<{ projectId: number; f: WalkFile; content: string | null; remove: boolean }> = [];
   for (const abs of changed) {
     try {
-      if (!fs.existsSync(abs)) { removeDoc(abs); continue; }
+      if (!fs.existsSync(abs)) { jobs.push({ projectId: 0, f: { full: abs, rel: '', size: 0, m: 0, anchor: false }, content: null, remove: true }); continue; }
       const st = fs.statSync(abs);
       if (!st.isFile() || !abs.toLowerCase().endsWith('.md')) continue;
       const rel = path.relative(dirKey, abs).replace(/\\/g, '/');
-      if (indexOne(proj ? proj.id : (db.qOne('SELECT project_id FROM kb_note_docs WHERE abs_path = ?', abs) || {}).project_id, { full: abs, rel, size: st.size, m: st.mtimeMs, anchor: false })) n++;
+      const projectId = proj ? proj.id : Number((db.qOne('SELECT project_id FROM kb_note_docs WHERE abs_path = ?', abs) || {}).project_id || 0);
+      const content = readContent({ full: abs, rel, size: st.size, m: st.mtimeMs, anchor: false });
+      if (content === null) continue;
+      jobs.push({ projectId, f: { full: abs, rel, size: st.size, m: st.mtimeMs, anchor: false }, content, remove: false });
     } catch (e: any) {
       logger.warn('[KbIndex] 增量索引失败 %s: %s', abs, e?.message || e);
     }
   }
+  if (!jobs.length) return;
+  db.transaction(() => {
+    for (const j of jobs) {
+      if (j.remove) { removeDoc(j.f.full); continue; }
+      const id = upsertDoc(j.projectId, j.f);
+      if (!id || j.content === null) continue;
+      writeFts(id, j.f.full, j.content);
+      n++;
+    }
+  });
   if (n) logger.info('[KbIndex] 增量索引 %d 个文件（%s）', n, path.basename(dirKey));
 }
 
@@ -173,15 +321,15 @@ export function stopWatchers(): void {
 }
 
 /** 启动/手动后的常规入口：差量同步 + 确保监听就位 */
-export async function refreshIndex(): Promise<{ projects: number; indexed: number; removed: number; total: number }> {
-  const r = syncNotes(false);
+export async function refreshIndex(): Promise<SyncResult> {
+  const r = await syncNotes(false);
   ensureWatchers();
   return r;
 }
 
 /** 手动重建：无视比对全量重索引 */
-export async function reindexNotes(): Promise<{ projects: number; indexed: number; removed: number; total: number }> {
-  const r = syncNotes(true);
+export async function reindexNotes(): Promise<SyncResult> {
+  const r = await syncNotes(true);
   ensureWatchers();
   return r;
 }

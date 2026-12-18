@@ -925,14 +925,24 @@ export class RadarDb {
    * 反查本机 radar.db 补 frontmatter.id；查不到返回 null，升级后 id 留空、不进影子索引）。
    */
   findSessionByTag(tool: string, tag: string): { sessionId: string; summary: string } | null {
-    const t = String(tag || '').replace(/[%_]/g, '').trim();
+    // 短锚口径 = session_id 去掉非字母数字后的前 8 位（与文件名锚 sessionTag 同款）。
+    // 此前用 LIKE 'tag%' 前缀匹配：mvs_…/sess_… 等带分隔符的 id 永远匹配不上（锚已把
+    // 分隔符剥掉），导致结构升级反查全部落空、frontmatter.id 留空。按工具取行后 JS 侧比对。
+    const t = String(tag || '').replace(/[^a-zA-Z0-9]/g, '').slice(0, 8).toLowerCase();
     if (!tool || !t) return null;
     try {
-      const row = this.db.prepare(
-        `SELECT session_id, summary FROM radar_session
-         WHERE tool = ? AND session_id LIKE ? ORDER BY source_updated_at DESC LIMIT 1`,
-      ).get(tool, `${t}%`) as any;
-      return row ? { sessionId: String(row.session_id), summary: String(row.summary || '') } : null;
+      const rows = this.db.prepare(
+        'SELECT session_id, summary FROM radar_session WHERE tool = ?',
+      ).all(tool) as any[];
+      for (const r of rows) {
+        const sid = String(r.session_id || '');
+        if (!sid) continue;
+        const sidTag = sid.replace(/[^a-zA-Z0-9]/g, '').slice(0, 8).toLowerCase();
+        if ((sidTag && sidTag.startsWith(t)) || sid.toLowerCase().startsWith(t)) {
+          return { sessionId: sid, summary: String(r.summary || '') };
+        }
+      }
+      return null;
     } catch { return null; }
   }
 

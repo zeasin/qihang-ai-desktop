@@ -14,14 +14,12 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { SESSIONS_DIR, resolveNoteDir, getDefaultNoteRoot } from './note-layout';
-import { parseFrontmatter, parseTimeline, summaryNoteMark } from './radar-note-save';
+import { parseFrontmatter, parseTimeline, summaryNoteMark, extractTopSummary } from './radar-note-save';
 import { parseCategory } from './radar-digest';
 import type { NoteImportEntry } from './radar-db';
 import { upgradeLegacySummaryNotes } from './note-upgrade';
 import { agentRadar } from '../services/agent-radar';
 import logger from '../services/logger';
-
-const TIMELINE_HEADING = '## 轮次时间线';
 
 /** fs.watch 变更防抖（ms）：合并 bursts，也给编辑器完成写盘与同步盘拉取留时间 */
 const WATCH_DEBOUNCE_MS = 5_000;
@@ -39,24 +37,6 @@ function matchLabel(s: string): { ts: number; reason: string } | null {
   return Number.isFinite(ts) ? { ts, reason: (m[4] || '').trim() } : null;
 }
 
-/**
- * 正文首段（最新一轮定稿摘要卡）：跳过开头的标题行与引用行（`#` / `>`），
- * 取到「## 轮次时间线」之前的内容。摘要本身含标题或引用时内部行不受影响。
- */
-function extractTopSummary(body: string): string {
-  const s = String(body || '');
-  const idx = s.indexOf(TIMELINE_HEADING);
-  const top = (idx >= 0 ? s.slice(0, idx) : s).trim();
-  const lines = top.split(/\r?\n/);
-  let i = 0;
-  while (i < lines.length) {
-    const t = lines[i].trim();
-    if (!t || t.startsWith('#') || t.startsWith('>')) { i++; continue; }
-    break;
-  }
-  return lines.slice(i).join('\n').trim();
-}
-
 /** 解析单个会话文件为回填条目；结构不完整（缺 id/tool）返回 null */
 function parseSessionFile(abs: string): NoteImportEntry | null {
   let raw = '';
@@ -64,9 +44,20 @@ function parseSessionFile(abs: string): NoteImportEntry | null {
   const parsed = parseFrontmatter(raw);
   if (!parsed) return null;
   const fm = parsed.fm;
-  const sessionId = String(fm.id || '').trim();
   const tool = String(fm.tool || '').trim();
-  if (!sessionId || !tool) return null;  // 非会话正本（缺锚点）不回填
+  if (!tool) return null;  // 非会话正本（无工具线索）不回填
+  let sessionId = String(fm.id || '').trim();
+  if (!sessionId) {
+    // 旧格式升级产物 id 为空：先反查本机库补真实锚（升级轮会回写文件，此处兜底 watcher 场景）；
+    // 仍查不到 → 合成影子锚 `<短锚>-file`（sessionTag 取前 8 位仍是短锚，重摘定位/UI 跳转
+    // 依旧锚定本文件）：库中没有该会话行时补一行 origin='file' 影子记录供档案页/检索消费；
+    // 真实会话行日后出现（升级补全 id）后影子锚不再出现在 seenKeys，24h 宽限期后自然清理。
+    const tag = path.basename(abs).replace(/\.md$/i, '').split('-').pop() || '';
+    const usable = !!tag && tag !== 'nosid';
+    const hit = usable ? agentRadar.findSessionByTag(tool, tag) : null;
+    sessionId = hit?.sessionId || (usable ? `${tag}-file` : '');
+    if (!sessionId) return null;
+  }
   const body = raw.slice(parsed.bodyStart);
   const entries = parseTimeline(body);
   // 最新轮摘要卡 = 正文首段（UI 展示口径）；无时间线的旧格式退回最后一个时间线条目
@@ -109,6 +100,30 @@ export interface NoteImportResult {
 }
 
 /**
+ * 扫描会话目录并解析成回填条目（只读磁盘，幂等；runNoteImport 与缺口报告共用）。
+ * 返回条目 + seenKeys（工具/会话 id 组合，worker 端用它判断影子行是否消失）。
+ */
+function scanSessions(): { items: Array<{ file: string; entry: NoteImportEntry }>; entries: NoteImportEntry[]; seenKeys: string[] } {
+  const items: Array<{ file: string; entry: NoteImportEntry }> = [];
+  const entries: NoteImportEntry[] = [];
+  const seenKeys: string[] = [];
+  const dir = resolveNoteDir(SESSIONS_DIR);
+  if (!dir || !fs.existsSync(dir)) return { items, entries, seenKeys };
+  let names: string[] = [];
+  try { names = fs.readdirSync(dir).filter((f) => f.toLowerCase().endsWith('.md')); } catch { /* 目录暂不可读 */ }
+  for (const f of names) {
+    const abs = path.join(dir, f);
+    try { if (!fs.statSync(abs).isFile()) continue; } catch { continue; }
+    const e = parseSessionFile(abs);
+    if (!e) continue;
+    items.push({ file: f, entry: e });
+    entries.push(e);
+    seenKeys.push(`${e.tool}/${e.sessionId}`);
+  }
+  return { items, entries, seenKeys };
+}
+
+/**
  * 执行一轮回填（幂等，可随时重入）。扫描与解析在主进程（小文件、毫秒级），
  * 落库统一发 worker（异步 fire-and-forget，新增/更新/清理明细由 worker 记日志）；
  * worker 不在线（雷达未启用）时静默跳过。
@@ -118,18 +133,7 @@ export function runNoteImport(reason: string): NoteImportResult {
   try {
     const dir = resolveNoteDir(SESSIONS_DIR);
     if (!dir || !fs.existsSync(dir)) return { ...empty, skipped: '没有可用的笔记库会话目录' };
-    let files: string[] = [];
-    try { files = fs.readdirSync(dir).filter((f) => f.toLowerCase().endsWith('.md')); } catch { /* 目录暂不可读 */ }
-    const entries: NoteImportEntry[] = [];
-    const seenKeys: string[] = [];
-    for (const f of files) {
-      const abs = path.join(dir, f);
-      try { if (!fs.statSync(abs).isFile()) continue; } catch { continue; }
-      const e = parseSessionFile(abs);
-      if (!e) continue;
-      entries.push(e);
-      seenKeys.push(`${e.tool}/${e.sessionId}`);
-    }
+    const { entries, seenKeys } = scanSessions();
     // 目录没有可回填的文件也要跑清理：影子文件可能已全部同步删除（宽限期保护，不会立即删）
     if (!agentRadar.importSessionNotes(entries, seenKeys)) {
       return { ...empty, scanned: entries.length, skipped: '雷达服务未运行' };
@@ -139,6 +143,33 @@ export function runNoteImport(reason: string): NoteImportResult {
   } catch (e: any) {
     logger.warn('[NoteImport] 会话文件回填失败（%s）: %s', reason, e?.message || e);
     return { ok: false, scanned: 0, error: e?.message || String(e) };
+  }
+}
+
+/** 缺口报告：会话正本文件存在、但 radar.db 里查不到对应会话行的文件 */
+export interface SessionGap {
+  scanned: number;   // 解析成功的会话文件数
+  missing: Array<{ file: string; tool: string; sessionId: string }>;
+}
+
+/**
+ * 只读缺口报告（=「笔记库有文件而 SQLite 没记录」的一类）：
+ * 逐个会话文件比对 radar.db 的 radar_session 行，列出没有对应行的文件。
+ */
+export function reportSessionGap(): SessionGap {
+  const empty: SessionGap = { scanned: 0, missing: [] };
+  try {
+    const { items } = scanSessions();
+    const missing: SessionGap['missing'] = [];
+    for (const it of items) {
+      const row = agentRadar.sessionInfo(it.entry.tool, it.entry.sessionId);
+      if (row) continue;
+      missing.push({ file: it.file, tool: it.entry.tool, sessionId: it.entry.sessionId });
+    }
+    return { scanned: items.length, missing };
+  } catch (e: any) {
+    logger.warn('[NoteImport] 会话缺口报告失败: %s', e?.message || e);
+    return empty;
   }
 }
 

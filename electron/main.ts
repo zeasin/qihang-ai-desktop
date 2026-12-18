@@ -64,13 +64,13 @@ import { startRadarDigest, backfillSummaries, requestDigest, requestDigestForce,
 import { getWeekly } from './radar/radar-weekly';
 import { resumeCards, distillProjectsManual } from './radar/radar-project-memory';
 import { ensureNoteLayout } from './radar/note-layout';
-import { runNoteImport, ensureSessionWatch, startNoteImport, findSummaryNoteFile } from './radar/note-import';
+import { runNoteImport, ensureSessionWatch, startNoteImport, findSummaryNoteFile, reportSessionGap } from './radar/note-import';
 import { upgradeLegacySummaryNotes } from './radar/note-upgrade';
 import { approver } from './approval/approver';
 import { stashFollowup } from './approval/task-notify';
 import { startMobileGateway, stopMobileGateway, mobileGatewayStatus, requestMobilePairCode, broadcastMobileEvent } from './mobile/gateway';
 import { startFrpc, stopFrpc, restartFrpc, frpcStatus, resolveFrpcPaths } from './mobile/frpc';
-import { startKbMcpServer, stopKbMcpServer, kbServerStatus, regenKbToken, manualReindex } from './kb/kb-server';
+import { startKbMcpServer, stopKbMcpServer, kbServerStatus, regenKbToken, manualReindex, bootstrapKbIndex } from './kb/kb-server';
 import * as kbIndex from './kb/kb-index';
 import { knowledgeSearch, listProjectMemories } from './kb/knowledge-search';
 import { migrateMemoryIntoWork, migrateProcessEntriesToFiles, addProjectEntryByName } from './memory/memory-store';
@@ -884,6 +884,63 @@ ipcMain.handle('kb:setDefault', (_, { id }) => {
 ipcMain.handle('kb:getDefault', () => db.project.getDefault() || db.project.list()[0] || null);
 // 手动触发笔记库布局初始化（设置页入口）：建 qihang-work/ 目录树 + README/AGENTS + 旧位置迁移，幂等
 ipcMain.handle('kb:ensureLayout', () => ensureNoteLayout());
+
+// ========== 笔记库 → SQLite 记录补齐（2026-12-18）============
+// 背景：笔记库里的 .md 文件与 SQLite 的索引/会话表可能对不上（文件在、记录没有）。
+// 这里做两件事：① 先出缺口报告（只读，告诉用户差多少）；② 一键补齐：
+//   - 笔记索引（kb_note_docs + kb_note_fts）：差量同步，只补磁盘有、索引表没有的；
+//   - 会话正本（qihang-work/会话/*.md → radar.db 影子行）：走 note-import 管道回填。
+// 会话回填由 worker 异步落库，因此补齐后再复查一次给出「补齐后」结果。
+ipcMain.handle('kb:backfill', async () => {
+  try {
+    const notesBefore = kbIndex.reportIndexGap();
+    const sessionsBefore = reportSessionGap();
+
+    // 补齐：笔记索引差量同步（缺的文件会因无索引行而被写入）
+    const index = await kbIndex.refreshIndex();
+    // 补齐：会话文件 → radar.db 影子行（worker 异步）
+    const imported = runNoteImport('手动补齐');
+    await new Promise((r) => setTimeout(r, 1500));  // 等 worker 落库
+    const notesAfter = kbIndex.reportIndexGap();
+    const sessionsAfter = reportSessionGap();
+
+    return {
+      ok: true,
+      before: {
+        notes: notesBefore.missing.length,
+        sessions: sessionsBefore.missing.length,
+        noteFiles: notesBefore.missing.slice(0, 50).map((m) => `${m.project}/${m.rel}`),
+        sessionFiles: sessionsBefore.missing.slice(0, 50).map((m) => m.file),
+      },
+      after: {
+        notes: notesAfter.missing.length,
+        sessions: sessionsAfter.missing.length,
+      },
+      index: { projects: index.projects, indexed: index.indexed, removed: index.removed, total: index.total },
+      imported,
+    };
+  } catch (e: any) {
+    logger.error('[KbBackfill] 补齐失败: %s', e?.message || e);
+    return { ok: false, error: e?.message || String(e) };
+  }
+});
+// 只看缺口不补齐（UI 打开时先探一下，避免用户盲点按钮）
+ipcMain.handle('kb:gap', () => {
+  try {
+    const notes = kbIndex.reportIndexGap();
+    const sessions = reportSessionGap();
+    return {
+      ok: true,
+      notes: notes.missing.length,
+      sessions: sessions.missing.length,
+      total: notes.total,
+      noteFiles: notes.missing.slice(0, 50).map((m) => `${m.project}/${m.rel}`),
+      sessionFiles: sessions.missing.slice(0, 50).map((m) => m.file),
+    };
+  } catch (e: any) {
+    return { ok: false, error: e?.message || String(e) };
+  }
+});
 ipcMain.handle('notes:tree', (_, { dir }) => {
   if (!dir || !fs.existsSync(dir)) return [];
   return listDir(dir);
@@ -976,8 +1033,8 @@ ipcMain.handle('notes:write', (_, { dir, filePath, content, baseMtimeMs }) => {
     fs.writeFileSync(abs, String(content ?? ''), 'utf-8');
     // 笔记变了 → 待办提炼缓存作废
     pageData.invalidateDigest();
-    // 保存即可搜：fs.watch 之外的双保险
-    try { kbIndex.syncNotes(); } catch {}
+    // 保存即可搜：fs.watch 之外的双保险（异步分块同步，不挡保存响应）
+    try { void kbIndex.syncNotes().catch(() => {}); } catch {}
     return { ok: true, mtimeMs: fs.statSync(abs).mtimeMs };
   } catch (e) {
     return { ok: false, error: e.message };
@@ -1604,7 +1661,7 @@ ipcMain.handle('radar:summary-regen-batch', (_, opts) => {
 ipcMain.handle('radar:summary-note-file', (_, { sessionId }) => {
   try {
     const hit = findSummaryNoteFile(String(sessionId || ''));
-    if (!hit) return { ok: false, error: '还没有落盘摘要文件（会话收口定稿后自动生成）' };
+    if (!hit) return { ok: false, error: '还没有生成摘要文件（会话收口定稿后自动生成；也可在摘要列表点「批量重摘」强制生成）' };
     const lib = db.project.getDefault() || (db.project.list() as any[])[0] || null;
     return { ok: true, rel: hit.rel, fileName: hit.fileName, libId: lib?.id ?? null };
   } catch (e: any) {
@@ -2488,6 +2545,18 @@ app.whenReady().then(async () => {
     } catch (e: any) { logger.warn('[MemoryStore] 过程记忆迁移失败: %s', e?.message || e); }
     // 索引回填管道：会话正本文件 → radar.db 影子索引（延迟后台跑首轮 + fs.watch 增量）
     try { startNoteImport(); } catch (e: any) { logger.warn('[NoteImport] 启动失败: %s', e?.message || e); }
+    // 知识库 MCP + 笔记索引：MCP SDK 冷加载（实测 0.9~7.2s）与索引同步（曾达 3.5s）都是主线程重活，
+    // 放在窗口显示之后做，绝不占启动关键路径——否则窗口迟迟不显示、渲染层 IPC 排队，
+    // 用户看到的就是「打开就卡住」（2026-12-18 实测启动耗时 1.7s~13s）。
+    void (async () => {
+      try {
+        if (appConfig.getConfig('kbMcpEnabled') !== '0') {
+          const r = await startKbMcpServer();
+          if (!r.ok) logger.error('[KbMcp] 自动启动失败: %s', r.error);
+        }
+      } catch (e: any) { logger.error('[KbMcp] 自动启动异常: %s', e?.message || e); }
+      try { await bootstrapKbIndex('启动'); } catch (e: any) { logger.error('[KbIndex] 启动同步失败: %s', e?.message || e); }
+    })();
   });
 
   // 默认模型自愈：settings.json 的默认模型若指向已删除的接入点（或缺失），
@@ -2536,12 +2605,8 @@ app.whenReady().then(async () => {
       if (!r.ok) logger.error('[Frpc] 自动启动失败: %s', r.error);
     });
   }
-  // 知识库 MCP：默认开（仅 127.0.0.1 + token 鉴权），对外提供笔记库检索（后续阶段扩展数据源）
-  if (appConfig.getConfig('kbMcpEnabled') !== '0') {
-    void startKbMcpServer().then((r) => {
-      if (!r.ok) logger.error('[KbMcp] 自动启动失败: %s', r.error);
-    });
-  }
+  // 知识库 MCP：默认开（仅 127.0.0.1 + token 鉴权），对外提供笔记库检索。
+  // 已挪到 runAfterWindowReady（窗口显示后）启动——SDK 冷加载会占住主线程，见上方注释。
 
   updateTrayMenu(getServicesStatus());
 

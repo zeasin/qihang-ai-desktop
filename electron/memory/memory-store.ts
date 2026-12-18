@@ -377,7 +377,7 @@ export function projectList(): any[] {
   return [...map.values()].sort((a, b) => String(b.last_activity).localeCompare(String(a.last_activity)));
 }
 
-/** 记忆文件列表（知识库「AI 沉淀」页数据源）：解析条目数与最新小节时间 */
+/** 记忆文件列表（知识库「记忆」页数据源）：解析条目数与最新小节时间 */
 export interface MemoryFileInfo {
   name: string;
   rel: string;

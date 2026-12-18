@@ -43,6 +43,30 @@ interface KbMcpStatus {
   tools: string[];
 }
 
+/** 笔记库 ↔ SQLite 缺口报告（有文件、没记录） */
+interface KbGapReport {
+  ok: boolean;
+  error?: string;
+  /** 笔记索引缺口数（磁盘有 .md、kb_note_docs 没有） */
+  notes: number;
+  /** 会话缺口数（会话文件有、radar_session 没有对应行） */
+  sessions: number;
+  /** 索引库当前总篇数 */
+  total: number;
+  noteFiles: string[];
+  sessionFiles: string[];
+}
+
+/** 一键补齐结果 */
+interface KbBackfillResult {
+  ok: boolean;
+  error?: string;
+  before: { notes: number; sessions: number; noteFiles: string[]; sessionFiles: string[] };
+  after: { notes: number; sessions: number };
+  index?: { projects: number; indexed: number; removed: number; total: number };
+  imported?: { ok: boolean; scanned: number; skipped?: string; error?: string };
+}
+
 interface ElectronAPI {
   platform: string;
   app: {
@@ -106,7 +130,8 @@ interface ElectronAPI {
     remove: (id: number) => Promise<any>;
     search: (dir: string, query: string) => Promise<any[]>;
     setDefault: (id: number) => Promise<any>;
-    getDefault: () => Promise<any>;
+    gap: () => Promise<KbGapReport>;
+    backfill: () => Promise<KbBackfillResult>;
   };
   chat: {
     send: (question: string, sessionId?: string, projectDir?: string, images?: any[], agent?: string, modelName?: string, mcpServerId?: string) => Promise<void>;
@@ -150,7 +175,7 @@ interface ElectronAPI {
   };
   knowledge: {
     search: (q: string) => Promise<{ ok: boolean; notes: any[]; sessions: any[]; rounds: any[]; error?: string }>;
-    memoryList: () => Promise<{ ok: boolean; libId: number | null; libName: string; files: any[]; memories: any[]; sessionFiles?: any[]; error?: string }>;
+    memoryList: () => Promise<{ ok: boolean; libId: number | null; libName: string; files: any[]; memories: any[]; error?: string }>;
     memoryEntryAdd: (project: string, name: string, content: string, agent?: string) =>
       Promise<{ ok: boolean; message?: string; error?: string }>;
     memoryDistill: (project: string) =>

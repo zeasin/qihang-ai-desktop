@@ -28,6 +28,7 @@ export interface UpgradeResult {
   skipped: number;    // 已是新格式或无从升级（无摘要正文/无工具）
   noId: number;       // 升级了但反查不到完整会话 id（id 留空）
   errors: number;
+  idFilled: number;   // 已是新格式但 id 为空的历史产物，本轮反查补全了 id 的文件数
 }
 
 /** 文件 mtime → 「YYYY-MM-DD HH:mm」（本机时区，缺字段时的兜底时间） */
@@ -95,7 +96,7 @@ function upgradeFile(abs: string, fileName: string): 'upgraded' | 'skipped' | 'n
  * 失败不阻断调用方（结构升级失败时列表仍走旧格式兜底解析）。
  */
 export function upgradeLegacySummaryNotes(reason = ''): UpgradeResult {
-  const res: UpgradeResult = { scanned: 0, upgraded: 0, skipped: 0, noId: 0, errors: 0 };
+  const res: UpgradeResult = { scanned: 0, upgraded: 0, skipped: 0, noId: 0, errors: 0, idFilled: 0 };
   let dir: string | null = null;
   try { dir = resolveNoteDir(SESSIONS_DIR); } catch { dir = null; }
   if (!dir || !fs.existsSync(dir)) return res;
@@ -111,9 +112,35 @@ export function upgradeLegacySummaryNotes(reason = ''): UpgradeResult {
     else if (r === 'skipped') res.skipped++;
     else res.errors++;
   }
-  if (res.upgraded || res.errors) {
-    logger.info('[NoteUpgrade] 摘要文件结构升级（%s）：扫描 %d，升级 %d（其中无会话 id %d），跳过 %d，失败 %d',
-      reason || '启动', res.scanned, res.upgraded, res.noId, res.skipped, res.errors);
+
+  // 第二轮：已是新格式但 id 为空的文件（早期升级版没有反查逻辑 / findSessionByTag 曾对
+  // mvs_…/sess_… 等带分隔符 id 失效，留下大量空 id，影子索引回填永远跳过它们）。
+  // 反查命中即重写 frontmatter 的 id 行——正文与正文 hash 都不动，幂等可随时重跑。
+  for (const f of files) {
+    const abs = path.join(dir, f);
+    let raw = '';
+    try { if (!fs.statSync(abs).isFile()) continue; raw = fs.readFileSync(abs, 'utf-8'); } catch { continue; }
+    const parsed = parseFrontmatter(raw);
+    if (!parsed) continue;
+    const fm = parsed.fm;
+    if (String(fm.id || '').trim()) continue;          // 已有 id
+    const tool = String(fm.tool || '').trim();
+    const tag = f.replace(/\.md$/i, '').split('-').pop() || '';
+    if (!tool || !tag) continue;                        // 无反查线索
+    const hit = agentRadar.findSessionByTag(tool, tag);
+    if (!hit?.sessionId) continue;                      // 库里确实没有：交给影子锚兜底
+    fm.id = hit.sessionId;
+    try {
+      fs.writeFileSync(abs, composeNoteFile(fm, raw.slice(parsed.bodyStart)), 'utf-8');
+      res.idFilled++;
+    } catch (e: any) {
+      logger.warn('[NoteUpgrade] 补全 %s 会话 id 失败: %s', f, e?.message || e);
+    }
+  }
+
+  if (res.upgraded || res.errors || res.idFilled) {
+    logger.info('[NoteUpgrade] 摘要文件结构升级（%s）：扫描 %d，升级 %d（其中无会话 id %d），补全 id %d，跳过 %d，失败 %d',
+      reason || '启动', res.scanned, res.upgraded, res.noId, res.idFilled, res.skipped, res.errors);
   }
   return res;
 }

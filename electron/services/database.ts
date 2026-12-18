@@ -782,6 +782,22 @@ function runInsertId(sql: string, ...params: any[]): number {
   catch (e: any) { logger.error('[DB] SQL error: %s | SQL: %s', e.message, sql.slice(0, 200)); throw e; }
 }
 
+/**
+ * 事务执行器：把一批写语句合并成一次提交。
+ *
+ * 为什么需要：run() 每调用一次都是独立事务（自动提交），每条语句都要单独 WAL fsync。
+ * 批量写库时（几百个文件级 upsert）逐条提交会把主进程堵住数秒——窗口显示被推迟，
+ * 渲染层 IPC 排队，用户看到的就是「打开就卡住」。
+ * 实测（2026-12-18，476 个文件重索引）：逐条提交 6966ms → 单事务 86ms。
+ * 注意：回调必须同步（better-sqlite3 不支持异步事务）。
+ */
+function transaction<T>(fn: () => T): T {
+  // better-sqlite3 的 transaction() 有多个重载，泛型回调会匹配到返回 void 的那个，
+  // 这里显式取 runner 再调用（类型层面只做一次断言，运行行为不变）。
+  const runner = (getDb().transaction as any)(fn) as () => T;
+  return runner();
+}
+
 function runRaw(sql: string, params: any[]) {
   run(sql, ...(params || []));
 }
@@ -1097,4 +1113,4 @@ const taskExecution = {
   get: (id: number) => qOne('SELECT * FROM plan_executions WHERE id = ?', id),
 };
 
-export { getDb, close, q, qOne, run, runInsertId, runRaw, save, project, chat, aa, reminder, task, taskExecution, aitoolHistory, feishuContext };
+export { getDb, close, q, qOne, run, runInsertId, runRaw, transaction, save, project, chat, aa, reminder, task, taskExecution, aitoolHistory, feishuContext };

@@ -1,6 +1,11 @@
 /**
- * 摘要落盘（提炼层②的导出正本）：高价值会话定稿写入默认笔记库
+ * 摘要落盘（提炼层②的导出正本）：高价值会话写入默认笔记库
  * 「qihang-work/会话/YYYY-MM-DD-<工具>-<标题>-<会话短id>.md」。
+ *
+ * 两种落盘形态（2026-12-18）：
+ *  - final（闭合定稿）：顶部摘要卡 + 「## 轮次时间线」追加一个 R 轮，不可变累积；
+ *  - draft（实时暂存稿）：只把文件顶部摘要卡刷成最新暂存稿，不追加轮次——时间线里的
+ *    R 轮仍只来自闭合定稿。人工改过的文件 draft 完全不动；顶部已是本稿时不重写（不刷 mtime）。
  *
  * 文件正本化（2026-12-18，跨设备同步方案）：笔记库文件是跨设备的数据正本，
  * radar.db 里的 summary 是本机索引缓存。文件结构：
@@ -22,7 +27,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as crypto from 'node:crypto';
 import * as db from '../services/database';
-import { SESSIONS_DIR } from './note-layout';
+import { SESSIONS_DIR, getDefaultNoteRoot } from './note-layout';
 import { agentRadar } from '../services/agent-radar';
 import logger from '../services/logger';
 
@@ -75,7 +80,10 @@ export interface NoteFrontmatter {
   [key: string]: string;
 }
 
-/** 解析极简 frontmatter（`key: value` 行，值内不带换行；无 frontmatter 返回 null） */
+/** 解析极简 frontmatter（`key: value` 行，值内不带换行；无 frontmatter 返回 null）。
+ *  bodyStart 跳过闭合 --- 与正文之间的空行：composeNoteFile 写入时在 --- 后垫了两个换行，
+ *  bodyStart 若停在第一个换行，读回的正文会多出前导空行 → bodyHash 与写入时不一致，
+ *  人工编辑保护会把自己的文件误判成「人工改过」（永远只追加不重写）。 */
 export function parseFrontmatter(raw: string): { fm: NoteFrontmatter; bodyStart: number } | null {
   const s = String(raw || '');
   if (!s.startsWith('---')) return null;
@@ -89,7 +97,9 @@ export function parseFrontmatter(raw: string): { fm: NoteFrontmatter; bodyStart:
     const v = line.slice(i + 1).trim();
     if (k) fm[k] = v;
   }
-  return { fm, bodyStart: end + 4 };
+  let bodyStart = end + 4;
+  while (s[bodyStart] === '\r' || s[bodyStart] === '\n') bodyStart++;
+  return { fm, bodyStart };
 }
 
 /** 旧格式摘要文件头部信息（无 frontmatter 的存量文件；2026-12-18 c53d45e 之前落盘的） */
@@ -128,6 +138,22 @@ export function parseLegacyHead(raw: string): LegacyHead {
     extracted,
     summary,
   };
+}
+
+/** 正文首段（最新一轮摘要卡）：跳过开头的标题行与引用行（`#` / `>`）与空行，
+ *  取到「## 轮次时间线」之前的内容。draft 落盘的重复判定与索引回填（note-import）共用此口径。 */
+export function extractTopSummary(body: string): string {
+  const s = String(body || '');
+  const idx = s.indexOf(TIMELINE_HEADING);
+  const top = (idx >= 0 ? s.slice(0, idx) : s).trim();
+  const lines = top.split(/\r?\n/);
+  let i = 0;
+  while (i < lines.length) {
+    const t = lines[i].trim();
+    if (!t || t.startsWith('#') || t.startsWith('>')) { i++; continue; }
+    break;
+  }
+  return lines.slice(i).join('\n').trim();
 }
 
 /** 正文以下内容（不含 frontmatter）的 sha1：人工编辑检测的基准（结构升级迁移也复用） */
@@ -182,15 +208,16 @@ export interface SummaryNoteInfo {
 }
 
 /**
- * 把一条会话定稿写入默认笔记库。返回 { ok, rel?, humanEdited?, skipped?, error? }：
+ * 把一条会话摘要写入默认笔记库（final=闭合定稿，draft=实时暂存稿）。返回 { ok, rel?, humanEdited?, skipped?, error? }：
  * ok=true 落盘成功（rel 为笔记库内相对路径，humanEdited=true 表示本次触发了人工编辑保护、只追加未重写）；
  * skipped 为环境性跳过原因（无笔记库等）；error 为写文件失败。
+ * roundLabel：时间线轮次标签尾巴（默认「定稿」，存量补落盘传「补录」）；draft 模式不追加轮次。
  * 调用方（radar-digest）只记日志，不重试——下次收口或补摘要自然重来。
  */
 export function saveSummaryNote(
   info: SummaryNoteInfo,
   summary: string,
-  opts?: { forceRewrite?: boolean },
+  opts?: { forceRewrite?: boolean; draft?: boolean; roundLabel?: string },
 ): { ok: boolean; rel?: string; humanEdited?: boolean; skipped?: string; error?: string } {
   const s = String(summary || '').trim();
   if (!s) return { ok: false, skipped: '空摘要' };
@@ -214,7 +241,8 @@ export function saveSummaryNote(
   ].filter(Boolean).join('-') + '.md');
 
   const now = Date.now();
-  const roundLabel = `${fmtTs(now)} · 定稿`;
+  const roundLabel = `${fmtTs(now)} · ${opts?.roundLabel || '定稿'}`;
+  const draft = opts?.draft === true;
   let body: string;
   let humanEdited = false;
 
@@ -229,29 +257,43 @@ export function saveSummaryNote(
       : !!fmOld.hash && fmOld.hash !== bodyHash(bodyOld);
 
     const entries = parseTimeline(bodyOld);
-    // 最后一轮内容与本次相同 → 同一轮重复落盘（补摘/重试），不追加
-    const isDup = entries.length > 0 && entries[entries.length - 1].text === s;
-    const nextNo = entries.length ? Math.max(...entries.map((e) => e.no)) + 1 : 1;
 
-    if (humanEdited) {
-      // 人工编辑保护：摘要正文与既有轮次原样保留，只追加新轮次
-      if (isDup) {
-        logger.info('[RadarDigest] 摘要落盘跳过（人工修改保留，无新轮次）: %s', path.relative(root, existing));
+    if (draft) {
+      // 暂存稿落盘：只把顶部摘要卡刷成最新暂存稿，轮次时间线原样保留（R 轮只来自闭合定稿）。
+      // 人工改过 → 完全不动文件；顶部已是本稿 → 不写（避免无意义刷 mtime / git 假 modified）。
+      if (humanEdited) {
+        logger.info('[RadarDigest] 暂存稿落盘跳过（人工修改保留）: %s', path.relative(root, existing));
         return { ok: true, rel: path.relative(root, existing).replace(/\\/g, '/'), humanEdited: true };
       }
-      entries.push({ no: nextNo, label: roundLabel, text: s });
-      body = `${bodyOld.trimEnd()}\n\n${renderTimeline(entries)}`;
-    } else if (isDup) {
-      // 无人工修改且无新内容：只刷新头部元数据
-      body = rebuildBody(bodyOld, info, s, entries, false);
+      if (extractTopSummary(bodyOld) === s) {
+        return { ok: true, rel: path.relative(root, existing).replace(/\\/g, '/') };
+      }
+      body = rebuildBody('', info, s, entries, true);
     } else {
-      // 正常更新：顶部摘要换成最新一轮，时间线追加本轮
-      entries.push({ no: nextNo, label: roundLabel, text: s });
-      body = rebuildBody(bodyOld, info, s, entries, true);
+      // 最后一轮内容与本次相同 → 同一轮重复落盘（补摘/重试），不追加
+      const isDup = entries.length > 0 && entries[entries.length - 1].text === s;
+      const nextNo = entries.length ? Math.max(...entries.map((e) => e.no)) + 1 : 1;
+
+      if (humanEdited) {
+        // 人工编辑保护：摘要正文与既有轮次原样保留，只追加新轮次
+        if (isDup) {
+          logger.info('[RadarDigest] 摘要落盘跳过（人工修改保留，无新轮次）: %s', path.relative(root, existing));
+          return { ok: true, rel: path.relative(root, existing).replace(/\\/g, '/'), humanEdited: true };
+        }
+        entries.push({ no: nextNo, label: roundLabel, text: s });
+        body = `${bodyOld.trimEnd()}\n\n${renderTimeline(entries)}`;
+      } else if (isDup) {
+        // 无人工修改且无新内容：只刷新头部元数据
+        body = rebuildBody(bodyOld, info, s, entries, false);
+      } else {
+        // 正常更新：顶部摘要换成最新一轮，时间线追加本轮
+        entries.push({ no: nextNo, label: roundLabel, text: s });
+        body = rebuildBody(bodyOld, info, s, entries, true);
+      }
     }
   } else {
-    // 新文件：正文 = 最新一轮摘要 + 单轮时间线
-    body = rebuildBody('', info, s, [{ no: 1, label: roundLabel, text: s }], true);
+    // 新文件：final = 最新一轮摘要 + R1 时间线；draft = 仅顶部摘要（时间线留待闭合定稿追加）
+    body = rebuildBody('', info, s, draft ? [] : [{ no: 1, label: roundLabel, text: s }], true);
   }
 
   const fm: NoteFrontmatter = {
@@ -325,19 +367,21 @@ export function summaryNoteMark(info: SummaryNoteInfo, summary: string): string 
 
 /**
  * digest 收尾的落盘接线：指纹一致直接跳过（不再重写文件）；只做日志汇报，结果不影响摘要主链路。
+ * draft=true 落实时暂存稿（只刷文件顶部摘要卡），false 落闭合定稿（顶部摘要 + 追加轮次）。
  * 返回落盘结果（ok=true 表示已落盘或确认无需写入）。
  */
 export function reportSummaryNote(
   info: SummaryNoteInfo,
   summary: string,
   forceRewrite = false,
+  draft = false,
 ): { ok: boolean; rel?: string; humanEdited?: boolean; skipped?: string; error?: string } {
   const mark = summaryNoteMark(info, summary);
   if (!forceRewrite && agentRadar.getNoteSyncMark(info.tool, info.sessionId) === mark) {
     // 摘要与元数据都没变化：不动文件（用户手动删掉落盘文件后，摘要不变也不会被重新生成——删了就是删了）
     return { ok: true, skipped: '摘要无变化，跳过落盘' };
   }
-  const r = saveSummaryNote(info, summary, { forceRewrite });
+  const r = saveSummaryNote(info, summary, { forceRewrite, draft });
   if (r.ok) agentRadar.saveNoteSyncMark(info.tool, info.sessionId, mark);
   if (r.ok) {
     logger.info('[RadarDigest] 摘要已落盘笔记库: %s%s', r.rel, r.humanEdited ? '（人工修改保护：仅追加轮次）' : '');
@@ -348,4 +392,115 @@ export function reportSummaryNote(
     logger.info('[RadarDigest] 摘要落盘跳过（%s），本原因不再重复提示', r.skipped);
   }
   return r;
+}
+
+// ==================== 存量摘要补落盘（2026-12-18 断链修复） ====================
+
+export interface StockBackfillResult {
+  checked: number;    // 扫描的有摘要会话数
+  written: number;    // 本次新建落盘文件数
+  marked: number;     // 只补落盘指纹的会话数（文件已在，不碰文件）
+  snapshots: number;  // 补写存档终稿快照的会话数
+  failed: number;
+  skipped?: string;
+}
+
+/**
+ * 存量摘要补落盘（断链修复，幂等可重入）：radar.db 里已有摘要、但笔记库没有正本文件的
+ * 历史会话直接落盘——不调 AI（内容用库内现有 summary / archive_summary），零 token。
+ *
+ * 背景（2026-12-18 复盘）：轮次闭合引导曾把 roundsBootstrapDone 标记写在队列消化之前，
+ * 内存队列被应用重启清空后，7 天窗口之外的历史会话（无轮次）与被补摘扫描 SQL 永久排除的
+ * 旧冻结存档再也没机会进闭合链路，积压大量「有摘要无文件」。本函数只处理扫描永远够不到的两类：
+ *   ① 冻结存档（两个补摘扫描查询的 WHERE 条件永久排除）；
+ *   ② 非冻结且 source_updated_at 已出 7 天补摘窗口的老会话。
+ * 近期/活跃会话不在此抢跑，仍走正常链路（实时暂存稿 draft 落盘 + 日界/手动闭合）。
+ *
+ * 语义：
+ *  - 文件已在 → 不碰文件（正本以文件为准，避免刷 mtime / 覆盖人工修改），只补齐落盘指纹
+ *    note_sync_mark；冻结缺终稿快照的补写 archive_summary；
+ *  - 文件缺失 → 新建：时间线 R1 label 用「补录」与 AI 定稿区分；非冻结会话同时闭合一条
+ *    backfill 轮推进游标（摘要文本入轮次，蒸馏/检索立即可见），冻结会话补写终稿快照——
+ *    两者都让补摘扫描从此不再捞到（避免无意义的 AI 重摘循环）；
+ *  - 库写入统一经 worker 消息（insertRound / saveArchiveSnapshot / saveNoteSyncMark），
+ *    主进程只读连接约定不破坏。
+ */
+export function backfillSummaryNotes(): StockBackfillResult {
+  const res: StockBackfillResult = { checked: 0, written: 0, marked: 0, snapshots: 0, failed: 0 };
+  let dir = '';
+  try {
+    const root = getDefaultNoteRoot();
+    if (!root) return { ...res, skipped: '没有可用的笔记库' };
+    dir = path.resolve(root, SAVE_DIR);
+  } catch { return { ...res, skipped: '没有可用的笔记库' }; }
+  if (!fs.existsSync(dir)) {
+    try { fs.mkdirSync(dir, { recursive: true }); } catch { return { ...res, skipped: '会话目录不可用' }; }
+  }
+  const windowEdge = Date.now() - 7 * 86_400_000;  // 与 sessionsNeedingSummary 的补摘窗口一致
+  const pageSize = 200;
+  try {
+    for (let page = 1; page <= 50; page++) {  // 保险丝：最多 1 万条
+      const { total, rows } = agentRadar.summaries({ page, pageSize });
+      if (!rows?.length) break;
+      for (const r of rows) {
+        res.checked++;
+        const text = (r.frozen && String(r.archiveSummary || '').trim())
+          ? String(r.archiveSummary).trim()
+          : String(r.summary || '').trim();
+        if (!text) continue;
+        const info: SummaryNoteInfo = {
+          tool: r.tool,
+          sessionId: r.sessionId,
+          title: String(r.title || '').trim(),
+          projectDir: r.projectDir || '',
+          sourceUpdatedAt: r.sourceUpdatedAt || 0,
+        };
+        const mark = summaryNoteMark(info, text);
+        const existing = findExisting(dir, sessionTag(info.sessionId));
+        if (existing) {
+          // 正本已在：只补指纹（不碰文件），冻结缺快照的顺手补
+          if (agentRadar.getNoteSyncMark(info.tool, info.sessionId) !== mark) {
+            agentRadar.saveNoteSyncMark(info.tool, info.sessionId, mark);
+            res.marked++;
+          }
+          if (r.frozen && !String(r.archiveSummary || '').trim()) {
+            agentRadar.saveArchiveSnapshot(info.tool, info.sessionId, text, Number(r.messageCount) || 0);
+            res.snapshots++;
+          }
+          continue;
+        }
+        // 只补扫描永远够不到的会话：冻结存档 / 已出 7 天补摘窗口
+        const stranded = !!r.frozen || (Number(r.sourceUpdatedAt) || 0) < windowEdge;
+        if (!stranded) continue;
+        // 已有轮次定稿 = 文件曾被正常落盘过，如今缺失视为用户手动删除（删了就是删了），不重建
+        if (agentRadar.latestRound(info.tool, info.sessionId)) continue;
+        try {
+          if (r.frozen) {
+            if (!String(r.archiveSummary || '').trim()) {
+              agentRadar.saveArchiveSnapshot(info.tool, info.sessionId, text, Number(r.messageCount) || 0);
+              res.snapshots++;
+            }
+          } else if (agentRadar.lastRoundPoint(info.tool, info.sessionId) < (Number(r.messageCount) || 0)) {
+            // 闭合一条补录轮推进游标：补摘扫描不再捞它（不触发 AI 重摘），文本可检索/蒸馏
+            agentRadar.insertRound(info.tool, info.sessionId, 0, Number(r.messageCount) || 0, text, 'backfill');
+          }
+          const out = saveSummaryNote(info, text, { roundLabel: '补录' });
+          if (out.ok) {
+            agentRadar.saveNoteSyncMark(info.tool, info.sessionId, mark);
+            res.written++;
+          } else {
+            res.failed++;
+            logger.warn('[RadarDigest] 存量补落盘失败 %s/%s: %s', info.tool, info.sessionId.slice(0, 16), out.error || out.skipped || '');
+          }
+        } catch (e: any) {
+          res.failed++;
+          logger.warn('[RadarDigest] 存量补落盘异常 %s/%s: %s', info.tool, info.sessionId.slice(0, 16), String(e?.message || e).slice(0, 160));
+        }
+      }
+      if (page * pageSize >= (Number(total) || 0)) break;
+    }
+  } catch (e: any) {
+    logger.warn('[RadarDigest] 存量补落盘扫描失败: %s', String(e?.message || e).slice(0, 160));
+  }
+  return res;
 }

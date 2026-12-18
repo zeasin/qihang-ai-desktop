@@ -1,7 +1,8 @@
 <!--
   KnowledgeView —— 知识库容器页
-  左侧一级菜单「知识库」的落地页：顶部 tab 导航 + 子视图（概览/统一检索/笔记/AI 会话/问雷达/项目记忆）。
+  左侧一级菜单「知识库」的落地页：顶部 tab 导航 + 子视图（概览/统一检索/笔记/AI 会话/问雷达/记忆）。
   概览承载完整雷达仪表盘（含审批通知栈，唯一入口）；其余子页复用现有视图组件。
+  AI 会话以会话摘要为主、原始对话为辅；记忆页承载长期记忆与蒸馏档案。
   旧入口 /notes、/radar、/radar/all、/radar/ask 已重定向到这里。
 -->
 <template>
@@ -38,7 +39,7 @@ const tabs = [
   { path: '/knowledge/notes', label: '笔记', icon: 'library' },
   { path: '/knowledge/sessions', label: 'AI 会话', icon: 'message-square' },
   { path: '/knowledge/ask', label: '问雷达', icon: 'zap' },
-  { path: '/knowledge/memory', label: 'AI 沉淀', icon: 'archive' },
+  { path: '/knowledge/memory', label: '记忆', icon: 'archive' },
 ];
 
 // 会话详情页不在 tab 上，但语义属于知识库，保持「AI 会话」tab 高亮

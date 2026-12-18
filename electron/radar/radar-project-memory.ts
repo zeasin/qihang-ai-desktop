@@ -64,6 +64,19 @@ function saveMemoryNote(name: string, content: string): { ok: boolean; rel?: str
   }
 }
 
+/** 档案文件当前是否存在（游标去重前的存在性校验：文件没了就该重蒸） */
+function projectArchiveExists(name: string): boolean {
+  try {
+    let proj: any = null;
+    try { proj = db.project.getDefault() || (db.project.list() as any[])[0] || null; } catch { /* 无笔记库 */ }
+    if (!proj?.dir || !fs.existsSync(proj.dir)) return false;
+    const root = path.resolve(proj.dir);
+    const abs = path.resolve(root, SAVE_DIR, `${sanitizeName(name) || '未命名项目'}.md`);
+    if (!abs.startsWith(root)) return false;
+    return fs.existsSync(abs);
+  } catch { return false; }
+}
+
 /**
  * 项目记忆蒸馏主入口：扫描全部有轮次定稿的项目，跳过无新定稿的，其余逐个调 AI 蒸馏。
  * 串行执行（与摘要队列同模式，限流环境下失败静默、下次触发自然重试）。
@@ -89,7 +102,13 @@ export async function distillProjectMemories(force = false): Promise<number> {
       const maxClosedAt = Math.max(...g.rounds.map((r) => r.closedAt || 0));
       if (!force) {
         const prev = agentRadar.getProjectMemory(key);
-        if (prev && prev.roundCount === roundCount && prev.maxClosedAt === maxClosedAt) continue;
+        if (prev && prev.roundCount === roundCount && prev.maxClosedAt === maxClosedAt) {
+          // 游标说「这个项目蒸馏过且没有新定稿」——但档案文件可能已经没了
+          // （笔记库被清空/改名/目录迁移）。档案文件才是事实源：文件不在就重蒸补回，
+          // 否则游标会一直把「文件缺失」的项目挡在去重之外，档案永远补不回来（2026-12-18 修）。
+          if (projectArchiveExists(projectName(g.projectDir))) continue;
+          logger.info('[RadarProjectMemory] 游标在但档案文件缺失，重新蒸馏补回: %s', projectName(g.projectDir));
+        }
       }
 
       // 取材：最近的 MAX_ROUNDS 轮，每轮一行「日期 · 工具 · 定稿卡」
@@ -137,9 +156,16 @@ export async function distillProjectMemories(force = false): Promise<number> {
       if (saved.ok) logger.info('[RadarProjectMemory] 项目档案已落盘: %s', saved.rel);
       else if (saved.error) logger.warn('[RadarProjectMemory] 项目档案落盘失败（%s）: %s', name, saved.error);
       else logger.info('[RadarProjectMemory] 项目档案落盘跳过（%s）: %s', saved.skipped, name);
-      // 游标写回与落盘解耦：即使没笔记库，蒸馏结果也已被消费方（问雷达等）从本次调用拿到？
-      // ——不缓存正文，只记游标：档案以笔记库文件为事实源，游标只负责去重
-      agentRadar.saveProjectMemory(key, g.projectDir, roundCount, maxClosedAt);
+      // 游标只在档案真的落盘时写回（2026-12-18 修）：
+      // 游标是「这个项目蒸馏到哪了」的去重依据，档案文件才是事实源。
+      // 以前两者解耦（落盘失败也写游标），结果：笔记库被清空/改名后，
+      // 库里留着游标、档案文件却没了，下一轮又因「游标没变」被跳过 → 档案永远补不回来。
+      // 现在落盘失败不写游标，下一轮自动重蒸补回；跳过的情形（没笔记库）同样不写。
+      if (saved.ok) {
+        agentRadar.saveProjectMemory(key, g.projectDir, roundCount, maxClosedAt);
+      } else {
+        logger.info('[RadarProjectMemory] 未写游标（档案未落盘），下轮自动重蒸: %s', name);
+      }
       distilled++;
     } catch (e: any) {
       logger.warn('[RadarProjectMemory] 项目蒸馏失败（%s）: %s', projectName(g.projectDir), String(e?.message || e).slice(0, 120));
