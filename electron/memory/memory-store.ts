@@ -3,8 +3,8 @@
  *
  * 迁移自 mcp4j/ProjectMemory（Java, localhost:8090, 2026-12-15 一步退役），并入 8792 知识库 MCP 服务。
  * 存储分层（拍板 2026-12-15，权威=文件原则）：
- *   - 用户级记忆 → 笔记库根「用户记忆.md」，## 名称 分节，写=整节替换；
- *   - 项目级记忆（长期知识，同名追加）→ 笔记库「项目记忆/<项目名>.md」，一条记忆一节（时间戳+agent）；
+ *   - 用户级记忆 → 笔记库「qihang-work/用户记忆.md」（2026-12-18 迁入 qihang-work），## 名称 分节，写=整节替换；
+ *   - 项目级记忆（长期知识，同名追加）→ 笔记库「qihang-work/项目记忆/<项目名>.md」，一条记忆一节（时间戳+agent）；
  *   - 随手记（memory_note）/交接摘要（memory_handoff）→ 工作台 SQLite pm_entries（高频追加型过程数据）；
  *   - 全局活动时间线 → SQLite pm_activity（只追加）。
  *
@@ -15,10 +15,11 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { q, qOne, run } from '../services/database';
 import * as agentPrefs from '../services/agent-prefs';
+import { MEMORY_DIR, USER_MEMORY_FILE } from '../radar/note-layout';
 import logger from '../services/logger';
 
-const PROJECT_MEMORY_DIR = '项目记忆';
-const USER_MEMORY_FILE = '用户记忆.md';
+/** 笔记库里的记忆目录（qihang-work/项目记忆）与用户记忆文件（qihang-work/用户记忆.md），常量收口在 note-layout */
+const PROJECT_MEMORY_DIR = MEMORY_DIR;
 /** 工具内部写入用的固定名称（对齐 Java 版 MemoryStore） */
 export const NOTE_NAME = '随手记';
 export const HANDOFF_NAME = '交接摘要';
@@ -57,9 +58,9 @@ function notesRoot(): string {
 
 // ---- md 分节解析（## 名称（时间 [agent]） → 内容到下一个 ##） ----
 
-interface MdSection { name: string; meta: string; content: string; startLine: number; }
+export interface MdSection { name: string; meta: string; content: string; startLine: number; }
 
-function parseSections(raw: string): MdSection[] {
+export function parseSections(raw: string): MdSection[] {
   const lines = raw.split(/\r?\n/);
   const sections: MdSection[] = [];
   let cur: MdSection | null = null;
@@ -99,10 +100,16 @@ function preview(content: string, maxLines = 8): string {
 
 // ---- 项目级记忆（笔记库 项目记忆/<项目名>.md） ----
 
-function projectMemoryFile(canonRoot: string): string {
+/** 笔记库 qihang-work/项目记忆 目录（不存在则建） */
+function projectMemoryDir(): string {
   const root = notesRoot();
   const dir = path.join(root, PROJECT_MEMORY_DIR);
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function projectMemoryFile(canonRoot: string): string {
+  const dir = projectMemoryDir();
   const file = path.join(dir, safeFileName(projectName(canonRoot)) + '.md');
   if (!fs.existsSync(file)) {
     fs.writeFileSync(file,
@@ -116,14 +123,43 @@ function projectMemoryFile(canonRoot: string): string {
   return file;
 }
 
-function appendProjectEntry(canonRoot: string, name: string, content: string, agent: string): string {
-  const file = projectMemoryFile(canonRoot);
+/** 追加一条记忆分节（同名不覆盖，文件追加序=旧→新）；返回成功提示文案 */
+function appendEntryToFile(file: string, name: string, content: string, agent: string): string {
   const ts = fmtLocal();
   const raw = fs.existsSync(file) ? fs.readFileSync(file, 'utf-8') : '';
   const base = raw.replace(/\s*$/, '');
   const block = `## ${name}（${ts}${agent ? ` [${agent}]` : ''}）\n\n${content}\n`;
   fs.writeFileSync(file, (base ? base + '\n\n' : '') + block, 'utf-8');
   return `已记录「${name}」（${ts}，笔记库 ${PROJECT_MEMORY_DIR}/${path.basename(file)}）`;
+}
+
+function appendProjectEntry(canonRoot: string, name: string, content: string, agent: string): string {
+  const file = projectMemoryFile(canonRoot);
+  return appendEntryToFile(file, name, content, agent);
+}
+
+/**
+ * 按项目名直接追加一条记忆（知识库页「手动补充/蒸馏记忆」用，不走 projectRoot 归一）：
+ * 文件名 = sanitize(项目名)，文件不存在时按 MCP 写入同款模板建头。返回成功提示文案。
+ */
+export function addProjectEntryByName(project: string, name: string, content: string, agent = ''): string {
+  const p = safeFileName(String(project || '').trim());
+  if (!p) throw new Error('项目名不能为空');
+  const n = String(name || '').trim().slice(0, 100);
+  if (!n) throw new Error('记忆名称不能为空');
+  const file = path.join(projectMemoryDir(), p + '.md');
+  return appendEntryToFile(file, n, String(content ?? '').trim() || '（无内容）', String(agent || '').trim());
+}
+
+/** 读指定项目（按项目名）的记忆分节（知识库展示与蒸馏去重用）；无文件返回 [] */
+export function projectMemorySections(project: string): MdSection[] {
+  const p = safeFileName(String(project || '').trim());
+  if (!p) return [];
+  try {
+    const file = path.join(notesRoot(), PROJECT_MEMORY_DIR, p + '.md');
+    if (!fs.existsSync(file)) return [];
+    return parseSections(fs.readFileSync(file, 'utf-8'));
+  } catch (e: any) { logger.warn('[MemoryStore] 读项目记忆失败: %s', e?.message || e); return []; }
 }
 
 function readProjectSections(canonRoot: string): MdSection[] {
@@ -139,6 +175,7 @@ function userMemoryFile(): string {
   const root = notesRoot();
   const file = path.join(root, USER_MEMORY_FILE);
   if (!fs.existsSync(file)) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file,
       `# 用户记忆\n\n`
       + `> 用户级全局记忆（跨所有项目、所有 agent 共享）：我是谁、偏好、常用环境等。\n`
@@ -300,6 +337,47 @@ export function projectList(): any[] {
       next: act ? act.next : '',
     };
   });
+}
+
+// ---- 一次性迁移（幂等）：旧位置 → qihang-work（2026-12-18 拍板「MCP 记忆统一迁入 qihang-work」） ----
+
+/**
+ * 把旧顶层的「项目记忆/」与「用户记忆.md」迁入 qihang-work/：
+ * rename 幂等（目标同名不覆盖，不丢数据），旧目录搬空即删。
+ * 启动时调用一次；agent 每次读写的路径都已指向 qihang-work 新位置。
+ */
+export function migrateMemoryIntoWork(): { moved: number } {
+  let moved = 0;
+  try {
+    const root = agentPrefs.root();
+    if (!root || !fs.existsSync(root)) return { moved: 0 };
+    // 项目记忆目录
+    const legacyDir = path.join(root, '项目记忆');
+    const newDir = path.join(root, PROJECT_MEMORY_DIR);
+    if (fs.existsSync(legacyDir) && legacyDir !== newDir) {
+      fs.mkdirSync(newDir, { recursive: true });
+      for (const f of fs.readdirSync(legacyDir)) {
+        const from = path.join(legacyDir, f);
+        const to = path.join(newDir, f);
+        if (fs.existsSync(to)) continue; // 目标已有同名：保留新位置，旧文件不删
+        try { fs.renameSync(from, to); moved++; }
+        catch (e: any) { logger.warn('[MemoryStore] 迁移 项目记忆/%s 失败: %s', f, e?.message || e); }
+      }
+      try { if (fs.readdirSync(legacyDir).length === 0) fs.rmdirSync(legacyDir); } catch { /* 非空保留 */ }
+    }
+    // 用户记忆文件
+    const legacyUser = path.join(root, '用户记忆.md');
+    const newUser = path.join(root, USER_MEMORY_FILE);
+    if (fs.existsSync(legacyUser) && legacyUser !== newUser && !fs.existsSync(newUser)) {
+      fs.mkdirSync(path.dirname(newUser), { recursive: true });
+      try { fs.renameSync(legacyUser, newUser); moved++; }
+      catch (e: any) { logger.warn('[MemoryStore] 迁移 用户记忆.md 失败: %s', e?.message || e); }
+    }
+    if (moved) logger.info('[MemoryStore] MCP 记忆文件已迁入 qihang-work：%d 个', moved);
+  } catch (e: any) {
+    logger.warn('[MemoryStore] 记忆迁移失败: ' + (e?.message || e));
+  }
+  return { moved };
 }
 
 // ---- 用户级记忆（用户记忆.md，同名=整节替换） ----

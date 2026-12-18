@@ -146,7 +146,11 @@ interface ElectronAPI {
   };
   knowledge: {
     search: (q: string) => Promise<{ ok: boolean; notes: any[]; sessions: any[]; rounds: any[]; error?: string }>;
-    memoryList: () => Promise<{ ok: boolean; libId: number | null; libName: string; files: any[]; error?: string }>;
+    memoryList: () => Promise<{ ok: boolean; libId: number | null; libName: string; files: any[]; memories: any[]; error?: string }>;
+    memoryEntryAdd: (project: string, name: string, content: string, agent?: string) =>
+      Promise<{ ok: boolean; message?: string; error?: string }>;
+    memoryDistill: (project: string) =>
+      Promise<{ ok: boolean; entries?: Array<{ name: string; content: string }>; skipped?: string; error?: string }>;
   };
   mcp: {
     list: () => Promise<{ ok: boolean; servers: any[]; error?: string }>;

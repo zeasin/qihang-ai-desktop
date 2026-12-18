@@ -4,8 +4,9 @@
  * 知识库页（/knowledge）的后端聚合层：
  *   - knowledgeSearch(q)：三路并发聚合——笔记（kb FTS5）、外部 AI 会话（radar 库，消息级+会话级
  *     合并去重）、轮次定稿（radar_session_round）。全部同步 SQLite 查询，毫秒级，无 AI 调用。
- *   - listProjectMemories()：枚举默认笔记库「qihang-work/项目/*.md」项目档案（雷达项目记忆蒸馏落盘），
- *     从文件头解析覆盖轮数与更新时间，供项目记忆页展示与跳转笔记打开。
+ *   - listProjectMemories()：项目记忆页数据源（2026-12-18 起以 MCP 记忆为主）——
+ *     memories 枚举「qihang-work/项目记忆/*.md」（各 AI 工具经记忆 MCP 沉淀的长期记忆，解析分节计数）；
+ *     files 枚举「qihang-work/项目/*.md」蒸馏项目档案（雷达自动生成），从文件头解析覆盖轮数与更新时间。
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -13,6 +14,8 @@ import * as db from '../services/database';
 import { searchNotes, searchSessions, radarAvailable } from './kb-index';
 import { agentRadar } from '../services/agent-radar';
 import { MEMORY_SAVE_DIR } from '../radar/radar-project-memory';
+import { MEMORY_DIR } from '../radar/note-layout';
+import { parseSections } from '../memory/memory-store';
 import logger from '../services/logger';
 
 export interface KnowledgeSearchResult {
@@ -87,14 +90,59 @@ export interface ProjectMemoryFile {
   updatedLabel: string; // 档案头声明的更新日期
 }
 
-/** 项目记忆档案列表：枚举默认笔记库「AI活动/项目/*.md」，解析档案头元信息 */
-export function listProjectMemories(): { ok: boolean; libId: number | null; libName: string; files: ProjectMemoryFile[]; error?: string } {
+/** MCP 项目记忆文件（qihang-work/项目记忆/，主列表） */
+export interface MemoryFileInfo {
+  name: string;        // 项目名（文件名去 .md）
+  rel: string;         // 相对默认笔记库的路径（跳笔记打开用）
+  mtimeMs: number;
+  entries: number;     // 记忆条目数（## 分节数）
+  latestMeta: string;  // 最新条目的「时间 [agent]」元信息
+}
+
+/** 项目记忆档案列表：MCP 记忆（主）+ 蒸馏项目档案（次），供项目记忆页展示与跳转笔记打开 */
+export function listProjectMemories(): {
+  ok: boolean; libId: number | null; libName: string;
+  files: ProjectMemoryFile[]; memories: MemoryFileInfo[]; error?: string;
+} {
   let lib: { id: number; name: string; dir: string } | null = null;
   try { lib = db.project.getDefault() || (db.project.list() as any[])[0] || null; } catch { /* 无笔记库 */ }
-  if (!lib?.dir || !fs.existsSync(lib.dir)) return { ok: true, libId: null, libName: '', files: [] };
+  if (!lib?.dir || !fs.existsSync(lib.dir)) return { ok: true, libId: null, libName: '', files: [], memories: [] };
   const root = path.resolve(lib.dir);
-  const dir = path.resolve(root, MEMORY_SAVE_DIR);
   const files: ProjectMemoryFile[] = [];
+  const memories: MemoryFileInfo[] = [];
+
+  // 主列表：MCP 项目长期记忆（qihang-work/项目记忆/<项目名>.md，一条记忆一节）
+  const memDir = path.resolve(root, MEMORY_DIR);
+  try {
+    if (fs.existsSync(memDir)) {
+      for (const f of fs.readdirSync(memDir)) {
+        if (!f.endsWith('.md')) continue;
+        const abs = path.join(memDir, f);
+        let st: fs.Stats;
+        try { st = fs.statSync(abs); } catch { continue; }
+        if (!st.isFile()) continue;
+        let entries = 0;
+        let latestMeta = '';
+        try {
+          const sections = parseSections(fs.readFileSync(abs, 'utf-8'));
+          entries = sections.length;
+          latestMeta = sections.length ? sections[sections.length - 1].meta : '';
+        } catch { /* 解析失败仍列出，条目按 0 */ }
+        memories.push({
+          name: f.replace(/\.md$/i, ''),
+          rel: path.relative(root, abs).replace(/\\/g, '/'),
+          mtimeMs: st.mtimeMs,
+          entries,
+          latestMeta,
+        });
+      }
+    }
+  } catch (e: any) {
+    return { ok: false, libId: Number(lib.id), libName: lib.name, files: [], memories: [], error: e?.message || String(e) };
+  }
+
+  // 次列表：雷达蒸馏项目档案（qihang-work/项目/*.md）
+  const dir = path.resolve(root, MEMORY_SAVE_DIR);
   try {
     if (fs.existsSync(dir)) {
       for (const f of fs.readdirSync(dir)) {
@@ -121,8 +169,9 @@ export function listProjectMemories(): { ok: boolean; libId: number | null; libN
       }
     }
   } catch (e: any) {
-    return { ok: false, libId: Number(lib.id), libName: lib.name, files: [], error: e?.message || String(e) };
+    return { ok: false, libId: Number(lib.id), libName: lib.name, files: [], memories: [], error: e?.message || String(e) };
   }
+  memories.sort((a, b) => b.mtimeMs - a.mtimeMs);
   files.sort((a, b) => b.mtimeMs - a.mtimeMs);
-  return { ok: true, libId: Number(lib.id), libName: lib.name, files };
+  return { ok: true, libId: Number(lib.id), libName: lib.name, files, memories };
 }

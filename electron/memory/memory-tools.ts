@@ -87,7 +87,7 @@ export function registerMemoryTools(server: any): void {
     {
       title: '写项目记忆',
       description:
-        '写入一条当前项目的记忆（长期知识，存笔记库「项目记忆/」目录，全局共享、随库版本控制）。' +
+        '写入一条当前项目的记忆（长期知识，存笔记库「qihang-work/项目记忆/」目录，全局共享、随库版本控制）。' +
         '每条记忆 = 名称 + 内容，名称自由命名（如 登录模块坑 / 接口约定 / 2026-10 架构决策），' +
         '写入一律新增一节，同名记忆不覆盖、按时间都保留，读取时新→旧列出。',
       inputSchema: {
@@ -220,7 +220,7 @@ export function registerMemoryTools(server: any): void {
       title: '写用户级记忆',
       description:
         '写入用户级全局记忆（跨所有项目、所有 agent 与模型共享）：如"我是谁"（身份、称呼、技术背景）、偏好、常用环境等。' +
-        '存笔记库「用户记忆.md」，同名记忆整体替换。',
+        '存笔记库「qihang-work/用户记忆.md」，同名记忆整体替换。',
       inputSchema: {
         name: z.string().min(1).describe('记忆名称，自由命名，如 identity(我是谁)/preferences(偏好)/environment(环境)'),
         content: z.string().min(1).describe('记忆内容（Markdown）'),

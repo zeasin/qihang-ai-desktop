@@ -71,6 +71,8 @@ import { startFrpc, stopFrpc, restartFrpc, frpcStatus, resolveFrpcPaths } from '
 import { startKbMcpServer, stopKbMcpServer, kbServerStatus, regenKbToken, manualReindex } from './kb/kb-server';
 import * as kbIndex from './kb/kb-index';
 import { knowledgeSearch, listProjectMemories } from './kb/knowledge-search';
+import { migrateMemoryIntoWork, addProjectEntryByName } from './memory/memory-store';
+import { distillProjectMemoryDraft } from './memory/memory-distill';
 import logger from './services/logger';
 import { syncCheckedDone, checkDigestTodo, checkDigestFollowup } from './services/note-digest';
 import { notify } from './services/notify';
@@ -1468,8 +1470,21 @@ ipcMain.handle('radar:usage', (_, days) => agentRadar.usageStats(Number(days) ||
 ipcMain.handle('radar:memory-distill', async () => distillProjectsManual());
 // 知识库页：统一全文检索（笔记 / 外部 AI 会话 / 轮次定稿三路聚合）
 ipcMain.handle('knowledge:search', (_, q) => knowledgeSearch(String(q || '')));
-// 知识库页：项目记忆档案列表（默认笔记库「AI活动/项目/*.md」）
+
 ipcMain.handle('knowledge:memory-list', () => listProjectMemories());
+
+// MCP 项目记忆（qihang-work/项目记忆/）：知识库页手动补充 / 蒸馏记忆（AI 出草稿，人工审阅后写入）
+ipcMain.handle('memory:entry-add', (_, { project, name, content, agent }) => {
+  try {
+    return { ok: true, message: addProjectEntryByName(String(project || ''), String(name || ''), String(content || ''), String(agent || '工作台')) };
+  } catch (e: any) {
+    return { ok: false, error: e?.message || String(e) };
+  }
+});
+ipcMain.handle('memory:distill', async (_, { project }) => {
+  try { return await distillProjectMemoryDraft(String(project || '')); }
+  catch (e: any) { return { ok: false, error: e?.message || String(e) }; }
+});
 ipcMain.handle('radar:sessions', (_, { tool, q, page, pageSize }) => {
   try {
     if (q && String(q).trim()) {
@@ -2425,6 +2440,8 @@ app.whenReady().then(async () => {
       if (mig.moved) logger.info('[TicketNotes] 旧图片迁移完成：%d 张', mig.moved);
     } catch (e: any) { logger.warn('[TicketNotes] 旧图片迁移失败: %s', e?.message || e); }
     try { ticketNotes.migrateToWorkDir(); } catch (e: any) { logger.warn('[TicketNotes] 工单目录迁移失败: %s', e?.message || e); }
+    // MCP 记忆迁入 qihang-work：旧顶层「项目记忆/」「用户记忆.md」一次性迁入（幂等）
+    try { migrateMemoryIntoWork(); } catch (e: any) { logger.warn('[MemoryStore] 记忆迁移失败: %s', e?.message || e); }
     try { ticketNotes.syncAll(); } catch (e: any) { logger.warn('[TicketNotes] 全量同步失败: %s', e?.message || e); }
     // 循环待办定义文件：默认笔记库没有「循环待办.md」时创建模板（已有则不覆盖）
     try { recurringTodo.ensureRecurringFile(); } catch (e: any) { logger.warn('[RecurringTodo] 初始化失败: %s', e?.message || e); }

@@ -138,10 +138,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('radar:followup', { tool, sessionId, text }),
   },
 
-  // 知识库（统一全文检索 + 项目记忆档案）
+  // 知识库（统一全文检索 + 项目记忆）
   knowledge: {
     search: (q: string) => ipcRenderer.invoke('knowledge:search', { q }),
     memoryList: () => ipcRenderer.invoke('knowledge:memory-list'),
+    memoryEntryAdd: (project: string, name: string, content: string, agent?: string) =>
+      ipcRenderer.invoke('memory:entry-add', { project, name, content, agent }),
+    memoryDistill: (project: string) => ipcRenderer.invoke('memory:distill', { project }),
   },
 
   // MCP 数据源（配置 / 连接测试 / 拉数 / AI 分类）
