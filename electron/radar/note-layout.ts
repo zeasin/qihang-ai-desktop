@@ -9,6 +9,7 @@
  *     项目/        项目档案（锚：项目名）
  *     简报/        昨日简报（锚：日期 + 设备名，多设备各自生成不冲突）
  *     周报/        本周开发动态（锚：周一日期）
+ *     工单/        工单镜像（App 按数据库自动同步，锚：工单号）
  *
  * 规则：
  *   - 唯一性锚点在内容（frontmatter id / 确定性文件名），不在路径——用户挪动文件也能被找回；
@@ -28,6 +29,7 @@ export const SESSIONS_DIR = 'qihang-work/会话';
 export const PROJECTS_DIR = 'qihang-work/项目';
 export const BRIEFS_DIR = 'qihang-work/简报';
 export const WEEKLIES_DIR = 'qihang-work/周报';
+export const TICKETS_DIR = 'qihang-work/工单';
 export const README_FILE = 'qihang-work/README.md';
 export const AGENTS_FILE = 'qihang-work/AGENTS.md';
 
@@ -66,6 +68,7 @@ const README_TEMPLATE = `# qihang-work · 启航 AI 工作区
 | 项目/ | 项目档案（多轮定稿蒸馏） | 项目名 |
 | 简报/ | 昨日 AI 活动简报 | 日期 + 设备名 |
 | 周报/ | 本周开发动态 | 周一日期 |
+| 工单/ | 工单镜像（App 按数据库自动同步） | 工单号（文件名前缀） |
 
 使用约定：
 
@@ -86,6 +89,7 @@ const AGENTS_TEMPLATE = `# qihang-work 使用规则（供 AI 工具阅读）
 - \`项目/\`：项目档案，按项目名命名。正文含「项目现状 / 已完成 / 关键决策 / 当前状态与遗留」。
 - \`简报/\`：每日 AI 活动简报（按 日期-设备名 命名，本机生成）。
 - \`周报/\`：每周开发动态汇总。
+- \`工单/\`：工单镜像，文件名格式 \`<工单号>-<标题>.md\`，App 按数据库自动同步（手改会被覆盖），查工单状态/内容可直接读这里。
 
 ## 使用建议
 
@@ -115,7 +119,7 @@ export function ensureNoteLayout(): EnsureResult {
     if (!root) return { ...res, error: '没有可用的笔记库' };
     res.root = root;
 
-    for (const rel of [WORK_ROOT, SESSIONS_DIR, PROJECTS_DIR, BRIEFS_DIR, WEEKLIES_DIR]) {
+    for (const rel of [WORK_ROOT, SESSIONS_DIR, PROJECTS_DIR, BRIEFS_DIR, WEEKLIES_DIR, TICKETS_DIR]) {
       const abs = path.resolve(root, rel);
       if (!abs.startsWith(root)) continue;
       if (!fs.existsSync(abs)) {

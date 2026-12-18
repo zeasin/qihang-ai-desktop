@@ -2417,12 +2417,14 @@ app.whenReady().then(async () => {
   createWindow();
   startupElapsed('window created');
 
-  // 工单落笔记库：先把旧版落在用户目录的图片迁进笔记库 <工单/_附件>，再全量补一遍历史工单镜像
+  // 工单落笔记库：先把旧版落在用户目录的图片迁进笔记库 <工单/_附件>，
+  // 再把旧顶层 工单/ 目录迁进 qihang-work/工单/，最后全量补一遍历史工单镜像
   runAfterWindowReady(() => {
     try {
       const mig = ticketNotes.migrateLegacyAssets();
       if (mig.moved) logger.info('[TicketNotes] 旧图片迁移完成：%d 张', mig.moved);
     } catch (e: any) { logger.warn('[TicketNotes] 旧图片迁移失败: %s', e?.message || e); }
+    try { ticketNotes.migrateToWorkDir(); } catch (e: any) { logger.warn('[TicketNotes] 工单目录迁移失败: %s', e?.message || e); }
     try { ticketNotes.syncAll(); } catch (e: any) { logger.warn('[TicketNotes] 全量同步失败: %s', e?.message || e); }
     // 循环待办定义文件：默认笔记库没有「循环待办.md」时创建模板（已有则不覆盖）
     try { recurringTodo.ensureRecurringFile(); } catch (e: any) { logger.warn('[RecurringTodo] 初始化失败: %s', e?.message || e); }

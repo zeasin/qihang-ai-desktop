@@ -4,8 +4,12 @@
  * 口径（用户 2026-12-15 要求）：工单的内容主体和图片附件都要落到笔记库，可单独建文件夹。
  *   - 数据库仍是权威（tickets 表），笔记库这边是**镜像**：打开 Obsidian 能看、能搜、能进 git/云备份；
  *   - 文件里明确写「自动同步，不要手改」——手改会在下次工单保存时被覆盖；
- *   - 目录：<默认笔记库>/工单/<工单号>-<标题>.md，图片在 <默认笔记库>/工单/_附件/；
+ *   - 目录：<默认笔记库>/qihang-work/工单/<工单号>-<标题>.md（2026-12-18 起纳入 qihang-work 布局规范，
+ *     旧位置 <笔记库根>/工单/ 由 migrateToWorkDir 一次性迁入），图片在 qihang-work/工单/_附件/；
  *   - 图片引用用相对路径 `_附件/xxx.jpg`，Obsidian 里直接能显示。
+ *
+ * 增量同步（2026-12-18）：ticket_note_files.sync_mark 记上次写入时工单的 updated_at，
+ * 工单没再变化且镜像文件还在默认位置 → 同步直接跳过，不读盘不比对。
  *
  * 三种入口都同步：页面保存、AI 建单、飞书/移动端建单——统一挂 tickets.onSave 钩子。
  */
@@ -14,10 +18,12 @@ import * as path from 'path';
 import * as os from 'os';
 import * as db from './database';
 import * as ticketStore from './tickets';
+import { TICKETS_DIR } from '../radar/note-layout';
 import logger from './logger';
 
-/** 笔记库里的专属文件夹（工单根 + 附件子目录） */
-const TICKET_SUBDIR = '工单';
+/** 笔记库里的专属文件夹（qihang-work/工单 + 附件子目录）与旧版顶层目录 */
+const TICKET_SUBDIR = TICKETS_DIR;
+const LEGACY_TICKET_SUBDIR = '工单';
 const ATTACH_SUBDIR = '_附件';
 /** 旧版工单图片目录（工单图片最初落在用户目录，现已改为笔记库；保留读兼容 + 一次性迁移） */
 const LEGACY_ASSET_DIR = path.join(os.homedir(), '.qihang-ai-desktop', 'ticket-assets');
@@ -121,7 +127,7 @@ export function readAssets(content: string): Record<string, string> {
     let abs = '';
     if (rel.startsWith('_附件/')) {
       if (!root) continue;
-      // 拼接基准是「运行时取到的笔记库根 + 工单目录」，不是写死的绝对路径；
+      // 拼接基准是「运行时取到的笔记库根 + qihang-work/工单目录」，不是写死的绝对路径；
       // 解析后必须仍在 工单/ 内，防止 ../../ 越界读到笔记库外的文件
       const base = path.resolve(root, TICKET_SUBDIR);
       abs = path.resolve(base, rel);
@@ -174,28 +180,33 @@ function buildMarkdown(t: any): string {
   return fm.join('\n') + body.join('\n');
 }
 
-/** 记录/更新「工单 ↔ 笔记库文件」的相对路径（相对笔记库根，笔记库换位置也不失效） */
-function upsertNoteFile(ticketId: number, relPath: string): void {
+/** 记录/更新「工单 ↔ 笔记库文件」的相对路径与同步标记（相对笔记库根，笔记库换位置也不失效） */
+function upsertNoteFile(ticketId: number, relPath: string, syncMark: string): void {
   try {
     db.run(
-      `INSERT INTO ticket_note_files (ticket_id, rel_path, updated_at) VALUES (?, ?, datetime('now', '+8 hours'))
-       ON CONFLICT(ticket_id) DO UPDATE SET rel_path = excluded.rel_path, updated_at = excluded.updated_at`,
-      ticketId, relPath
+      `INSERT INTO ticket_note_files (ticket_id, rel_path, sync_mark, updated_at) VALUES (?, ?, ?, datetime('now', '+8 hours'))
+       ON CONFLICT(ticket_id) DO UPDATE SET rel_path = excluded.rel_path, sync_mark = excluded.sync_mark, updated_at = excluded.updated_at`,
+      ticketId, relPath, syncMark
     );
   } catch (e: any) {
     logger.warn('[TicketNotes] 记录文件路径失败 #%s: %s', ticketId, e && e.message);
   }
 }
 
-/** 读某工单对应的笔记库文件相对路径（没有返回空串） */
-export function noteFileOf(ticketId: number): string {
+/** 读某工单对应的镜像记录（rel_path 相对笔记库根；sync_mark 为上次同步时工单的 updated_at） */
+function noteFileRow(ticketId: number): { rel_path: string; sync_mark: string } {
   try {
-    const r = db.qOne<any>('SELECT rel_path FROM ticket_note_files WHERE ticket_id = ?', ticketId);
-    return String((r && r.rel_path) || '');
-  } catch { return ''; }
+    const r = db.qOne<any>('SELECT rel_path, sync_mark FROM ticket_note_files WHERE ticket_id = ?', ticketId);
+    return { rel_path: String((r && r.rel_path) || ''), sync_mark: String((r && r.sync_mark) || '') };
+  } catch { return { rel_path: '', sync_mark: '' }; }
 }
 
-/** 同步一张工单到笔记库（kind='delete' 时只删文件）。内容未变时不写盘，避免刷新 mtime 污染「最近更新」 */
+/** 读某工单对应的笔记库文件相对路径（没有返回空串） */
+export function noteFileOf(ticketId: number): string {
+  return noteFileRow(ticketId).rel_path;
+}
+
+/** 同步一张工单到笔记库（kind='delete' 时只删文件）。未变化跳过、内容未变不写盘，避免刷新 mtime 污染「最近更新」 */
 export function syncTicket(kind: 'insert' | 'update' | 'delete', id: number): boolean {
   const root = notesRoot();
   if (!root) return false;
@@ -218,22 +229,68 @@ export function syncTicket(kind: 'insert' | 'update' | 'delete', id: number): bo
   const t = ticketStore.get(id);
   if (!t) return false;
   const abs = path.join(dir, ticketFileName(t));
+  const rel = path.relative(root, abs).replace(/\\/g, '/');
+  // 快路径：sync_mark 与工单 updated_at 一致、且文件还在默认位置 → 工单没动过，跳过
+  const prev = noteFileRow(id);
+  const updated = String(t.updated_at || '');
+  if (prev.sync_mark && prev.sync_mark === updated && prev.rel_path === rel && fs.existsSync(abs)) return false;
   const content = buildMarkdown(t);
   try {
     let same = false;
-    try { same = fs.readFileSync(abs, 'utf-8') === content; } catch {}
+    // 行尾归一化后再比：git autocrlf 会把 checkout 出来的文件恢复成 CRLF，
+    // 逐字节比对会把「只是行尾不同」当成内容变化，每次启动都整文件重写成 LF，
+    // git 又把 LF 文件标成 modified（diff 为空）——假 modified 死循环
+    try { same = fs.readFileSync(abs, 'utf-8').replace(/\r\n/g, '\n') === content; } catch {}
     staleFiles(path.basename(abs));
-    const rel = path.relative(root, abs).replace(/\\/g, '/');
     if (!same) {
       fs.writeFileSync(abs, content, 'utf-8');
     }
-    // 双保存：DB 里同时记一份「相对笔记库根」的文件路径
-    if (!same || noteFileOf(id) !== rel) upsertNoteFile(id, rel);
+    // 双保存：DB 里记一份「相对笔记库根」的文件路径 + 同步标记（工单 updated_at）
+    if (!same || noteFileOf(id) !== rel || prev.sync_mark !== updated) upsertNoteFile(id, rel, updated);
     return !same;
   } catch (e: any) {
     logger.warn('[TicketNotes] 写工单文件失败 #%s: %s', id, e && e.message);
     return false;
   }
+}
+
+/**
+ * 一次性迁移（幂等）：把旧位置 <笔记库根>/工单/（md + _附件/ 整目录）搬进 qihang-work/工单/。
+ * 目标已有同名不覆盖；搬完旧目录为空则删除；rel_path 带 旧工单/ 前缀的记录同步改写。
+ */
+export function migrateToWorkDir(): { moved: number } {
+  const root = notesRoot();
+  if (!root) return { moved: 0 };
+  const oldDir = path.join(root, LEGACY_TICKET_SUBDIR);
+  if (!fs.existsSync(oldDir)) return { moved: 0 };
+  const newDir = ticketDir(root);
+  let moved = 0;
+  try {
+    for (const name of fs.readdirSync(oldDir)) {
+      const from = path.join(oldDir, name);
+      const to = path.join(newDir, name);
+      if (fs.existsSync(to)) continue; // 目标已有同名：保留新位置，旧文件不删（不丢用户数据）
+      try {
+        fs.renameSync(from, to);
+        moved++;
+      } catch (e: any) {
+        logger.warn('[TicketNotes] 迁移 工单/%s 失败: %s', name, e && e.message);
+      }
+    }
+    // 旧目录已空 → 清理空壳；非空（有未迁成功的文件）→ 原样保留
+    try {
+      if (fs.existsSync(oldDir) && fs.readdirSync(oldDir).length === 0) fs.rmdirSync(oldDir);
+    } catch {}
+    if (moved) {
+      try {
+        db.run(`UPDATE ticket_note_files SET rel_path = '${TICKET_SUBDIR}/' || rel_path WHERE rel_path LIKE '${LEGACY_TICKET_SUBDIR}/%'`);
+      } catch {}
+      logger.info('[TicketNotes] 工单镜像已迁入 %s：%d 个文件', TICKET_SUBDIR, moved);
+    }
+  } catch (e: any) {
+    logger.warn('[TicketNotes] 工单镜像迁移失败: ' + (e && e.message));
+  }
+  return { moved };
 }
 
 /** 全量同步（启动时跑一次，补齐历史工单；只写内容有变化的文件） */

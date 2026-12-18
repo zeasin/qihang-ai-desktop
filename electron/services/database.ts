@@ -125,9 +125,11 @@ function initSchema() {
     );
 
     -- 工单 → 笔记库镜像文件的相对路径（相对笔记库根，笔记库换位置也不失效）
+    -- sync_mark 记上次同步时工单的 updated_at：工单没再变化且文件还在 → 启动全量同步直接跳过
     CREATE TABLE IF NOT EXISTS ticket_note_files (
       ticket_id INTEGER PRIMARY KEY,
       rel_path TEXT DEFAULT '',
+      sync_mark TEXT DEFAULT '',
       updated_at TEXT DEFAULT (datetime('now', '+8 hours'))
     );
 
@@ -448,6 +450,8 @@ function initSchema() {
   // 工单联动：一次性提醒可关联到来源工单（ticket_dataset_id 2026-11-21 起恒为 'tickets'）
   try { getDb().exec("ALTER TABLE plan_reminders ADD COLUMN ticket_dataset_id TEXT DEFAULT ''"); } catch (e) {}
   try { getDb().exec("ALTER TABLE plan_reminders ADD COLUMN source_record_id TEXT DEFAULT ''"); } catch (e) {}
+  // 工单镜像同步标记：记上次写入时工单的 updated_at，没变化不重写笔记库文件
+  try { getDb().exec("ALTER TABLE ticket_note_files ADD COLUMN sync_mark TEXT DEFAULT ''"); } catch (e) {}
   // 需求与工单同体：requirements 行挂在「类型=需求」的工单上（先有工单，再做 AI 整理/拆单）
   // 注意：索引必须放在补列之后建（老库 requirements 还没有 ticket_id 列时应先 ALTER）
   try {
