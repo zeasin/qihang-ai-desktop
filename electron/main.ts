@@ -63,6 +63,7 @@ import { getBrief } from './radar/radar-brief';
 import { startRadarDigest, backfillSummaries, requestDigest, requestDigestForce, requestDigestForceBatch } from './radar/radar-digest';
 import { getWeekly } from './radar/radar-weekly';
 import { resumeCards, distillProjectsManual } from './radar/radar-project-memory';
+import { saveResultToNote } from './services/note-output';
 import { ensureNoteLayout, getDefaultNoteRoot, getNoteLibrary } from './radar/note-layout';
 import { runNoteImport, ensureSessionWatch, startNoteImport, findSummaryNoteFile, reportSessionGap } from './radar/note-import';
 import { hasSummaryNotesDir, summariesFromNotes, summaryDateCountsFromNotes, findSummaryNote } from './radar/note-summaries';
@@ -1222,12 +1223,14 @@ ipcMain.handle('backup:openDir', async (_, { dir }) => {
  * emit 决定这轮的增量事件播给谁（桌面窗口当场演出来）。
  */
 async function runChatTurn(
-  { question, sessionId, projectDir, images, agent, modelName, mcpServerId }:
-    { question: string; sessionId?: string; projectDir?: string; images?: any[]; agent?: string; modelName?: string; mcpServerId?: string },
+  { question, sessionId, projectDir, images, agent, modelName, mcpServerId, outputTarget }:
+    { question: string; sessionId?: string; projectDir?: string; images?: any[]; agent?: string; modelName?: string; mcpServerId?: string; outputTarget?: string },
   emit: (channel: string, data: any) => void,
 ) {
   const sid = sessionId || 'session_' + Date.now();
   const activeAgent = agent || 'general';
+  // 输出到笔记库模式（2026-12-18 对话与任务合并）：传了 outputTarget（可为空串=自动路径）时，本轮结果落盘到笔记库
+  const outputMode = typeof outputTarget === 'string';
   // MCP 专属对话：会话 id 约定 mcpchat_<serverId>，前端也可显式传 mcpServerId
   const scopedServerId = String(mcpServerId || (sid.startsWith('mcpchat_') ? sid.slice('mcpchat_'.length) : '')).trim();
   const scopedServer = scopedServerId ? mcpManager.listServers().find(s => s.id === scopedServerId) : undefined;
@@ -1277,8 +1280,9 @@ async function runChatTurn(
     // 收尾落库：思考过程与正文一起入库并随 chat:done 通告，移动端历史/实时才都有；
     // 推理型模型（如 sensenova flash-lite）偶尔把结论全写进思考、正文只吐换行，
     // 空白回复不落库，改成一条可操作的提示，桌面/移动端/库里三处看到的才一致
-    const settleReply = () => {
+    const settleReply = (savedRel = '') => {
       if (reply.trim()) {
+        if (savedRel) reply += `\n\n> 📄 已输出到笔记库：\`${savedRel}\``;
         db.chat.addMessage(sid, 'assistant', reply, activeAgent, undefined, thinking, Date.now() - turnStart);
         return;
       }
@@ -1296,8 +1300,10 @@ async function runChatTurn(
     // 工单工具：桌面对话也能建/查/改工单（与飞书通道同一套，写入都走钩子链）。
     // MCP 专属对话除外——那里只允许所选 MCP 服务暴露的工具。
     if (!scopedServer) {
-      const { buildTicketToolDefs } = require('./services/tools');
+      const { buildTicketToolDefs, buildReportToolDefs } = require('./services/tools');
       toolDefs.push(...(await buildTicketToolDefs()));
+      // 输出到笔记库模式补齐报告/任务类工具（与定时任务同一套口径）
+      if (outputMode) toolDefs.push(...(await buildReportToolDefs(undefined)));
     }
 
     // 项目库会话（mode='kb'，飞书来源）在软件内续聊时，与飞书侧同一份提示词骨架：
@@ -1306,6 +1312,11 @@ async function runChatTurn(
     if (sessionRow && sessionRow.mode === 'kb' && projectDir) {
       const proj = Number.isFinite(Number(sessionRow.project_id)) ? db.project.get(Number(sessionRow.project_id)) : null;
       turnPrompt = buildKbPrompt((proj && proj.name) || '', projectDir, question);
+    }
+    // 输出到笔记库：要求直接输出可落盘的最终成果（系统负责写盘，模型不必再自己建文件）
+    if (outputMode && !scopedServer) {
+      turnPrompt += '\n\n【输出要求】本次回复的最终结果会自动保存到笔记库。请直接输出完整、可直接作为笔记阅读的 Markdown 成果，不要输出寒暄、过程说明或"数据来源"等前缀；如涉及查资料或笔记内容，可先用可用工具查询再作答。';
+      if (String(outputTarget || '').trim()) turnPrompt += `\n目标笔记路径（相对笔记库）：${String(outputTarget).trim()}`;
     }
     // MCP 页面专属对话：只允许调用所选 MCP 服务的工具，其它工具一律不用
     if (scopedServer) {
@@ -1336,9 +1347,23 @@ async function runChatTurn(
         emit('chat:thinking', { sessionId: sid, text: t });
       },
       onTool: (toolEvent) => emit('chat:tool', { sessionId: sid, ...toolEvent }),
-      onDone: () => {
-        settleReply();
+      onDone: (finalText?: string) => {
+        if (finalText && !reply.trim()) reply = String(finalText).trim();
+        let savedRel = '';
+        if (outputMode && reply.trim()) {
+          let outTitle = String((sessionRow && sessionRow.title) || '').trim();
+          if (!outTitle || outTitle === '新对话' || outTitle === '新任务') outTitle = question.slice(0, 30);
+          const ts = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 16).replace('T', ' ');
+          savedRel = saveResultToNote({
+            title: outTitle,
+            result: reply,
+            outputTarget: outputTarget,
+            header: `> 输出时间：${ts} · 来源：AI 对话\n\n`,
+          });
+        }
+        settleReply(savedRel);
         emit('chat:done', { sessionId: sid, durationMs: Date.now() - turnStart });
+        if (savedRel) emit('chat:note-saved', { sessionId: sid, relPath: savedRel });
         // 偏好自动沉淀：回合收口后后台判断是否值得沉淀偏好（fire-and-forget，fail-open 绝不阻塞）
         if (!scopedServer) {
           try { prefDrafts.maybeDraftFromChat(sid, question, reply); } catch {}
@@ -2023,8 +2048,8 @@ ipcMain.handle('task:update', (_, id, data) => {
   scheduler.reloadTasks();
   return true;
 });
-ipcMain.handle('task:remove', (_, id) => {
-  db.task.remove(id);
+ipcMain.handle('task:remove', (_, id, keepSession) => {
+  db.task.remove(id, keepSession === true);
   scheduler.removeTask(id);
   return true;
 });

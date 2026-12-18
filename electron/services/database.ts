@@ -217,7 +217,8 @@ function initSchema() {
       enabled INTEGER DEFAULT 1,
       created_at TEXT NOT NULL,
       last_triggered TEXT DEFAULT '',
-      project_id INTEGER DEFAULT NULL
+      project_id INTEGER DEFAULT NULL,
+      notify_feishu INTEGER DEFAULT 1
     );
 
     CREATE TABLE IF NOT EXISTS plan_tasks (
@@ -432,6 +433,8 @@ function initSchema() {
   // 工单联动：一次性提醒可关联到来源工单（ticket_dataset_id 2026-11-21 起恒为 'tickets'）
   try { getDb().exec("ALTER TABLE plan_reminders ADD COLUMN ticket_dataset_id TEXT DEFAULT ''"); } catch (e) {}
   try { getDb().exec("ALTER TABLE plan_reminders ADD COLUMN source_record_id TEXT DEFAULT ''"); } catch (e) {}
+  // 提醒是否推送飞书：老提醒默认开启，与加开关之前「配了 Webhook 就推」的行为一致
+  try { getDb().exec("ALTER TABLE plan_reminders ADD COLUMN notify_feishu INTEGER DEFAULT 1"); } catch (e) {}
   // 工单镜像同步标记：记上次写入时工单的 updated_at，没变化不重写笔记库文件
   try { getDb().exec("ALTER TABLE ticket_note_files ADD COLUMN sync_mark TEXT DEFAULT ''"); } catch (e) {}
   // 文件上次解析出的字段快照（只用于人工改 md 时比对变化触发钩子；工单内容本身只存笔记库 md）
@@ -931,13 +934,14 @@ const reminder = {
   get: (id) => qOne('SELECT * FROM plan_reminders WHERE id = ?', id),
   add: (data) => {
     const id = data.id || 'R' + Date.now();
-    run('INSERT OR IGNORE INTO plan_reminders (id, name, message, type, time, date, day_of_week, day_of_month, month_day, enabled, created_at, last_triggered, project_id, ticket_dataset_id, source_record_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    run('INSERT OR IGNORE INTO plan_reminders (id, name, message, type, time, date, day_of_week, day_of_month, month_day, enabled, created_at, last_triggered, project_id, ticket_dataset_id, source_record_id, notify_feishu) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       id, data.name, data.message || '', data.type, data.time || '09:00', data.date || '',
       data.day_of_week || 0, data.day_of_month || 1, data.month_day || '',
       data.enabled !== undefined ? (data.enabled ? 1 : 0) : 1,
       data.created_at || new Date().toISOString().slice(0, 19).replace('T', ' '),
       data.last_triggered || '', data.project_id || null,
-      data.ticket_dataset_id || '', data.source_record_id != null ? String(data.source_record_id) : '');
+      data.ticket_dataset_id || '', data.source_record_id != null ? String(data.source_record_id) : '',
+      data.notify_feishu !== undefined ? (data.notify_feishu ? 1 : 0) : 1);
     return { id };
   },
   update: (id, data) => {
@@ -947,6 +951,10 @@ const reminder = {
     if (data.type !== undefined) { fields.push('type = ?'); params.push(data.type); }
     if (data.time !== undefined) { fields.push('time = ?'); params.push(data.time); }
     if (data.date !== undefined) { fields.push('date = ?'); params.push(data.date); }
+    if (data.day_of_week !== undefined) { fields.push('day_of_week = ?'); params.push(data.day_of_week || 0); }
+    if (data.day_of_month !== undefined) { fields.push('day_of_month = ?'); params.push(data.day_of_month || 1); }
+    if (data.month_day !== undefined) { fields.push('month_day = ?'); params.push(data.month_day || ''); }
+    if (data.notify_feishu !== undefined) { fields.push('notify_feishu = ?'); params.push(data.notify_feishu ? 1 : 0); }
     if (data.enabled !== undefined) { fields.push('enabled = ?'); params.push(data.enabled ? 1 : 0); }
     if (data.ticket_dataset_id !== undefined) { fields.push('ticket_dataset_id = ?'); params.push(data.ticket_dataset_id || ''); }
     if (data.source_record_id !== undefined) { fields.push('source_record_id = ?'); params.push(data.source_record_id != null ? String(data.source_record_id) : ''); }
@@ -1009,9 +1017,9 @@ const task = {
     if (data.last_cycle_run !== undefined) { fields.push('last_cycle_run = ?'); params.push(data.last_cycle_run); }
     if (fields.length) { fields.push("updated_at = datetime('now', '+8 hours')"); params.push(id); run(`UPDATE plan_tasks SET ${fields.join(', ')} WHERE id = ?`, ...params); }
   },
-  remove: (id: number) => {
+  remove: (id: number, keepSession = false) => {
     const t = qOne<{session_id: string}>('SELECT session_id FROM plan_tasks WHERE id = ?', id);
-    if (t && t.session_id) {
+    if (t && t.session_id && !keepSession) {
       run('DELETE FROM prj_messages WHERE session_id = ?', t.session_id);
       run('DELETE FROM prj_sessions WHERE session_id = ?', t.session_id);
     }

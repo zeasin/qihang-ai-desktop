@@ -20,7 +20,7 @@
         <span v-if="status.stats" class="text-muted collect-info">
           已采 {{ status.stats.sessions }} 会话 · {{ status.stats.messages }} 条<template v-if="status.lastRound?.finishedAt"> · 上次采集 {{ fmtClock(status.lastRound.finishedAt) }}</template>
         </span>
-        <button class="btn btn-primary btn-sm" @click="router.push('/chat')">🔍 查询</button>
+        <button class="btn btn-primary btn-sm" @click="router.push('/query')">🔍 速查</button>
         <button class="btn btn-secondary btn-sm" :disabled="!status.running" title="给高价值但还没摘要的历史会话补 AI 摘要" @click="digestBackfill">
           补摘要
         </button>
@@ -529,8 +529,13 @@ async function loadStatus() {
   try { status.value = await API.radar.status(); } catch { /* 静默 */ }
 }
 async function loadDashboard() {
-  try {
-    const d = await API.radar.dashboard();
+  // 三路并发拉取（仪表盘/断点续接/近 14 天活跃），互不阻塞
+  const [d, resumeRes, usageRes] = await Promise.all([
+    API.radar.dashboard().catch(() => null),
+    API.radar.resume().catch(() => []),
+    API.radar.usage(14).catch(() => null),
+  ]);
+  if (d) {
     // 卡片排序：先按固定默认顺序（常用工具在前），未列出的工具跟随其后；未安装的统一排到最后
     const TOOL_ORDER = ['claude-code', 'codex', 'opencode', 'pi', 'dsh', 'trae', 'qoder', 'zcode'];
     const rank = (c: any) => {
@@ -540,11 +545,9 @@ async function loadDashboard() {
     const merged = mergeToolStates(d.cards || [], d.toolStates || []);
     cards.value = [...merged].sort((a: any, b: any) => rank(a) - rank(b));
     sessions.value = d.sessions || [];
-  } catch { /* 静默 */ }
-  // 断点续接卡片：独立拉取，失败不挡仪表盘
-  try { resumeCards.value = (await API.radar.resume()) || []; } catch { resumeCards.value = []; }
-  // 用量统计：独立拉取，失败不挡仪表盘；拿到结果（或失败）后撤掉骨架
-  try { usage.value = (await API.radar.usage(14)) || usage.value; } catch { /* 静默 */ }
+  }
+  resumeCards.value = resumeRes || [];
+  if (usageRes) usage.value = usageRes;
   usageLoaded.value = true;
 }
 
@@ -614,10 +617,13 @@ function onApproverEvent(payload?: any) {
 onMounted(async () => {
   API.on('radar:event', onRadarEvent);
   API.on('approver:event', onApproverEvent);
-  await loadStatus();
-  // 审批是雷达子功能，但审批通道独立于雷达开关：雷达没开也能在此决策
-  try { const s = await API.service.status(); feishuOn.value = !!s?.feishu; } catch { /* 静默 */ }
-  await hydratePendingNotices();
+  // 状态/服务/待审批并发拉取，减少打开页面时的串行等待
+  const [, svc] = await Promise.all([
+    loadStatus(),
+    API.service.status().catch(() => null),
+    hydratePendingNotices(),
+  ]);
+  feishuOn.value = !!svc?.feishu;
   if (status.value.enabled) await loadDashboard();
 });
 onUnmounted(() => {

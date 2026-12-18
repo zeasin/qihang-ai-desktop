@@ -6,17 +6,17 @@
 <template>
   <div class="clp" :class="{ folded }">
     <template v-if="!folded">
-      <!-- 快捷新建对话 -->
+      <!-- 快捷新建任务 -->
       <button class="new-chat" type="button" @click="quickNewChat()">
         <AppIcon name="plus" :size="14" />
-        <span>新建对话</span>
+        <span>新建任务</span>
         <span class="kbd">Ctrl+N</span>
       </button>
 
-      <!-- 对话列表区头 -->
+      <!-- 任务列表区头 -->
       <div class="sec-head">
-        <span class="sec-title">对话列表</span>
-        <button class="sec-ic" :title="searchOpen ? '关闭搜索' : '搜索对话'" @click="toggleSearch">
+        <span class="sec-title">任务列表</span>
+        <button class="sec-ic" :title="searchOpen ? '关闭搜索' : '搜索任务'" @click="toggleSearch">
           <AppIcon :name="searchOpen ? 'x' : 'search'" :size="13" />
         </button>
         <button class="sec-ic" title="收起面板" @click="toggleFold">
@@ -24,27 +24,28 @@
         </button>
       </div>
       <div v-if="searchOpen" class="search-box">
-        <input v-model="keyword" type="text" placeholder="搜索对话标题…" />
+        <input v-model="keyword" type="text" placeholder="搜索任务标题…" />
       </div>
 
-      <!-- 对话列表（单笔记库：不再按项目分组，扁平按最近活跃排序） -->
+      <!-- 任务列表（单笔记库：不再按项目分组，扁平按最近活跃排序） -->
       <div class="tree">
         <div
           v-for="s in filteredSessions"
           :key="sid(s)"
           class="leaf"
           :class="{ cur: sid(s) === currentSid }"
-          :title="s.title || '新对话'"
+          :title="s.title || '新任务'"
           @click="openSession(s)"
         >
           <AppIcon name="message-square" :size="13" class="l-ic" />
           <span v-if="s.source === 'feishu'" class="fs-badge" title="来自飞书">飞书</span>
           <span v-else-if="s.source === 'mobile'" class="fs-badge" title="来自移动端">手机</span>
-          <span class="nm">{{ s.title || '新对话' }}</span>
+          <span v-if="taskOf(s)" class="task-badge" :title="taskTip(s)">⏱ 自动</span>
+          <span class="nm">{{ s.title || '新任务' }}</span>
           <span class="tm">{{ fmtRelTime(s) }}</span>
-          <button class="leaf-del" title="删除对话" @click.stop="removeSession(s)">×</button>
+          <button class="leaf-del" title="删除任务" @click.stop="removeSession(s)">×</button>
         </div>
-        <div v-if="!filteredSessions.length" class="tree-empty">{{ searchOpen ? '无匹配对话' : '还没有对话' }}</div>
+        <div v-if="!filteredSessions.length" class="tree-empty">{{ searchOpen ? '无匹配任务' : '还没有任务' }}</div>
       </div>
     </template>
     <button v-else class="unfold" title="展开对话列表" @click="toggleFold">
@@ -121,22 +122,42 @@ const filteredSessions = computed(() => {
 
 async function openSession(s: any) {
   currentSid.value = sid(s);
-  router.push({ path: '/chat/history', query: { session: currentSid.value } });
+  router.push({ path: '/chat', query: { session: currentSid.value } });
 }
 
 /** 删除对话 */
 async function removeSession(s: any) {
   const id = sid(s);
-  if (!confirm('确定删除此对话？')) return;
+  const boundTask = taskOf(s);
+  if (!confirm(boundTask ? '该任务绑定了自动任务，删除会同时移除自动任务，确定删除？' : '确定删除此任务？')) return;
   try {
     await API.chat.deleteSession(id);
+    if (boundTask) { try { await API.task.remove(boundTask.id, true); } catch {} }
     if (currentSid.value === id) {
       currentSid.value = '';
       try { localStorage.removeItem(CHAT_STATE_KEY); } catch {}
-      if (route.path.startsWith('/chat/history')) router.push('/new');
+      if (route.path.startsWith('/chat')) router.push('/new');
     }
+    await loadTasks();
     await loadChatTree();
   } catch {}
+}
+
+// ========== 任务绑定（对话与任务合并：定时/循环任务挂在会话上，列出任务徽标） ==========
+const tasks = ref<any[]>([]);
+function taskOf(s: any): any {
+  const id = sid(s);
+  return tasks.value.find((t: any) => String(t.session_id || '') === id) || null;
+}
+function taskTip(s: any): string {
+  const t = taskOf(s);
+  if (!t) return '';
+  if (t.trigger_type === 'cycle') return `自动任务：${t.cycle_type === 'cron' ? 'Cron ' + (t.cycle_value || '') : t.cycle_type + ' ' + (t.cycle_time || '')}`;
+  if (t.trigger_type === 'once') return `自动任务：${t.scheduled_start || ''}`;
+  return '自动任务';
+}
+async function loadTasks() {
+  try { tasks.value = (await API.task.list()) || []; } catch { tasks.value = []; }
 }
 
 async function loadChatTree() {
@@ -146,10 +167,8 @@ async function loadChatTree() {
       API.chat.getSessionsBySource('feishu'),
       API.chat.getSessionsBySource('mobile'),
     ]);
-    // 与 ChatView 同一口径：ui 来源的 kb 模式后台会话不进树
-    sessions.value = [...(ui || []), ...(feishu || []), ...(mobile || [])].filter(
-      (s: any) => s.source === 'feishu' || s.source === 'mobile' || s.mode === 'general' || !s.project_id,
-    );
+    // 统一收件箱：UI（含任务会话）+ 飞书 + 移动端全部展示，任务会话排在列表里可继续对话
+    sessions.value = [...(ui || []), ...(feishu || []), ...(mobile || [])];
   } catch { sessions.value = []; }
 }
 
@@ -161,8 +180,10 @@ function toggleSearch() {
 onMounted(() => {
   loadCurrentSid();
   loadChatTree();
+  loadTasks();
   // ChatView 选定会话后广播，同步树上的当前会话高亮
   window.addEventListener('chat-state-changed', onChatStateChanged);
+  API.on('task:changed', onTaskChanged);
 });
 
 function onChatStateChanged() {
@@ -170,9 +191,14 @@ function onChatStateChanged() {
   // 切换会话后树可能已有新会话入库，静默刷新一次
   loadChatTree();
 }
+function onTaskChanged() {
+  loadTasks();
+  loadChatTree();
+}
 
 onUnmounted(() => {
   window.removeEventListener('chat-state-changed', onChatStateChanged);
+  API.removeAllListeners('task:changed');
 });
 </script>
 
@@ -356,6 +382,16 @@ onUnmounted(() => {
   background: var(--primary-soft);
   color: var(--primary);
   flex-shrink: 0;
+}
+.task-badge {
+  font-size: 9.5px;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 4px;
+  background: var(--warning-soft);
+  color: var(--warning);
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .tree-empty {

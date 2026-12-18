@@ -13,7 +13,7 @@
       <template v-else-if="currentSessionId">
         <div class="chat-header">
           <div class="chat-header-left">
-            <h3 class="chat-title">{{ currentSession?.title || '对话' }}</h3>
+            <h3 class="chat-title">{{ currentSession?.title || '任务' }}</h3>
             <span
               v-if="currentSession?.source === 'feishu'"
               class="chat-source-badge"
@@ -22,14 +22,31 @@
             <span v-if="notesLib" class="chat-project-badge" :title="notesDir">📚 {{ notesLib.name || '笔记库' }}</span>
           </div>
           <div class="chat-header-right">
+            <button v-if="!currentTask" class="btn btn-secondary btn-sm task-open-btn" title="把当前对话设为按周期运行的自动任务，结果自动输出到笔记库" @click="openTaskModal()">⏱ 自动任务</button>
             <span class="agent-status-dot" :class="isStreaming ? 'busy' : 'ready'"></span>
             <span class="agent-state">{{ isStreaming ? '生成中' : '空闲' }}</span>
           </div>
         </div>
 
+        <!-- 自动任务条：当前对话绑定了按周期运行的自动任务时展示，可立即执行/暂停/编辑/移除 -->
+        <div v-if="currentTask" class="task-bar">
+          <span class="tb-label">⏱ 自动任务</span>
+          <span class="tb-text">{{ taskTriggerText(currentTask) }}</span>
+          <span class="tb-status" :class="'st-' + (currentTask.status || 'pending')">{{ taskStatusText(currentTask) }}</span>
+          <span v-if="currentTask.last_run_at" class="tb-run text-muted">最近：{{ currentTask.last_run_at }}</span>
+          <span class="tb-sp"></span>
+          <button v-if="currentTask.trigger_type !== 'now'" class="btn btn-secondary btn-xs" :disabled="currentTask.status === 'in_progress'" @click="runCurrentTask">▶ 立即执行</button>
+          <button v-if="currentTask.trigger_type === 'cycle'" class="btn btn-secondary btn-xs" :disabled="currentTask.status === 'in_progress'" @click="toggleCurrentTask">{{ isTaskOn(currentTask) ? '⏸ 暂停' : '▶ 开启' }}</button>
+          <button class="btn btn-secondary btn-xs" @click="openTaskModal(currentTask)">编辑</button>
+          <button class="btn btn-secondary btn-xs" @click="removeCurrentTask">移除</button>
+        </div>
+
         <transition name="fade">
           <div v-if="feishuHint" class="feishu-hint">📩 飞书新消息：{{ feishuHint }}</div>
         </transition>
+        <div v-if="savedNoteHint" class="saved-note-hint">
+          📄 已输出到笔记库：<a href="javascript:void(0)" @click="openNoteRel(savedNoteHint)">{{ savedNoteHint }}</a>
+        </div>
 
         <div class="chat-messages" ref="messagesContainer">
           <div v-for="(msg, idx) in viewMessages" :key="idx" class="msg" :class="msg.role">
@@ -70,6 +87,22 @@
         </div>
 
         <div class="chat-input-area">
+          <!-- 输出模式：纯对话 / 输出结果到笔记库（输入框旁切换，每轮可切） -->
+          <div class="out-mode-bar">
+            <div class="out-mode-seg">
+              <button type="button" :class="{ on: outputMode === 'chat' }" @click="setOutputMode('chat')">💬 纯对话</button>
+              <button type="button" :class="{ on: outputMode === 'notes' }" @click="setOutputMode('notes')">📝 输出到笔记库</button>
+            </div>
+            <template v-if="outputMode === 'notes'">
+              <input
+                v-model="outputTarget"
+                class="out-path-input"
+                type="text"
+                placeholder="保存路径（相对笔记库，留空自动：qihang-work/输出/…）"
+              />
+              <span class="out-mode-hint text-muted">本轮结果自动写入笔记库</span>
+            </template>
+          </div>
           <div class="input-wrapper">
             <textarea
               v-model="inputText"
@@ -126,11 +159,77 @@
         </div>
       </template>
 
-      <!-- 无会话：兜底空态（正常会被重定向到 /new） -->
+      <!-- 无任务：兜底空态（正常会被重定向到 /new） -->
       <div v-else class="chat-empty">
-        <div class="empty-icon">💬</div>
-        <div class="empty-desc">选择左侧对话，或开始一个新对话</div>
-        <button class="btn btn-primary" @click="router.push('/new')">新建对话</button>
+        <div class="empty-icon">📋</div>
+        <div class="empty-desc">选择左侧任务，或开始一个新任务</div>
+        <button class="btn btn-primary" @click="router.push('/new')">新建任务</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 自动任务设置弹窗（按周期运行：每天/每周/每月/Cron，任务挂当前对话，结果自动输出到笔记库） -->
+  <div v-if="showTaskModal" class="chat-modal-overlay" @click="showTaskModal = false">
+    <div class="chat-modal" @click.stop>
+      <div class="chat-modal-head">
+        <h3>{{ taskEditingId ? '编辑自动任务' : '设置自动任务' }}</h3>
+        <button class="chat-modal-close" @click="showTaskModal = false">✕</button>
+      </div>
+      <div class="chat-modal-body">
+        <div class="cf-group">
+          <label>任务标题 *</label>
+          <input v-model="taskDraft.title" class="form-control" type="text" placeholder="如：每日数据总结 / 整理本周笔记" />
+        </div>
+        <div class="cf-group">
+          <label>任务诉求（AI 将据此执行）</label>
+          <textarea v-model="taskDraft.prompt" class="form-control" rows="4" placeholder="描述要让 AI 做什么，结果会自动追加到当前对话并输出到笔记库"></textarea>
+        </div>
+        <div class="cf-group">
+          <label>运行周期（按周期自动运行）</label>
+          <div class="cf-row">
+            <select v-model="taskDraft.cycle_type" class="form-control">
+              <option value="daily">📅 每天</option>
+              <option value="weekly">📆 每周</option>
+              <option value="monthly">🗓️ 每月</option>
+              <option value="cron">⚙️ Cron 表达式</option>
+            </select>
+            <input v-if="taskDraft.cycle_type !== 'cron'" v-model="taskDraft.cycle_time" class="form-control" type="time" title="执行时间" />
+          </div>
+        </div>
+        <div v-if="taskDraft.cycle_type === 'weekly'" class="cf-group">
+          <label>星期几（可多选）</label>
+          <div class="cf-week">
+            <label v-for="d in WEEK_DAYS" :key="d.value" class="cf-chip">
+              <input type="checkbox" :value="d.value" v-model="taskWeekDays" />{{ d.label }}
+            </label>
+          </div>
+        </div>
+        <div v-if="taskDraft.cycle_type === 'monthly'" class="cf-group">
+          <label>每月几号</label>
+          <input v-model="taskMonthDays" class="form-control" type="number" min="1" max="31" placeholder="如 1 或 1,15" />
+        </div>
+        <div v-if="taskDraft.cycle_type === 'cron'" class="cf-group">
+          <label>Cron 表达式</label>
+          <input v-model="taskDraft.cycle_value" class="form-control" type="text" placeholder="如 0 9 * * *（每天 9 点）" />
+        </div>
+        <div class="cf-row">
+          <div class="cf-group">
+            <label>使用模型</label>
+            <select v-model="taskDraft.model" class="form-control">
+              <option value="">默认（pi 默认模型）</option>
+              <option v-for="m in piModels" :key="m.pattern" :value="m.pattern">{{ m.providerLabel }} · {{ m.name }}</option>
+            </select>
+          </div>
+          <div class="cf-group">
+            <label>输出位置（相对笔记库，留空自动）</label>
+            <input v-model="taskDraft.output_target" class="form-control" type="text" placeholder="如 qihang-work/输出/日报.md" />
+          </div>
+        </div>
+        <label class="cf-check"><input type="checkbox" v-model="taskDraft.notify_feishu" /> 完成后推送飞书</label>
+      </div>
+      <div class="chat-modal-foot">
+        <button class="btn btn-secondary btn-sm" @click="showTaskModal = false">取消</button>
+        <button class="btn btn-primary btn-sm" @click="saveTaskModal">{{ taskEditingId ? '保存' : '保存并开启' }}</button>
       </div>
     </div>
   </div>
@@ -200,6 +299,145 @@ const piDefaultLabel = ref('');
 const selectedModel = ref('');
 const modelsLoaded = ref(false);
 const modelsLoading = ref(false);
+
+// ========== 输出模式：纯对话 / 输出到笔记库（2026-12-18 对话与任务合并） ==========
+const outputMode = ref<'chat' | 'notes'>(localStorage.getItem('chat_output_mode') === 'notes' ? 'notes' : 'chat');
+const outputTarget = ref('');
+const savedNoteHint = ref('');
+function setOutputMode(m: 'chat' | 'notes') {
+  outputMode.value = m;
+  try { localStorage.setItem('chat_output_mode', m); } catch {}
+}
+
+// ========== 当前对话绑定的任务（task.session_id === 当前会话） ==========
+const tasks = ref<any[]>([]);
+const currentTask = computed(() =>
+  currentSessionId.value
+    ? (tasks.value.find((t: any) => String(t.session_id || '') === currentSessionId.value) || null)
+    : null,
+);
+async function loadTasks() {
+  try { tasks.value = (await API.task.list()) || []; } catch { tasks.value = []; }
+}
+const WEEK_DAYS = [
+  { value: 1, label: '周一' }, { value: 2, label: '周二' }, { value: 3, label: '周三' },
+  { value: 4, label: '周四' }, { value: 5, label: '周五' }, { value: 6, label: '周六' }, { value: 0, label: '周日' },
+];
+const isTaskOn = (t: any) => t.status === 'pending' || t.status === 'in_progress';
+function taskStatusText(t: any): string {
+  if (t.status === 'in_progress') return '执行中';
+  if (t.status === 'paused') return '已暂停';
+  if (t.status === 'done') return '已完成';
+  if (t.last_status === 'FAILED') return '上次失败';
+  return '待执行';
+}
+function taskTriggerText(t: any): string {
+  if (t.trigger_type === 'once') return '指定时间：' + (t.scheduled_start || '未设置');
+  if (t.trigger_type === 'cycle') {
+    if (t.cycle_type === 'cron') return 'Cron：' + (t.cycle_value || '');
+    if (t.cycle_type === 'weekly') return `每周 ${t.cycle_value || ''} ${t.cycle_time || ''}`.trim();
+    if (t.cycle_type === 'monthly') return `每月 ${t.cycle_value || ''} 号 ${t.cycle_time || ''}`.trim();
+    return `每天 ${t.cycle_time || ''}`.trim();
+  }
+  return '立即执行';
+}
+function openNoteRel(rel: string) {
+  if (!rel) return;
+  router.push({ path: '/knowledge/notes', query: { file: rel } });
+}
+async function runCurrentTask() {
+  if (!currentTask.value) return;
+  try { await API.task.execute(currentTask.value.id); await loadTasks(); } catch (e: any) { alert('执行失败: ' + (e?.message || e)); }
+}
+async function toggleCurrentTask() {
+  if (!currentTask.value) return;
+  try {
+    await API.task.update(currentTask.value.id, { status: isTaskOn(currentTask.value) ? 'paused' : 'pending' });
+    await loadTasks();
+  } catch (e: any) { alert('操作失败: ' + (e?.message || e)); }
+}
+async function removeCurrentTask() {
+  if (!currentTask.value) return;
+  if (!confirm('移除该对话的自动任务？对话内容会保留。')) return;
+  try { await API.task.remove(currentTask.value.id, true); await loadTasks(); } catch {}
+}
+// ---- 任务设置弹窗 ----
+const showTaskModal = ref(false);
+const taskEditingId = ref<number | null>(null);
+const taskWeekDays = ref<number[]>([]);
+const taskMonthDays = ref<number | string>(1);
+const taskDraft = ref<any>({
+  title: '', prompt: '', trigger_type: 'cycle', scheduled_start: '', cycle_type: 'daily',
+  cycle_value: '', cycle_time: '09:00', model: '', output_target: '', notify_feishu: false,
+});
+function openTaskModal(task?: any) {
+  const lastUser = [...messages.value].reverse().find((m: any) => m.role === 'user');
+  const defaultPrompt = (inputText.value.trim() || String(lastUser?.content || '')).slice(0, 2000);
+  if (task) {
+    taskEditingId.value = task.id;
+    taskDraft.value = {
+      title: task.title || '', prompt: task.prompt || '', trigger_type: 'cycle',
+      scheduled_start: '', cycle_type: (task.cycle_type || 'daily'),
+      cycle_value: task.cycle_value || '', cycle_time: task.cycle_time || '09:00',
+      model: task.model || '', output_target: task.output_target || '', notify_feishu: !!task.notify_feishu,
+    };
+    taskWeekDays.value = String(task.cycle_value || '').split(',').filter(Boolean).map(Number);
+    taskMonthDays.value = task.cycle_value || 1;
+  } else {
+    taskEditingId.value = null;
+    taskDraft.value = {
+      title: String(currentSession.value?.title || '').slice(0, 50),
+      prompt: defaultPrompt,
+      trigger_type: 'cycle', scheduled_start: '', cycle_type: 'daily', cycle_value: '',
+      cycle_time: '09:00', model: selectedModel.value || '', output_target: '', notify_feishu: false,
+    };
+    taskWeekDays.value = [];
+    taskMonthDays.value = 1;
+  }
+  showTaskModal.value = true;
+}
+async function saveTaskModal() {
+  const d = taskDraft.value;
+  if (!String(d.title || '').trim()) { alert('请输入任务标题'); return; }
+  if (!String(d.prompt || '').trim()) { alert('请输入任务诉求'); return; }
+  if (!currentSessionId.value) { alert('请先打开一个对话'); return; }
+  if (d.cycle_type === 'weekly' && !taskWeekDays.value.length) { alert('请选择星期几'); return; }
+  if (d.cycle_type === 'cron' && !String(d.cycle_value || '').trim()) { alert('请输入 Cron 表达式'); return; }
+  if (d.cycle_type !== 'cron' && !d.cycle_time) { alert('请选择执行时间'); return; }
+  let cycleValue = d.cycle_value || '';
+  if (d.cycle_type === 'weekly') cycleValue = taskWeekDays.value.join(',');
+  if (d.cycle_type === 'monthly') cycleValue = String(taskMonthDays.value || 1);
+  // 自动任务统一为「按周期运行」：trigger_type 固定 cycle
+  const data: any = {
+    title: String(d.title).trim(),
+    prompt: String(d.prompt).trim(),
+    task_type: 'note',
+    project_id: null,
+    trigger_type: 'cycle',
+    scheduled_start: '',
+    cycle_type: d.cycle_type,
+    cycle_value: cycleValue,
+    cycle_time: d.cycle_type === 'cron' ? '' : d.cycle_time,
+    output_target: String(d.output_target || '').trim(),
+    model: d.model || '',
+    notify_feishu: d.notify_feishu ? 1 : 0,
+    session_id: currentSessionId.value,
+    source: 'chat',
+  };
+  try {
+    if (taskEditingId.value) {
+      await API.task.update(taskEditingId.value, data);
+    } else {
+      await API.task.add({ ...data, status: 'pending' });
+      if (!currentSession.value?.title || currentSession.value?.title === '新对话' || currentSession.value?.title === '新任务') {
+        try { await API.chat.updateSessionTitle(currentSessionId.value, data.title); } catch {}
+      }
+    }
+    showTaskModal.value = false;
+    await loadTasks();
+    await loadSessions();
+  } catch (e: any) { alert('操作失败: ' + (e?.message || e)); }
+}
 
 // ========== 每会话进行中的流 ==========
 // 监听只绑一次，事件按 sessionId 落到各自的缓冲：切走再切回来仍能看到这一轮的真实进度，
@@ -309,15 +547,13 @@ async function onGateReady() {
 
 async function loadSessions() {
   try {
-    // 统一收件箱：UI 发起 + 飞书发起 + 移动端发起的会话合并展示。
-    // ui 来源的 kb 模式会话（后台任务会话）仍按原规则排除。
+    // 统一收件箱：UI（含任务会话）+ 飞书发起 + 移动端发起的会话全部合并展示
     const [ui, feishu, mobile] = await Promise.all([
       API.chat.getSessionsBySource('ui'),
       API.chat.getSessionsBySource('feishu'),
       API.chat.getSessionsBySource('mobile'),
     ]);
-    const all = [...(ui || []), ...(feishu || []), ...(mobile || [])];
-    sessions.value = all.filter((s: any) => s.source === 'feishu' || s.mode === 'general' || !s.project_id);
+    sessions.value = [...(ui || []), ...(feishu || []), ...(mobile || [])];
   } catch { sessions.value = []; }
 }
 
@@ -355,6 +591,7 @@ async function selectSession(session: any) {
   }
   currentSessionId.value = sid;
   currentSession.value = session;
+  savedNoteHint.value = '';
   await loadMessages(sid);
   saveState();
 }
@@ -385,6 +622,8 @@ function consumeHandoff() {
     const text = String(obj.text || '').trim();
     const images = Array.isArray(obj.images) ? obj.images : [];
     if (!text && !images.length) return;
+    if (obj.outputMode === 'notes') { outputMode.value = 'notes'; outputTarget.value = String(obj.outputTarget || ''); }
+    else if (obj.outputMode === 'chat') { outputMode.value = 'chat'; }
     pendingImages.value = images;
     inputText.value = text;
     doSend(text);
@@ -468,7 +707,8 @@ async function doSend(text: string) {
   const { projectDir } = chatContext();
 
   try {
-    await API.chat.send(text, sid, projectDir, images.length ? images : undefined, 'general', selectedModel.value || undefined);
+    const outTargetArg = outputMode.value === 'notes' ? outputTarget.value.trim() : undefined;
+    await API.chat.send(text, sid, projectDir, images.length ? images : undefined, 'general', selectedModel.value || undefined, undefined, outTargetArg);
     if (selectedModel.value) localStorage.setItem(CHAT_MODEL_KEY, selectedModel.value);
     else localStorage.removeItem(CHAT_MODEL_KEY);
   } catch (err: any) {
@@ -529,6 +769,11 @@ function bindChatEvents() {
   });
 
   API.on('chat:done', (data: { sessionId: string }) => { void settleStream(String(data.sessionId)); });
+
+  // 输出到笔记库成功：显示可点击的保存位置提示
+  API.on('chat:note-saved', (data: { sessionId: string; relPath: string }) => {
+    if (String(data.sessionId) === currentSessionId.value && data.relPath) savedNoteHint.value = data.relPath;
+  });
 
   API.on('chat:error', (data: { sessionId: string; text: string }) => {
     const stream = streamOf(String(data.sessionId));
@@ -608,7 +853,7 @@ const autoResizeTextarea = () => {
 
 // ========== 生命周期 ==========
 onMounted(async () => {
-  await Promise.all([loadKbLibraries(), loadSessions(), loadPiModels()]);
+  await Promise.all([loadKbLibraries(), loadSessions(), loadPiModels(), loadTasks()]);
 
   const qs = typeof route.query.session === 'string' ? route.query.session : '';
   if (qs) {
@@ -644,11 +889,21 @@ onMounted(async () => {
   API.on('feishu:message', onFeishuMessage);
   API.on('chat:created', () => { void loadSessions(); });
   API.on('nav:open-session', onOpenSession);
+  // 任务执行/变更（对话与任务合并）：刷新任务条与对话列表，当前会话是任务会话时刷新消息
+  API.on('task:changed', onTaskChanged);
 });
 
+async function onTaskChanged() {
+  await loadTasks();
+  await loadSessions();
+  if (currentSessionId.value && !isStreaming.value && currentTask.value) {
+    await loadMessages(currentSessionId.value);
+  }
+}
+
 onBeforeUnmount(() => {
-  for (const channel of ['chat:delta', 'chat:status', 'chat:tool', 'chat:done', 'chat:error',
-    'chat:remote', 'feishu:message', 'chat:created', 'nav:open-session']) {
+  for (const channel of ['chat:delta', 'chat:status', 'chat:tool', 'chat:done', 'chat:error', 'chat:note-saved',
+    'chat:remote', 'feishu:message', 'chat:created', 'nav:open-session', 'task:changed']) {
     API.removeAllListeners(channel);
   }
 });
@@ -1299,4 +1554,162 @@ onBeforeUnmount(() => {
   background: var(--border);
   cursor: not-allowed;
 }
+
+/* ===== 输出模式切换（纯对话 / 输出到笔记库） ===== */
+.out-mode-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  flex-wrap: wrap;
+}
+.out-mode-seg {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--bg-main);
+  flex-shrink: 0;
+}
+.out-mode-seg button {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 10px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.out-mode-seg button:hover { color: var(--text-primary); }
+.out-mode-seg button.on { background: var(--primary); color: #fff; }
+.out-path-input {
+  flex: 1;
+  min-width: 180px;
+  max-width: 420px;
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg-main);
+  color: var(--text-primary);
+  outline: none;
+}
+.out-path-input:focus { border-color: var(--primary); }
+.out-mode-hint { font-size: 11.5px; }
+
+/* ===== 任务条 ===== */
+.task-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--warning-soft, rgba(245, 158, 11, 0.08));
+  font-size: 12px;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+.tb-label { font-weight: 600; color: var(--warning, #b45309); flex-shrink: 0; }
+.tb-text { color: var(--text-primary); }
+.tb-status {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--hover);
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+.tb-status.st-in_progress { background: var(--primary-soft); color: var(--primary); }
+.tb-status.st-paused { background: var(--hover); color: var(--text-muted); }
+.tb-status.st-done { background: var(--success-soft, rgba(34, 197, 94, 0.12)); color: var(--success, #16a34a); }
+.tb-run { font-size: 11.5px; }
+.tb-sp { flex: 1; }
+.task-open-btn { flex-shrink: 0; }
+
+/* ===== 输出保存提示 ===== */
+.saved-note-hint {
+  padding: 6px 14px;
+  font-size: 12px;
+  color: var(--success, #16a34a);
+  background: var(--success-soft, rgba(34, 197, 94, 0.08));
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.saved-note-hint a { color: var(--primary); text-decoration: underline; cursor: pointer; word-break: break-all; }
+
+/* ===== 任务设置弹窗 ===== */
+.chat-modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.4);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+}
+.chat-modal {
+  width: 560px;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 48px);
+  background: var(--surface);
+  border-radius: 12px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.25);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.chat-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.chat-modal-head h3 { margin: 0; font-size: 15px; }
+.chat-modal-close {
+  border: none;
+  background: none;
+  font-size: 16px;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+.chat-modal-close:hover { background: var(--hover); color: var(--text-primary); }
+.chat-modal-body {
+  padding: 14px 18px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.chat-modal-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.cf-group { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0; }
+.cf-group label { font-size: 12px; color: var(--text-secondary); }
+.cf-row { display: flex; gap: 12px; }
+.cf-week { display: flex; flex-wrap: wrap; gap: 6px; }
+.cf-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+  color: var(--text-secondary);
+}
+.cf-chip:hover { border-color: var(--primary); color: var(--primary); }
+.cf-check { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-secondary); cursor: pointer; }
 </style>

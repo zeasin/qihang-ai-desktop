@@ -157,7 +157,7 @@ function getChinaDate(offsetDays = 0) {
   return china.toISOString().slice(0, 10);
 }
 
-async function addReminderTool({ name, message, type, time, day_of_week, day_of_month, date }) {
+async function addReminderTool({ name, message, type, time, day_of_week, day_of_month, date, notify_feishu }) {
   if (!name || !name.trim()) return '请提供提醒名称（name）';
   const r = db.reminder.add({
     name: name.trim(),
@@ -167,12 +167,13 @@ async function addReminderTool({ name, message, type, time, day_of_week, day_of_
     day_of_week: day_of_week || 0,
     day_of_month: day_of_month || 1,
     date: date || '',
+    notify_feishu: notify_feishu == null ? undefined : (notify_feishu ? 1 : 0),
   });
   logger.info('[Tools] add_reminder: %s → id %s', name, r.id);
   return `已创建提醒 "${name}" (id: ${r.id}, 类型: ${type || 'daily'}, 时间: ${time || '09:00'})`;
 }
 
-async function updateReminderTool({ id, name, message, time, enabled, type, day_of_week, day_of_month, date }) {
+async function updateReminderTool({ id, name, message, time, enabled, type, day_of_week, day_of_month, date, notify_feishu }) {
   const exists = db.reminder.get(id);
   if (!exists) return `提醒 id=${id} 不存在。可先用 query_reminders 查询提醒 id。`;
   const patch: any = {};
@@ -184,6 +185,7 @@ async function updateReminderTool({ id, name, message, time, enabled, type, day_
   if (day_of_week !== undefined && day_of_week !== null) patch.day_of_week = Number(day_of_week);
   if (day_of_month !== undefined && day_of_month !== null) patch.day_of_month = Number(day_of_month);
   if (date !== undefined && date !== null) patch.date = date;
+  if (notify_feishu !== undefined && notify_feishu !== null) patch.notify_feishu = Number(notify_feishu) ? 1 : 0;
   if (!Object.keys(patch).length) return '没有需要更新的字段';
   db.reminder.update(id, patch);
   return `已更新提醒 id=${id}：${Object.keys(patch).join(', ')}`;
@@ -509,8 +511,8 @@ async function buildReportToolDefs(kbId) {
   return [
     { name: 'query_messages', label: 'query_messages', description: '查询聊天/对话记录（prj_messages）。可过滤日期范围、角色( user / assistant )。', parameters: Type.Object({ date_from: optStr('起始日期 YYYY-MM-DD'), date_to: optStr('结束日期 YYYY-MM-DD'), role: optStr('角色: user / assistant'), limit: optNum('返回条数上限，默认20') }), execute: exec((args) => queryMessagesTool({ ...args, limit: toNumber(args.limit, 20) })) },
     { name: 'query_reminders', label: 'query_reminders', description: '查询已启用的提醒事项（plan_reminders）。', parameters: Type.Object({}), execute: exec(() => queryRemindersTool()) },
-    { name: 'add_reminder', label: 'add_reminder', description: '创建一条定时提醒。类型: daily(每天)/weekly(每周，需 day_of_week 0=周日)/monthly(每月，需 day_of_month)/once(一次性，需 date YYYY-MM-DD)。', parameters: Type.Object({ name: Type.String({ description: '提醒名称，如 "喝水"' }), message: optStr('提醒内容'), type: optStr('类型: daily / weekly / monthly / once，默认 daily'), time: optStr('时间 HH:MM，默认 09:00'), day_of_week: optNum('weekly 用: 0-6，0=周日'), day_of_month: optNum('monthly 用: 1-31'), date: optStr('once 用: 日期 YYYY-MM-DD') }), execute: exec(addReminderTool) },
-    { name: 'update_reminder', label: 'update_reminder', description: '更新提醒（名称、内容、时间、启用状态等）。先调用 query_reminders 获取提醒 id。', parameters: Type.Object({ id: Type.String({ description: '提醒 id（如 R1712345678901）' }), name: optStr('新名称'), message: optStr('新内容'), time: optStr('时间 HH:MM'), enabled: optStr('是否启用: true / false'), type: optStr('类型: daily / weekly / monthly / once'), day_of_week: optNum('weekly 用: 0-6'), day_of_month: optNum('monthly 用: 1-31'), date: optStr('once 用: YYYY-MM-DD') }), execute: exec(updateReminderTool) },
+    { name: 'add_reminder', label: 'add_reminder', description: '创建一条定时提醒。类型: daily(每天)/weekly(每周，需 day_of_week)/monthly(每月，需 day_of_month)/quarterly(每季度 1/4/7/10 月，需 day_of_month)/once(一次性，需 date YYYY-MM-DD)。', parameters: Type.Object({ name: Type.String({ description: '提醒名称，如 "喝水"' }), message: optStr('提醒内容'), type: optStr('类型: daily / weekly / monthly / quarterly / once，默认 daily'), time: optStr('时间 HH:MM，默认 09:00'), day_of_week: optNum('weekly 用: 1-7，7=周日'), day_of_month: optNum('monthly / quarterly 用: 1-31'), date: optStr('once 用: 日期 YYYY-MM-DD'), notify_feishu: optNum('是否推送飞书通知: 1 / 0，默认 1') }), execute: exec(addReminderTool) },
+    { name: 'update_reminder', label: 'update_reminder', description: '更新提醒（名称、内容、时间、启用状态等）。先调用 query_reminders 获取提醒 id。', parameters: Type.Object({ id: Type.String({ description: '提醒 id（如 R1712345678901）' }), name: optStr('新名称'), message: optStr('新内容'), time: optStr('时间 HH:MM'), enabled: optStr('是否启用: true / false'), type: optStr('类型: daily / weekly / monthly / quarterly / once'), day_of_week: optNum('weekly 用: 1-7，7=周日'), day_of_month: optNum('monthly / quarterly 用: 1-31'), date: optStr('once 用: YYYY-MM-DD'), notify_feishu: optNum('是否推送飞书通知: 1 / 0') }), execute: exec(updateReminderTool) },
     { name: 'query_tasks', label: 'query_tasks', description: '查询任务（plan_tasks），可按状态( pending / in_progress / done )、优先级过滤。', parameters: Type.Object({ status: optStr('过滤状态: pending / in_progress / done'), priority: optStr('过滤优先级: high / mid / low'), limit: optNum('返回条数上限，默认20') }), execute: exec((args) => queryTasksTool({ ...args, limit: toNumber(args.limit, 20) })) },
     { name: 'create_task', label: 'create_task', description: '创建一条任务（挂在笔记库下）。当用户要求"定时执行/自动执行/记录一件事"（如每天生成日报、每周总结、定时整理数据）时应调用本工具。trigger_type: now(立即执行)/once(一次性定时，需 scheduled_start YYYY-MM-DD HH:MM)/cycle(循环，需 cycle_type+cycle_time)。', parameters: Type.Object({ title: Type.String({ description: '任务标题' }), prompt: optStr('任务详细说明，AI 将据此自主执行'), project_name: optStr('项目名称（笔记库名），不传则用当前上下文'), trigger_type: optStr('触发类型: now / once / cycle，默认 now'), scheduled_start: optStr('once 用: 执行时间 YYYY-MM-DD HH:MM'), cycle_type: optStr('cycle 用: daily / weekly / monthly / cron'), cycle_value: optStr('cycle 用: weekly 为星期(逗号分隔)或 cron 表达式；daily 可为空'), cycle_time: optStr('cycle 用: 执行时间 HH:MM，如 09:00'), notify_feishu: optNum('是否推送飞书通知: 1 / 0'), output_target: optStr('结果保存路径（相对笔记库），默认存到 任务输出/ 目录') }), execute: exec(createTaskTool) },
     { name: 'update_task', label: 'update_task', description: '更新任务（标题、说明、触发配置、状态）。先调用 query_tasks 获取任务 id。', parameters: Type.Object({ id: Type.Number({ description: '任务 id' }), title: optStr('新标题'), prompt: optStr('新说明'), status: optStr('状态: pending / in_progress / done'), trigger_type: optStr('触发类型: now / once / cycle'), scheduled_start: optStr('once 用: YYYY-MM-DD HH:MM'), cycle_type: optStr('cycle 用: daily / weekly / monthly / cron'), cycle_value: optStr('cycle 用'), cycle_time: optStr('cycle 用: HH:MM') }), execute: exec(updateTaskTool) },

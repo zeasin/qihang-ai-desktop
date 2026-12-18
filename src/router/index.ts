@@ -2,20 +2,26 @@ import { createRouter, createWebHashHistory } from 'vue-router';
 
 const routes = [
   {
+    // 首页 = 速查（快速查知识库拿到答案，不新建任务）
     path: '/',
-    redirect: '/overview'
+    redirect: '/query'
   },
   {
-    // 查询页：原「对话」入口改为快速查询（本地检索 + AI 汇总答案），不再是 AI 对话框
+    // 对话中心（2026-12-18 对话与任务合并）：纯对话或输出到笔记库，定时/循环任务也挂在这里
     path: '/chat',
-    name: 'Query',
-    component: () => import('@/views/QueryView.vue')
-  },
-  {
-    // 旧 AI 对话页：保留访问（历史 AI 会话），不再作为主导航入口
-    path: '/chat/history',
     name: 'Chat',
     component: () => import('@/views/ChatView.vue')
+  },
+  {
+    // 旧对话历史路径兼容
+    path: '/chat/history',
+    redirect: (to) => ({ path: '/chat', query: to.query })
+  },
+  {
+    // 速查页：快速查知识库 + AI 汇总答案与来源（不新建任务；原「问雷达」已并入此处）
+    path: '/query',
+    name: 'Query',
+    component: () => import('@/views/QueryView.vue')
   },
   {
     path: '/new',
@@ -59,9 +65,9 @@ const routes = [
     ]
   },
   {
-    // 问雷达已并入侧栏「查询」页（/chat），旧入口重定向并保留 query
+    // 问雷达 / 统一查询已并入侧栏「速查」页（/query），旧入口重定向并保留 query
     path: '/knowledge/ask',
-    redirect: (to) => ({ path: '/chat', query: to.query })
+    redirect: (to) => ({ path: '/query', query: to.query })
   },
   {
     // 旧「笔记」入口重定向到知识库（保留 query：概览页跳转带 lib/file）
@@ -85,9 +91,9 @@ const routes = [
   },
 
   {
+    // 任务中心已并入「对话」（/chat）：任务会话出现在对话列表，定时任务在对话里管理
     path: '/planner',
-    name: 'Planner',
-    component: () => import('@/views/PlannerView.vue')
+    redirect: '/chat'
   },
   {
     // 事项页：待办与提醒 + 工单合并为一个入口（旧路由重定向过来）
@@ -125,7 +131,7 @@ const routes = [
   },
   {
     path: '/radar/ask',
-    redirect: (to) => ({ path: '/chat', query: to.query })
+    redirect: (to) => ({ path: '/query', query: to.query })
   },
   {
     // 会话档案已并入知识库，旧入口重定向

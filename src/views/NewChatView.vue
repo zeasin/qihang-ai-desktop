@@ -1,6 +1,6 @@
 <!--
   NewChatView —— 新建对话页（独立页面）
-  只负责「发起一条新对话」：选项目、写内容、选模型。
+  只负责「发起一个新任务」：写内容、选输出模式与模型。
   发送时才懒创建会话，然后把首条消息经 sessionStorage 交接给对话详情页
   （ChatView）去发送并接收流式回包——事件监听都挂在详情页，切页不丢流。
 -->
@@ -20,6 +20,13 @@
         </div>
 
         <div class="nc-composer">
+          <div class="nc-mode-bar">
+            <div class="nc-mode-seg">
+              <button type="button" :class="{ on: outputMode === 'chat' }" @click="setOutputMode('chat')">💬 纯对话</button>
+              <button type="button" :class="{ on: outputMode === 'notes' }" @click="setOutputMode('notes')">📝 输出到笔记库</button>
+            </div>
+            <input v-if="outputMode === 'notes'" v-model="outputTarget" class="nc-out-path" type="text" placeholder="保存路径（相对笔记库，留空自动）" />
+          </div>
           <div v-if="pendingImages.length" class="nc-images">
             <div v-for="(img, i) in pendingImages" :key="i" class="nc-img">
               <img :src="'data:' + img.mimeType + ';base64,' + img.data" alt="" />
@@ -31,7 +38,7 @@
             v-model="inputText"
             class="nc-input"
             rows="3"
-            placeholder="描述这次对话要做的事，Enter 发送…"
+            placeholder="描述这个任务要做的事，Enter 发送…"
             @keydown.enter.exact.prevent="sendMessage()"
             @paste="handlePaste"
           ></textarea>
@@ -159,6 +166,14 @@ function removeImage(index: number) {
   pendingImages.value.splice(index, 1);
 }
 
+// ========== 输出模式：纯对话 / 输出到笔记库 ==========
+const outputMode = ref<'chat' | 'notes'>(localStorage.getItem('chat_output_mode') === 'notes' ? 'notes' : 'chat');
+const outputTarget = ref('');
+function setOutputMode(m: 'chat' | 'notes') {
+  outputMode.value = m;
+  try { localStorage.setItem('chat_output_mode', m); } catch {}
+}
+
 // ========== 发送：懒创建会话，交接给详情页发首条消息 ==========
 const inputText = ref('');
 const sending = ref(false);
@@ -171,13 +186,19 @@ async function sendMessage() {
   sending.value = true;
   const id = 'session_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
   try {
-    await API.chat.createSession(id, null, '新对话', 'general', 'general', 'ui');
+    await API.chat.createSession(id, null, '新任务', 'general', 'general', 'ui');
     const images = pendingImages.value.map((img) => ({ data: img.data, mimeType: img.mimeType }));
-    // 首条消息交给详情页发送：它的 chat 事件监听已就绪，流式回包不丢
-    try { sessionStorage.setItem(HANDOFF_KEY, JSON.stringify({ sessionId: id, text, images })); } catch {}
+    // 首条消息交给详情页发送：它的 chat 事件监听已就绪，流式回包不丢；一并交接输出模式
+    try {
+      sessionStorage.setItem(HANDOFF_KEY, JSON.stringify({
+        sessionId: id, text, images,
+        outputMode: outputMode.value,
+        outputTarget: outputMode.value === 'notes' ? outputTarget.value.trim() : '',
+      }));
+    } catch {}
     inputText.value = '';
     pendingImages.value = [];
-    await router.replace({ path: '/chat/history', query: { session: id } });
+    await router.replace({ path: '/chat', query: { session: id } });
   } catch (e: any) {
     alert('创建对话失败: ' + (e?.message || e));
   } finally {
@@ -267,6 +288,46 @@ onMounted(async () => {
   transition: border-color 0.15s;
 }
 .nc-composer:focus-within { border-color: var(--primary); }
+.nc-mode-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px 0;
+  flex-wrap: wrap;
+}
+.nc-mode-seg {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--bg-main);
+  flex-shrink: 0;
+}
+.nc-mode-seg button {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 10px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.nc-mode-seg button:hover { color: var(--text-primary); }
+.nc-mode-seg button.on { background: var(--primary); color: #fff; }
+.nc-out-path {
+  flex: 1;
+  min-width: 160px;
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg-main);
+  color: var(--text-primary);
+  outline: none;
+}
+.nc-out-path:focus { border-color: var(--primary); }
 .nc-images {
   display: flex;
   gap: 8px;

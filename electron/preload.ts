@@ -99,8 +99,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // Chat (general)
   chat: {
-    send: (question: string, sessionId: string, projectDir: string, images: unknown, agent: string, modelName: string, mcpServerId?: string) =>
-      ipcRenderer.invoke('chat:send', { question, sessionId, projectDir, images, agent, modelName, mcpServerId }),
+    send: (question: string, sessionId: string, projectDir: string, images: unknown, agent: string, modelName: string, mcpServerId?: string, outputTarget?: string) =>
+      ipcRenderer.invoke('chat:send', { question, sessionId, projectDir, images, agent, modelName, mcpServerId, outputTarget }),
     createSession: (sessionId: string, projectId: number, title: string, mode: string, agent: string, source: string) =>
       ipcRenderer.invoke('chat:session:create', { id: sessionId, projectId, title, mode, source, agent }),
     getSessions: (projectId?: number) => projectId ? ipcRenderer.invoke('chat:session:listByProject', { projectId }) : ipcRenderer.invoke('chat:session:list'),
@@ -314,7 +314,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     list: () => ipcRenderer.invoke('task:list'),
     add: (data: unknown) => ipcRenderer.invoke('task:add', data),
     update: (id: number, data: unknown) => ipcRenderer.invoke('task:update', id, data),
-    remove: (id: number) => ipcRenderer.invoke('task:remove', id),
+    remove: (id: number, keepSession?: boolean) => ipcRenderer.invoke('task:remove', id, keepSession === true),
     execute: (id: number, model?: string) => ipcRenderer.invoke('task:execute', id, model),
     executions: (taskId: number) => ipcRenderer.invoke('task:executions', taskId),
     executionList: (page: number, pageSize: number) => ipcRenderer.invoke('task:execution:list', page, pageSize),

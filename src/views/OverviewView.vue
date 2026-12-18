@@ -539,6 +539,15 @@ function nextReminderTime(r: any, now: Date): number | null {
       const lastDay = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
       candidates.push(at(first.getFullYear(), first.getMonth(), Math.min(day, lastDay)));
     }
+  } else if (type === 'quarterly') {
+    // 固定自然季度月份 1/4/7/10；与 cron 一致，该月没有这一号就跳过（如 31 号不触发 4 月）
+    const day = Math.max(1, Number(r.day_of_month) || 1);
+    for (const y of [today.getFullYear(), today.getFullYear() + 1]) {
+      for (const m of [0, 3, 6, 9]) {
+        const lastDay = new Date(y, m + 1, 0).getDate();
+        if (day <= lastDay) candidates.push(at(y, m, day));
+      }
+    }
   } else if (type === 'yearly') {
     const parts = String(r.month_day || '1-1').split('-').map((x: string) => Number(x) || 1);
     const month = Math.min(12, Math.max(1, parts[0] || 1));

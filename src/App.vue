@@ -50,6 +50,7 @@ import AppIcon from './components/AppIcon.vue';
 import WelcomeGuide from './components/WelcomeGuide.vue';
 import PromptDialog from './components/PromptDialog.vue';
 import { initTheme } from './composables/theme';
+import { startBackgroundWarmup } from './composables/warmup';
 
 const isMac = window.electronAPI ? window.electronAPI.platform === 'darwin' : false;
 const isElectron = !!window.electronAPI;
@@ -72,6 +73,8 @@ onMounted(async () => {
     const res = await window.electronAPI.app.firstRun();
     showWelcome.value = !!(res && res.firstRun);
   } catch { showWelcome.value = false; }
+  // 首屏（速查）之后再在后台预热今天/知识库/事项/任务页数据，首次切换页面无需等待
+  try { startBackgroundWarmup(window.electronAPI); } catch {}
 });
 </script>
 

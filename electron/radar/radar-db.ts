@@ -796,28 +796,35 @@ export class RadarDb {
    * normProject 在 SQL 里用 lower() 复刻（Windows 大小写折叠）。
    */
   latestRoundPerProject(minScore: number, limit = 8): any[] {
+    // 用单次扫描 + JS 分组取每个项目最近闭合的一轮，替代原来的相关子查询（逐轮找 MAX + LOWER 比较无索引）。
+    // 实测 667 轮时原 SQL 主进程同步执行约 1.7s，打开知识库概览会明显卡顿；改为下面写法约 8ms。
     const rows = this.db.prepare(`
       SELECT s.project_dir, s.tool, s.session_id, s.title, s.value_score,
              r.summary, r.closed_at
       FROM radar_session_round r
       JOIN radar_session s ON s.tool = r.tool AND s.session_id = r.session_id
       WHERE IFNULL(s.muted, 0) = 0 AND s.value_score >= ? AND r.summary <> ''
-        AND r.closed_at = (
-          SELECT MAX(r2.closed_at) FROM radar_session_round r2
-          JOIN radar_session s2 ON s2.tool = r2.tool AND s2.session_id = r2.session_id
-          WHERE LOWER(s2.project_dir) = LOWER(s.project_dir)
-            AND IFNULL(s2.muted, 0) = 0 AND s2.value_score >= ? AND r2.summary <> ''
-        )
-      ORDER BY r.closed_at DESC LIMIT ?
-    `).all(minScore, minScore, Math.min(Math.max(limit, 1), 50)) as any[];
-    return rows.map((r) => ({
-      projectDir: r.project_dir,
-      tool: r.tool,
-      sessionId: r.session_id,
-      title: r.title,
-      summary: r.summary || '',
-      closedAt: r.closed_at,
-    }));
+      ORDER BY r.closed_at DESC
+    `).all(minScore) as any[];
+    const max = Math.min(Math.max(limit, 1), 50);
+    const seen = new Set<string>();
+    const out: any[] = [];
+    for (const r of rows) {
+      if (r.project_dir == null) continue;
+      const key = String(r.project_dir).toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({
+        projectDir: r.project_dir,
+        tool: r.tool,
+        sessionId: r.session_id,
+        title: r.title,
+        summary: r.summary || '',
+        closedAt: r.closed_at,
+      });
+      if (out.length >= max) break;
+    }
+    return out;
   }
 
   /** 所有已采集会话 id（缺失判定） */

@@ -1,8 +1,7 @@
 <!--
   AppSidebar —— 全局固定图标导航栏（64px 迷你导航，所有页面统一）
   图标+小字纵向排列，宽度让给内容区；对话列表已挪进对话页内的 ChatListPanel 面板。
-  结构：品牌区（仅浏览器模式）→ 顶部菜单（今天/知识库/对话/事项/任务）→ 底部功能区（MCP/技能）
-        → 最底部（日志/主题；帮助在 Electron 下位于顶栏右侧，设置在右下角）
+  结构：品牌区（仅浏览器模式）→ 顶部菜单（今天/任务/速查/知识库/事项）→ 底部图标区（MCP/日志/帮助/主题/设置）
 -->
 <template>
   <aside class="sidebar">
@@ -27,26 +26,9 @@
       </router-link>
     </nav>
 
-    <div class="sep"></div>
-
-    <!-- 底部功能区 -->
-    <nav class="foot-nav">
-      <router-link
-        v-for="item in footMenu"
-        :key="item.path"
-        :to="item.path"
-        class="menu-item"
-        :class="{ active: isActive(item.path) }"
-      >
-        <AppIcon :name="item.icon" :size="15" />
-        <span class="mi-label">{{ item.label }}</span>
-        <span v-if="item.beta" class="beta-tag">beta</span>
-        <span v-else-if="item.badge" class="ct" :class="item.badgeClass">{{ item.badge }}</span>
-      </router-link>
-    </nav>
-
-    <!-- 最底部（窄栏内纵向排列，引擎状态点贴住最底） -->
+    <!-- 最底部（窄栏内纵向排列，与日志同款纯图标样式） -->
     <div class="foot">
+      <router-link to="/sources" class="foot-link" title="MCP 数据源"><AppIcon name="network" :size="15" /></router-link>
       <router-link to="/log" class="foot-link" title="运行日志"><AppIcon name="terminal" :size="15" /></router-link>
       <!-- 帮助入口：Windows/Linux 在顶栏右侧（App.vue），mac 顶栏是系统原生红绿灯没有自绘区，
            浏览器模式也没有顶栏——这两种场景在侧栏底部兜底显示 -->
@@ -79,23 +61,19 @@ function quickNewChat() {
 
 // ========== 导航 ==========
 const topMenu = computed(() => [
-  // 知识库（概览/统一检索/笔记/AI 会话/问雷达/项目记忆）是雷达大本营，运行中的 AI 会话数徽标挂在这里
+  // 主要动线：速查（首页）→ 今天 → 任务（对话/自动任务）→ 知识库 → 事项
+  { path: '/query', label: '首页', icon: 'home', badge: 0, badgeClass: '' },
   { path: '/overview', label: '今天', icon: 'calendar', badge: 0, badgeClass: '' },
+  { path: '/chat', label: '任务', icon: 'workflow', badge: 0, badgeClass: '' },
+  // 知识库（概览/统一检索/笔记/AI 会话/记忆）是雷达大本营，运行中的 AI 会话数徽标挂在这里
   { path: '/knowledge', label: '知识库', icon: 'library', badge: radarRunning.value, badgeClass: 'run' },
-  { path: '/chat', label: '查询', icon: 'search', badge: 0, badgeClass: '' },
   { path: '/items', label: '事项', icon: 'list-checks', badge: todoOpen.value, badgeClass: '', beta: false },
-  { path: '/planner', label: '任务', icon: 'workflow', badge: taskRunning.value, badgeClass: 'run' },
-]);
-
-const footMenu = computed(() => [
-  { path: '/sources', label: 'MCP', icon: 'network', badge: 0, badgeClass: '' },
-  { path: '/tools', label: '技能', icon: 'sparkles', badge: 0, badgeClass: '', beta: true },
 ]);
 
 const isActive = (path: string) => {
   if (path === '/planner' && route.path.startsWith('/task/')) return true;
-  // 查询项覆盖 /chat（查询页）与 /chat/history、/new（旧 AI 对话页）
-  if (path === '/chat' && (route.path === '/new' || route.path.startsWith('/chat'))) return true;
+  // 任务项覆盖 /chat（对话/任务中心）与 /new（新建对话）
+  if (path === '/chat' && (route.path === '/new' || route.path.startsWith('/chat/'))) return true;
   return route.path === path || route.path.startsWith(path + '/');
 };
 
@@ -272,7 +250,7 @@ onUnmounted(() => {
   align-items: center;
   gap: 2px;
   padding: 8px 0 0;
-  margin-top: 8px;
+  margin-top: auto;
   border-top: 1px solid var(--border);
   flex-shrink: 0;
 }

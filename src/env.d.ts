@@ -134,7 +134,7 @@ interface ElectronAPI {
     backfill: () => Promise<KbBackfillResult>;
   };
   chat: {
-    send: (question: string, sessionId?: string, projectDir?: string, images?: any[], agent?: string, modelName?: string, mcpServerId?: string) => Promise<void>;
+    send: (question: string, sessionId?: string, projectDir?: string, images?: any[], agent?: string, modelName?: string, mcpServerId?: string, outputTarget?: string) => Promise<void>;
     createSession: (sessionId?: string, projectId?: number, title?: string, mode?: string, agent?: string, source?: string) => Promise<any>;
     getSessions: (projectId?: number) => Promise<any[]>;
     getSessionsBySource: (source: string, projectId?: number) => Promise<any[]>;

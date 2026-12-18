@@ -1,24 +1,17 @@
 <!--
-  QueryView —— 查询页（原「对话」入口，2026-12-18 定位调整）
-  产品定位：知识库是中心，这里只做「快速查询得到结果」，不再是 AI 对话框。
+  QueryView —— 速查页（侧栏「速查」，/query；原「对话」入口 → 查询页 → 速查）
+  产品定位：知识库是中心，这里只做「快速查知识库并得到 AI 总结」，不新建任务、查完即走。
   - 输入问题/关键词回车：① 立即本地检索笔记库、AI 会话、轮次定稿（无 AI、毫秒级）；
     ② 同时让 AI 基于检索结果汇总答案与来源（问雷达），答案出现后附带来源会话可点击跳转。
   - 不再创建聊天会话；历史 AI 会话仍保留在 /chat/history（旧入口兼容）。
 -->
 <template>
   <div class="query-view">
-    <div class="qv-header">
-      <div>
-        <h1>查询</h1>
-        <div class="text-muted qv-sub">快速查询个人知识库：笔记、摘要、AI 会话与轮次定稿；AI 汇总答案并标注来源</div>
-      </div>
-    </div>
-
     <div class="qv-body" :class="{ centered: isEmpty }">
       <div v-if="isEmpty" class="qv-hero">
         <div class="qv-hero-icon"><AppIcon name="search" :size="26" /></div>
-        <div class="qv-hero-title">查一查你的知识库</div>
-        <div class="qv-hero-sub text-muted">输入关键词或一句话问题，先出本地结果，再由 AI 汇总成答案</div>
+        <div class="qv-hero-title">查一查你的工作与成果</div>
+        <div class="qv-hero-sub text-muted">回顾做过的工作、项目和成果：先出本地结果，再由 AI 汇总成答案</div>
       </div>
 
       <div class="qv-composer" :class="{ compact: !isEmpty }">
@@ -28,7 +21,7 @@
           v-model="q"
           type="text"
           class="qv-input"
-          placeholder="搜索笔记、摘要、工单、AI 会话… 例如：最近哪个会话在调 POS 折扣？"
+          placeholder="搜做过的项目、工作记录、会话… 例如：最近哪个会话在调 POS 折扣？"
           :disabled="searching || asking"
           @keyup.enter="doQuery"
         />
@@ -38,7 +31,7 @@
           <option v-for="m in piModels" :key="m.pattern" :value="m.pattern">{{ m.providerLabel }} · {{ m.name }}</option>
         </select>
         <button class="btn btn-primary qv-btn" :disabled="!q.trim() || searching || asking" @click="doQuery">
-          {{ searching || asking ? '查询中…' : '查询' }}
+          {{ searching || asking ? '速查中…' : '速查' }}
         </button>
       </div>
 
@@ -316,7 +309,7 @@ onMounted(async () => {
   await loadModels();
   await nextTick();
   inputEl.value?.focus();
-  // 支持 /chat?q=xxx 直达查询
+  // 支持 /query?q=xxx 直达速查
   const q0 = String(route.query.q || '').trim();
   if (q0 && q0 !== q.value) { q.value = q0; void doQuery(); }
 });
@@ -332,9 +325,6 @@ onMounted(async () => {
   box-sizing: border-box;
   gap: 14px;
 }
-.qv-header h1 { margin: 0; font-size: 18px; }
-.qv-sub { font-size: 12.5px; margin-top: 2px; }
-
 .qv-body {
   flex: 1;
   min-height: 0;

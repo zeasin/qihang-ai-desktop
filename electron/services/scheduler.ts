@@ -2,6 +2,8 @@ import * as cron from 'node-cron';
 import * as path from 'path';
 import * as db from './database';
 import * as appConfig from './app-config';
+import { getDefaultNoteRoot } from '../radar/note-layout';
+import { saveResultToNote } from './note-output';
 import logger from './logger';
 import { Notification } from 'electron';
 
@@ -128,6 +130,8 @@ function getCronFromReminder(r) {
     case 'daily': return `${r.time.split(':')[1] || '0'} ${r.time.split(':')[0] || '9'} * * *`;
     case 'weekly': return `${r.time.split(':')[1] || '0'} ${r.time.split(':')[0] || '9'} * * ${r.day_of_week || 1}`;
     case 'monthly': return `${r.time.split(':')[1] || '0'} ${r.time.split(':')[0] || '9'} ${r.day_of_month || 1} * *`;
+    // 按季度：固定自然季度月份 1/4/7/10（本项目的 node-cron 月份为 1-12）
+    case 'quarterly': return `${r.time.split(':')[1] || '0'} ${r.time.split(':')[0] || '9'} ${r.day_of_month || 1} 1,4,7,10 *`;
     case 'yearly': {
       const parts = (r.month_day || '1-1').split('-');
       return `${r.time.split(':')[1] || '0'} ${r.time.split(':')[0] || '9'} ${parts[1] || 1} ${parts[0] || 1} *`;
@@ -164,7 +168,7 @@ function scheduleReminder(r) {
     try {
       const msg = '⏰ ' + r.name + (r.message ? '\n' + r.message : '');
       sendNotification('⏰ ' + r.name, r.message || '');
-      await sendFeishu(msg);
+      if (r.notify_feishu) await sendFeishu(msg);
       logger.info(`[Scheduler] reminder triggered: ${r.name}`);
       if (r.type === 'once') {
         // 一次性提醒：触发后自动禁用并停止调度
@@ -304,24 +308,15 @@ function enqueueTask(task: any, triggerType: string, overrideModel?: string) {
   pumpQueue();
 }
 
-/** 保存任务结果到项目目录（任务所属项目优先，回落默认项目） */
+/** 保存任务结果到笔记库（统一单笔记库根目录；output_target 相对笔记库，留空默认 qihang-work/输出/） */
 function saveTaskResultToNote(task: any, result: string): string {
   try {
-    const proj: any = task.project_id && Number.isFinite(Number(task.project_id)) ? db.project.get(Number(task.project_id)) : null;
-    const notesDir = (proj && proj.dir) || appConfig.getConfig('notesDir') || '';
-    if (!notesDir) return '';
-    let relPath = task.output_target || '';
-    if (!relPath) {
-      const title = String(task.title).replace(/[\\/:*?"<>|]/g, '_').slice(0, 50);
-      relPath = `任务输出/${title}_${getChinaDate().replace(/-/g, '')}.md`;
-    }
-    const full = path.resolve(notesDir, relPath);
-    if (!full.startsWith(path.resolve(notesDir))) return '';
-    const fs = require('fs') as typeof import('fs');
-    fs.mkdirSync(path.dirname(full), { recursive: true });
-    const header = `# ${task.title}\n\n> 执行时间：${nowString()} · 触发方式：${triggerTypeLabel(task)}\n\n`;
-    fs.writeFileSync(full, header + result, 'utf-8');
-    return relPath;
+    return saveResultToNote({
+      title: String(task.title || '任务输出'),
+      result,
+      outputTarget: task.output_target || '',
+      header: `# ${task.title}\n\n> 执行时间：${nowString()} · 触发方式：${triggerTypeLabel(task)}\n\n`,
+    });
   } catch { return ''; }
 }
 
@@ -339,10 +334,10 @@ function triggerTypeLabel(task: any): string {
 async function runTask(task: any, triggerType: string, overrideModel?: string) {
   const start = nowString();
   const project: any = task.project_id ? db.project.get(task.project_id) : null;
-  // 项目口径：任务所属项目优先，无项目任务回落默认项目
+  // 项目口径：单笔记库为唯一落盘根目录；无笔记库时回退旧项目目录
   const noteProj: any = (project && project.dir ? project : null)
     || db.qOne("SELECT * FROM prj_projects ORDER BY is_default DESC, id ASC LIMIT 1");
-  const notesDir = (noteProj && noteProj.dir) || (project && project.dir) || '';
+  const notesDir = getDefaultNoteRoot() || (noteProj && noteProj.dir) || (project && project.dir) || '';
 
   // ===== 项目前置检查：AI 功能门禁 =====
   // 一个项目都没有时任务不执行（无笔记工具、结果无处保存），记录失败并给出明确提示
@@ -365,7 +360,8 @@ async function runTask(task: any, triggerType: string, overrideModel?: string) {
   }) as number | null;
   db.task.update(task.id, { status: 'in_progress', last_run_at: start, last_status: 'RUNNING' });
   notifyUI();
-  const sessionId = 'task_' + task.id;
+  // 任务会话：对话与任务合并后，任务绑定到会话（task.session_id）；无会话的历史任务按 task_<id> 建会话
+  const sessionId = String(task.session_id || '').trim() || ('task_' + task.id);
   try {
     const { buildReportToolDefs, buildDataToolDefs } = require('./tools');
     const customTools: any[] = [];
@@ -375,14 +371,17 @@ async function runTask(task: any, triggerType: string, overrideModel?: string) {
     customTools.push(...(await buildDataToolDefs(notesDir)));
 
     const piAgent = require('./pi-agent');
-    if (!task.session_id) {
+    if (!db.chat.getSession(sessionId)) {
       try {
-        db.chat.createSession(sessionId, task.project_id && Number.isFinite(Number(task.project_id)) ? Number(task.project_id) : null, task.title.slice(0, 30), 'kb', 'pi', 'ui');
-        db.task.update(task.id, { session_id: sessionId });
+        db.chat.createSession(sessionId, task.project_id && Number.isFinite(Number(task.project_id)) ? Number(task.project_id) : null, String(task.title || '任务').slice(0, 30), 'kb', 'pi', 'ui');
       } catch {}
     }
-    // 对话记录落库：任务诉求作为 user 消息，结果/错误作为 assistant 消息，任务详情可见
-    try { db.chat.addMessage(sessionId, 'user', task.prompt || task.title, 'general'); } catch {}
+    if (!task.session_id) { try { db.task.update(task.id, { session_id: sessionId }); } catch {} }
+    // 对话记录落库：新任务会话把任务诉求作为 user 消息；已绑定的会话保留原对话，只追加本次结果
+    try {
+      const hasMsgs = (db.chat.messages(sessionId) || []).length > 0;
+      if (!hasMsgs) db.chat.addMessage(sessionId, 'user', task.prompt || task.title, 'general');
+    } catch {}
     const contextLine = noteProj ? `\n所属项目：${noteProj.name}（${noteProj.dir}）` : '';
     const prompt = `你正在执行一个 AI 任务「${task.title}」。${contextLine}\n\n${task.prompt || '请根据任务标题自主完成并直接输出结果。'}\n\n执行要求：\n1. 先用可用工具查询所需数据（任务、对话记录、文档、数据集、笔记、外网资料等），再完成任务\n2. 若任务涉及修改文件，直接在目标目录中完成\n3. 直接输出最终成果（Markdown 格式），不要输出过程说明、思考过程或"数据来源"等前缀`;
     // 模型口径：本次指定（重跑时选择）> 任务上保存的模型（创建/编辑时选择）> pi 默认模型
@@ -436,7 +435,7 @@ function triggerReminderNow(id: string) {
   if (!r) return false;
   const msg = '⏰ ' + r.name + (r.message ? '\n' + r.message : '');
   sendNotification('⏰ ' + r.name, r.message || '');
-  (async () => { await sendFeishu(msg); })();
+  (async () => { if (r.notify_feishu) await sendFeishu(msg); })();
   return true;
 }
 

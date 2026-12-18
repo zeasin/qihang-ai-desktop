@@ -151,6 +151,7 @@
           </div>
           <div class="reminder-ops">
             <button class="btn btn-secondary btn-xs test-btn" @click.stop="testReminder(reminder)">测试触发</button>
+            <span v-if="reminder.notify_feishu" class="badge badge-blue reminder-feishu" title="到点后推送飞书">飞书</span>
             <button class="row-del" title="删除提醒" @click.stop="openDeleteModal(reminder.id)"><AppIcon name="trash-2" :size="13" /></button>
           </div>
         </div>
@@ -180,6 +181,7 @@
               <option value="once">一次 - 指定日期提醒</option>
               <option value="weekly">每周 - 每周特定星期几提醒</option>
               <option value="monthly">每月 - 每月特定几号提醒</option>
+              <option value="quarterly">每季度 - 1/4/7/10 月的特定几号提醒</option>
               <option value="yearly">每年 - 每年特定日期提醒</option>
             </select>
           </div>
@@ -204,10 +206,20 @@
               <label>日期</label>
               <input type="date" class="form-control" v-model="editingReminder.date">
             </div>
-            <div class="form-group" v-if="editingReminder.type === 'monthly'">
+            <div class="form-group" v-if="editingReminder.type === 'monthly' || editingReminder.type === 'quarterly'">
               <label>几号</label>
               <input type="number" class="form-control" v-model.number="editingReminder.day_of_month" min="1" max="31" placeholder="1-31">
             </div>
+          </div>
+          <p class="reminder-preview" v-if="editingReminder.type === 'quarterly' && quarterlyDates">
+            将于每年 {{ quarterlyDates }} {{ editingReminder.time || '09:00' }} 提醒
+          </p>
+          <div class="reminder-notify">
+            <label class="reminder-check">
+              <input type="checkbox" v-model="editingReminder.notify_feishu">
+              到点后推送飞书
+            </label>
+            <span v-if="editingReminder.notify_feishu && !feishuReady" class="reminder-check-note">尚未配置飞书机器人 Webhook，勾选后也不会推送，请先到「设置」里配置</span>
           </div>
         </div>
         <div class="modal-footer">
@@ -591,12 +603,15 @@ function isTicketOverdue(t: any): boolean {
 interface Reminder {
   id: string; name: string; message: string; type: string; time: string; date: string;
   day_of_week: number; day_of_month: number; month_day: string; enabled: boolean; created_at: string;
+  notify_feishu: boolean;
 }
 const reminders = ref<Reminder[]>([]);
 const enabledCount = computed(() => reminders.value.filter(r => r.enabled).length);
 
 async function loadReminders() {
-  try { reminders.value = await API.reminder.list(); } catch { reminders.value = []; }
+  try {
+    reminders.value = (await API.reminder.list()).map((r: Reminder) => ({ ...r, notify_feishu: !!r.notify_feishu }));
+  } catch { reminders.value = []; }
 }
 
 const showReminderModal = ref(false);
@@ -604,34 +619,57 @@ const isEditingReminder = ref(false);
 const editingReminder = ref<Reminder>({
   id: '', name: '', message: '', type: 'daily', time: '09:00',
   date: '', day_of_week: 1, day_of_month: 1,
-  month_day: '', enabled: true, created_at: ''
+  month_day: '', enabled: true, created_at: '', notify_feishu: true
 });
+
+// 飞书机器人 Webhook 是否已配置：没配时在弹窗里提示「勾了也不会推送」
+const feishuReady = ref(false);
+async function loadFeishuReady() {
+  try { const cfg = await API.config.get(); feishuReady.value = !!cfg.feishuWebhookUrl; } catch { feishuReady.value = false; }
+}
 
 function createReminder() {
   isEditingReminder.value = false;
   editingReminder.value = {
     id: '', name: '', message: '', type: 'daily', time: '09:00',
     date: '', day_of_week: 1, day_of_month: 1,
-    month_day: '', enabled: true, created_at: ''
+    month_day: '', enabled: true, created_at: '', notify_feishu: true
   };
+  loadFeishuReady();
   showReminderModal.value = true;
 }
 
 function editReminder(reminder: Reminder) {
   isEditingReminder.value = true;
   editingReminder.value = { ...reminder };
+  loadFeishuReady();
   showReminderModal.value = true;
 }
+
+// 季度提醒：固定自然季度月份 1/4/7/10；该月没有这一号就不触发（如 31 号不含 4 月）
+const quarterlyDates = computed(() => {
+  const day = Number(editingReminder.value.day_of_month);
+  if (!(Number.isInteger(day) && day >= 1 && day <= 31)) return '';
+  const daysInMonth = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return [1, 4, 7, 10]
+    .filter(m => day <= daysInMonth[m - 1])
+    .map(m => `${m}月${day}日`)
+    .join('、');
+});
 
 async function saveReminder() {
   if (!editingReminder.value.name.trim()) { alert('请输入提醒名称'); return; }
   const d = editingReminder.value;
+  const isByDay = d.type === 'monthly' || d.type === 'quarterly';
+  const day = Number(d.day_of_month);
+  if (isByDay && !(Number.isInteger(day) && day >= 1 && day <= 31)) { alert('几号需为 1-31 的整数'); return; }
   const data = {
     name: d.name, message: d.message, type: d.type, time: d.time,
     day_of_week: d.type === 'weekly' ? d.day_of_week : 0,
-    day_of_month: d.type === 'monthly' ? d.day_of_month : 1,
+    day_of_month: isByDay ? d.day_of_month : 1,
     month_day: d.type === 'yearly' ? d.month_day : '',
     date: d.type === 'once' ? d.date : '',
+    notify_feishu: d.notify_feishu ? 1 : 0,
   };
   try {
     if (isEditingReminder.value) await API.reminder.update(d.id, data);
@@ -651,7 +689,7 @@ async function toggleReminder(reminder: Reminder) {
 async function testReminder(reminder: Reminder) {
   try {
     await API.reminder.test(reminder.id);
-    alert('已触发「' + reminder.name + '」通知（系统通知 + 飞书如有配置）');
+    alert('已触发「' + reminder.name + '」通知（系统通知' + (reminder.notify_feishu ? ' + 飞书' : '') + '）');
   } catch (e: any) { alert('触发失败: ' + (e.message || e)); }
 }
 
@@ -676,6 +714,7 @@ function getScheduleText(reminder: Reminder): string {
       return '每周' + (days[reminder.day_of_week] || '周一') + ' ' + time;
     }
     case 'monthly': return '每月' + (reminder.day_of_month || 1) + '号 ' + time;
+    case 'quarterly': return '每季度（1/4/7/10月）' + (reminder.day_of_month || 1) + '号 ' + time;
     case 'yearly': return '每年 ' + (reminder.month_day || '1月1日') + ' ' + time;
     default: return time;
   }
@@ -1068,6 +1107,11 @@ onUnmounted(() => {
   gap: 5px;
   margin-bottom: 10px;
 }
+.reminder-preview { font-size: 12px; color: var(--text-secondary); line-height: 1.6; margin: -8px 0 0; }
+.reminder-notify { margin-bottom: 4px; }
+.reminder-check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-secondary); cursor: pointer; }
+.reminder-check-note { display: block; margin: 6px 0 0 23px; font-size: 12px; line-height: 1.6; color: var(--warning); }
+.reminder-feishu { margin-left: auto; margin-right: 4px; }
 .reminder-ops { display: flex; align-items: center; justify-content: space-between; }
 .test-btn { padding: 4px 10px; font-size: 12px; }
 .empty-panel {
