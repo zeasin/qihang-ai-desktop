@@ -2464,12 +2464,9 @@ app.whenReady().then(async () => {
   try { tracker.registerTicketTracker(); } catch (e: any) { logger.warn('[TicketTracker] 注册失败: %s', e?.message || e); }
   // 工单流转：节点账 + 处理人变更通知（挂在同一钩子链）
   try { ticketFlow.registerTicketFlow(); } catch (e: any) { logger.warn('[TicketFlow] 注册失败: %s', e?.message || e); }
-  // 工单 → 笔记库镜像：内容主体与图片都落到 <默认笔记库>/工单/（数据库仍是权威）
-  ticketStore.onSave((kind, recordId) => {
-    if (recordId == null) return;
-    try { ticketNotes.syncTicket(kind, Number(recordId)); } catch (e: any) { logger.warn('[TicketNotes] 同步失败: %s', e?.message || e); }
-  });
-  // 工单数据变更广播：任何写入路径（页面 / AI / 飞书 / 移动端）落库后通知渲染层实时刷新
+  // 工单内容正本在笔记库（qihang-work/工单/*.md），写 md 由 tickets 服务内置完成；
+  // 流转节点/处理记录仍在本机 SQLite。这里只保留数据变更广播。
+  // 工单数据变更广播：任何写入路径（页面 / AI / 飞书 / 移动端 / 笔记库正本回填）落库后通知渲染层实时刷新
   ticketStore.onSave(() => {
     try { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('tickets:changed', Date.now()); } catch {}
   });
@@ -2543,7 +2540,12 @@ app.whenReady().then(async () => {
     try { ticketNotes.migrateToWorkDir(); } catch (e: any) { logger.warn('[TicketNotes] 工单目录迁移失败: %s', e?.message || e); }
     // MCP 记忆迁入 qihang-work：旧顶层「项目记忆/」「用户记忆.md」一次性迁入（幂等）
     try { migrateMemoryIntoWork(); } catch (e: any) { logger.warn('[MemoryStore] 记忆迁移失败: %s', e?.message || e); }
-    try { ticketNotes.syncAll(); } catch (e: any) { logger.warn('[TicketNotes] 全量同步失败: %s', e?.message || e); }
+    // 工单正本在笔记库：启动回填（md → 索引，升级旧格式镜像）→ 存量补写正本 → 目录 watcher
+    try {
+      const r = ticketStore.initTicketNotes();
+      logger.info('[TicketNotes] 工单正本初始化：回填扫描 %d（新增 %d / 更新 %d），存量补写 %d',
+        r.imported.scanned, r.imported.inserted, r.imported.updated, r.exported);
+    } catch (e: any) { logger.warn('[TicketNotes] 正本初始化失败: %s', e?.message || e); }
     // 循环待办定义文件：默认笔记库没有「循环待办.md」时创建模板（已有则不覆盖）
     try { recurringTodo.ensureRecurringFile(); } catch (e: any) { logger.warn('[RecurringTodo] 初始化失败: %s', e?.message || e); }
     // 笔记库布局初始化契约：建 qihang-work/ 目录树 + README/AGENTS 初始文件（已有不覆盖）

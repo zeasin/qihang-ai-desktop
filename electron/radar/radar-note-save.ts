@@ -241,7 +241,10 @@ export function saveSummaryNote(
   ].filter(Boolean).join('-') + '.md');
 
   const now = Date.now();
-  const roundLabel = `${fmtTs(now)} · ${opts?.roundLabel || '定稿'}`;
+  // 摘要时间 = 摘要所覆盖内容的会话时间（会话最近活动时刻），不是机器写入/重摘的时刻：
+  // 补录/重摘很久以前的会话时，摘要时间仍应是那个会话的历史时间，否则旧摘要会「更新时间变成今天」。
+  const summaryTs = Number(info.sourceUpdatedAt) || now;
+  const roundLabel = `${fmtTs(summaryTs)} · ${opts?.roundLabel || '定稿'}`;
   const draft = opts?.draft === true;
   let body: string;
   let humanEdited = false;
@@ -268,7 +271,7 @@ export function saveSummaryNote(
       if (extractTopSummary(bodyOld) === s) {
         return { ok: true, rel: path.relative(root, existing).replace(/\\/g, '/') };
       }
-      body = rebuildBody('', info, s, entries, true);
+      body = rebuildBody('', info, s, entries, true, summaryTs);
     } else {
       // 最后一轮内容与本次相同 → 同一轮重复落盘（补摘/重试），不追加
       const isDup = entries.length > 0 && entries[entries.length - 1].text === s;
@@ -284,16 +287,16 @@ export function saveSummaryNote(
         body = `${bodyOld.trimEnd()}\n\n${renderTimeline(entries)}`;
       } else if (isDup) {
         // 无人工修改且无新内容：只刷新头部元数据
-        body = rebuildBody(bodyOld, info, s, entries, false);
+        body = rebuildBody(bodyOld, info, s, entries, false, summaryTs);
       } else {
         // 正常更新：顶部摘要换成最新一轮，时间线追加本轮
         entries.push({ no: nextNo, label: roundLabel, text: s });
-        body = rebuildBody(bodyOld, info, s, entries, true);
+        body = rebuildBody(bodyOld, info, s, entries, true, summaryTs);
       }
     }
   } else {
     // 新文件：final = 最新一轮摘要 + R1 时间线；draft = 仅顶部摘要（时间线留待闭合定稿追加）
-    body = rebuildBody('', info, s, draft ? [] : [{ no: 1, label: roundLabel, text: s }], true);
+    body = rebuildBody('', info, s, draft ? [] : [{ no: 1, label: roundLabel, text: s }], true, summaryTs);
   }
 
   const fm: NoteFrontmatter = {
@@ -304,6 +307,8 @@ export function saveSummaryNote(
     project: info.projectDir || '',
     title: String(info.title || '').trim(),
     created: fmtTs(info.sourceUpdatedAt || now),
+    // summaryTime = 摘要对应的会话时间（展示/排序用）；updated = 文件最近写入时间
+    summaryTime: fmtTs(summaryTs),
     updated: fmtTs(now),
     humanEdited: humanEdited ? 'true' : 'false',
     hash: bodyHash(body),
@@ -312,6 +317,11 @@ export function saveSummaryNote(
   try {
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(file, composeNoteFile(fm, body), 'utf-8');
+    // 补录/重摘老会话时文件是今天才写出来的，但「最近更新」应按摘要对应的会话时间算：
+    // 把 mtime 对齐到 summaryTs（偏差超过 5 分钟才调，活跃会话的实时写入不动）
+    if (summaryTs > 0 && Math.abs(Date.now() - summaryTs) > 5 * 60_000) {
+      try { fs.utimesSync(file, new Date(summaryTs), new Date(summaryTs)); } catch {}
+    }
     const rel = path.relative(root, file).replace(/\\/g, '/');
     return { ok: true, rel, humanEdited };
   } catch (e: any) {
@@ -330,12 +340,13 @@ function rebuildBody(
   summary: string,
   entries: TimelineEntry[],
   rewriteTop: boolean,
+  summaryTs: number,
 ): string {
   const head = [
     `# ${String(info.title || '（无标题）').trim()}`,
     '',
     `> 智能体雷达自动归档 · 工具：${info.tool} · 项目：${info.projectDir || '未知'}`,
-    `> 会话更新：${fmtTs(info.sourceUpdatedAt)} · 摘要提炼：${fmtTs(Date.now())}`,
+    `> 会话更新：${fmtTs(info.sourceUpdatedAt)} · 摘要时间：${fmtTs(summaryTs)}`,
     `> 人工修改会被保留：会话有新内容时只追加轮次，不重写已修改的摘要；显式「重建摘要」才会整体刷新`,
     '',
     summary,
@@ -481,8 +492,9 @@ export function backfillSummaryNotes(): StockBackfillResult {
               res.snapshots++;
             }
           } else if (agentRadar.lastRoundPoint(info.tool, info.sessionId) < (Number(r.messageCount) || 0)) {
-            // 闭合一条补录轮推进游标：补摘扫描不再捞它（不触发 AI 重摘），文本可检索/蒸馏
-            agentRadar.insertRound(info.tool, info.sessionId, 0, Number(r.messageCount) || 0, text, 'backfill');
+            // 闭合一条补录轮推进游标：补摘扫描不再捞它（不触发 AI 重摘），文本可检索/蒸馏；
+            // 闭合时间用会话自身时间（不是今天），否则老会话的定稿会全部挤在「近期轮次」
+            agentRadar.insertRound(info.tool, info.sessionId, 0, Number(r.messageCount) || 0, text, 'backfill', Number(r.sourceUpdatedAt) || 0);
           }
           const out = saveSummaryNote(info, text, { roundLabel: '补录' });
           if (out.ok) {

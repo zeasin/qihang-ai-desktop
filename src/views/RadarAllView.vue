@@ -97,7 +97,7 @@
           <span class="sc-title">
             <template v-for="(seg, i) in hlSegments(s.title || '（无标题）')" :key="i"><mark v-if="seg.hit" class="hl">{{ seg.t }}</mark><template v-else>{{ seg.t }}</template></template>
           </span>
-          <span class="sc-ts text-muted" title="摘要提炼时间">{{ fmtClock(s.summaryAt) }}</span>
+          <span class="sc-ts text-muted" title="摘要时间（摘要对应的会话最近活动时间）">{{ fmtClock(s.summaryAt) }}</span>
         </div>
         <div class="sc-body text-muted">
           <div v-for="(line, i) in summaryLines(s.summary)" :key="i" class="sc-line">

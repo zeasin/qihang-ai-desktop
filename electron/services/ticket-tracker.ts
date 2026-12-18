@@ -40,14 +40,21 @@ function isTerminalStatus(v: any): boolean {
   return TERMINAL_KEYWORDS.some(k => s.includes(k));
 }
 
-/** 写一条处理记录 */
-function addLog(recordId: number | null, action: string, opts?: { field?: string; from?: string; to?: string; note?: string }): void {
+/** 写一条处理记录（at 给出时用指定时刻——正本回填取 md 的 modified / 文件 mtime，不用当前时间） */
+function addLog(recordId: number | null, action: string, opts?: { field?: string; from?: string; to?: string; note?: string; at?: string }): void {
   if (recordId == null) return;
   try {
-    db.run(
-      'INSERT INTO ticket_logs (record_id, action, field, from_value, to_value, note) VALUES (?, ?, ?, ?, ?, ?)',
-      recordId, action, (opts && opts.field) || '', (opts && opts.from) || '', (opts && opts.to) || '', (opts && opts.note) || ''
-    );
+    if (opts && opts.at) {
+      db.run(
+        'INSERT INTO ticket_logs (record_id, action, field, from_value, to_value, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        recordId, action, opts.field || '', opts.from || '', opts.to || '', opts.note || '', opts.at
+      );
+    } else {
+      db.run(
+        'INSERT INTO ticket_logs (record_id, action, field, from_value, to_value, note) VALUES (?, ?, ?, ?, ?, ?)',
+        recordId, action, (opts && opts.field) || '', (opts && opts.from) || '', (opts && opts.to) || '', (opts && opts.note) || ''
+      );
+    }
   } catch (e) { logger.warn('[TicketTracker] 写处理记录失败: ' + (e && e.message)); }
 }
 
@@ -198,15 +205,16 @@ function syncLinkedTodosOnStatusChange(recordId: number, fromStatus: string, toS
  * 记录保存回调：新建 / 状态变化 / 关键字段流转，全部落 ticket_logs。
  * 同时驱动工单↔待办的终态联动。
  */
-function onRecordSave(kind: 'insert' | 'update' | 'delete', recordId: number | null, data: any, prev?: any): void {
+function onRecordSave(kind: 'insert' | 'update' | 'delete', recordId: number | null, data: any, prev?: any, meta?: tickets.TicketSaveMeta): void {
   if (recordId == null) return;
+  const at = meta && meta.source === 'import' ? meta.at : undefined;
 
   if (kind === 'insert') {
-    addLog(recordId, 'create', { to: String((data && data['标题']) || '') , note: '新建工单' });
+    addLog(recordId, 'create', { to: String((data && data['标题']) || ''), note: '新建工单', at: at || String((data && data['created_at']) || '') });
     return;
   }
   if (kind === 'delete') {
-    addLog(recordId, 'delete', { from: String((prev && prev['标题']) || ''), note: '删除工单' });
+    addLog(recordId, 'delete', { from: String((prev && prev['标题']) || ''), note: '删除工单', at });
     return;
   }
   // update：比对新旧，记录变化
@@ -217,10 +225,10 @@ function onRecordSave(kind: 'insert' | 'update' | 'delete', recordId: number | n
     const to = String(after[f.field] == null ? '' : after[f.field]);
     if (from === to) continue;
     if (f.field === '状态') {
-      addLog(recordId, 'status', { field: f.label, from, to, note: '状态变化' });
+      addLog(recordId, 'status', { field: f.label, from, to, note: '状态变化', at });
       syncLinkedTodosOnStatusChange(recordId, from, to);
     } else {
-      addLog(recordId, 'update', { field: f.label, from, to, note: f.label + '变更' });
+      addLog(recordId, 'update', { field: f.label, from, to, note: f.label + '变更', at });
     }
   }
 }

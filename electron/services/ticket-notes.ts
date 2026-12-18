@@ -1,23 +1,25 @@
 /**
- * 工单 → 笔记库同步（工单镜像）
+ * 工单笔记库存储（ticket-notes）—— 工单内容正本
  *
- * 口径（用户 2026-12-15 要求）：工单的内容主体和图片附件都要落到笔记库，可单独建文件夹。
- *   - 数据库仍是权威（tickets 表），笔记库这边是**镜像**：打开 Obsidian 能看、能搜、能进 git/云备份；
- *   - 文件里明确写「自动同步，不要手改」——手改会在下次工单保存时被覆盖；
- *   - 目录：<默认笔记库>/qihang-work/工单/<工单号>-<标题>.md（2026-12-18 起纳入 qihang-work 布局规范，
- *     旧位置 <笔记库根>/工单/ 由 migrateToWorkDir 一次性迁入），图片在 qihang-work/工单/_附件/；
- *   - 图片引用用相对路径 `_附件/xxx.jpg`，Obsidian 里直接能显示。
+ * 口径（2026-12-18 定稿）：工单/待办的**内容数据源在笔记库 md 文件**，流转节点（ticket_flow_nodes /
+ * ticket_logs / ticket_todos）在 SQLite：
+ *   - 正本文件：<默认笔记库>/qihang-work/工单/<工单号>-<标题>.md
+ *     内容是 frontmatter（核心字段 + extra JSON + created/modified 完整时间戳）+ 正文（## 内容 / ## 备注）；
+ *     图片在 qihang-work/工单/_附件/，md 里用相对引用 `_附件/xxx.jpg`，Obsidian 直接能显示。
+ *   - SQLite 的 tickets 表退化为**可重建的本机索引**（读/查/钩子链仍走它），ticket_note_files 记
+ *     文件相对路径与内容指纹（sync_mark = 文件内容 sha1），用来区分「App 自己写的」与「人工/别处改的」。
+ *   - 人工编辑：直接改 md（字段、状态、内容、备注都行）→ 文件 watcher / 启动扫描发现指纹变化 →
+ *     回填索引并触发钩子链（状态变了照常开关流转节点）。
+ *   - 写入路径唯一：页面 / AI / 飞书 / 移动端都经 tickets.create/update/remove → 先写 md 再写索引。
+ *   - 没有配置笔记库时优雅降级：退回纯 SQLite 存储（行为同旧版）。
  *
- * 增量同步（2026-12-18）：ticket_note_files.sync_mark 记上次写入时工单的 updated_at，
- * 工单没再变化且镜像文件还在默认位置 → 同步直接跳过，不读盘不比对。
- *
- * 三种入口都同步：页面保存、AI 建单、飞书/移动端建单——统一挂 tickets.onSave 钩子。
+ * 注意：旧版这里是「DB 为准、笔记库只是镜像」的同步器；2026-12-18 起方向反转，md 是正本。
  */
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import * as crypto from 'crypto';
 import * as db from './database';
-import * as ticketStore from './tickets';
 import { TICKETS_DIR } from '../radar/note-layout';
 import logger from './logger';
 
@@ -28,33 +30,56 @@ const ATTACH_SUBDIR = '_附件';
 /** 旧版工单图片目录（工单图片最初落在用户目录，现已改为笔记库；保留读兼容 + 一次性迁移） */
 const LEGACY_ASSET_DIR = path.join(os.homedir(), '.qihang-ai-desktop', 'ticket-assets');
 
+/** 核心字段（与 tickets 表列同名；其余键统一进 frontmatter extra JSON） */
+export const TICKET_FIELD_NAMES = ['标题', '类型', '来源', '项目', '新建人', '处理人', '内容', '备注', '状态', '承诺时间', '处理时间', '完结时间'];
+/** 写进 frontmatter 的核心字段（内容/备注进正文小节，其余键都是记录元数据不落 frontmatter） */
+const FM_FIELDS = ['标题', '类型', '来源', '项目', '新建人', '处理人', '状态', '承诺时间', '处理时间', '完结时间'];
+/** 对象里不属于「工单字段」的元数据键（写 extra 时排除） */
+const META_KEYS = new Set(['id', 'created_at', 'updated_at', '_created_at', 'extra_json', 'created', 'modified', 'app', 'type', 'tags']);
+
+// ==================== 时间工具（东八区口径，与库内 datetime('now','+8 hours') 一致） ====================
+
+function pad2(n: number): string { return String(n).padStart(2, '0'); }
+
+/**
+ * epoch 毫秒 → 「YYYY-MM-DD HH:mm:ss」（东八区）。
+ * 用 UTC getter + 固定 +8h 换算：不依赖本机时区，也不像旧代码那样「Date.now()+8h 后再用本地 getter」
+ * （本机在东八区时会把时间多加 8 小时）。
+ */
+export function formatLocal(ts: number, withSeconds = true): string {
+  const d = new Date((Number(ts) || Date.now()) + 8 * 3600 * 1000);
+  const base = `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())} ${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`;
+  return withSeconds ? `${base}:${pad2(d.getUTCSeconds())}` : base;
+}
+
+/** 当前东八区时间串（YYYY-MM-DD HH:mm:ss） */
+export function nowLocal(withSeconds = true): string {
+  return formatLocal(Date.now(), withSeconds);
+}
+
+/** 「YYYY-MM-DD HH:mm[:ss]」东八区时间串 → epoch 毫秒；解析失败返回 0 */
+export function parseLocal(s: string): number {
+  const m = String(s || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?$/);
+  if (!m) return 0;
+  return Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4] || 0) - 8, Number(m[5] || 0), Number(m[6] || 0));
+}
+
+/** 归一成完整的「YYYY-MM-DD HH:mm:ss」（纯日期/缺秒返回空串：视为旧格式，不覆盖已有时间戳） */
+export function fullStamp(s: string): string {
+  const v = String(s || '').trim().replace(/\s+/g, ' ');
+  const m = v.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/);
+  if (!m) return '';
+  return `${m[1]} ${m[2]}:${m[3]}:${m[4] || '00'}`;
+}
+
+// ==================== 基础路径 ====================
+
 /** 最新标题变化后旧文件名要能清掉：文件名带工单号前缀，按前缀扫 */
 function ticketFilePattern(id: number): RegExp {
   return new RegExp(`^${id}-.*\\.md$`);
 }
 
-/** 本地时间串（用本机时区 getter：Date.now() 已是本地时间，不能再加 8 小时，否则 16 点后会跳到次日） */
-function localStamp(withSeconds = false): string {
-  const d = new Date();
-  const p = (n: number) => String(n).padStart(2, '0');
-  const base = `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}`;
-  return withSeconds ? `${base}${p(d.getSeconds())}` : base;
-}
-function localDate(): string {
-  const d = new Date();
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-}
-function localDateTime(): string {
-  const d = new Date();
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${localDate()} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
-}
-function rand6(): string {
-  return Math.random().toString(36).slice(2, 8).padEnd(6, '0');
-}
-
-/** 默认笔记库根目录（没有笔记库返回 null：工单照常落库，只是不写文件） */
+/** 默认笔记库根目录（没有笔记库返回 null：退回纯 SQLite 存储） */
 export function notesRoot(): string | null {
   try {
     const p = (db.project.getDefault && db.project.getDefault()) || (db.project.list('note') || [])[0];
@@ -88,6 +113,8 @@ export function ticketFileName(t: any): string {
   return `${t.id}-${safeTitle(t['标题'])}.md`;
 }
 
+// ==================== 图片 ====================
+
 /** 图片上传：落笔记库 工单/_附件/，返回 md 里的相对引用 */
 export function uploadImage(dataUrl: string): { ok: boolean; error?: string; relPath?: string; dataUrl?: string } {
   const root = notesRoot();
@@ -100,7 +127,7 @@ export function uploadImage(dataUrl: string): { ok: boolean; error?: string; rel
   const ext = ({ 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' } as any)[m[1]];
   if (!ext) return { ok: false, error: '只支持 png / jpg / webp / gif' };
   try {
-    const name = `${localStamp()}-${rand6()}.${ext}`;
+    const name = `${formatLocal(Date.now(), true).replace(/[-: ]/g, '').slice(0, 13)}-${Math.random().toString(36).slice(2, 8).padEnd(6, '0')}.${ext}`;
     fs.writeFileSync(path.join(attachDir(root), name), buf);
     return { ok: true, relPath: `${ATTACH_SUBDIR}/${name}`, dataUrl: String(dataUrl) };
   } catch (e: any) {
@@ -127,8 +154,6 @@ export function readAssets(content: string): Record<string, string> {
     let abs = '';
     if (rel.startsWith('_附件/')) {
       if (!root) continue;
-      // 拼接基准是「运行时取到的笔记库根 + qihang-work/工单目录」，不是写死的绝对路径；
-      // 解析后必须仍在 工单/ 内，防止 ../../ 越界读到笔记库外的文件
       const base = path.resolve(root, TICKET_SUBDIR);
       abs = path.resolve(base, rel);
       if (abs !== base && !abs.startsWith(base + path.sep)) continue;
@@ -149,52 +174,141 @@ export function readAssets(content: string): Record<string, string> {
   return assets;
 }
 
-/** frontmatter：只放查询/筛选用得上的，避免文件头太长 */
-function buildMarkdown(t: any): string {
-  const fm: string[] = ['---', 'tags: [工单]'];
-  const put = (k: string, v: any) => { const s = String(v == null ? '' : v).trim(); if (s) fm.push(`${k}: ${s}`); };
+// ==================== md 序列化 / 解析 ====================
+
+function oneLine(v: any): string {
+  return String(v == null ? '' : v).replace(/[\r\n]+/g, ' ').trim();
+}
+
+/** 取自定义字段（record 里不属于核心字段/元数据的键） */
+export function extrasOf(record: any, base: Record<string, any> = {}): Record<string, any> {
+  const out: Record<string, any> = { ...base };
+  for (const [k, v] of Object.entries(record || {})) {
+    if (META_KEYS.has(k) || TICKET_FIELD_NAMES.includes(k)) continue;
+    if (v === undefined) continue;
+    out[k] = v === null ? '' : v;
+  }
+  return out;
+}
+
+/** 组装工单正本 md（frontmatter 含完整时间戳，正文含 内容/备注 小节） */
+export function buildTicketMarkdown(t: any): string {
+  const fm: string[] = ['---', 'app: qihang-work', 'type: ticket', 'tags: [工单]'];
+  const put = (k: string, v: any) => fm.push(`${k}: ${oneLine(v)}`);
   put('工单号', t.id);
-  put('标题', t['标题']);
-  put('状态', t['状态']);
-  put('类型', t['类型']);
-  put('项目', t['项目']);
-  put('来源', t['来源']);
-  put('新建人', t['新建人']);
-  put('处理人', t['处理人']);
-  put('承诺时间', t['承诺时间']);
-  put('处理时间', t['处理时间']);
-  put('完结时间', t['完结时间']);
-  fm.push(`created: ${String(t.created_at || '').slice(0, 10) || localDate()}`);
-  // 用工单自身的更新时间而不是「今天」：内容没变的工单每次启动生成完全相同的文本，
-  // 否则每天都会因 modified 变化而重写文件，把笔记 mtime 顶到「最近更新」
-  fm.push(`modified: ${String(t.updated_at || '').slice(0, 10) || localDate()}`);
+  for (const k of FM_FIELDS) put(k, t[k]);
+  put('created', fullStamp(t.created_at) || oneLine(t.created_at) || nowLocal());
+  put('modified', fullStamp(t.updated_at) || oneLine(t.updated_at) || nowLocal());
+  const extras = extrasOf(t);
+  if (Object.keys(extras).length) fm.push(`extra: ${JSON.stringify(extras)}`);
   fm.push('---', '');
 
   const body: string[] = [];
-  body.push('> 本文件由「启航AI工作台」按工单自动同步（数据库为准）。在这里手改会在下次工单保存时被覆盖。', '');
+  body.push('> 本文件是工单正本：工单内容以本文件为准，工作台读取并索引这里的内容；流转节点/处理记录在本机 SQLite。', '');
   body.push(`# ${String(t['标题'] || '(无标题)')}`, '');
-  const content = String(t['内容'] || '').trim();
-  body.push('## 内容', '', content || '（空）', '');
+  body.push('## 内容', '', String(t['内容'] || '').trim(), '');
   const remark = String(t['备注'] || '').trim();
   if (remark) body.push('## 备注', '', remark, '');
   return fm.join('\n') + body.join('\n');
 }
 
-/** 记录/更新「工单 ↔ 笔记库文件」的相对路径与同步标记（相对笔记库根，笔记库换位置也不失效） */
-function upsertNoteFile(ticketId: number, relPath: string, syncMark: string): void {
+export interface ParsedTicketNote {
+  /** frontmatter 里的中文核心字段（仅含出现的键；缺省 = 旧文件没写该字段） */
+  fields: Record<string, string>;
+  /** 自定义字段（extra JSON）；hasExtra=false 表示旧文件没有 extra，应保留索引里已有值 */
+  extras: Record<string, any>;
+  hasExtra: boolean;
+  content: string;
+  remark: string;
+  created: string;
+  modified: string;
+  /** 是否新版正本格式（app: qihang-work + type: ticket） */
+  isCurrentFormat: boolean;
+}
+
+function mdSection(body: string, name: string): string | null {
+  const lines = body.split('\n');
+  const start = lines.findIndex((l) => l.trim() === `## ${name}`);
+  if (start < 0) return null;
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i++) {
+    if (/^##\s+/.test(lines[i])) { end = i; break; }
+  }
+  return lines.slice(start + 1, end).join('\n').trim();
+}
+
+/** 解析工单正本 md；没有 frontmatter 返回 null */
+export function parseTicketMarkdown(raw: string): ParsedTicketNote | null {
+  const s = String(raw || '').replace(/^﻿/, '').replace(/\r\n/g, '\n');
+  if (!s.startsWith('---')) return null;
+  const end = s.indexOf('\n---', 3);
+  if (end < 0) return null;
+  const fm: Record<string, string> = {};
+  for (const line of s.slice(4, end).split('\n')) {
+    const i = line.indexOf(':');
+    if (i <= 0) continue;
+    const k = line.slice(0, i).trim();
+    const v = line.slice(i + 1).trim();
+    if (k) fm[k] = v;
+  }
+  if (!('工单号' in fm) && !('标题' in fm) && !('tags' in fm) && !('type' in fm)) return null;
+
+  let bodyStart = end + 4;
+  while (s[bodyStart] === '\n') bodyStart++;
+  const body = s.slice(bodyStart);
+
+  const fields: Record<string, string> = {};
+  for (const k of FM_FIELDS) if (k in fm) fields[k] = fm[k];
+  if ('工单号' in fm) fields['工单号'] = fm['工单号'];
+
+  let extras: Record<string, any> = {};
+  let hasExtra = false;
+  if ('extra' in fm) {
+    hasExtra = true;
+    try {
+      const parsed = JSON.parse(fm['extra'] || '{}');
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) extras = parsed;
+    } catch { /* extra 损坏按无自定义字段处理 */ }
+  }
+
+  // 旧版镜像空内容写的是「（空）」占位
+  let content = mdSection(body, '内容');
+  if (content === null || content === '（空）') content = '';
+  const remark = mdSection(body, '备注') ?? '';
+
+  return {
+    fields,
+    extras,
+    hasExtra,
+    content,
+    remark,
+    created: fm['created'] || '',
+    modified: fm['modified'] || '',
+    isCurrentFormat: fm['app'] === 'qihang-work' && fm['type'] === 'ticket',
+  };
+}
+
+/** 文件内容指纹（归一化行尾后 sha1）：区分 App 自写与人工修改，也作 note_sync_mark */
+export function ticketFileHash(raw: string): string {
+  return crypto.createHash('sha1').update(String(raw || '').replace(/^﻿/, '').replace(/\r\n/g, '\n'), 'utf-8').digest('hex').slice(0, 16);
+}
+
+// ==================== 文件 ↔ 索引映射表（ticket_note_files） ====================
+
+function upsertNoteFile(ticketId: number, relPath: string, hash: string): void {
   try {
     db.run(
-      `INSERT INTO ticket_note_files (ticket_id, rel_path, sync_mark, updated_at) VALUES (?, ?, ?, datetime('now', '+8 hours'))
+      `INSERT INTO ticket_note_files (ticket_id, rel_path, sync_mark, updated_at) VALUES (?, ?, ?, ?)
        ON CONFLICT(ticket_id) DO UPDATE SET rel_path = excluded.rel_path, sync_mark = excluded.sync_mark, updated_at = excluded.updated_at`,
-      ticketId, relPath, syncMark
+      ticketId, relPath, hash, nowLocal()
     );
   } catch (e: any) {
     logger.warn('[TicketNotes] 记录文件路径失败 #%s: %s', ticketId, e && e.message);
   }
 }
 
-/** 读某工单对应的镜像记录（rel_path 相对笔记库根；sync_mark 为上次同步时工单的 updated_at） */
-function noteFileRow(ticketId: number): { rel_path: string; sync_mark: string } {
+/** 读某工单对应的正本文件记录（rel_path 相对笔记库根；sync_mark 为上次写入/导入时的内容 sha1） */
+export function noteFileRow(ticketId: number): { rel_path: string; sync_mark: string } {
   try {
     const r = db.qOne<any>('SELECT rel_path, sync_mark FROM ticket_note_files WHERE ticket_id = ?', ticketId);
     return { rel_path: String((r && r.rel_path) || ''), sync_mark: String((r && r.sync_mark) || '') };
@@ -206,53 +320,81 @@ export function noteFileOf(ticketId: number): string {
   return noteFileRow(ticketId).rel_path;
 }
 
-/** 同步一张工单到笔记库（kind='delete' 时只删文件）。未变化跳过、内容未变不写盘，避免刷新 mtime 污染「最近更新」 */
-export function syncTicket(kind: 'insert' | 'update' | 'delete', id: number): boolean {
+/** 记录/更新映射（导入管道用：文件指纹与相对路径） */
+export function recordTicketFile(ticketId: number, relPath: string, hash: string): void {
+  upsertNoteFile(ticketId, relPath, hash);
+}
+
+// ==================== 正本文件读写 ====================
+
+/**
+ * 把一条工单写入笔记库正本 md（内容未变不写盘，避免刷 mtime 污染「最近更新」/ git 假 modified）。
+ * 标题变了旧文件名按工单号前缀清理；映射表记相对路径 + 内容指纹。
+ */
+export function writeTicketFile(t: any): { ok: boolean; relPath?: string; hash?: string; changed?: boolean; error?: string } {
   const root = notesRoot();
-  if (!root) return false;
-  const dir = ticketDir(root);
-  const staleFiles = (keep: string) => {
-    // 清掉同工单号的旧文件（标题改过 → 文件名会变）
-    try {
-      for (const f of fs.readdirSync(dir)) {
-        if (f !== keep && ticketFilePattern(id).test(f)) {
-          try { fs.unlinkSync(path.join(dir, f)); } catch {}
-        }
-      }
-    } catch {}
-  };
-  if (kind === 'delete') {
-    staleFiles('');
-    try { db.run('DELETE FROM ticket_note_files WHERE ticket_id = ?', id); } catch {}
-    return false;
-  }
-  const t = ticketStore.get(id);
-  if (!t) return false;
+  if (!root) return { ok: false, error: '没有可用的笔记库' };
+  let dir: string;
+  try { dir = ticketDir(root); } catch (e: any) { return { ok: false, error: e?.message || String(e) }; }
+  const id = Number(t.id);
   const abs = path.join(dir, ticketFileName(t));
-  const rel = path.relative(root, abs).replace(/\\/g, '/');
-  // 快路径：sync_mark 与工单 updated_at 一致、且文件还在默认位置 → 工单没动过，跳过
-  const prev = noteFileRow(id);
-  const updated = String(t.updated_at || '');
-  if (prev.sync_mark && prev.sync_mark === updated && prev.rel_path === rel && fs.existsSync(abs)) return false;
-  const content = buildMarkdown(t);
+  const content = buildTicketMarkdown(t);
+  const hash = ticketFileHash(content);
+  try {
+    for (const f of fs.readdirSync(dir)) {
+      if (f !== path.basename(abs) && ticketFilePattern(id).test(f)) {
+        try { fs.unlinkSync(path.join(dir, f)); } catch {}
+      }
+    }
+  } catch {}
   try {
     let same = false;
-    // 行尾归一化后再比：git autocrlf 会把 checkout 出来的文件恢复成 CRLF，
-    // 逐字节比对会把「只是行尾不同」当成内容变化，每次启动都整文件重写成 LF，
-    // git 又把 LF 文件标成 modified（diff 为空）——假 modified 死循环
     try { same = fs.readFileSync(abs, 'utf-8').replace(/\r\n/g, '\n') === content; } catch {}
-    staleFiles(path.basename(abs));
-    if (!same) {
-      fs.writeFileSync(abs, content, 'utf-8');
-    }
-    // 双保存：DB 里记一份「相对笔记库根」的文件路径 + 同步标记（工单 updated_at）
-    if (!same || noteFileOf(id) !== rel || prev.sync_mark !== updated) upsertNoteFile(id, rel, updated);
-    return !same;
+    if (!same) fs.writeFileSync(abs, content, 'utf-8');
+    const rel = path.relative(root, abs).replace(/\\/g, '/');
+    upsertNoteFile(id, rel, hash);
+    return { ok: true, relPath: rel, hash, changed: !same };
   } catch (e: any) {
-    logger.warn('[TicketNotes] 写工单文件失败 #%s: %s', id, e && e.message);
-    return false;
+    logger.warn('[TicketNotes] 写工单正本失败 #%s: %s', id, e && e.message);
+    return { ok: false, error: e?.message || String(e) };
   }
 }
+
+/** 删除某工单的正本文件（含旧标题残留文件）与映射 */
+export function deleteTicketFile(id: number): boolean {
+  const root = notesRoot();
+  if (root) {
+    try {
+      const dir = path.join(root, TICKET_SUBDIR);
+      if (fs.existsSync(dir)) {
+        for (const f of fs.readdirSync(dir)) {
+          if (ticketFilePattern(id).test(f)) { try { fs.unlinkSync(path.join(dir, f)); } catch {} }
+        }
+      }
+    } catch (e: any) { logger.warn('[TicketNotes] 删除工单正本失败 #%s: %s', id, e && e.message); }
+  }
+  try { db.run('DELETE FROM ticket_note_files WHERE ticket_id = ?', id); } catch {}
+  return true;
+}
+
+export interface TicketFileRef { abs: string; rel: string; fileName: string }
+
+/** 列出笔记库工单目录里的全部 md 文件（不递归子目录） */
+export function listTicketFiles(root: string): TicketFileRef[] {
+  const out: TicketFileRef[] = [];
+  const dir = path.join(root, TICKET_SUBDIR);
+  if (!fs.existsSync(dir)) return out;
+  let names: string[] = [];
+  try { names = fs.readdirSync(dir).filter((f) => f.toLowerCase().endsWith('.md')); } catch { return out; }
+  for (const f of names) {
+    const abs = path.join(dir, f);
+    try { if (!fs.statSync(abs).isFile()) continue; } catch { continue; }
+    out.push({ abs, rel: path.relative(root, abs).replace(/\\/g, '/'), fileName: f });
+  }
+  return out;
+}
+
+// ==================== 旧版迁移 ====================
 
 /**
  * 一次性迁移（幂等）：把旧位置 <笔记库根>/工单/（md + _附件/ 整目录）搬进 qihang-work/工单/。
@@ -269,15 +411,10 @@ export function migrateToWorkDir(): { moved: number } {
     for (const name of fs.readdirSync(oldDir)) {
       const from = path.join(oldDir, name);
       const to = path.join(newDir, name);
-      if (fs.existsSync(to)) continue; // 目标已有同名：保留新位置，旧文件不删（不丢用户数据）
-      try {
-        fs.renameSync(from, to);
-        moved++;
-      } catch (e: any) {
-        logger.warn('[TicketNotes] 迁移 工单/%s 失败: %s', name, e && e.message);
-      }
+      if (fs.existsSync(to)) continue;
+      try { fs.renameSync(from, to); moved++; }
+      catch (e: any) { logger.warn('[TicketNotes] 迁移 工单/%s 失败: %s', name, e && e.message); }
     }
-    // 旧目录已空 → 清理空壳；非空（有未迁成功的文件）→ 原样保留
     try {
       if (fs.existsSync(oldDir) && fs.readdirSync(oldDir).length === 0) fs.rmdirSync(oldDir);
     } catch {}
@@ -285,38 +422,18 @@ export function migrateToWorkDir(): { moved: number } {
       try {
         db.run(`UPDATE ticket_note_files SET rel_path = '${TICKET_SUBDIR}/' || rel_path WHERE rel_path LIKE '${LEGACY_TICKET_SUBDIR}/%'`);
       } catch {}
-      logger.info('[TicketNotes] 工单镜像已迁入 %s：%d 个文件', TICKET_SUBDIR, moved);
+      logger.info('[TicketNotes] 工单文件已迁入 %s：%d 个文件', TICKET_SUBDIR, moved);
     }
   } catch (e: any) {
-    logger.warn('[TicketNotes] 工单镜像迁移失败: ' + (e && e.message));
+    logger.warn('[TicketNotes] 工单目录迁移失败: ' + (e && e.message));
   }
   return { moved };
-}
-
-/** 全量同步（启动时跑一次，补齐历史工单；只写内容有变化的文件） */
-export function syncAll(): { written: number } {
-  const root = notesRoot();
-  if (!root) return { written: 0 };
-  let written = 0;
-  let total = 0;
-  try {
-    const rows = ticketStore.list({ limit: 500 });
-    for (const t of rows) {
-      total++;
-      try {
-        if (syncTicket('update', Number(t.id))) written++;
-      } catch {}
-    }
-    logger.info('[TicketNotes] 工单已同步到笔记库：%d 篇有更新，共 %d 篇（%s）', written, total, path.join(root, TICKET_SUBDIR));
-  } catch (e: any) {
-    logger.warn('[TicketNotes] 全量同步失败: ' + (e && e.message));
-  }
-  return { written };
 }
 
 /**
  * 一次性迁移：把旧版落在用户目录的 assets/xxx 图片搬进笔记库 工单/_附件/，
  * 并把工单内容里的引用改成 _附件/xxx（幂等：只处理含 assets/ 的工单）。
+ * 改完内容直接同步回正本 md（懒加载 tickets 避免循环依赖）。
  */
 export function migrateLegacyAssets(): { moved: number } {
   const root = notesRoot();
@@ -344,8 +461,10 @@ export function migrateLegacyAssets(): { moved: number } {
         } catch {}
       }
       if (content !== String(r.content || '')) {
-        db.run("UPDATE tickets SET \"内容\" = ?, updated_at = datetime('now', '+8 hours') WHERE id = ?", content, Number(r.id));
-        syncTicket('update', Number(r.id));
+        db.run(`UPDATE tickets SET "内容" = ?, updated_at = ? WHERE id = ?`, content, nowLocal(), Number(r.id));
+        try {
+          (require('./tickets') as typeof import('./tickets')).syncNoteFromIndex(Number(r.id));
+        } catch (e: any) { logger.warn('[TicketNotes] 迁移后同步正本失败 #%s: %s', r.id, e?.message || e); }
       }
     }
     if (moved) logger.info('[TicketNotes] 已把 %d 张旧图片迁入笔记库 工单/_附件/', moved);
@@ -353,4 +472,48 @@ export function migrateLegacyAssets(): { moved: number } {
     logger.warn('[TicketNotes] 旧图片迁移失败: ' + (e && e.message));
   }
   return { moved };
+}
+
+// ==================== fs.watch ====================
+
+let watcher: fs.FSWatcher | null = null;
+let watchedDir: string | null = null;
+let debounceTimer: NodeJS.Timeout | null = null;
+const WATCH_DEBOUNCE_MS = 3_000;
+
+/**
+ * 监听工单目录：人工编辑 / 其他设备同步进来的 md 变更后防抖回调（由 tickets.importFromNotes 处理）。
+ * 幂等；watcher 挂掉只记日志，正确性由启动扫描兜底。
+ */
+export function startTicketWatch(onChange: () => void): void {
+  const root = notesRoot();
+  if (!root) return;
+  const dir = path.join(root, TICKET_SUBDIR);
+  if (!fs.existsSync(dir)) return;
+  if (watcher && watchedDir === dir) return;
+  stopTicketWatch();
+  try {
+    watchedDir = dir;
+    watcher = fs.watch(dir, (_event, filename) => {
+      if (filename && !String(filename).toLowerCase().endsWith('.md')) return;
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => { debounceTimer = null; try { onChange(); } catch (e: any) { logger.warn('[TicketNotes] 变更处理失败: %s', e?.message || e); } }, WATCH_DEBOUNCE_MS);
+    });
+    watcher.on('error', (e: any) => {
+      logger.warn('[TicketNotes] fs.watch 失效，后续靠启动扫描兜底: %s', e?.message || e);
+      stopTicketWatch();
+    });
+    logger.info('[TicketNotes] 工单目录 watcher 已就绪: %s', dir);
+  } catch (e: any) {
+    logger.warn('[TicketNotes] fs.watch 建立失败: %s', e?.message || e);
+    watcher = null;
+    watchedDir = null;
+  }
+}
+
+export function stopTicketWatch(): void {
+  if (debounceTimer) { clearTimeout(debounceTimer); debounceTimer = null; }
+  if (watcher) { try { watcher.close(); } catch { /* 已关闭 */ } }
+  watcher = null;
+  watchedDir = null;
 }

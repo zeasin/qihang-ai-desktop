@@ -70,7 +70,10 @@ export interface NoteImportEntry {
   projectDir: string;
   title: string;
   createdTs: number;
+  /** 会话最近活动时间（取自 会话更新 行 / created / updated；不是文件写入时间） */
   updatedTs: number;
+  /** 摘要时间 = 摘要对应的会话时间（取自 frontmatter summaryTime / 会话更新 行；不是导入时间） */
+  summaryAt: number;
   /** 文件正文首段（最新轮摘要卡），人工编辑后的版本经它回流索引 */
   summary: string;
   category: string;
@@ -194,6 +197,12 @@ export class RadarDb {
         round_count   INTEGER NOT NULL DEFAULT 0,
         max_closed_at INTEGER NOT NULL DEFAULT 0
       );
+
+      -- 库级一次性迁移标记（key 存在 = 已执行）
+      CREATE TABLE IF NOT EXISTS radar_meta (
+        key   TEXT PRIMARY KEY,
+        value TEXT NOT NULL DEFAULT ''
+      );
     `);
     // FTS5 单独处理：旧库结构不同时必须整表重建，见 ensureFtsSchema
     this.ensureFtsSchema();
@@ -239,6 +248,40 @@ export class RadarDb {
     }
     if (!cols.includes('shadow_missing_since')) {
       this.db.exec('ALTER TABLE radar_session ADD COLUMN shadow_missing_since INTEGER NOT NULL DEFAULT 0');
+    }
+    this.runDataMigrations();
+  }
+
+  /**
+   * 库级一次性数据迁移（radar_meta.key 存在即已执行）。
+   *
+   * 2026-12-18 摘要时间口径修正：
+   *   summary_at 的语义定为「摘要对应的会话时间」（会话最近活动时刻）。此前补摘/重摘老会话时
+   *   写成了提炼时刻（今天），跨设备影子导入也写成了导入时刻——导致很久以前的摘要显示
+   *   「更新时间是今天」并挤在列表最前。归位到 source_updated_at 一次。
+   *   补录轮次（close_reason = backfill / 补录）的 closed_at 同样是补录时刻，归位到会话时间，
+   *   避免老会话全部出现在「近期轮次定稿」里。
+   */
+  private runDataMigrations(): void {
+    const done = (key: string): boolean => {
+      const r = this.db.prepare('SELECT 1 AS x FROM radar_meta WHERE key = ?').get(key) as any;
+      return !!r;
+    };
+    if (!done('time_semantics_2026_12_18')) {
+      try {
+        this.db.exec(`
+          UPDATE radar_session
+             SET summary_at = source_updated_at
+           WHERE summary <> '' AND source_updated_at > 0;
+          UPDATE radar_session_round
+             SET closed_at = COALESCE((
+                   SELECT s.source_updated_at FROM radar_session s
+                    WHERE s.tool = radar_session_round.tool AND s.session_id = radar_session_round.session_id
+                 ), closed_at)
+           WHERE close_reason IN ('backfill', '补录');
+          INSERT OR REPLACE INTO radar_meta (key, value) VALUES ('time_semantics_2026_12_18', '1');
+        `);
+      } catch { /* 某个表还没建好时下次启动重试 */ }
     }
   }
 
@@ -514,8 +557,9 @@ export class RadarDb {
     } catch { return 0; }
   }
 
-  /** 闭合一轮（worker 写入端专用）：定稿落库（不可变），round_no 顺序递增 */
-  insertRound(tool: string, sessionId: string, fromMsg: number, toMsg: number, summary: string, reason: string): void {
+  /** 闭合一轮（worker 写入端专用）：定稿落库（不可变），round_no 顺序递增
+   *  closedAt = 闭合时刻（0=当前时间；补录轮传会话自身时间，别把老会话算成今天闭合） */
+  insertRound(tool: string, sessionId: string, fromMsg: number, toMsg: number, summary: string, reason: string, closedAt = 0): void {
     const prev = this.db.prepare(
       'SELECT MAX(round_no) AS m FROM radar_session_round WHERE tool = ? AND session_id = ?',
     ).get(tool, sessionId) as any;
@@ -524,7 +568,7 @@ export class RadarDb {
         (tool, session_id, round_no, summary, from_msg, to_msg, closed_at, close_reason)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `).run(tool, sessionId, (Number(prev?.m) || 0) + 1, summary || '',
-      fromMsg || 0, toMsg || 0, Date.now(), reason || '');
+      fromMsg || 0, toMsg || 0, closedAt > 0 ? closedAt : Date.now(), reason || '');
   }
 
   /** 最近一轮定稿（存档定稿补漏用：终稿缺快照时把最近一轮升格） */
@@ -886,12 +930,13 @@ export class RadarDb {
   }
 
   /** AI 摘要写回（worker 写入端专用；summary_msg_count 用于判断会话又长出了多少新内容；
-   *  category 从摘要卡「会话类型」行解析落列，供档案页筛选） */
-  saveSummary(tool: string, sessionId: string, summary: string, msgCount: number, category = ''): void {
+   *  category 从摘要卡「会话类型」行解析落列，供档案页筛选；
+   *  summaryAt = 摘要对应的会话时间（0 时兜底当前时间）——绝不能用「提炼发生时刻」冒充摘要时间） */
+  saveSummary(tool: string, sessionId: string, summary: string, msgCount: number, category = '', summaryAt = 0): void {
     this.db.prepare(`
       UPDATE radar_session SET summary = ?, summary_msg_count = ?, summary_at = ?, category = ?
       WHERE tool = ? AND session_id = ?
-    `).run(summary || '', msgCount || 0, Date.now(), String(category || '').slice(0, 40), tool, sessionId);
+    `).run(summary || '', msgCount || 0, summaryAt > 0 ? summaryAt : Date.now(), String(category || '').slice(0, 40), tool, sessionId);
   }
 
   /** 上次摘要落盘笔记库的指纹（增量同步去重：与当前指纹一致则跳过落盘；无记录返回空串） */
@@ -957,8 +1002,10 @@ export class RadarDb {
    */
   upsertSessionFromNote(e: NoteImportEntry): 'inserted' | 'updated' | 'unchanged' {
     const now = Date.now();
+    // 摘要时间用文件解析出的会话时间（e.summaryAt），不是导入时刻；缺失时才退回会话更新时间/当前时间
+    const summaryAt = Number(e.summaryAt) || Number(e.updatedTs) || now;
     const row = this.db.prepare(
-      'SELECT origin, summary, note_sync_mark FROM radar_session WHERE tool = ? AND session_id = ?',
+      'SELECT origin, summary, summary_at, note_sync_mark FROM radar_session WHERE tool = ? AND session_id = ?',
     ).get(e.tool, e.sessionId) as any;
     let result: 'inserted' | 'updated' | 'unchanged' = 'unchanged';
     this.withTx(() => {
@@ -971,13 +1018,14 @@ export class RadarDb {
           VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, 0, 'file', ?, ?, 0, ?, ?, ?, 'file', 0)
         `).run(e.tool, e.sessionId, RadarDb.normProject(e.projectDir), e.title || '',
           e.updatedTs || now, e.createdTs || e.updatedTs || now, now, now,
-          e.updatedTs || now, e.summary || '', now, e.category || '', e.mark || '');
+          e.updatedTs || now, e.summary || '', summaryAt, e.category || '', e.mark || '');
         result = 'inserted';
       } else if (row.origin === 'local') {
-        if (String(row.summary || '') !== e.summary) {
+        // 本机行：摘要/摘要时间以文件为准（人工编辑或补写落盘回流索引）；会话元数据与来源不碰
+        if (String(row.summary || '') !== e.summary || Number(row.summary_at || 0) !== summaryAt) {
           this.db.prepare(
             'UPDATE radar_session SET summary = ?, summary_at = ?, category = ? WHERE tool = ? AND session_id = ?',
-          ).run(e.summary || '', now, e.category || '', e.tool, e.sessionId);
+          ).run(e.summary || '', summaryAt, e.category || '', e.tool, e.sessionId);
           result = 'updated';
         }
         // 落盘指纹对齐文件当前内容：人工编辑后旧指纹会诱导补摘兜底反复重写文件
@@ -995,7 +1043,7 @@ export class RadarDb {
             state = 'file', state_changed_at = ?, shadow_missing_since = 0
           WHERE tool = ? AND session_id = ? AND origin = 'file'
         `).run(RadarDb.normProject(e.projectDir), e.title || '', e.updatedTs || now,
-          e.createdTs || e.updatedTs || now, e.summary || '', now, e.category || '', e.mark || '',
+          e.createdTs || e.updatedTs || now, e.summary || '', summaryAt, e.category || '', e.mark || '',
           e.updatedTs || now, e.tool, e.sessionId);
         result = 'updated';
       }

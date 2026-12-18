@@ -38,7 +38,7 @@ function matchLabel(s: string): { ts: number; reason: string } | null {
 }
 
 /** 解析单个会话文件为回填条目；结构不完整（缺 id/tool）返回 null */
-function parseSessionFile(abs: string): NoteImportEntry | null {
+export function parseSessionFile(abs: string): NoteImportEntry | null {
   let raw = '';
   try { raw = fs.readFileSync(abs, 'utf-8'); } catch { return null; }
   const parsed = parseFrontmatter(raw);
@@ -67,7 +67,14 @@ function parseSessionFile(abs: string): NoteImportEntry | null {
   const title = String(fm.title || '').trim();
   const projectDir = String(fm.project || '').trim();
   const createdTs = matchLabel(fm.created || '')?.ts || 0;
-  const updatedTs = matchLabel(fm.updated || '')?.ts || createdTs;
+  const fileUpdatedTs = matchLabel(fm.updated || '')?.ts || 0;
+  // 会话活动时间：优先正文引用行「会话更新：…」（旧/新格式都有），其次 created，最后才是文件 updated
+  // （updated 是文件写入时刻，补录/重摘老会话时会被刷成今天，不能当会话时间）
+  const bodyUpdated = body.match(/会话更新：(\d{4}-\d{2}-\d{2} \d{2}:\d{2})/)?.[1] || '';
+  const updatedTs = (matchLabel(bodyUpdated)?.ts || 0) || createdTs || fileUpdatedTs;
+  // 摘要时间 = 摘要对应的会话时间：优先 frontmatter summaryTime（新格式显式写入），否则会话活动时间
+  const summaryTimeTs = matchLabel(fm.summaryTime || '')?.ts || 0;
+  const summaryAt = summaryTimeTs || updatedTs || fileUpdatedTs;
   const info = { tool, sessionId, title, projectDir, sourceUpdatedAt: updatedTs };
   return {
     tool,
@@ -76,16 +83,19 @@ function parseSessionFile(abs: string): NoteImportEntry | null {
     title,
     createdTs,
     updatedTs,
+    summaryAt,
     summary,
     category: parseCategory(summary),
     mark: summaryNoteMark(info, summary),
     rounds: entries.map((e) => {
       const m = matchLabel(e.label);
+      // 补录轮只是「把库里的旧摘要写成文件」，闭合时间用会话时间，别把老会话算成今天闭合
+      const isBackfill = m?.reason === '补录' || m?.reason === 'backfill';
       return {
         no: e.no,
         label: e.label,
         text: e.text,
-        closedTs: m?.ts || 0,
+        closedTs: isBackfill ? (updatedTs || m?.ts || 0) : (m?.ts || 0),
         reason: m?.reason || String(e.label || ''),
       };
     }),

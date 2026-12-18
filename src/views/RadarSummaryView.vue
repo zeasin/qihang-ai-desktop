@@ -15,7 +15,7 @@
           <h1 class="sh-title">{{ info?.title || '（无标题）' }}</h1>
           <div class="sh-sub text-muted">
             <span class="tool-tag">{{ toolLabel(tool) }}</span>
-            <span v-if="summaryAtText" class="rs-ts">提炼于 {{ summaryAtText }}</span>
+            <span v-if="summaryAtText" class="rs-ts">摘要时间 {{ summaryAtText }}</span>
             <span v-if="info?.messageCount">{{ info.messageCount }} 条消息</span>
             <span v-if="projectDir" class="rs-dir" :title="projectDir">{{ projectDir }}</span>
           </div>

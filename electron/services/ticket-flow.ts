@@ -23,12 +23,15 @@ import * as tickets from './tickets';
 import logger from './logger';
 import * as feishu from './feishu';
 import * as appConfig from './app-config';
+import { nowLocal, parseLocal } from './ticket-notes';
 
-/** 本地时间串（与库内 datetime('now','+8 hours') 同口径） */
-function nowLocal(): string {
-  const d = new Date(Date.now() + 8 * 3600 * 1000);
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+/** 本次流转事件的时刻：人工/页面写入取当前时间；笔记库正本回填取 md 的 modified / 文件 mtime */
+function eventTime(meta?: tickets.TicketSaveMeta): string {
+  if (meta && meta.source === 'import' && meta.at) {
+    const full = String(meta.at).trim();
+    if (parseLocal(full)) return full;
+  }
+  return nowLocal();
 }
 
 // ==================== 处理人节点 CRUD ====================
@@ -94,15 +97,16 @@ function openNode(recordId: number): any | null {
   ) || null;
 }
 
-/** 关闭当前开放节点：写 exited_at + duration_minutes + result */
-function closeOpenNode(recordId: number, opts: { result?: string; resultKind?: string }): void {
+/** 关闭当前开放节点：写 exited_at + duration_minutes + result（at = 离开时刻，缺省取当前东八区时间） */
+function closeOpenNode(recordId: number, opts: { result?: string; resultKind?: string; at?: string }): void {
   const open = openNode(recordId);
   if (!open) return;
-  const now = nowLocal();
+  const now = opts.at || nowLocal();
   let minutes = 0;
   try {
-    const start = Date.parse(String(open.entered_at || '').replace(' ', 'T'));
-    if (!isNaN(start)) minutes = Math.max(0, Math.round((Date.now() - start) / 60000));
+    const start = parseLocal(String(open.entered_at || ''));
+    const end = parseLocal(now);
+    if (start && end) minutes = Math.max(0, Math.round((end - start) / 60000));
   } catch {}
   db.run(
     "UPDATE ticket_flow_nodes SET exited_at = ?, duration_minutes = ?, result = ?, result_kind = ? WHERE id = ?",
@@ -110,8 +114,8 @@ function closeOpenNode(recordId: number, opts: { result?: string; resultKind?: s
   );
 }
 
-/** 开启新节点：node_index 按该工单已有最大值 +1 */
-function openNextNode(recordId: number, data: { status: string; handlerName: string; handlerId: number | null; trigger: string }): void {
+/** 开启新节点：node_index 按该工单已有最大值 +1（enteredAt = 进入时刻，缺省取当前东八区时间） */
+function openNextNode(recordId: number, data: { status: string; handlerName: string; handlerId: number | null; trigger: string; enteredAt?: string }): void {
   const maxRow = db.qOne<{ m: number }>(
     'SELECT COALESCE(MAX(node_index), 0) AS m FROM ticket_flow_nodes WHERE record_id = ?',
     recordId
@@ -123,7 +127,7 @@ function openNextNode(recordId: number, data: { status: string; handlerName: str
     recordId, nextIndex,
     String(data.status || ''), String(data.handlerName || ''),
     data.handlerId == null ? null : data.handlerId,
-    nowLocal(), String(data.trigger || 'ui')
+    data.enteredAt || nowLocal(), String(data.trigger || 'ui')
   );
 }
 
@@ -176,18 +180,24 @@ function dedupOk(key: string): boolean {
  * 触发口径：状态 或 处理人 任一变更即进钩子（v3 定稿）。
  * 状态变 → 开关节点；处理人变 → 通知。两件独立的事，能同时发生。
  */
-function onRecordSave(kind: 'insert' | 'update' | 'delete', recordId: number | null, data: any, prev?: any): void {
+function onRecordSave(kind: 'insert' | 'update' | 'delete', recordId: number | null, data: any, prev?: any, meta?: tickets.TicketSaveMeta): void {
   if (recordId == null) return;
+  const fromImport = !!(meta && meta.source === 'import');
+  const trigger = fromImport ? 'import' : 'ui';
+  const at = eventTime(meta);
 
   try {
     if (kind === 'insert') {
       const status = String((data && data['状态']) || '待处理');
       const handlerName = String((data && data['处理人']) || '').trim();
       const handler = findHandlerByName(handlerName);
+      // 建单节点进入时间：App 建单取索引里的 created_at；正本回填取 md 的 created/modified
+      const enteredAt = fromImport ? at : String((data && data['created_at']) || at);
       openNextNode(recordId, {
         status, handlerName,
         handlerId: handler ? handler.id : null,
-        trigger: 'insert',
+        trigger,
+        enteredAt,
       });
       // 建单即指派了处理人 → 同样命中通知（AI/飞书建单常见）
       if (handlerName && dedupOk(`handler:${recordId}:${handlerName}`)) {
@@ -203,7 +213,7 @@ function onRecordSave(kind: 'insert' | 'update' | 'delete', recordId: number | n
     }
 
     if (kind === 'delete') {
-      closeOpenNode(recordId, { result: '工单已删除', resultKind: 'auto' });
+      closeOpenNode(recordId, { result: '工单已删除', resultKind: 'auto', at });
       return;
     }
 
@@ -218,15 +228,16 @@ function onRecordSave(kind: 'insert' | 'update' | 'delete', recordId: number | n
     const handlerChanged = fromHandler !== toHandler;
     if (!statusChanged && !handlerChanged) return;
 
-    // ① 状态变了 → 关旧节点 + 开新节点
-    if (statusChanged && dedupOk(`status:${recordId}:${toStatus}`)) {
+    // ① 状态变了 → 关旧节点 + 开新节点（正本回填时按 md 的修改时刻记录进入/离开时间）
+    if (statusChanged && (fromImport || dedupOk(`status:${recordId}:${toStatus}`))) {
       const result = String(after['备注'] || '').trim().slice(0, 200);   // 处理结果：暂取备注尾部
-      closeOpenNode(recordId, { result, resultKind: 'ok' });
+      closeOpenNode(recordId, { result, resultKind: 'ok', at });
       const handler = findHandlerByName(toHandler);
       openNextNode(recordId, {
         status: toStatus, handlerName: toHandler,
         handlerId: handler ? handler.id : null,
-        trigger: 'ui',
+        trigger,
+        enteredAt: at,
       });
     }
 

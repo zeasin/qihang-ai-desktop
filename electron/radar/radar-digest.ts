@@ -415,7 +415,9 @@ export async function digestOne(tool: string, sessionId: string, mode: DigestMod
   const summary = (await generateWithPi({ prompt, sessionId: 'radar_digest_' + Date.now(), modelPattern: digestModel, timeoutMs: 120_000, releaseAfterRun: true })).trim();
   if (!summary) return;
   const finalText = summary.slice(0, 2000);
-  agentRadar.saveSummary(tool, sessionId, finalText, msgCount, parseCategory(summary));
+  // summary_at = 摘要对应的会话时间（会话最近活动时刻）：补摘/重摘老会话时不会把摘要时间写成今天
+  const summaryAt = Number(info.sourceUpdatedAt) || Date.now();
+  agentRadar.saveSummary(tool, sessionId, finalText, msgCount, parseCategory(summary), summaryAt);
   const title = upgradeTitle(tool, sessionId, summary, info.title || '');
   if (mode === 'realtime') {
     // 实时模式：滚动暂存稿 + 暂存稿落盘（draft：只刷文件顶部摘要卡，不闭合轮次、不追加时间线；

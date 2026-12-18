@@ -241,11 +241,12 @@ class AgentRadarService {
     }
   }
 
-  /** AI 摘要写回（转交 worker 写入端；worker 未运行时静默丢弃，下次收口会重新提炼） */
-  saveSummary(tool: string, sessionId: string, summary: string, msgCount: number, category = ''): boolean {
+  /** AI 摘要写回（转交 worker 写入端；worker 未运行时静默丢弃，下次收口会重新提炼）
+   *  summaryAt = 摘要对应的会话时间（不传则由 worker 取会话最近活动时间） */
+  saveSummary(tool: string, sessionId: string, summary: string, msgCount: number, category = '', summaryAt = 0): boolean {
     if (!this.worker) return false;
     try {
-      this.worker.postMessage({ type: 'save-summary', tool, sessionId, summary, msgCount, category });
+      this.worker.postMessage({ type: 'save-summary', tool, sessionId, summary, msgCount, category, summaryAt });
       return true;
     } catch {
       return false;
@@ -280,11 +281,12 @@ class AgentRadarService {
     }
   }
 
-  /** 闭合一轮定稿写回（转交 worker 写入端；radar_session_round 一行不可变定稿） */
-  insertRound(tool: string, sessionId: string, fromMsg: number, toMsg: number, summary: string, reason: string): boolean {
+  /** 闭合一轮定稿写回（转交 worker 写入端；radar_session_round 一行不可变定稿）
+   *  closedAt = 本轮闭合时间（0=当前时间；补录轮传会话自身时间） */
+  insertRound(tool: string, sessionId: string, fromMsg: number, toMsg: number, summary: string, reason: string, closedAt = 0): boolean {
     if (!this.worker) return false;
     try {
-      this.worker.postMessage({ type: 'insert-round', tool, sessionId, fromMsg, toMsg, summary, reason });
+      this.worker.postMessage({ type: 'insert-round', tool, sessionId, fromMsg, toMsg, summary, reason, closedAt });
       return true;
     } catch {
       return false;

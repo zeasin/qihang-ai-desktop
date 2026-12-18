@@ -26,10 +26,10 @@ interface StartPayload {
 type WorkerInMessage = StartPayload | { type: 'scan-now' } | { type: 'stop' }
   | { type: 'unfreeze'; tool: string; sessionId: string }
   | { type: 'set-frozen'; tool: string; sessionId: string }
-  | { type: 'save-summary'; tool: string; sessionId: string; summary: string; msgCount: number; category?: string }
+  | { type: 'save-summary'; tool: string; sessionId: string; summary: string; msgCount: number; category?: string; summaryAt?: number }
   | { type: 'save-note-sync-mark'; tool: string; sessionId: string; mark: string }
   | { type: 'save-archive-snapshot'; tool: string; sessionId: string; summary: string; msgCount: number }
-  | { type: 'insert-round'; tool: string; sessionId: string; fromMsg: number; toMsg: number; summary: string; reason: string }
+  | { type: 'insert-round'; tool: string; sessionId: string; fromMsg: number; toMsg: number; summary: string; reason: string; closedAt?: number }
   | { type: 'save-project-memory'; projectKey: string; projectDir: string; roundCount: number; maxClosedAt: number }
   | { type: 'save-title'; tool: string; sessionId: string; title: string }
   | { type: 'save-muted'; tool: string; sessionId: string; muted: boolean }
@@ -155,7 +155,7 @@ if (parentPort) {
         // 主进程 AI 摘要写回（主进程只持只读连接，写操作统一回到 worker 写入端）
         const tool = String(msg.tool || '');
         const sessionId = String(msg.sessionId || '');
-        if (db && tool && sessionId) db.saveSummary(tool, sessionId, String(msg.summary || ''), Number(msg.msgCount) || 0, String(msg.category || ''));
+        if (db && tool && sessionId) db.saveSummary(tool, sessionId, String(msg.summary || ''), Number(msg.msgCount) || 0, String(msg.category || ''), Number(msg.summaryAt) || 0);
       } else if (msg.type === 'save-note-sync-mark') {
         // 摘要落盘笔记库指纹写回（增量同步去重：一致则下次跳过重写）
         const tool = String(msg.tool || '');
@@ -171,7 +171,7 @@ if (parentPort) {
         const tool = String(msg.tool || '');
         const sessionId = String(msg.sessionId || '');
         if (db && tool && sessionId) {
-          db.insertRound(tool, sessionId, Number(msg.fromMsg) || 0, Number(msg.toMsg) || 0, String(msg.summary || ''), String(msg.reason || ''));
+          db.insertRound(tool, sessionId, Number(msg.fromMsg) || 0, Number(msg.toMsg) || 0, String(msg.summary || ''), String(msg.reason || ''), Number(msg.closedAt) || 0);
         }
       } else if (msg.type === 'save-project-memory') {
         // 项目记忆蒸馏游标写回：记录上次蒸馏覆盖的定稿数与最新闭合时间（去重判断）
