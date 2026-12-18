@@ -218,17 +218,26 @@ function collectTicketSide(range: { start: number; end: number }, dk: string): {
   let open = 0;
 
   try {
-    const rows = q<any>(`SELECT * FROM tickets WHERE created_at >= ? AND created_at < ? AND "类型" <> '待办' ORDER BY created_at`, startStr, endStr);
+    // 工单内容直接读笔记库正本 md（不再读 SQLite tickets 表）
+    const all = ticketStore.list().filter((t: any) => String(t['类型'] || '') !== '待办');
+    const rows = all.filter((t: any) => {
+      const c = String(t.created_at || '');
+      return c >= startStr && c < endStr;
+    }).sort((a: any, b: any) => String(a.created_at || '').localeCompare(String(b.created_at || '')));
     created = rows.length;
     for (const t of rows.slice(0, 8)) {
       const bits = [t['类型'], t['项目'], t['处理人'] ? '处理人 ' + t['处理人'] : '', t['状态']].filter(Boolean).join(' / ');
       lines.push(`- 新建工单《${t['标题'] || '（无标题）'}》${bits ? '（' + bits + '）' : ''}`);
     }
     if (rows.length > 8) lines.push(`- 其余新建工单 ${rows.length - 8} 条`);
-  } catch { /* 工单表不可用时跳过 */ }
+  } catch { /* 正本目录不可用时跳过 */ }
 
   try {
-    const done = q<any>(`SELECT * FROM tickets WHERE "完结时间" >= ? AND "完结时间" < ? AND "类型" <> '待办' ORDER BY "完结时间"`, startStr, endStr);
+    const all = ticketStore.list().filter((t: any) => String(t['类型'] || '') !== '待办');
+    const done = all.filter((t: any) => {
+      const c = String(t['完结时间'] || '');
+      return c >= startStr && c < endStr;
+    }).sort((a: any, b: any) => String(a['完结时间'] || '').localeCompare(String(b['完结时间'] || '')));
     closed = done.length;
     for (const t of done.slice(0, 8)) {
       const bits = [t['项目'], t['处理人'] ? '处理人 ' + t['处理人'] : ''].filter(Boolean).join(' / ');
@@ -238,15 +247,17 @@ function collectTicketSide(range: { start: number; end: number }, dk: string): {
   } catch { /* 同上 */ }
 
   try {
-    const nodes = q<any>(`SELECT n.status, n.handler_name, n.entered_at, t."标题" AS title
-      FROM ticket_flow_nodes n LEFT JOIN tickets t ON t.id = n.record_id
-      WHERE n.entered_at >= ? AND n.entered_at < ? AND IFNULL(t."类型", '') <> '待办'
-      ORDER BY n.entered_at`, startStr, endStr);
-    flowed = nodes.length;
-    for (const n of nodes.slice(0, 10)) {
-      lines.push(`- 工单流转《${n.title || '（无标题）'}》→ ${n.status || ''}${n.handler_name ? '（' + n.handler_name + '）' : ''}`);
+    const nodes = q<any>(`SELECT record_id, status, handler_name, entered_at
+      FROM ticket_flow_nodes
+      WHERE entered_at >= ? AND entered_at < ?
+      ORDER BY entered_at`, startStr, endStr);
+    const visible = nodes.filter((n: any) => String(ticketStore.get(Number(n.record_id))?.['类型'] || '') !== '待办');
+    flowed = visible.length;
+    for (const n of visible.slice(0, 10)) {
+      const title = String(ticketStore.get(Number(n.record_id))?.['标题'] || '');
+      lines.push(`- 工单流转《${title || '（无标题）'}》→ ${n.status || ''}${n.handler_name ? '（' + n.handler_name + '）' : ''}`);
     }
-    if (nodes.length > 10) lines.push(`- 其余流转 ${nodes.length - 10} 次`);
+    if (visible.length > 10) lines.push(`- 其余流转 ${visible.length - 10} 次`);
   } catch { /* 同上 */ }
 
   try {

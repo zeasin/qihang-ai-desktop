@@ -18,6 +18,7 @@
 import { agentRadar } from '../services/agent-radar';
 import { generateWithPi } from '../services/ai-tools';
 import { reportSummaryNote, backfillSummaryNotes } from './radar-note-save';
+import { hasSummaryNotesDir, summariesFromNotes } from './note-summaries';
 import logger from '../services/logger';
 import * as appConfig from '../services/app-config';
 
@@ -207,14 +208,24 @@ export function requestDigestForce(tool: string, sessionId: string): void {
  */
 export function requestDigestForceBatch(opts: { tool?: string; q?: string; category?: string; date?: string } = {}): number {
   if (!agentRadar.isEnabled()) return 0;
-  const { rows } = agentRadar.summaries({
-    tool: opts.tool || undefined,
-    q: opts.q || undefined,
-    category: opts.category || undefined,
-    date: opts.date || undefined,
-    page: 1,
-    pageSize: 200,
-  });
+  // 筛选范围与摘要页一致：直接按笔记库正本 md 命中的摘要会话入队（没有笔记库时才用 radar.db）
+  const rows = hasSummaryNotesDir()
+    ? summariesFromNotes({
+        tool: opts.tool || undefined,
+        q: opts.q || undefined,
+        category: opts.category || undefined,
+        date: opts.date || undefined,
+        page: 1,
+        pageSize: 200,
+      }).rows
+    : agentRadar.summaries({
+        tool: opts.tool || undefined,
+        q: opts.q || undefined,
+        category: opts.category || undefined,
+        date: opts.date || undefined,
+        page: 1,
+        pageSize: 200,
+      }).rows;
   for (const r of rows) enqueue(r.tool, r.sessionId, true, 'finalize', true);
   void pump();
   logger.info('[RadarDigest] 批量强制重摘入队 %s 个会话（筛选 tool=%s q=%s category=%s）',

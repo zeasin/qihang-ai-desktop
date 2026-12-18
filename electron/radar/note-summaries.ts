@@ -1,0 +1,192 @@
+/**
+ * 会话摘要读取层（笔记库正本 md 直读）—— 摘要列表 / 摘要详情 / 日期筛选与日历计数
+ *
+ * 口径（2026-12-18）：AI 摘要正本是笔记库 qihang-work/会话/*.md；
+ * UI 查询直接读这些文件（不走 radar.db 的 radar_session 索引）；
+ * radar.db 只在采集/提炼等处理流程里使用。
+ * 解析规则与 note-import.parseSessionFile 保持一致：frontmatter + 轮次时间线，
+ * 三个显式时间：chatTime = AI 对话时间（列表排序与日期筛选口径）、created = 摘要创建时间、
+ * updated = 摘要更新时间。
+ */
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { SESSIONS_DIR, resolveNoteDir } from './note-layout';
+import { parseFrontmatter, parseTimeline, extractTopSummary } from './radar-note-save';
+import { agentRadar } from '../services/agent-radar';
+
+const LABEL_RE = /^(\d{4}-\d{2}-\d{2}) (\d{2}):(\d{2})(?:\s*·\s*(.+))?$/;
+
+/** 「YYYY-MM-DD HH:mm」（东八区）→ epoch 毫秒；解析失败返回 0 */
+function labelTs(s: string): number {
+  const m = String(s || '').trim().match(LABEL_RE);
+  if (!m) return 0;
+  const [y, mo, d] = String(m[1]).split('-').map(Number);
+  const ts = Date.UTC(y, mo - 1, d, Number(m[2]) - 8, Number(m[3]), 0);
+  return Number.isFinite(ts) ? ts : 0;
+}
+
+/** 摘要文本里的「会话类型」 */
+function categoryOf(summary: string): string {
+  const m = String(summary || '').match(/\*\*会话类型\*\*[：:]?\s*(\S+)/);
+  const c = (m ? m[1] : '').replace(/\*\*/g, '').trim();
+  return c.slice(0, 20);
+}
+
+/** epoch 毫秒 → 东八区自然日 YYYY-MM-DD */
+function bjDate(ts: number): string {
+  return new Date((Number(ts) || 0) + 8 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
+export interface SummaryNoteRow {
+  tool: string;
+  sessionId: string;
+  title: string;
+  projectDir: string;
+  summary: string;
+  category: string;
+  /** AI 对话时间（原始 AI 会话时间；列表排序/日期筛选用） */
+  summaryAt: number;
+  /** 摘要创建时间 */
+  summaryCreatedAt: number;
+  /** 摘要更新时间 */
+  summaryUpdatedAt: number;
+  sourceUpdatedAt: number;
+  createdTs: number;
+  updatedTs: number;
+  messageCount: number;
+  state: string;
+  frozen: number;
+  muted: number;
+  valueScore: number;
+  origin: 'file';
+  file: string;
+}
+
+/** 解析单个会话摘要正本文件；缺 tool 或摘要正文返回 null */
+export function parseSummaryNoteFile(abs: string): SummaryNoteRow | null {
+  let raw = '';
+  try { raw = fs.readFileSync(abs, 'utf-8'); } catch { return null; }
+  const parsed = parseFrontmatter(raw);
+  if (!parsed) return null;
+  const fm = parsed.fm;
+  const tool = String(fm.tool || '').trim();
+  if (!tool) return null;
+  let sessionId = String(fm.id || '').trim();
+  if (!sessionId) {
+    const tag = path.basename(abs).replace(/\.md$/i, '').split('-').pop() || '';
+    const usable = !!tag && tag !== 'nosid';
+    const hit = usable ? agentRadar.findSessionByTag(tool, tag) : null;
+    sessionId = hit?.sessionId || (usable ? `${tag}-file` : '');
+    if (!sessionId) return null;
+  }
+  const body = raw.slice(parsed.bodyStart);
+  const entries = parseTimeline(body);
+  let summary = extractTopSummary(body);
+  if (!summary && entries.length) summary = entries[entries.length - 1].text.trim();
+  if (!summary) return null;
+
+  const hasChatField = !!fm.chatTime;
+  const fmCreatedTs = labelTs(fm.created || '');
+  const fileUpdatedTs = labelTs(fm.updated || '');
+  const bodyUpdated = body.match(/(?:会话更新|AI对话时间)：(\d{4}-\d{2}-\d{2} \d{2}:\d{2})/)?.[1] || '';
+  const chatTs = labelTs(fm.chatTime || fm.summaryTime || '')
+    || labelTs(bodyUpdated)
+    || (!hasChatField ? fmCreatedTs : 0)
+    || fileUpdatedTs;
+  const updatedTs = chatTs || fileUpdatedTs;
+  const createdTs = hasChatField ? (chatTs || fileUpdatedTs) : (fmCreatedTs || chatTs);
+  const summaryAt = chatTs || fileUpdatedTs;
+  const summaryCreatedAt = hasChatField ? (fmCreatedTs || fileUpdatedTs || chatTs) : (fileUpdatedTs || chatTs);
+  const summaryUpdatedAt = fileUpdatedTs || summaryCreatedAt || chatTs;
+
+  return {
+    tool,
+    sessionId,
+    title: String(fm.title || '').trim(),
+    projectDir: String(fm.project || '').trim(),
+    summary,
+    category: categoryOf(summary),
+    summaryAt,
+    summaryCreatedAt,
+    summaryUpdatedAt,
+    sourceUpdatedAt: updatedTs,
+    createdTs,
+    updatedTs,
+    messageCount: 0,
+    state: 'idle',
+    frozen: 0,
+    muted: 0,
+    valueScore: 0,
+    origin: 'file',
+    file: path.basename(abs),
+  };
+}
+
+/** 扫描笔记库会话目录，返回全部摘要行（按工具+会话 id 去重取最近更新的一份） */
+export function loadSummaryNotes(): SummaryNoteRow[] {
+  const dir = resolveNoteDir(SESSIONS_DIR);
+  if (!dir || !fs.existsSync(dir)) return [];
+  let names: string[] = [];
+  try { names = fs.readdirSync(dir).filter((f) => f.toLowerCase().endsWith('.md')); } catch { return []; }
+  const map = new Map<string, SummaryNoteRow>();
+  for (const name of names) {
+    const abs = path.join(dir, name);
+    try { if (!fs.statSync(abs).isFile()) continue; } catch { continue; }
+    const row = parseSummaryNoteFile(abs);
+    if (!row) continue;
+    const key = `${row.tool}/${row.sessionId}`;
+    const old = map.get(key);
+    if (!old || row.summaryUpdatedAt > old.summaryUpdatedAt) map.set(key, row);
+  }
+  return Array.from(map.values());
+}
+
+/** 笔记库会话目录是否可用（不可用时调用方可回退 radar.db） */
+export function hasSummaryNotesDir(): boolean {
+  const dir = resolveNoteDir(SESSIONS_DIR);
+  return !!dir && fs.existsSync(dir);
+}
+
+/** 摘要列表（直接读笔记库 md）：筛选 + 搜索 + 日期（AI 对话时间东八区自然日）+ 分页 */
+export function summariesFromNotes(opts: { tool?: string; q?: string; category?: string; date?: string; page?: number; pageSize?: number } = {}): { total: number; rows: SummaryNoteRow[] } {
+  const page = Math.max(1, Number(opts.page) || 1);
+  const pageSize = Math.min(Math.max(Number(opts.pageSize) || 50, 1), 200);
+  const tool = String(opts.tool || '').trim();
+  const q = String(opts.q || '').trim().toLowerCase();
+  const cat = String(opts.category || '').trim().toLowerCase();
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(String(opts.date || '').trim()) ? String(opts.date).trim() : '';
+  let rows = loadSummaryNotes();
+  if (tool) rows = rows.filter((r) => r.tool === tool);
+  if (cat) rows = rows.filter((r) => r.category.toLowerCase().includes(cat));
+  if (date) rows = rows.filter((r) => bjDate(r.summaryAt || r.updatedTs) === date);
+  if (q) rows = rows.filter((r) => `${r.title}\n${r.summary}`.toLowerCase().includes(q));
+  rows.sort((a, b) => (b.summaryAt - a.summaryAt) || (b.summaryCreatedAt - a.summaryCreatedAt) || (b.updatedTs - a.updatedTs));
+  const total = rows.length;
+  const start = (page - 1) * pageSize;
+  return { total, rows: rows.slice(start, start + pageSize) };
+}
+
+/** 摘要日历计数：按 AI 对话时间的东八区自然日聚合 */
+export function summaryDateCountsFromNotes(opts: { tool?: string } = {}): { date: string; count: number }[] {
+  const tool = String(opts.tool || '').trim();
+  let rows = loadSummaryNotes();
+  if (tool) rows = rows.filter((r) => r.tool === tool);
+  const counts = new Map<string, number>();
+  for (const r of rows) {
+    const d = bjDate(r.summaryAt || r.updatedTs);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) continue;
+    counts.set(d, (counts.get(d) || 0) + 1);
+  }
+  return Array.from(counts.entries())
+    .map(([date, count]) => ({ date, count }))
+    .sort((a, b) => b.date.localeCompare(a.date));
+}
+
+/** 按工具 + 会话 id 从笔记库找摘要正本行（详情页用） */
+export function findSummaryNote(tool: string, sessionId: string): SummaryNoteRow | null {
+  const t = String(tool || '').trim();
+  const sid = String(sessionId || '').trim();
+  if (!t || !sid) return null;
+  const hit = loadSummaryNotes().find((r) => r.tool === t && r.sessionId === sid);
+  return hit || null;
+}

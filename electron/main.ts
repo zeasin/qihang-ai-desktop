@@ -65,6 +65,7 @@ import { getWeekly } from './radar/radar-weekly';
 import { resumeCards, distillProjectsManual } from './radar/radar-project-memory';
 import { ensureNoteLayout } from './radar/note-layout';
 import { runNoteImport, ensureSessionWatch, startNoteImport, findSummaryNoteFile, reportSessionGap } from './radar/note-import';
+import { hasSummaryNotesDir, summariesFromNotes, summaryDateCountsFromNotes, findSummaryNote } from './radar/note-summaries';
 import { upgradeLegacySummaryNotes } from './radar/note-upgrade';
 import { approver } from './approval/approver';
 import { stashFollowup } from './approval/task-notify';
@@ -1597,28 +1598,49 @@ ipcMain.handle('radar:state-events', (_, { tool, sessionId }) => {
 });
 ipcMain.handle('radar:session-info', (_, { tool, sessionId }) => {
   try {
-    return { ok: true, info: agentRadar.sessionInfo(String(tool || ''), String(sessionId || '')) };
+    const t = String(tool || ''), sid = String(sessionId || '');
+    // 摘要内容直接读笔记库正本 md（有摘要正本时以 md 为准；会话消息数/存档终稿等元信息仍可取自本机 radar.db）
+    const noteInfo = findSummaryNote(t, sid);
+    const dbInfo = agentRadar.sessionInfo(t, sid);
+    if (noteInfo) {
+      const merged: any = {
+        ...(dbInfo || {}),
+        ...noteInfo,
+        title: noteInfo.title || String((dbInfo && dbInfo.title) || ''),
+        projectDir: noteInfo.projectDir || String((dbInfo && dbInfo.projectDir) || ''),
+        messageCount: (dbInfo && dbInfo.messageCount != null) ? dbInfo.messageCount : 0,
+        archiveSummary: (dbInfo && dbInfo.archiveSummary) || '',
+        frozen: (dbInfo && dbInfo.frozen) || 0,
+        muted: (dbInfo && dbInfo.muted) || 0,
+        valueScore: (dbInfo && dbInfo.valueScore) || 0,
+      };
+      return { ok: true, info: merged };
+    }
+    return { ok: true, info: dbInfo };
   } catch (e: any) {
     return { ok: false, error: e && e.message ? e.message : String(e), info: null };
   }
 });
 ipcMain.handle('radar:summaries', (_, opts) => {
   try {
-    return { ok: true, ...agentRadar.summaries({
+    const q = {
       tool: opts?.tool ? String(opts.tool) : undefined,
       q: opts?.q ? String(opts.q) : undefined,
       category: opts?.category ? String(opts.category) : undefined,
       date: opts?.date ? String(opts.date) : undefined,
       page: Number(opts?.page) || 1,
       pageSize: Number(opts?.pageSize) || 50,
-    }) };
+    };
+    // 摘要列表直接加载笔记库正本 md（不查 SQLite）；没有笔记库时才退回 radar.db
+    return { ok: true, ...(hasSummaryNotesDir() ? summariesFromNotes(q) : agentRadar.summaries(q)) };
   } catch (e: any) {
     return { ok: false, error: e && e.message ? e.message : String(e), rows: [], total: 0 };
   }
 });
 ipcMain.handle('radar:summary-dates', (_, opts) => {
   try {
-    return { ok: true, dates: agentRadar.summaryDateCounts({ tool: opts?.tool ? String(opts.tool) : undefined }) };
+    const o = { tool: opts?.tool ? String(opts.tool) : undefined };
+    return { ok: true, dates: hasSummaryNotesDir() ? summaryDateCountsFromNotes(o) : agentRadar.summaryDateCounts(o) };
   } catch (e: any) {
     return { ok: false, error: e && e.message ? e.message : String(e), dates: [] };
   }
@@ -2087,7 +2109,7 @@ ipcMain.handle('insights:stats', async () => {
   const todoOverdue = (db.qOne("SELECT COUNT(*) as c FROM plan_tasks WHERE scheduled_start != '' AND scheduled_start < datetime('now', '+8 hours') AND status IN ('pending','in_progress') AND IFNULL(task_type, '') != 'coding'") || {}).c || 0;
   const remindersActive = (db.qOne("SELECT COUNT(*) as c FROM plan_reminders WHERE enabled = 1") || {}).c || 0;
   // 2026-11-21 数据中心退役：今日新增记录改为统计今日新增工单（tickets）
-  const todayDataRecords = (db.qOne("SELECT COUNT(*) as c FROM tickets WHERE created_at >= datetime('now', '+8 hours', 'start of day')") || {}).c || 0;
+  const todayDataRecords = ticketStore.list().filter((t: any) => String(t.created_at || '').startsWith(ticketStore.nowLocal().slice(0, 10))).length;
   return {
     fileCount: scan.fileCount,
     notesFileCount: scan.fileCount,

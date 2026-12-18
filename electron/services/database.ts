@@ -434,6 +434,8 @@ function initSchema() {
   try { getDb().exec("ALTER TABLE plan_reminders ADD COLUMN source_record_id TEXT DEFAULT ''"); } catch (e) {}
   // 工单镜像同步标记：记上次写入时工单的 updated_at，没变化不重写笔记库文件
   try { getDb().exec("ALTER TABLE ticket_note_files ADD COLUMN sync_mark TEXT DEFAULT ''"); } catch (e) {}
+  // 文件上次解析出的字段快照（只用于人工改 md 时比对变化触发钩子；工单内容本身只存笔记库 md）
+  try { getDb().exec("ALTER TABLE ticket_note_files ADD COLUMN state_json TEXT DEFAULT ''"); } catch (e) {}
   // 需求与工单同体：requirements 行挂在「类型=需求」的工单上（先有工单，再做 AI 整理/拆单）
   // 注意：索引必须放在补列之后建（老库 requirements 还没有 ticket_id 列时应先 ALTER）
   try {

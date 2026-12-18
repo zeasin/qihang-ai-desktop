@@ -295,24 +295,36 @@ export function ticketFileHash(raw: string): string {
 
 // ==================== 文件 ↔ 索引映射表（ticket_note_files） ====================
 
-function upsertNoteFile(ticketId: number, relPath: string, hash: string): void {
+function upsertNoteFile(ticketId: number, relPath: string, hash: string, stateJson?: string): void {
   try {
-    db.run(
-      `INSERT INTO ticket_note_files (ticket_id, rel_path, sync_mark, updated_at) VALUES (?, ?, ?, ?)
-       ON CONFLICT(ticket_id) DO UPDATE SET rel_path = excluded.rel_path, sync_mark = excluded.sync_mark, updated_at = excluded.updated_at`,
-      ticketId, relPath, hash, nowLocal()
-    );
+    if (stateJson === undefined) {
+      db.run(
+        `INSERT INTO ticket_note_files (ticket_id, rel_path, sync_mark, updated_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT(ticket_id) DO UPDATE SET rel_path = excluded.rel_path, sync_mark = excluded.sync_mark, updated_at = excluded.updated_at`,
+        ticketId, relPath, hash, nowLocal()
+      );
+    } else {
+      db.run(
+        `INSERT INTO ticket_note_files (ticket_id, rel_path, sync_mark, state_json, updated_at) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(ticket_id) DO UPDATE SET rel_path = excluded.rel_path, sync_mark = excluded.sync_mark, state_json = excluded.state_json, updated_at = excluded.updated_at`,
+        ticketId, relPath, hash, stateJson, nowLocal()
+      );
+    }
   } catch (e: any) {
     logger.warn('[TicketNotes] 记录文件路径失败 #%s: %s', ticketId, e && e.message);
   }
 }
 
 /** 读某工单对应的正本文件记录（rel_path 相对笔记库根；sync_mark 为上次写入/导入时的内容 sha1） */
-export function noteFileRow(ticketId: number): { rel_path: string; sync_mark: string } {
+export function noteFileRow(ticketId: number): { rel_path: string; sync_mark: string; state_json: string } {
   try {
-    const r = db.qOne<any>('SELECT rel_path, sync_mark FROM ticket_note_files WHERE ticket_id = ?', ticketId);
-    return { rel_path: String((r && r.rel_path) || ''), sync_mark: String((r && r.sync_mark) || '') };
-  } catch { return { rel_path: '', sync_mark: '' }; }
+    const r = db.qOne<any>('SELECT rel_path, sync_mark, state_json FROM ticket_note_files WHERE ticket_id = ?', ticketId);
+    return {
+      rel_path: String((r && r.rel_path) || ''),
+      sync_mark: String((r && r.sync_mark) || ''),
+      state_json: String((r && r.state_json) || ''),
+    };
+  } catch { return { rel_path: '', sync_mark: '', state_json: '' }; }
 }
 
 /** 读某工单对应的笔记库文件相对路径（没有返回空串） */
@@ -320,9 +332,9 @@ export function noteFileOf(ticketId: number): string {
   return noteFileRow(ticketId).rel_path;
 }
 
-/** 记录/更新映射（导入管道用：文件指纹与相对路径） */
-export function recordTicketFile(ticketId: number, relPath: string, hash: string): void {
-  upsertNoteFile(ticketId, relPath, hash);
+/** 记录/更新映射（导入管道用：文件指纹、相对路径与上次字段快照） */
+export function recordTicketFile(ticketId: number, relPath: string, hash: string, stateJson?: string): void {
+  upsertNoteFile(ticketId, relPath, hash, stateJson);
 }
 
 // ==================== 正本文件读写 ====================
@@ -331,7 +343,7 @@ export function recordTicketFile(ticketId: number, relPath: string, hash: string
  * 把一条工单写入笔记库正本 md（内容未变不写盘，避免刷 mtime 污染「最近更新」/ git 假 modified）。
  * 标题变了旧文件名按工单号前缀清理；映射表记相对路径 + 内容指纹。
  */
-export function writeTicketFile(t: any): { ok: boolean; relPath?: string; hash?: string; changed?: boolean; error?: string } {
+export function writeTicketFile(t: any, stateJson?: string): { ok: boolean; relPath?: string; hash?: string; changed?: boolean; error?: string } {
   const root = notesRoot();
   if (!root) return { ok: false, error: '没有可用的笔记库' };
   let dir: string;
@@ -352,7 +364,7 @@ export function writeTicketFile(t: any): { ok: boolean; relPath?: string; hash?:
     try { same = fs.readFileSync(abs, 'utf-8').replace(/\r\n/g, '\n') === content; } catch {}
     if (!same) fs.writeFileSync(abs, content, 'utf-8');
     const rel = path.relative(root, abs).replace(/\\/g, '/');
-    upsertNoteFile(id, rel, hash);
+    upsertNoteFile(id, rel, hash, stateJson);
     return { ok: true, relPath: rel, hash, changed: !same };
   } catch (e: any) {
     logger.warn('[TicketNotes] 写工单正本失败 #%s: %s', id, e && e.message);
@@ -440,9 +452,21 @@ export function migrateLegacyAssets(): { moved: number } {
   if (!root) return { moved: 0 };
   let moved = 0;
   try {
-    const rows = db.q<any>("SELECT id, \"内容\" AS content FROM tickets WHERE \"内容\" LIKE '%assets/%'");
-    for (const r of rows) {
-      let content = String(r.content || '');
+    // 直接扫笔记库工单正本（内容只以 md 为准，不读 SQLite tickets 表）
+    for (const f of listTicketFiles(root)) {
+      let raw = '';
+      try { raw = fs.readFileSync(f.abs, 'utf-8'); } catch { continue; }
+      const parsed = parseTicketMarkdown(raw);
+      if (!parsed) continue;
+      const original = parsed.content;
+      if (!original.includes('assets/')) continue;
+      let id = Number(parsed.fields['工单号'] || '') || 0;
+      if (!id) {
+        const mm = f.fileName.match(/^(\d+)-/);
+        if (mm) id = Number(mm[1]);
+      }
+      if (!id) continue;
+      let content = original;
       const re = /assets\/[\w\-./]+\.(?:png|jpe?g|webp|gif)/gi;
       let m: RegExpExecArray | null;
       const replaced = new Set<string>();
@@ -460,12 +484,17 @@ export function migrateLegacyAssets(): { moved: number } {
           moved++;
         } catch {}
       }
-      if (content !== String(r.content || '')) {
-        db.run(`UPDATE tickets SET "内容" = ?, updated_at = ? WHERE id = ?`, content, nowLocal(), Number(r.id));
-        try {
-          (require('./tickets') as typeof import('./tickets')).syncNoteFromIndex(Number(r.id));
-        } catch (e: any) { logger.warn('[TicketNotes] 迁移后同步正本失败 #%s: %s', r.id, e?.message || e); }
-      }
+      if (content === original) continue;
+      const cols: Record<string, string> = {};
+      for (const k of TICKET_FIELD_NAMES) cols[k] = '';
+      for (const k of FM_FIELDS) if (parsed.fields[k] !== undefined) cols[k] = parsed.fields[k];
+      cols['标题'] = parsed.fields['标题'] || '';
+      cols['内容'] = content;
+      cols['备注'] = parsed.remark;
+      const created = fullStamp(parsed.created) || nowLocal();
+      const modified = fullStamp(parsed.modified) || created;
+      const rec: any = { id, ...cols, ...(parsed.hasExtra ? parsed.extras : {}), created_at: created, updated_at: modified };
+      writeTicketFile(rec);
     }
     if (moved) logger.info('[TicketNotes] 已把 %d 张旧图片迁入笔记库 工单/_附件/', moved);
   } catch (e: any) {

@@ -150,15 +150,40 @@ function fireHooks(kind: 'insert' | 'update' | 'delete', recordId: number | null
 
 // ========== 索引写入辅助 ==========
 
-/** 下一个工单号：sqlite AUTOINCREMENT 序列与已有最大 id 取大 + 1（删除过的号不复用，流转节点账不错位） */
+/** 下一个工单号：sqlite 序列、索引与笔记库文件里的最大号取大 + 1（删除过的号不复用，流转节点账不错位） */
 function nextTicketId(): number {
-  let seq = 0;
+  let maxId = 0;
   try {
     const r = qOne<{ seq: number }>("SELECT seq FROM sqlite_sequence WHERE name = 'tickets'");
-    if (r && r.seq != null) seq = Number(r.seq) || 0;
+    if (r && r.seq != null) maxId = Math.max(maxId, Number(r.seq) || 0);
   } catch {}
-  const m = qOne<{ m: number }>('SELECT COALESCE(MAX(id), 0) AS m FROM tickets');
-  return Math.max(seq, Number(m && m.m) || 0) + 1;
+  try {
+    const m = qOne<{ m: number }>('SELECT COALESCE(MAX(id), 0) AS m FROM tickets');
+    maxId = Math.max(maxId, Number(m && m.m) || 0);
+  } catch {}
+  try {
+    const m = qOne<{ m: number }>('SELECT COALESCE(MAX(ticket_id), 0) AS m FROM ticket_note_files');
+    maxId = Math.max(maxId, Number(m && m.m) || 0);
+  } catch {}
+  // 流转节点/处理记录保留作审计：已删工单的号也不复用，避免新单继承旧节点账
+  try {
+    const m = qOne<{ m: number }>('SELECT COALESCE(MAX(record_id), 0) AS m FROM ticket_flow_nodes');
+    maxId = Math.max(maxId, Number(m && m.m) || 0);
+  } catch {}
+  try {
+    const m = qOne<{ m: number }>('SELECT COALESCE(MAX(record_id), 0) AS m FROM ticket_logs');
+    maxId = Math.max(maxId, Number(m && m.m) || 0);
+  } catch {}
+  try {
+    const root = noteStore.notesRoot();
+    if (root) {
+      for (const f of noteStore.listTicketFiles(root)) {
+        const mm = f.fileName.match(/^(\d+)-/);
+        if (mm) maxId = Math.max(maxId, Number(mm[1]) || 0);
+      }
+    }
+  } catch {}
+  return maxId + 1;
 }
 
 function insertIndexRow(rec: any): void {
@@ -185,25 +210,110 @@ function composeRecord(id: number, cols: Record<string, string>, extras: Record<
   return rec;
 }
 
-// ========== CRUD（统一写入口：md 正本优先 → SQLite 索引） ==========
+// ========== 读取路径：优先直接加载笔记库正本 md；没有笔记库时退回 SQLite ==========
 
-/**
- * 工单列表（合并 extra 后返回）。opts.type 过滤类型（'待办' 供今天页/侧栏用），
- * opts.openOnly=true 时不含已关闭/终态。默认按创建时间倒序（事项页时间线口径）。
- */
-export function list(opts: { type?: string; openOnly?: boolean; limit?: number } = {}): any[] {
+/** 旧 SQLite 索引读取（仅无笔记库降级与一次性迁移用；正常读工单不经过这里） */
+function getFromIndex(id: number): any | null {
+  try {
+    const r = qOne<any>('SELECT * FROM tickets WHERE id = ?', id);
+    return r ? rowToRecord(r) : null;
+  } catch { return null; }
+}
+function listFromIndex(opts: { type?: string; openOnly?: boolean; limit?: number } = {}): any[] {
   const terminals = terminalsOf();
   const limit = Math.max(1, Math.min(500, opts.limit || 500));
-  const rows = q<any>(`SELECT * FROM tickets ORDER BY created_at DESC, id DESC LIMIT ?`, limit);
-  let out = rows.map(rowToRecord);
+  let out: any[] = [];
+  try {
+    const rows = q<any>(`SELECT * FROM tickets ORDER BY created_at DESC, id DESC LIMIT ?`, limit);
+    out = rows.map(rowToRecord);
+  } catch { return []; }
   if (opts.type) out = out.filter(t => String(t['类型'] || '') === opts.type);
   if (opts.openOnly) out = out.filter(t => !isTerminalStatus(String(t['状态'] || ''), terminals));
   return out;
 }
 
+/** 钩子/变更比对用的字段快照（不含正文内容，只存变化检测需要的键） */
+function stateOfRecord(rec: any): string {
+  const snap: Record<string, string> = {};
+  for (const f of CORE_FIELDS) {
+    if (f === '内容') continue;
+    snap[f] = rec && rec[f] != null ? String(rec[f]) : '';
+  }
+  try { return JSON.stringify(snap); } catch { return ''; }
+}
+
+/** 解析单个工单正本文件 → 完整记录（直接读盘，不查 SQLite） */
+function recordFromTicketFile(f: noteStore.TicketFileRef): { id: number; rec: any; hash: string; parsed: noteStore.ParsedTicketNote; norm: string } | null {
+  let raw = '';
+  try { raw = fs.readFileSync(f.abs, 'utf-8'); } catch { return null; }
+  const norm = raw.replace(/^﻿/, '').replace(/\r\n/g, '\n');
+  const parsed = noteStore.parseTicketMarkdown(norm);
+  if (!parsed) return null;
+  let id = Number(parsed.fields['工单号'] || '') || 0;
+  if (!id) {
+    const mm = f.fileName.match(/^(\d+)-/);
+    if (mm) id = Number(mm[1]);
+  }
+  let mtime = nowLocal();
+  try { mtime = noteStore.formatLocal(fs.statSync(f.abs).mtimeMs, true); } catch {}
+  const cols: Record<string, string> = {};
+  for (const k of CORE_FIELDS) cols[k] = '';
+  for (const k of CORE_FIELDS) {
+    if (k === '内容' || k === '备注') continue;
+    if (parsed.fields[k] !== undefined) cols[k] = parsed.fields[k];
+  }
+  cols['内容'] = parsed.content;
+  cols['备注'] = parsed.remark;
+  if (!cols['状态']) cols['状态'] = '待处理';
+  if (cols['承诺时间']) cols['承诺时间'] = normalizePromiseTime(cols['承诺时间']);
+  const created = noteStore.fullStamp(parsed.created) || mtime;
+  let updated = noteStore.fullStamp(parsed.modified) || mtime;
+  // 人工改了正文却没改 frontmatter modified：以文件 mtime 为准
+  if (noteStore.parseLocal(mtime) > noteStore.parseLocal(updated) + 1000) updated = mtime;
+  const extras = parsed.hasExtra ? parsed.extras : {};
+  const rec = composeRecord(id, cols, extras, created, updated);
+  return { id, rec, hash: noteStore.ticketFileHash(norm), parsed, norm };
+}
+
+/**
+ * 工单列表（直接加载笔记库正本 md；有笔记库时不读 SQLite）。
+ * opts.type 过滤类型（'待办' 供今天页/侧栏用），opts.openOnly=true 时不含已关闭/终态。
+ * 默认按创建时间倒序（事项页时间线口径）。
+ */
+export function list(opts: { type?: string; openOnly?: boolean; limit?: number } = {}): any[] {
+  const root = noteStore.notesRoot();
+  if (!root) return listFromIndex(opts);
+  const terminals = terminalsOf();
+  const limit = Math.max(1, Math.min(500, opts.limit || 500));
+  const byId = new Map<number, any>();
+  for (const f of noteStore.listTicketFiles(root)) {
+    const r = recordFromTicketFile(f);
+    if (r && r.id && !byId.has(r.id)) byId.set(r.id, r.rec);
+  }
+  let out = Array.from(byId.values());
+  out.sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')) || Number(b.id) - Number(a.id));
+  if (opts.type) out = out.filter(t => String(t['类型'] || '') === opts.type);
+  if (opts.openOnly) out = out.filter(t => !isTerminalStatus(String(t['状态'] || ''), terminals));
+  return out.slice(0, limit);
+}
+
 export function get(id: number): any | null {
-  const r = qOne<any>('SELECT * FROM tickets WHERE id = ?', id);
-  return r ? rowToRecord(r) : null;
+  const root = noteStore.notesRoot();
+  if (!root) return getFromIndex(id);
+  const files = noteStore.listTicketFiles(root);
+  const re = new RegExp(`^${id}-.*\\.md$`);
+  for (const f of files) {
+    if (re.test(f.fileName)) {
+      const r = recordFromTicketFile(f);
+      if (r && r.id) return r.rec;
+    }
+  }
+  // 文件名没有工单号前缀（人工新建/改名）时按 frontmatter 工单号兜底查找
+  for (const f of files) {
+    const r = recordFromTicketFile(f);
+    if (r && r.id === id) return r.rec;
+  }
+  return null;
 }
 
 /** 新建工单。返回新 id。 */
@@ -221,13 +331,14 @@ export function create(form: any, opts: { source?: 'app' | 'import' } = {}): num
   const id = nextTicketId();
   const rec = composeRecord(id, cols, extra, now, now);
 
-  // 正本优先：有笔记库先写 md（失败只告警，不丢用户数据——索引照落，后续编辑/启动补写）
+  // 有笔记库：只写正本 md（SQLite 不再保存工单内容）；没有笔记库时退回纯 SQLite 存储
   if (noteStore.notesRoot()) {
-    const out = noteStore.writeTicketFile(rec);
+    const out = noteStore.writeTicketFile(rec, stateOfRecord(rec));
     if (!out.ok) logger.warn('[Tickets] 写工单正本失败 #%s: %s', id, out.error || '');
+  } else {
+    insertIndexRow(rec);
   }
-  insertIndexRow(rec);
-  const merged = get(id) || rec;
+  const merged = rec;
   logger.info('[Tickets] create #%s「%s」', id, cols['标题'] || '');
   fireHooks('insert', id, merged, undefined, { source: opts.source || 'app', at: now });
   return id;
@@ -250,34 +361,37 @@ export function update(id: number, form: any, opts: { source?: 'app' | 'import' 
   const rec = composeRecord(id, cols, extra, createdAt, now);
 
   if (noteStore.notesRoot()) {
-    const out = noteStore.writeTicketFile(rec);
+    const out = noteStore.writeTicketFile(rec, stateOfRecord(rec));
     if (!out.ok) logger.warn('[Tickets] 写工单正本失败 #%s: %s', id, out.error || '');
+    // 清理旧版留在 SQLite 索引里的行（内容只以 md 为准）
+    try { run('DELETE FROM tickets WHERE id = ?', id); } catch {}
+  } else {
+    updateIndexRow(id, rec);
   }
-  updateIndexRow(id, rec);
-  const merged = get(id) || rec;
+  const merged = rec;
   logger.info('[Tickets] update #%s fields=%j', id, Object.keys(form || {}));
   fireHooks('update', id, merged, prev, { source: opts.source || 'app', at: now });
   return true;
 }
 
-/** 删除工单（删正本 md + 索引行 + 关联待办，别留悬空行；流转节点/处理记录保留作审计）。 */
+/** 删除工单（删正本 md + 旧索引行 + 关联待办，别留悬空行；流转节点/处理记录保留作审计）。 */
 export function remove(id: number, opts: { source?: 'app' | 'import' } = {}): boolean {
   const prev = get(id);
   if (!prev) return false;
   if (noteStore.notesRoot()) noteStore.deleteTicketFile(id);
-  run('DELETE FROM tickets WHERE id = ?', id);
+  try { run('DELETE FROM tickets WHERE id = ?', id); } catch {}
   try { run('DELETE FROM ticket_todos WHERE record_id = ? OR todo_id = ?', id, id); } catch (e: any) { logger.warn('[Tickets] 清理关联失败: ' + (e && e.message)); }
   logger.info('[Tickets] remove #%s「%s」', id, prev['标题'] || '');
   fireHooks('delete', id, prev, undefined, { source: opts.source || 'app', at: nowLocal() });
   return true;
 }
 
-/** 把索引里某条工单重新写回正本 md（迁移等直接改索引的路径用） */
+/** 把某条工单重新写回正本 md（兼容旧调用；有笔记库时内容以 md 为准，重写即归一格式） */
 export function syncNoteFromIndex(id: number): boolean {
-  const t = get(id);
+  const t = get(id) || getFromIndex(id);
   if (!t) return false;
   if (!noteStore.notesRoot()) return false;
-  return noteStore.writeTicketFile(t).ok;
+  return noteStore.writeTicketFile(t, stateOfRecord(t)).ok;
 }
 
 /** 状态是否终态（供 IPC 层/AI 工具判定，枚举从 ticket_settings 来） */
@@ -298,15 +412,13 @@ export interface TicketImportResult {
 }
 
 /**
- * 扫描笔记库 工单/*.md 正本 → 回填本机 SQLite 索引。
+ * 扫描笔记库 工单/*.md 正本：内容读取直接以 md 为准（不写 SQLite tickets 表），
+ * 本函数负责「外部改动（人工/其他设备）→ 补映射指纹 + 触发钩子链（状态/处理人变化照常开关流转节点）」。
  *
- * - 指纹一致（sync_mark == 文件 sha1）：App 自己写的 / 已回填过 → 跳过；
- * - 人工修改：字段/内容/备注/状态/自定义字段以文件为准写回索引，并触发钩子链
- *   （mtime 晚于 frontmatter modified 时以 mtime 作为本次更新时间）；
- * - 时间戳：created/modified 为完整时间串时直接采用（回填不把旧工单的时间改成今天）；
- *   旧版镜像文件只有日期 → 保留索引里已有的完整时间戳，并把文件升级成新版正本格式；
- * - 新文件（人工/其他设备新建）：没有工单号时分配新号并写回 frontmatter；正文原样保留。
- * - 文件删除不做自动清理（用户手动删文件不会误删索引），删除走 remove()。
+ * - 指纹一致（sync_mark == 文件 sha1）：跳过；
+ * - 人工修改：与上次快照（state_json，旧数据退回旧 SQLite 索引行）比对，字段有变触发 update 钩子；
+ * - 新文件（人工/其他设备新建）：没有工单号时分配新号并写回 frontmatter；正文原样保留，触发 insert 钩子；
+ * - 旧版镜像文件（只有日期时间戳/旧格式）顺手升级成新版正本格式（保留原时间戳）。
  */
 export function importFromNotes(reason = '扫描'): TicketImportResult {
   const res: TicketImportResult = { ok: true, scanned: 0, inserted: 0, updated: 0, unchanged: 0 };
@@ -315,37 +427,38 @@ export function importFromNotes(reason = '扫描'): TicketImportResult {
   const files = noteStore.listTicketFiles(root);
   for (const f of files) {
     try {
-      const raw = fs.readFileSync(f.abs, 'utf-8');
-      const norm = raw.replace(/^﻿/, '').replace(/\r\n/g, '\n');
-      const parsed = noteStore.parseTicketMarkdown(norm);
-      if (!parsed) continue;
+      const got = recordFromTicketFile(f);
+      if (!got) continue;
       res.scanned++;
-      const hash = noteStore.ticketFileHash(norm);
-      let id = Number(parsed.fields['工单号'] || '') || 0;
+      let id = got.id;
+      let parsed = got.parsed;
+      let norm = got.norm;
       if (!id) {
         const mm = f.fileName.match(/^(\d+)-/);
         if (mm) id = Number(mm[1]);
       }
-      const existing = id ? get(id) : null;
+      const hash = noteStore.ticketFileHash(norm);
+      const row = id ? noteStore.noteFileRow(id) : { rel_path: '', sync_mark: '', state_json: '' };
+      let prev: any = null;
+      if (row.state_json) { try { prev = JSON.parse(row.state_json); } catch {} }
+      if (!prev && id) prev = getFromIndex(id);
 
       // 指纹没变 = 自上次写入/回填后文件没动过
-      if (existing) {
-        const row = noteStore.noteFileRow(id);
-        if (row.sync_mark === hash) {
-          if (row.rel_path !== f.rel) noteStore.recordTicketFile(id, f.rel, hash);
-          res.unchanged++;
-          continue;
-        }
+      if (id && row.sync_mark === hash) {
+        if (row.rel_path !== f.rel) noteStore.recordTicketFile(id, f.rel, hash);
+        else if (!row.state_json) noteStore.recordTicketFile(id, f.rel, hash, stateOfRecord(got.rec));
+        res.unchanged++;
+        continue;
       }
 
       let mtime = nowLocal();
       try { mtime = noteStore.formatLocal(fs.statSync(f.abs).mtimeMs, true); } catch {}
 
-      // 核心列：索引已有值为底，文件里出现的字段覆盖；内容/备注来自正文小节
+      // 核心列：上次快照为底，文件里出现的字段覆盖；内容/备注来自正文小节
       const cols: Record<string, string> = {};
       for (const k of CORE_FIELDS) {
         if (k === '内容' || k === '备注') continue;
-        cols[k] = existing ? String(existing[k] == null ? '' : existing[k]) : '';
+        cols[k] = prev ? String(prev[k] == null ? '' : prev[k]) : '';
         if (parsed.fields[k] !== undefined) cols[k] = parsed.fields[k];
       }
       cols['内容'] = parsed.content;
@@ -353,21 +466,18 @@ export function importFromNotes(reason = '扫描'): TicketImportResult {
       if (!cols['状态']) cols['状态'] = '待处理';
       if (cols['承诺时间']) cols['承诺时间'] = normalizePromiseTime(cols['承诺时间']);
 
-      const prevExtras = existing ? noteStore.extrasOf(existing) : {};
+      const prevExtras = prev ? noteStore.extrasOf(prev) : {};
       const extras = parsed.hasExtra ? parsed.extras : prevExtras;
-      const extrasJson = JSON.stringify(extras);
-      const prevExtrasJson = JSON.stringify(prevExtras);
 
-      // 时间戳：完整时间串直接采用；旧格式只有日期 → 沿用索引已有值，不把历史时间冲成今天
+      // 时间戳：完整时间串直接采用；旧格式只有日期 → 沿用上次值，不把历史时间冲成今天
       const createdFull = noteStore.fullStamp(parsed.created);
       const modifiedFull = noteStore.fullStamp(parsed.modified);
-      const prevCreated = existing ? String(existing.created_at || existing._created_at || '') : '';
-      const prevUpdated = existing ? String(existing.updated_at || existing._created_at || '') : '';
+      const prevCreated = prev ? String(prev.created_at || prev._created_at || '') : '';
+      const prevUpdated = prev ? String(prev.updated_at || prev._created_at || '') : '';
       const createdAt = createdFull || prevCreated || mtime;
       let updatedAt: string;
-      if (existing) {
+      if (prev) {
         if (modifiedFull) {
-          // 人工改了正文却没改 frontmatter 的 modified：以文件 mtime 为准
           updatedAt = noteStore.parseLocal(mtime) > noteStore.parseLocal(modifiedFull) + 1000 ? mtime : modifiedFull;
         } else {
           updatedAt = prevUpdated || mtime;
@@ -376,48 +486,47 @@ export function importFromNotes(reason = '扫描'): TicketImportResult {
         updatedAt = modifiedFull || mtime;
       }
 
-      const fieldsSame = existing
-        ? CORE_FIELDS.every((k) => String(existing[k] == null ? '' : existing[k]) === String(cols[k] == null ? '' : cols[k]))
-          && extrasJson === prevExtrasJson
+      const fieldsSame = prev
+        ? CORE_FIELDS.every((k) => k === '内容' || String(prev[k] == null ? '' : prev[k]) === String(cols[k] == null ? '' : cols[k]))
+          && JSON.stringify(extras) === JSON.stringify(prevExtras)
         : false;
 
-      if (existing && fieldsSame) {
-        // 字段没变：只补映射；旧版镜像文件升级成新版正本格式（保留原时间戳）
-        noteStore.recordTicketFile(id, f.rel, hash);
+      if (id && prev && fieldsSame) {
+        // 字段没变（可能只改了正文）：更新映射指纹/快照；旧版镜像文件升级成新版正本格式（保留原时间戳）
+        noteStore.recordTicketFile(id, f.rel, hash, stateOfRecord(got.rec));
         if (!parsed.isCurrentFormat) {
           const rec = composeRecord(id, cols, extras, createdAt, updatedAt);
-          noteStore.writeTicketFile(rec);
+          noteStore.writeTicketFile(rec, stateOfRecord(rec));
         }
         res.unchanged++;
         continue;
       }
 
-      if (existing) {
-        const rec = composeRecord(id, cols, extras, createdAt, updatedAt);
-        updateIndexRow(id, rec);
-        const merged = get(id) || rec;
-        logger.info('[Tickets] 正本变更回填 #%s「%s」（%s）', id, cols['标题'] || '', reason);
-        noteStore.recordTicketFile(id, f.rel, hash);
-        if (!parsed.isCurrentFormat) noteStore.writeTicketFile(merged);
-        fireHooks('update', id, merged, existing, { source: 'import', at: updatedAt });
+      const rec = composeRecord(id || 0, cols, extras, createdAt, updatedAt);
+
+      if (prev) {
+        // 已有工单：人工改了 md → 触发 update 钩子（状态/处理人变化 → 流转节点照常开关）
+        const merged = composeRecord(id, cols, extras, createdAt, updatedAt);
+        logger.info('[Tickets] 正本变更（%s）#%s「%s」', reason, id, cols['标题'] || '');
+        if (!parsed.isCurrentFormat) noteStore.writeTicketFile(merged, stateOfRecord(merged));
+        else noteStore.recordTicketFile(id, f.rel, hash, stateOfRecord(merged));
+        fireHooks('update', id, merged, prev, { source: 'import', at: updatedAt });
         res.updated++;
         continue;
       }
 
       // 新文件：人工/其他设备新建的工单
       if (!id) id = nextTicketId();
-      const rec = composeRecord(id, cols, extras, createdAt, updatedAt);
-      insertIndexRow(rec);
-      const merged = get(id) || rec;
-      logger.info('[Tickets] 正本新工单入库 #%s「%s」（%s）', id, cols['标题'] || '', reason);
+      const merged = composeRecord(id, cols, extras, createdAt, updatedAt);
+      logger.info('[Tickets] 正本新工单（%s）#%s「%s」', reason, id, cols['标题'] || '');
       if (!parsed.fields['工单号'] || !parsed.isCurrentFormat) {
-        const out = noteStore.writeTicketFile(merged);
+        const out = noteStore.writeTicketFile(merged, stateOfRecord(merged));
         // 补了工单号后文件名变成 `<号>-标题.md`，原来的无号文件要清掉，否则下次扫描会被当成新工单重复入库
         if (out.ok && path.basename(f.abs) !== noteStore.ticketFileName(merged)) {
           try { fs.unlinkSync(f.abs); } catch {}
         }
       } else {
-        noteStore.recordTicketFile(id, f.rel, hash);
+        noteStore.recordTicketFile(id, f.rel, hash, stateOfRecord(merged));
       }
       fireHooks('insert', id, merged, undefined, { source: 'import', at: createdAt });
       res.inserted++;
@@ -426,14 +535,14 @@ export function importFromNotes(reason = '扫描'): TicketImportResult {
     }
   }
   if (res.inserted || res.updated) {
-    logger.info('[Tickets] 笔记库正本回填（%s）：扫描 %d，新增 %d，更新 %d，未变 %d', reason, res.scanned, res.inserted, res.updated, res.unchanged);
+    logger.info('[Tickets] 笔记库正本扫描（%s）：扫描 %d，新增 %d，更新 %d，未变 %d', reason, res.scanned, res.inserted, res.updated, res.unchanged);
   }
   return res;
 }
 
 /**
- * 一次性迁移（md 正本化切换）：索引里有、笔记库还没落过文件的工单（旧数据 / 没配笔记库时建的），
- * 以索引现有内容（含原始 created_at/updated_at）写出正本文件。
+ * 一次性迁移（md 正本化切换）：旧 SQLite 索引里有、笔记库还没落过文件的工单，以索引现有内容
+ * （含原始 created_at/updated_at）写出正本文件；之后内容只读 md，旧索引行清理掉。
  * 已有映射但文件被删掉的（用户手动删了 md）不重建——删了就是删了。
  */
 export function exportMissingTicketNotes(): { written: number } {
@@ -445,9 +554,9 @@ export function exportMissingTicketNotes(): { written: number } {
       const id = Number(r.id);
       if (!id) continue;
       if (noteStore.noteFileRow(id).rel_path) continue;
-      const t = get(id);
+      const t = getFromIndex(id);
       if (!t) continue;
-      const out = noteStore.writeTicketFile(t);
+      const out = noteStore.writeTicketFile(t, stateOfRecord(t));
       if (out.ok) written++;
     }
     if (written) logger.info('[Tickets] 已将 %d 条未落盘的工单写出正本 md', written);
@@ -457,15 +566,36 @@ export function exportMissingTicketNotes(): { written: number } {
   return { written };
 }
 
+/** 清理旧版 SQLite 索引里已有正本 md 的工单行：内容只以笔记库 md 为准 */
+export function pruneLegacyIndex(): number {
+  if (!noteStore.notesRoot()) return 0;
+  let n = 0;
+  try {
+    const before = Number((qOne<{ c: number }>('SELECT COUNT(*) AS c FROM tickets') || { c: 0 }).c) || 0;
+    const rows = q<any>('SELECT ticket_id FROM ticket_note_files');
+    for (const r of rows) {
+      const id = Number(r.ticket_id);
+      if (!id) continue;
+      try { run('DELETE FROM tickets WHERE id = ?', id); } catch {}
+    }
+    const after = Number((qOne<{ c: number }>('SELECT COUNT(*) AS c FROM tickets') || { c: 0 }).c) || 0;
+    n = Math.max(0, before - after);
+    if (n) logger.info('[Tickets] 已清理旧 SQLite 工单索引行 %d 条（内容只存笔记库 md）', n);
+  } catch {}
+  return n;
+}
+
 /**
  * 工单正本初始化（启动时调用一次，幂等）：
- *   1. importFromNotes：把笔记库里的正本 md 回填/同步进索引（并升级旧格式镜像文件）；
- *   2. exportMissingTicketNotes：索引里从没落过盘的工单补写正本；
- *   3. startTicketWatch：监听 工单/ 目录，人工编辑或跨设备同步进来 → 防抖回填。
+ *   1. exportMissingTicketNotes：旧索引里从没落过盘的工单补写正本；
+ *   2. pruneLegacyIndex：清理旧 SQLite 索引行（内容只以 md 为准）；
+ *   3. importFromNotes：扫描正本 md，补映射/触发外部改动钩子（升级旧格式）；
+ *   4. startTicketWatch：监听 工单/ 目录，人工编辑或跨设备同步进来 → 防抖处理。
  */
 export function initTicketNotes(): { imported: TicketImportResult; exported: number } {
-  const imported = importFromNotes('启动');
   const exported = exportMissingTicketNotes().written;
+  const imported = importFromNotes('启动');
+  pruneLegacyIndex();
   try {
     noteStore.startTicketWatch(() => { void importFromNotes('文件变更'); });
   } catch (e: any) { logger.warn('[Tickets] 工单目录监听启动失败: ' + (e && e.message)); }

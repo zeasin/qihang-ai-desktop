@@ -87,19 +87,21 @@ export function addManualLog(recordId: number, note: string): boolean {
  */
 export function listLinkedTodos(recordId: number): any[] {
   try {
-    const rows = db.q<any>(
-      `SELECT t.id, t."标题" AS title, t."状态" AS st, t."承诺时间" AS promise, t.created_at
-         FROM tickets t JOIN ticket_todos l ON l.todo_id = t.id
-        WHERE l.record_id = ? ORDER BY t.id DESC`,
-      recordId
-    );
-    return rows.map(r => ({
-      id: r.id,
-      title: r.title,
-      status: isTerminalStatus(r.st) ? 'done' : 'pending',
-      due: r.promise || '',
-      created_at: r.created_at,
-    }));
+    // 待办内容同样从笔记库正本 md 读取（SQLite 只存工单↔待办关联）
+    const links = db.q<{ todo_id: number }>('SELECT todo_id FROM ticket_todos WHERE record_id = ? ORDER BY todo_id DESC', recordId);
+    const out: any[] = [];
+    for (const l of links) {
+      const t = tickets.get(Number(l.todo_id));
+      if (!t) continue;
+      out.push({
+        id: Number(t.id),
+        title: String(t['标题'] || ''),
+        status: isTerminalStatus(t['状态']) ? 'done' : 'pending',
+        due: String(t['承诺时间'] || ''),
+        created_at: t.created_at || '',
+      });
+    }
+    return out;
   } catch (e) {
     logger.warn('[TicketTracker] 读关联待办失败: ' + (e && e.message));
     return [];
