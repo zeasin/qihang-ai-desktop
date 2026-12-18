@@ -82,7 +82,7 @@ const topMenu = computed(() => [
   // 知识库（概览/统一检索/笔记/AI 会话/问雷达/项目记忆）是雷达大本营，运行中的 AI 会话数徽标挂在这里
   { path: '/overview', label: '今天', icon: 'calendar', badge: 0, badgeClass: '' },
   { path: '/knowledge', label: '知识库', icon: 'library', badge: radarRunning.value, badgeClass: 'run' },
-  { path: '/chat', label: '对话', icon: 'message-square', badge: 0, badgeClass: '' },
+  { path: '/chat', label: '查询', icon: 'search', badge: 0, badgeClass: '' },
   { path: '/items', label: '事项', icon: 'list-checks', badge: todoOpen.value, badgeClass: '', beta: false },
   { path: '/planner', label: '任务', icon: 'workflow', badge: taskRunning.value, badgeClass: 'run' },
 ]);
@@ -94,7 +94,7 @@ const footMenu = computed(() => [
 
 const isActive = (path: string) => {
   if (path === '/planner' && route.path.startsWith('/task/')) return true;
-  // 对话项覆盖 /chat 与 /new（新建对话也算对话场景）
+  // 查询项覆盖 /chat（查询页）与 /chat/history、/new（旧 AI 对话页）
   if (path === '/chat' && (route.path === '/new' || route.path.startsWith('/chat'))) return true;
   return route.path === path || route.path.startsWith(path + '/');
 };

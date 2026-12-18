@@ -177,7 +177,7 @@ async function sendMessage() {
     try { sessionStorage.setItem(HANDOFF_KEY, JSON.stringify({ sessionId: id, text, images })); } catch {}
     inputText.value = '';
     pendingImages.value = [];
-    await router.replace({ path: '/chat', query: { session: id } });
+    await router.replace({ path: '/chat/history', query: { session: id } });
   } catch (e: any) {
     alert('创建对话失败: ' + (e?.message || e));
   } finally {

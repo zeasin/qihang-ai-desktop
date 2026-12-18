@@ -1498,7 +1498,10 @@ ipcMain.handle('radar:usage', (_, days) => agentRadar.usageStats(Number(days) ||
 // 项目记忆蒸馏（手动触发）：忽略去重游标全部重蒸，落盘笔记库「AI活动/项目/」
 ipcMain.handle('radar:memory-distill', async () => distillProjectsManual());
 // 知识库页：统一全文检索（笔记 / 外部 AI 会话 / 轮次定稿三路聚合）
-ipcMain.handle('knowledge:search', (_, q) => knowledgeSearch(String(q || '')));
+ipcMain.handle('knowledge:search', (_, payload: any) => {
+  const q = typeof payload === 'string' ? payload : payload?.q;
+  return knowledgeSearch(String(q || ''));
+});
 
 ipcMain.handle('knowledge:memory-list', () => listProjectMemories());
 

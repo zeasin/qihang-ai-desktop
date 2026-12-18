@@ -121,7 +121,7 @@ const filteredSessions = computed(() => {
 
 async function openSession(s: any) {
   currentSid.value = sid(s);
-  router.push({ path: '/chat', query: { session: currentSid.value } });
+  router.push({ path: '/chat/history', query: { session: currentSid.value } });
 }
 
 /** 删除对话 */
@@ -133,7 +133,7 @@ async function removeSession(s: any) {
     if (currentSid.value === id) {
       currentSid.value = '';
       try { localStorage.removeItem(CHAT_STATE_KEY); } catch {}
-      if (route.path.startsWith('/chat')) router.push('/new');
+      if (route.path.startsWith('/chat/history')) router.push('/new');
     }
     await loadChatTree();
   } catch {}

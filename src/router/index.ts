@@ -6,7 +6,14 @@ const routes = [
     redirect: '/overview'
   },
   {
+    // 查询页：原「对话」入口改为快速查询（本地检索 + AI 汇总答案），不再是 AI 对话框
     path: '/chat',
+    name: 'Query',
+    component: () => import('@/views/QueryView.vue')
+  },
+  {
+    // 旧 AI 对话页：保留访问（历史 AI 会话），不再作为主导航入口
+    path: '/chat/history',
     name: 'Chat',
     component: () => import('@/views/ChatView.vue')
   },
@@ -44,17 +51,17 @@ const routes = [
         component: () => import('@/views/RadarAllView.vue')
       },
       {
-        path: 'ask',
-        name: 'KnowledgeAsk',
-        component: () => import('@/views/RadarAskView.vue')
-      },
-      {
         // 项目记忆：雷达蒸馏的项目档案（AI活动/项目/*.md）
         path: 'memory',
         name: 'KnowledgeMemory',
         component: () => import('@/views/ProjectMemoryView.vue')
       },
     ]
+  },
+  {
+    // 问雷达已并入侧栏「查询」页（/chat），旧入口重定向并保留 query
+    path: '/knowledge/ask',
+    redirect: (to) => ({ path: '/chat', query: to.query })
   },
   {
     // 旧「笔记」入口重定向到知识库（保留 query：概览页跳转带 lib/file）
@@ -118,7 +125,7 @@ const routes = [
   },
   {
     path: '/radar/ask',
-    redirect: '/knowledge/ask'
+    redirect: (to) => ({ path: '/chat', query: to.query })
   },
   {
     // 会话档案已并入知识库，旧入口重定向

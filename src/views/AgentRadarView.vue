@@ -20,7 +20,7 @@
         <span v-if="status.stats" class="text-muted collect-info">
           已采 {{ status.stats.sessions }} 会话 · {{ status.stats.messages }} 条<template v-if="status.lastRound?.finishedAt"> · 上次采集 {{ fmtClock(status.lastRound.finishedAt) }}</template>
         </span>
-        <button class="btn btn-primary btn-sm" @click="router.push('/knowledge/ask')">🔍 问雷达</button>
+        <button class="btn btn-primary btn-sm" @click="router.push('/chat')">🔍 查询</button>
         <button class="btn btn-secondary btn-sm" :disabled="!status.running" title="给高价值但还没摘要的历史会话补 AI 摘要" @click="digestBackfill">
           补摘要
         </button>
