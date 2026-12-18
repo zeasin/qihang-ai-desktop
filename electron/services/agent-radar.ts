@@ -502,6 +502,98 @@ class AgentRadarService {
     }
     return this.queryConn;
   }
+
+  // ==================== 提炼层快照（备份 / 恢复） ====================
+  //
+  // radar.db 全文库可达 GB 级，整库备份不现实也无必要：radar_message 全文可从本机 AI 工具源
+  // 重新采集，真正不可再生的是「提炼层 + 人工状态」。快照只导出三张小表：
+  //   radar_session（元数据 + summary/archive_summary + muted 等人工标记，只取有摘要/存档终稿/人工标记的行）
+  //   radar_session_round（全部轮次定稿，不可变）
+  //   radar_project_memory（项目蒸馏去重游标）
+  // 快照 JSON 随主库备份生成同名伴随文件（<主备份名>-radar.json），恢复时一并回灌。
+
+  /** 导出提炼层快照 JSON（radar.db 不存在/雷达未开启返回 null） */
+  radarSnapshotJson(): string | null {
+    const db = this.queryDb();
+    if (!db) return null;
+    try {
+      const dumpTable = (table: string, where?: string): { columns: string[]; rows: any[] } => {
+        const cols = (db.conn.prepare(`PRAGMA table_info(${table})`).all() as any[]).map((c) => c.name);
+        const sql = `SELECT ${cols.map((c) => `"${c}"`).join(',')} FROM "${table}"${where ? ' WHERE ' + where : ''}`;
+        return { columns: cols, rows: db.conn.prepare(sql).all() as any[] };
+      };
+      const snap = {
+        version: 1,
+        createdAt: new Date().toISOString(),
+        tables: {
+          radar_session: dumpTable(
+            'radar_session',
+            `IFNULL(summary,'') <> '' OR IFNULL(archive_summary,'') <> '' OR IFNULL(muted,0) = 1`,
+          ),
+          radar_session_round: dumpTable('radar_session_round'),
+          radar_project_memory: dumpTable('radar_project_memory'),
+        },
+      };
+      return JSON.stringify(snap);
+    } catch (e: any) {
+      logger.warn('[Radar] 提炼层快照导出失败: %s', e?.message || e);
+      return null;
+    }
+  }
+
+  /**
+   * 恢复提炼层快照（一次性写连接，用完即关；与 worker 写入端 WAL 并发安全，busy_timeout 兜底）。
+   * radar_session 只 UPDATE 已有行（保护 last_synced_seq 等采集游标）+ INSERT 缺失行；
+   * 轮次与游标表不可变，INSERT OR REPLACE 直写。返回 { ok, counts?, error? }。
+   */
+  restoreRadarSnapshot(json: string): { ok: boolean; counts?: Record<string, number>; error?: string } {
+    let snap: any;
+    try { snap = JSON.parse(String(json || '')); } catch (e: any) { return { ok: false, error: '快照 JSON 解析失败' }; }
+    if (!snap || snap.version !== 1 || !snap.tables) return { ok: false, error: '快照格式不认识（version != 1）' };
+    const counts: Record<string, number> = {};
+    let conn: RadarDb | null = null;
+    try {
+      conn = new RadarDb(radarDataDir());
+      const c = conn.conn;
+      for (const table of ['radar_session', 'radar_session_round', 'radar_project_memory']) {
+        const t = snap.tables[table];
+        if (!t || !Array.isArray(t.rows)) continue;
+        const existing = (c.prepare(`PRAGMA table_info(${table})`).all() as any[]).map((x) => x.name);
+        const cols = (t.columns as string[]).filter((x) => existing.includes(x));
+        if (!cols.length) continue;
+        const placeholders = cols.map(() => '?').join(',');
+        const setClause = cols.filter((x) => !['tool', 'session_id', 'round_no', 'project_key'].includes(x))
+          .map((x) => `"${x}" = ?`).join(',');
+        const upStmt = setClause
+          ? c.prepare(`UPDATE "${table}" SET ${setClause} WHERE "tool" = ? AND "session_id" = ?`)
+          : null;
+        const insStmt = c.prepare(`INSERT OR REPLACE INTO "${table}" (${cols.map((x) => `"${x}"`).join(',')}) VALUES (${placeholders})`);
+        let n = 0;
+        for (const row of t.rows) {
+          const vals = cols.map((x) => row[x] ?? null);
+          if (table === 'radar_session' && upStmt) {
+            const has = c.prepare(`SELECT 1 FROM radar_session WHERE "tool" = ? AND "session_id" = ?`)
+              .get(row.tool, row.session_id);
+            if (has) {
+              upStmt.run(...vals, row.tool, row.session_id);
+              n++;
+              continue;
+            }
+          }
+          insStmt.run(...vals);
+          n++;
+        }
+        counts[table] = n;
+      }
+      logger.info('[Radar] 提炼层快照恢复完成: %s', JSON.stringify(counts));
+      return { ok: true, counts };
+    } catch (e: any) {
+      logger.error('[Radar] 提炼层快照恢复失败: %s', e?.message || e);
+      return { ok: false, error: e?.message || String(e) };
+    } finally {
+      try { conn?.close(); } catch { /* 忽略 */ }
+    }
+  }
 }
 
 export const agentRadar = new AgentRadarService();

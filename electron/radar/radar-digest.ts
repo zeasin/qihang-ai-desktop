@@ -388,7 +388,7 @@ export async function digestOne(tool: string, sessionId: string, mode: DigestMod
   if (frozen && !archiveSummary) {
     agentRadar.saveArchiveSnapshot(tool, sessionId, finalText, msgCount);
   }
-  // 落盘导出副本（默认笔记库 AI活动/会话/）：只有闭合定稿才落盘
+  // 落盘导出正本（默认笔记库 qihang-work/会话/）：只有闭合定稿才落盘
   reportSummaryNote(
     { tool, sessionId, title, projectDir: info.projectDir || '', sourceUpdatedAt: info.sourceUpdatedAt || 0 },
     summary,

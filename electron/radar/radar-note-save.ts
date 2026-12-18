@@ -1,20 +1,33 @@
 /**
- * 摘要落盘（提炼层②的导出副本）：高价值会话摘要生成后写入默认笔记库
- * 「AI活动/会话/YYYY-MM-DD-<工具>-<标题>-<会话短id>.md」。
- * radar.db 里的 summary 仍是事实源（雷达页/问雷达/日报/简报都读它），落盘只是导出副本——
- * 让摘要回到「数据主体」：AI 对话 read/grep 直读、笔记全文搜索命中、今天页提炼看板可见；
- * 文件丢了不要紧，补摘要跑一轮即可重新生成。
- * 幂等：按会话短 id 在目录里找已有文件，找到就覆盖（标题/日期漂移也不产生第二份），
+ * 摘要落盘（提炼层②的导出正本）：高价值会话定稿写入默认笔记库
+ * 「qihang-work/会话/YYYY-MM-DD-<工具>-<标题>-<会话短id>.md」。
+ *
+ * 文件正本化（2026-12-18，跨设备同步方案）：笔记库文件是跨设备的数据正本，
+ * radar.db 里的 summary 是本机索引缓存。文件结构：
+ *   - frontmatter：结构化元数据（id/tool/updated/humanEdited/hash），供索引重建与内容锚定位；
+ *   - 正文首段：最新一轮定稿摘要卡；
+ *   - 「## 轮次时间线」：按闭合顺序累积全部轮次定稿（不可变追加）——单文件自足，
+ *     另一台设备拿到这一个文件就能重建该会话的全部轮次。
+ *
+ * 人工编辑保护：frontmatter.hash 记录 App 上次写入时正文以下内容的 sha1。
+ * 写入前重算当前文件 hash，对不上说明被人工改过（humanEdited=true）→
+ * 自动落盘从「整体重写」降级为「只追加新轮次」，人工修改的摘要正文永远不被机器覆盖；
+ * 只有显式的「重建摘要」（用户主观发起）才允许整体重写。
+ *
+ * 幂等：按会话短 id 在目录里找已有文件，找到就更新（标题/日期漂移也不产生第二份），
  * 找不到才按当前信息新建。失败只记日志，绝不影响摘要主链路。
  * 文件名不与 note-digest 的日志锚点（严格 YYYY-MM-DD.md）相撞，不会刷今天页工作日志板块。
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import * as crypto from 'node:crypto';
 import * as db from '../services/database';
+import { SESSIONS_DIR } from './note-layout';
 import logger from '../services/logger';
 
-const SAVE_DIR = 'AI活动/会话';
+const SAVE_DIR = SESSIONS_DIR;
 const TITLE_CHARS = 40;   // 文件名里标题段的上限
+const TIMELINE_HEADING = '## 轮次时间线';
 const skipLogged = new Set<string>();   // 同一跳过原因只提示一次，避免补摘要刷屏
 
 /** 本地日期键 YYYY-MM-DD（本机时区，不用 toISOString） */
@@ -44,7 +57,7 @@ export function sessionTag(sessionId: string): string {
   return String(sessionId || '').replace(/[^a-zA-Z0-9]/g, '').slice(0, 8);
 }
 
-/** 按会话短 id 找目录里已有的落盘文件（存在即覆盖，保证幂等）；目录不存在返回 null */
+/** 按会话短 id 找目录里已有的落盘文件（存在即更新，保证幂等）；目录不存在返回 null */
 function findExisting(dir: string, tag: string): string | null {
   if (!tag) return null;
   try {
@@ -53,6 +66,72 @@ function findExisting(dir: string, tag: string): string | null {
   } catch {
     return null;
   }
+}
+
+// ==================== frontmatter ====================
+
+export interface NoteFrontmatter {
+  [key: string]: string;
+}
+
+/** 解析极简 frontmatter（`key: value` 行，值内不带换行；无 frontmatter 返回 null） */
+export function parseFrontmatter(raw: string): { fm: NoteFrontmatter; bodyStart: number } | null {
+  const s = String(raw || '');
+  if (!s.startsWith('---')) return null;
+  const end = s.indexOf('\n---', 3);
+  if (end < 0) return null;
+  const fm: NoteFrontmatter = {};
+  for (const line of s.slice(4, end).split('\n')) {
+    const i = line.indexOf(':');
+    if (i <= 0) continue;
+    const k = line.slice(0, i).trim();
+    const v = line.slice(i + 1).trim();
+    if (k) fm[k] = v;
+  }
+  return { fm, bodyStart: end + 4 };
+}
+
+/** 正文以下内容（不含 frontmatter）的 sha1：人工编辑检测的基准 */
+function bodyHash(body: string): string {
+  return crypto.createHash('sha1').update(String(body || ''), 'utf-8').digest('hex').slice(0, 16);
+}
+
+/** 组装完整文件：frontmatter（含正文 hash）+ 正文 */
+function composeFile(fm: NoteFrontmatter, body: string): string {
+  const lines = Object.entries(fm).map(([k, v]) => `${k}: ${String(v).replace(/[\r\n]/g, ' ')}`);
+  return `---\n${lines.join('\n')}\n---\n\n${body}`;
+}
+
+export interface TimelineEntry {
+  no: number;
+  label: string;   // 「2026-12-18 10:00 · day」
+  text: string;    // 该轮定稿全文
+}
+
+/** 解析「## 轮次时间线」小节为条目列表（旧格式无该小节返回空数组） */
+export function parseTimeline(body: string): TimelineEntry[] {
+  const s = String(body || '');
+  const idx = s.indexOf(TIMELINE_HEADING);
+  if (idx < 0) return [];
+  const out: TimelineEntry[] = [];
+  const chunks = s.slice(idx + TIMELINE_HEADING.length).split(/^### /m).slice(1);
+  for (const c of chunks) {
+    const nl = c.indexOf('\n');
+    if (nl < 0) continue;
+    const head = c.slice(0, nl).trim();
+    const text = c.slice(nl + 1).trim();
+    const m = head.match(/^R(\d+)\s*·\s*(.+)$/);
+    if (m) out.push({ no: Number(m[1]) || 0, label: m[2].trim(), text });
+    else out.push({ no: 0, label: head, text });
+  }
+  return out;
+}
+
+/** 渲染轮次时间线小节（按 no 升序） */
+function renderTimeline(entries: TimelineEntry[]): string {
+  if (!entries.length) return `${TIMELINE_HEADING}\n\n（暂无历史轮次）\n`;
+  const sorted = [...entries].sort((a, b) => a.no - b.no);
+  return TIMELINE_HEADING + '\n\n' + sorted.map((e) => `### R${e.no} · ${e.label}\n\n${e.text}\n`).join('\n');
 }
 
 export interface SummaryNoteInfo {
@@ -64,11 +143,16 @@ export interface SummaryNoteInfo {
 }
 
 /**
- * 把一条会话摘要写入默认笔记库。返回 { ok, rel?, skipped?, error? }：
- * ok=true 落盘成功（rel 为笔记库内相对路径）；skipped 为环境性跳过原因（无笔记库等）；
- * error 为写文件失败。调用方（radar-digest）只记日志，不重试——下次收口或补摘要自然重来。
+ * 把一条会话定稿写入默认笔记库。返回 { ok, rel?, humanEdited?, skipped?, error? }：
+ * ok=true 落盘成功（rel 为笔记库内相对路径，humanEdited=true 表示本次触发了人工编辑保护、只追加未重写）；
+ * skipped 为环境性跳过原因（无笔记库等）；error 为写文件失败。
+ * 调用方（radar-digest）只记日志，不重试——下次收口或补摘要自然重来。
  */
-export function saveSummaryNote(info: SummaryNoteInfo, summary: string): { ok: boolean; rel?: string; skipped?: string; error?: string } {
+export function saveSummaryNote(
+  info: SummaryNoteInfo,
+  summary: string,
+  opts?: { forceRewrite?: boolean },
+): { ok: boolean; rel?: string; humanEdited?: boolean; skipped?: string; error?: string } {
   const s = String(summary || '').trim();
   if (!s) return { ok: false, skipped: '空摘要' };
   let proj: any = null;
@@ -90,31 +174,105 @@ export function saveSummaryNote(info: SummaryNoteInfo, summary: string): { ok: b
     tag || 'nosid',
   ].filter(Boolean).join('-') + '.md');
 
-  const body = [
-    `# ${String(info.title || '（无标题）').trim()}`,
-    '',
-    `> 智能体雷达自动归档 · 工具：${info.tool} · 项目：${info.projectDir || '未知'}`,
-    `> 会话更新：${fmtTs(info.sourceUpdatedAt)} · 摘要提炼：${fmtTs(Date.now())}（会话有新内容时自动重新提炼并覆盖本文件）`,
-    '',
-    s,
-    '',
-  ].join('\n');
+  const now = Date.now();
+  const roundLabel = `${fmtTs(now)} · 定稿`;
+  let body: string;
+  let humanEdited = false;
+
+  if (existing) {
+    // 已有文件：解析 frontmatter 与既有时间线，判定人工编辑
+    const raw = (() => { try { return fs.readFileSync(existing, 'utf-8'); } catch { return ''; } })();
+    const parsed = parseFrontmatter(raw);
+    const fmOld = parsed?.fm || {};
+    const bodyOld = parsed ? raw.slice(parsed.bodyStart) : raw;
+    humanEdited = !!opts?.forceRewrite
+      ? false
+      : !!fmOld.hash && fmOld.hash !== bodyHash(bodyOld);
+
+    const entries = parseTimeline(bodyOld);
+    // 最后一轮内容与本次相同 → 同一轮重复落盘（补摘/重试），不追加
+    const isDup = entries.length > 0 && entries[entries.length - 1].text === s;
+    const nextNo = entries.length ? Math.max(...entries.map((e) => e.no)) + 1 : 1;
+
+    if (humanEdited) {
+      // 人工编辑保护：摘要正文与既有轮次原样保留，只追加新轮次
+      if (isDup) {
+        logger.info('[RadarDigest] 摘要落盘跳过（人工修改保留，无新轮次）: %s', path.relative(root, existing));
+        return { ok: true, rel: path.relative(root, existing).replace(/\\/g, '/'), humanEdited: true };
+      }
+      entries.push({ no: nextNo, label: roundLabel, text: s });
+      body = `${bodyOld.trimEnd()}\n\n${renderTimeline(entries)}`;
+    } else if (isDup) {
+      // 无人工修改且无新内容：只刷新头部元数据
+      body = rebuildBody(bodyOld, info, s, entries, false);
+    } else {
+      // 正常更新：顶部摘要换成最新一轮，时间线追加本轮
+      entries.push({ no: nextNo, label: roundLabel, text: s });
+      body = rebuildBody(bodyOld, info, s, entries, true);
+    }
+  } else {
+    // 新文件：正文 = 最新一轮摘要 + 单轮时间线
+    body = rebuildBody('', info, s, [{ no: 1, label: roundLabel, text: s }], true);
+  }
+
+  const fm: NoteFrontmatter = {
+    app: 'qihang-work',
+    type: 'session',
+    id: info.sessionId || '',
+    tool: info.tool || '',
+    project: info.projectDir || '',
+    title: String(info.title || '').trim(),
+    created: fmtTs(info.sourceUpdatedAt || now),
+    updated: fmtTs(now),
+    humanEdited: humanEdited ? 'true' : 'false',
+    hash: bodyHash(body),
+  };
 
   try {
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(file, body, 'utf-8');
+    fs.writeFileSync(file, composeFile(fm, body), 'utf-8');
     const rel = path.relative(root, file).replace(/\\/g, '/');
-    return { ok: true, rel };
+    return { ok: true, rel, humanEdited };
   } catch (e: any) {
     return { ok: false, error: e?.message || String(e) };
   }
 }
 
+/**
+ * 组装正文：标题 + 引用行 + 最新摘要 + 轮次时间线。
+ * rewriteTop=false 时保留旧正文头部（标题/引用行/摘要）原样（人工编辑保护），
+ * 仅替换其后的轮次时间线段。
+ */
+function rebuildBody(
+  bodyOld: string,
+  info: SummaryNoteInfo,
+  summary: string,
+  entries: TimelineEntry[],
+  rewriteTop: boolean,
+): string {
+  const head = [
+    `# ${String(info.title || '（无标题）').trim()}`,
+    '',
+    `> 智能体雷达自动归档 · 工具：${info.tool} · 项目：${info.projectDir || '未知'}`,
+    `> 会话更新：${fmtTs(info.sourceUpdatedAt)} · 摘要提炼：${fmtTs(Date.now())}`,
+    `> 人工修改会被保留：会话有新内容时只追加轮次，不重写已修改的摘要；显式「重建摘要」才会整体刷新`,
+    '',
+    summary,
+    '',
+  ].join('\n');
+  if (!rewriteTop && bodyOld.trim()) {
+    const idx = bodyOld.indexOf(TIMELINE_HEADING);
+    const keepHead = idx >= 0 ? bodyOld.slice(0, idx).trimEnd() : bodyOld.trimEnd();
+    return `${keepHead}\n\n${renderTimeline(entries)}`;
+  }
+  return `${head}\n${renderTimeline(entries)}`;
+}
+
 /** digest 收尾的落盘接线：只做日志汇报，结果不影响摘要主链路 */
-export function reportSummaryNote(info: SummaryNoteInfo, summary: string): void {
-  const r = saveSummaryNote(info, summary);
+export function reportSummaryNote(info: SummaryNoteInfo, summary: string, forceRewrite = false): void {
+  const r = saveSummaryNote(info, summary, { forceRewrite });
   if (r.ok) {
-    logger.info('[RadarDigest] 摘要已落盘笔记库: %s', r.rel);
+    logger.info('[RadarDigest] 摘要已落盘笔记库: %s%s', r.rel, r.humanEdited ? '（人工修改保护：仅追加轮次）' : '');
   } else if (r.error) {
     logger.warn('[RadarDigest] 摘要落盘失败: %s', r.error);
   } else if (r.skipped && !skipLogged.has(r.skipped)) {

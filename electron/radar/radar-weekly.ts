@@ -5,7 +5,7 @@
  *   - 周报以「会话摘要」为主体素材——摘要已按会话沉淀（跨天长会话也能覆盖），
  *     适合回答「这周都干了什么」；取不到摘要的高价值会话退回「本周请求 + 最后结论」。
  * 取材范围：本周（周一 0 点起）源更新过的会话，价值分 ≥3、未标无价值、有实际消息。
- * 策略：按「周一日期」缓存（内存 + 重启后从落盘文件恢复）；落盘笔记库「AI活动/周报/<周一日期>.md」；
+ * 策略：按「周一日期」缓存（内存 + 重启后从落盘文件恢复）；落盘笔记库「qihang-work/周报/<周一日期>.md」；
  * 手动刷新（force）重新生成并覆盖。本周无符合条件会话时不调 AI。
  * 所有时间取本机本地时间（禁止 UTC 转换）。
  */
@@ -15,9 +15,10 @@ import * as appConfig from '../services/app-config';
 import * as db from '../services/database';
 import { agentRadar } from '../services/agent-radar';
 import { generateWithPi } from '../services/ai-tools';
+import { WEEKLIES_DIR } from './note-layout';
 import logger from '../services/logger';
 
-const SAVE_DIR = 'AI活动/周报';
+const SAVE_DIR = WEEKLIES_DIR;
 const MIN_SCORE = 3;          // 与会话摘要门槛一致：摘要本身只为高价值会话生成
 const MAX_SESSIONS = 40;      // 进 AI 素材的会话上限（每会话摘要 ≤400 字，总预算 ~16k）
 const SUM_CHARS = 400;        // 单条摘要截断
@@ -103,7 +104,7 @@ function collectWeekly(range: { start: number; end: number }): { lines: string[]
   return { lines, count: usable.length };
 }
 
-/** 落盘：笔记库「AI活动/周报/<周一日期>.md」，路径收敛在项目目录内 */
+/** 落盘：笔记库「qihang-work/周报/<周一日期>.md」，路径收敛在项目目录内 */
 function saveToNote(report: string, wk: string): { ok: boolean; rel?: string; error?: string } {
   try {
     const proj = db.project.getDefault() || (db.project.list() as any[])[0] || null;

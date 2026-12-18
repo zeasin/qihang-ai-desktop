@@ -18,6 +18,7 @@
  * 纯函数，不碰 IO，便于单测与回归。
  */
 import type { DigestResult } from '../services/note-digest';
+import { SESSIONS_DIR } from './note-layout';
 
 export interface TodoContextDoc {
   title: string;   // 主题名（会话标题 / 文档名）
@@ -39,6 +40,7 @@ export interface TodoPickResult {
   stats: {
     total: number;         // 扫描到的未完成条目总数
     droppedDone: number;   // 被完结闸剔除
+    droppedApp: number;    // App 生成内容（qihang-work/）回灌防护剔除
     droppedStale: number;  // 被时效/结构闸剔除
     droppedArchive: number;// 归档目录剔除
     droppedDup: number;    // 重复剔除
@@ -328,7 +330,7 @@ export function pickTodayTodos(opts: TodoPickOptions): TodoPickResult {
   // 昨日动态全文：用于判断待办所在项目昨天是否被推进过
   const contextText = (opts.contextDocs || []).map((d) => d.title + ' ' + (d.text || '')).join('\n');
 
-  const stats = { total: 0, droppedDone: 0, droppedStale: 0, droppedArchive: 0, droppedDup: 0, kept: 0 };
+  const stats = { total: 0, droppedDone: 0, droppedApp: 0, droppedStale: 0, droppedArchive: 0, droppedDup: 0, kept: 0 };
   const rejected: Array<{ text: string; file: string; reason: string }> = [];
   const seen = new Set<string>();
   const pool: PickedTodo[] = [];
@@ -387,13 +389,19 @@ export function pickTodayTodos(opts: TodoPickOptions): TodoPickResult {
   };
 
   // 笔记库待办（未勾选）
+  // 闸：App 生成内容（qihang-work/ 下的摘要/档案/简报/周报）不进待办池——
+  // 简报正文里的待办式句子绝不能回灌（雷达遗留走 radar:followup 结构化通道单独进池），
+  // 否则 App 自己写出的文件会被当普通笔记重新提取，形成自我回灌污染
+  const isAppGenerated = (f: string) => /(^|\/)qihang-work\//.test(String(f || ''));
   for (const t of opts.digest?.todos || []) {
     if (t.done) continue;
+    if (isAppGenerated(t.file)) { stats.droppedApp++; rejected.push({ text: t.text, file: t.file, reason: 'App 生成内容（qihang-work）' }); continue; }
     const { origin, weight } = originOf(t.file);
     push(t.text, origin, t.file, contentDate(t.file, t.mtime), t.mtime, weight, t.section || '');
   }
   // 笔记库跟进项（跟进.md 是用户专门维护的「今天页」清单，之前从未进过待办）
   for (const f of opts.digest?.followups || []) {
+    if (isAppGenerated(f.file)) { stats.droppedApp++; rejected.push({ text: f.text, file: f.file, reason: 'App 生成内容（qihang-work）' }); continue; }
     const { origin, weight } = originOf(f.file);
     push(f.text, origin, f.file, contentDate(f.file, f.mtime), f.mtime, weight, f.section || '');
   }
@@ -405,7 +413,7 @@ export function pickTodayTodos(opts: TodoPickOptions): TodoPickResult {
   }
   // 雷达遗留：AI 会话定稿「结果与遗留」解析出的待跟进（闭合时间即龄期，7 天内才算新鲜）
   for (const f of opts.radarFollowups || []) {
-    push(String(f.text || ''), '雷达遗留', String(f.file || 'AI活动/会话'), f.date, f.date, 16, '');
+    push(String(f.text || ''), '雷达遗留', String(f.file || `${SESSIONS_DIR}/会话定稿`), f.date, f.date, 16, '');
   }
 
   stats.kept = pool.length;

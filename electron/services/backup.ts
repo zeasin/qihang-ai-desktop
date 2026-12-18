@@ -51,6 +51,9 @@ export function backupFileName(d = new Date()): string {
 
 /**
  * 生成一致性备份快照，返回备份文件路径。
+ * 同时导出雷达提炼层快照（radar.db 的摘要/轮次定稿/蒸馏游标三张小表）为同名伴随文件
+ * 「<主备份名>-radar.json」——radar.db 全文可达 GB 级且全文可从本机 AI 工具源重采，
+ * 真正不可再生的提炼层随主库备份走；恢复时 restoreFromBackup 检测到伴随文件一并回灌。
  * @param targetDir 备份目录，默认 ~/.qihang-ai-desktop/backups
  */
 export async function createBackup(targetDir?: string): Promise<{ path: string; size: number }> {
@@ -61,6 +64,18 @@ export async function createBackup(targetDir?: string): Promise<{ path: string; 
   await db.backup(file);
   const size = fs.statSync(file).size;
   logger.info('[Backup] created %s (%d bytes)', file, size);
+  try {
+    // 惰性加载防循环依赖（agent-radar → app-config 等）
+    const { agentRadar } = require('./agent-radar');
+    const snap = agentRadar.radarSnapshotJson();
+    if (snap) {
+      const radarFile = file.replace(/\.db$/, '-radar.json');
+      fs.writeFileSync(radarFile, snap, 'utf-8');
+      logger.info('[Backup] radar distill snapshot created (%d bytes)', snap.length);
+    }
+  } catch (e: any) {
+    logger.warn('[Backup] radar distill snapshot failed: %s', e?.message || e);
+  }
   return { path: file, size };
 }
 
@@ -93,15 +108,20 @@ export function pruneBackups(retention: number, dir?: string): number {
     try { fs.unlinkSync(b.path); removed++; } catch (e: any) { logger.warn('[Backup] prune %s failed: %s', b.name, e && e.message ? e.message : e); }
   }
   if (removed > 0) logger.info('[Backup] pruned %d old backup(s), keep %d', removed, retention);
+  // 伴随的雷达提炼层快照随主备份一并清理
+  for (const b of list.slice(retention)) {
+    try { const r = b.path.replace(/\.db$/, '-radar.json'); if (fs.existsSync(r)) fs.unlinkSync(r); } catch {}
+  }
   return removed;
 }
 
 /**
  * 从备份文件恢复。
  * 会关闭当前数据库连接、替换文件、重新打开。
+ * 若存在同名伴随的雷达提炼层快照（<备份名>-radar.json），一并回灌 radar.db。
  * 注意：调用方应在恢复完成后提示重启应用（内存中缓存、打开的会话等无法完整迁移）。
  */
-export async function restoreFromBackup(file: string): Promise<{ ok: boolean; error?: string }> {
+export async function restoreFromBackup(file: string): Promise<{ ok: boolean; radarRestored?: boolean; error?: string }> {
   if (!fs.existsSync(file) || !fs.statSync(file).isFile()) {
     return { ok: false, error: '备份文件不存在: ' + file };
   }
@@ -122,7 +142,20 @@ export async function restoreFromBackup(file: string): Promise<{ ok: boolean; er
     fs.copyFileSync(file, dbFile);
     getDb(); // 重新打开验证
     logger.info('[Backup] restored from %s', file);
-    return { ok: true };
+    // 雷达提炼层快照：存在伴随文件才回灌（老备份没有，雷达未开启时静默跳过）
+    let radarRestored = false;
+    try {
+      const radarFile = file.replace(/\.db$/, '-radar.json');
+      if (fs.existsSync(radarFile)) {
+        const { agentRadar } = require('./agent-radar');
+        const r = agentRadar.restoreRadarSnapshot(fs.readFileSync(radarFile, 'utf-8'));
+        radarRestored = !!r.ok;
+        if (!r.ok) logger.warn('[Backup] radar snapshot restore failed: %s', r.error);
+      }
+    } catch (e: any) {
+      logger.warn('[Backup] radar snapshot restore error: %s', e?.message || e);
+    }
+    return { ok: true, radarRestored };
   } catch (e: any) {
     logger.error('[Backup] restore failed: %s', e && e.message ? e.message : e);
     try { close(); } catch {}

@@ -73,6 +73,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     search: (dir: string, query: string) => ipcRenderer.invoke('kb:search', { dir, query }),
     setDefault: (id: number) => ipcRenderer.invoke('kb:setDefault', { id }),
     getDefault: () => ipcRenderer.invoke('kb:getDefault'),
+    ensureLayout: () => ipcRenderer.invoke('kb:ensureLayout'),
   },
 
   // （2026-11-21：dm / ds / suites 已随 data_center 通用层退役，工单改走 ticket.*）

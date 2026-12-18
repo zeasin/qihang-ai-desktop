@@ -1,0 +1,186 @@
+/**
+ * 笔记库布局注册表（唯一事实源）+ 初始化契约。
+ *
+ * 所有 AI 生成内容统一放在默认笔记库的 qihang-work/ 目录下（跨设备同步单元的边界）：
+ *   qihang-work/
+ *     README.md    目录说明与使用约定（初始化写入，已有不覆盖）
+ *     AGENTS.md    给外部 AI 工具读的规则文件（库里有什么、怎么查，初始化写入）
+ *     会话/        定稿摘要 + 轮次时间线（锚：会话短 id）
+ *     项目/        项目档案（锚：项目名）
+ *     简报/        昨日简报（锚：日期 + 设备名，多设备各自生成不冲突）
+ *     周报/        本周开发动态（锚：周一日期）
+ *
+ * 规则：
+ *   - 唯一性锚点在内容（frontmatter id / 确定性文件名），不在路径——用户挪动文件也能被找回；
+ *     路径只是「默认摆放位置」。
+ *   - ensureNoteLayout() 幂等：建目录树、写初始文件（已有不覆盖，同 ensureRecurringFile 模式）、
+ *     把旧位置（AI活动/、日报/AI活动/）的存量文件一次性迁到新位置（同名不覆盖，搬完清空旧目录）。
+ *   - 人工内容（日报工作日志、普通笔记）不进 qihang-work/，此目录是「AI 生成内容」的边界。
+ *   - 所有落盘/读取方一律从本模块取路径，禁止再散落硬编码。
+ */
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import * as db from '../services/database';
+import logger from '../services/logger';
+
+export const WORK_ROOT = 'qihang-work';
+export const SESSIONS_DIR = 'qihang-work/会话';
+export const PROJECTS_DIR = 'qihang-work/项目';
+export const BRIEFS_DIR = 'qihang-work/简报';
+export const WEEKLIES_DIR = 'qihang-work/周报';
+export const README_FILE = 'qihang-work/README.md';
+export const AGENTS_FILE = 'qihang-work/AGENTS.md';
+
+/** 旧位置 → 新位置（迁移映射，ensureNoteLayout 内一次性执行） */
+const LEGACY_DIRS: Array<{ src: string; dst: string }> = [
+  { src: 'AI活动/会话', dst: SESSIONS_DIR },
+  { src: 'AI活动/项目', dst: PROJECTS_DIR },
+  { src: 'AI活动/周报', dst: WEEKLIES_DIR },
+  { src: '日报/AI活动', dst: BRIEFS_DIR },
+];
+
+/** 默认笔记库根目录（绝对路径；无笔记库返回 null） */
+export function getDefaultNoteRoot(): string | null {
+  let proj: any = null;
+  try { proj = db.project.getDefault() || (db.project.list() as any[])[0] || null; } catch { /* 无笔记库 */ }
+  if (!proj?.dir || !fs.existsSync(proj.dir)) return null;
+  return path.resolve(proj.dir);
+}
+
+/** 布局相对路径 → 笔记库内绝对路径（带越界保护；无笔记库返回 null） */
+export function resolveNoteDir(rel: string): string | null {
+  const root = getDefaultNoteRoot();
+  if (!root) return null;
+  const abs = path.resolve(root, rel);
+  if (!abs.startsWith(root)) return null;
+  return abs;
+}
+
+const README_TEMPLATE = `# qihang-work · 启航 AI 工作区
+
+本目录由「启航 AI 工作台」创建和管理，存放全部 AI 生成内容：
+
+| 子目录 | 内容 | 唯一锚点 |
+| --- | --- | --- |
+| 会话/ | AI 会话定稿摘要 + 轮次时间线 | 会话短 id（文件名末段） |
+| 项目/ | 项目档案（多轮定稿蒸馏） | 项目名 |
+| 简报/ | 昨日 AI 活动简报 | 日期 + 设备名 |
+| 周报/ | 本周开发动态 | 周一日期 |
+
+使用约定：
+
+- 本目录下的文件可自由阅读、检索、手工修改正文——人工修改会被保留（App 只追加新轮次，不重写你改过的内容）。
+- 请勿重命名/移动本目录或调整内部结构：App 按文件内容锚定位文件，结构变动会导致索引失效。
+- 跨设备场景：本目录适合整体放进 git 仓库或同步盘，作为跨设备同步的正本。
+`;
+
+const AGENTS_TEMPLATE = `# qihang-work 使用规则（供 AI 工具阅读）
+
+本目录是「启航 AI 工作台」管理的知识库，AI 助手（Claude Code / Trae / Codex 等）可按以下方式利用其中的沉淀：
+
+## 目录结构
+
+- \`会话/\`：AI 会话定稿摘要，文件名格式 \`YYYY-MM-DD-<工具>-<标题>-<会话短id>.md\`。
+  正文首段是最新一轮的「做了什么 / 关键决策 / 涉及文件 / 结果与遗留」摘要卡；
+  「## 轮次时间线」小节按时间累积全部历史轮次定稿。
+- \`项目/\`：项目档案，按项目名命名。正文含「项目现状 / 已完成 / 关键决策 / 当前状态与遗留」。
+- \`简报/\`：每日 AI 活动简报（按 日期-设备名 命名，本机生成）。
+- \`周报/\`：每周开发动态汇总。
+
+## 使用建议
+
+1. 回答「某项目做到哪了」类问题时，优先读 \`项目/<项目名>.md\`（项目档案），再按需读 \`会话/\` 里的定稿摘要。
+2. 摘要与档案由 AI 自动生成并持续更新；如发现内容过期或错误，指出即可，不建议直接大改（会话文件的人工修改会被保留，但项目档案会被自动蒸馏覆盖）。
+3. 原始对话全文不在本目录（留在采集设备的本地数据库），需要全文时请回对应设备查看。
+`;
+
+export interface EnsureResult {
+  ok: boolean;
+  root?: string;
+  createdDirs: string[];
+  createdFiles: string[];
+  movedFiles: string[];
+  error?: string;
+}
+
+/**
+ * 初始化契约（幂等，随时可重入）：
+ * 建目录树 → 写初始文件（已有不覆盖）→ 迁移旧位置存量文件。
+ * 触发点：启动（runAfterWindowReady）、首次选择/变更笔记库目录。
+ */
+export function ensureNoteLayout(): EnsureResult {
+  const res: EnsureResult = { ok: false, createdDirs: [], createdFiles: [], movedFiles: [] };
+  try {
+    const root = getDefaultNoteRoot();
+    if (!root) return { ...res, error: '没有可用的笔记库' };
+    res.root = root;
+
+    for (const rel of [WORK_ROOT, SESSIONS_DIR, PROJECTS_DIR, BRIEFS_DIR, WEEKLIES_DIR]) {
+      const abs = path.resolve(root, rel);
+      if (!abs.startsWith(root)) continue;
+      if (!fs.existsSync(abs)) {
+        fs.mkdirSync(abs, { recursive: true });
+        res.createdDirs.push(rel);
+      }
+    }
+
+    for (const [rel, tpl] of [[README_FILE, README_TEMPLATE], [AGENTS_FILE, AGENTS_TEMPLATE]] as const) {
+      const abs = path.resolve(root, rel);
+      if (fs.existsSync(abs)) continue;
+      fs.writeFileSync(abs, tpl, 'utf-8');
+      res.createdFiles.push(rel);
+    }
+
+    res.movedFiles = migrateLegacyNoteFiles(root);
+    res.ok = true;
+    if (res.createdDirs.length || res.createdFiles.length || res.movedFiles.length) {
+      logger.info('[NoteLayout] 初始化完成：新建目录 %s，写入文件 %s，迁移 %d 个旧文件',
+        res.createdDirs.join(',') || '无', res.createdFiles.join(',') || '无', res.movedFiles.length);
+    }
+    return res;
+  } catch (e: any) {
+    res.error = e?.message || String(e);
+    logger.warn('[NoteLayout] 初始化失败: %s', res.error);
+    return res;
+  }
+}
+
+/**
+ * 旧位置迁移（幂等）：把 AI活动/{会话,项目,周报} 与 日报/AI活动 下的 .md 搬到 qihang-work/ 对应目录。
+ * 同名不覆盖（迁移只在目标缺文件时 rename）；搬完旧目录若为空则删除（rmdir 只删空目录，绝不误删内容）。
+ */
+function migrateLegacyNoteFiles(root: string): string[] {
+  const moved: string[] = [];
+  for (const { src, dst } of LEGACY_DIRS) {
+    const srcAbs = path.resolve(root, src);
+    const dstAbs = path.resolve(root, dst);
+    if (!fs.existsSync(srcAbs)) continue;
+    let files: string[] = [];
+    try { files = fs.readdirSync(srcAbs).filter((f) => f.toLowerCase().endsWith('.md')); } catch { continue; }
+    if (!fs.existsSync(dstAbs)) fs.mkdirSync(dstAbs, { recursive: true });
+    for (const f of files) {
+      const from = path.join(srcAbs, f);
+      const to = path.join(dstAbs, f);
+      if (fs.existsSync(to)) continue; // 目标已有同名：保留新位置文件，旧文件原地不动（不删用户数据）
+      try {
+        fs.renameSync(from, to);
+        moved.push(`${src}/${f}`);
+      } catch (e: any) {
+        logger.warn('[NoteLayout] 迁移 %s/%s 失败: %s', src, f, e?.message || e);
+      }
+    }
+    // 旧目录已空（或只剩非 md 留存物）→ 尝试清理空壳；非空则原样保留
+    tryCleanupEmptyDir(srcAbs);
+  }
+  // AI活动/ 父目录：子目录迁空后同样清理
+  tryCleanupEmptyDir(path.resolve(root, 'AI活动'));
+  return moved;
+}
+
+function tryCleanupEmptyDir(dir: string): void {
+  try {
+    if (fs.existsSync(dir) && fs.statSync(dir).isDirectory() && fs.readdirSync(dir).length === 0) {
+      fs.rmdirSync(dir);
+    }
+  } catch { /* 非空或删除失败：保留现场 */ }
+}

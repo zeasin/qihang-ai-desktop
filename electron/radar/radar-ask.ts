@@ -12,6 +12,7 @@ import * as db from '../services/database';
 import { agentRadar } from '../services/agent-radar';
 import { generateWithPi } from '../services/ai-tools';
 import { sanitizeName } from './radar-note-save';
+import { PROJECTS_DIR } from './note-layout';
 import logger from '../services/logger';
 
 const MAX_MESSAGES = 32;        // 带入上下文的最大消息条数
@@ -129,7 +130,7 @@ function projectName(dir: string): string {
 }
 
 /**
- * 项目档案注入：问题关键词命中项目名时，读取笔记库「AI活动/项目/<项目>.md」作为最高优先级素材。
+ * 项目档案注入：问题关键词命中项目名时，读取笔记库「qihang-work/项目/<项目>.md」作为最高优先级素材。
  * 项目档案是跨会话蒸馏的项目级记忆（现状/已完成/关键决策/遗留），回答「这个项目怎么样了」类问题最直接。
  * ref 挂到该项目最近一轮定稿的会话（前端可点击跳详情）。
  */
@@ -150,7 +151,7 @@ function loadProjectMemory(keywords: string[]): { project: string; content: stri
     if (!best) return null;
     const proj = db.project.getDefault() || (db.project.list() as any[])[0] || null;
     if (!proj?.dir) return null;
-    const abs = path.resolve(proj.dir, 'AI活动/项目', `${sanitizeName(best.name) || '未命名项目'}.md`);
+    const abs = path.resolve(proj.dir, PROJECTS_DIR, `${sanitizeName(best.name) || '未命名项目'}.md`);
     if (!abs.startsWith(path.resolve(proj.dir)) || !fs.existsSync(abs)) return null;
     const content = fs.readFileSync(abs, 'utf-8')
       .replace(/^---\r?\n[\s\S]*?\r?\n---/, '')

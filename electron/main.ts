@@ -63,6 +63,7 @@ import { getBrief } from './radar/radar-brief';
 import { startRadarDigest, backfillSummaries, requestDigest, requestDigestForce } from './radar/radar-digest';
 import { getWeekly } from './radar/radar-weekly';
 import { resumeCards, distillProjectsManual } from './radar/radar-project-memory';
+import { ensureNoteLayout } from './radar/note-layout';
 import { approver } from './approval/approver';
 import { stashFollowup } from './approval/task-notify';
 import { startMobileGateway, stopMobileGateway, mobileGatewayStatus, requestMobilePairCode, broadcastMobileEvent } from './mobile/gateway';
@@ -844,12 +845,14 @@ ipcMain.handle('kb:setDir', (_, { dir }) => {
     const p = db.project.add(path.basename(abs) || '项目', 'note', abs, '', '');
     db.project.setDefault(p.id);
     syncDefaultNotesDir();
+    ensureNoteLayout(); // 新选笔记库：铺 qihang-work/ 布局（幂等）
     return db.project.get(p.id);
   }
   const d = db.project.getDefault() || projects[0];
   if (d.dir && path.resolve(d.dir) === abs) return db.project.get(d.id);
   db.project.update(d.id, { dir: abs });
   syncDefaultNotesDir();
+  ensureNoteLayout(); // 换库/迁移库：同样铺布局（幂等）
   return db.project.get(d.id);
 });
 
@@ -869,6 +872,8 @@ ipcMain.handle('kb:setDefault', (_, { id }) => {
 });
 
 ipcMain.handle('kb:getDefault', () => db.project.getDefault() || db.project.list()[0] || null);
+// 手动触发笔记库布局初始化（设置页入口）：建 qihang-work/ 目录树 + README/AGENTS + 旧位置迁移，幂等
+ipcMain.handle('kb:ensureLayout', () => ensureNoteLayout());
 ipcMain.handle('notes:tree', (_, { dir }) => {
   if (!dir || !fs.existsSync(dir)) return [];
   return listDir(dir);
@@ -2421,6 +2426,9 @@ app.whenReady().then(async () => {
     try { ticketNotes.syncAll(); } catch (e: any) { logger.warn('[TicketNotes] 全量同步失败: %s', e?.message || e); }
     // 循环待办定义文件：默认笔记库没有「循环待办.md」时创建模板（已有则不覆盖）
     try { recurringTodo.ensureRecurringFile(); } catch (e: any) { logger.warn('[RecurringTodo] 初始化失败: %s', e?.message || e); }
+    // 笔记库布局初始化契约：建 qihang-work/ 目录树 + README/AGENTS 初始文件（已有不覆盖）
+    // + 旧位置（AI活动/、日报/AI活动/）存量 .md 一次性幂等迁入
+    try { ensureNoteLayout(); } catch (e: any) { logger.warn('[NoteLayout] 初始化失败: %s', e?.message || e); }
   });
 
   // 默认模型自愈：settings.json 的默认模型若指向已删除的接入点（或缺失），

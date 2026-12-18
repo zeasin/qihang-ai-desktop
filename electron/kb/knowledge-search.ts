@@ -4,7 +4,7 @@
  * 知识库页（/knowledge）的后端聚合层：
  *   - knowledgeSearch(q)：三路并发聚合——笔记（kb FTS5）、外部 AI 会话（radar 库，消息级+会话级
  *     合并去重）、轮次定稿（radar_session_round）。全部同步 SQLite 查询，毫秒级，无 AI 调用。
- *   - listProjectMemories()：枚举默认笔记库「AI活动/项目/*.md」项目档案（雷达项目记忆蒸馏落盘），
+ *   - listProjectMemories()：枚举默认笔记库「qihang-work/项目/*.md」项目档案（雷达项目记忆蒸馏落盘），
  *     从文件头解析覆盖轮数与更新时间，供项目记忆页展示与跳转笔记打开。
  */
 import * as fs from 'node:fs';

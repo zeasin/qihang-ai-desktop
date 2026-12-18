@@ -28,7 +28,20 @@
         </div>
         <div style="margin-top:10px;display:flex;align-items:center;gap:10px;">
           <button class="btn btn-primary" @click="addLib">➕ 添加项目</button>
+          <button class="btn" :disabled="kbLayoutBusy" @click="ensureLayout" title="在默认项目下创建 qihang-work/ AI 工作区：目录树 + README + AGENTS 规则文件，并把旧版 AI活动/、日报/AI活动/ 的存量文件迁入（幂等，可重复执行）">{{ kbLayoutBusy ? '初始化中…' : '初始化 AI 工作区' }}</button>
           <span v-if="notesDirStatus" class="text-muted" :style="{ color: notesDirStatus.startsWith('✅') ? 'var(--success)' : 'var(--danger)' }">{{ notesDirStatus }}</span>
+        </div>
+        <div v-if="kbLayoutResult" class="kb-layout-result">
+          <div class="kb-layout-summary">
+            {{ kbLayoutResult.ok
+              ? `✅ 初始化完成 · 根目录 ${kbLayoutResult.root}`
+              : `❌ 初始化失败：${kbLayoutResult.error}` }}
+          </div>
+          <div v-if="kbLayoutResult.ok" class="kb-layout-detail">
+            <div>新建目录：<span :class="kbLayoutResult.createdDirs.length ? '' : 'text-muted'">{{ kbLayoutResult.createdDirs.join('、') || '（已存在，跳过）' }}</span></div>
+            <div>写入文件：<span :class="kbLayoutResult.createdFiles.length ? '' : 'text-muted'">{{ kbLayoutResult.createdFiles.join('、') || '（已存在，跳过）' }}</span></div>
+            <div>迁移旧文件：<span :class="kbLayoutResult.movedFiles.length ? '' : 'text-muted'">{{ kbLayoutResult.movedFiles.length ? kbLayoutResult.movedFiles.join('、') : '（无旧位置文件，跳过）' }}</span></div>
+          </div>
         </div>
       </div>
 
@@ -1434,6 +1447,21 @@ async function removeLib(lib: any) {
   await loadProjects();
   kbFlash('✅ 已删除「' + lib.name + '」');
 }
+
+// ===== qihang-work AI 工作区初始化 =====
+const kbLayoutBusy = ref(false);
+const kbLayoutResult = ref<any>(null);
+async function ensureLayout() {
+  kbLayoutBusy.value = true;
+  kbLayoutResult.value = null;
+  try {
+    kbLayoutResult.value = await API.kb.ensureLayout();
+  } catch (e: any) {
+    kbLayoutResult.value = { ok: false, error: e?.message || String(e) };
+  } finally {
+    kbLayoutBusy.value = false;
+  }
+}
 async function loadSchedulerStatus() {
   try { const s = await API.service.status(); schedulerRunning.value = s.scheduler; } catch {}
 }
@@ -2136,6 +2164,10 @@ onMounted(async () => {
 .kb-lib-dir { font-size: 11px; word-break: break-all; }
 .kb-lib-count { font-size: 11px; white-space: nowrap; }
 .kb-lib-actions { display: flex; gap: 8px; flex-shrink: 0; }
+.kb-layout-result { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 12px; line-height: 1.9; }
+.kb-layout-summary { font-weight: 600; font-size: 13px; word-break: break-all; }
+.kb-layout-detail { margin-top: 4px; color: var(--text-secondary, #9aa1a9); word-break: break-all; }
+.kb-layout-detail > div { white-space: normal; }
 .llm-empty-icon { font-size: 32px; margin-bottom: 8px; }
 .llm-provider-table { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
 .llm-provider-thead {

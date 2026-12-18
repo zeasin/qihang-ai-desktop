@@ -3,11 +3,14 @@
  * 内容四块：昨日 AI 工具动态（只取昨日时间窗内的消息，不用会话累计摘要）+ 昨日笔记库动态（日期命名的当日文档摘录，
  * 长期维护文档只记「有改动」不喂正文）+ 昨日工单动态（新建/流转/完结）+ 今日待办（实时）。
  * 笔记库内容由笔记库子助手读原文摘录提炼，不进会话分片；子助手失败时原文摘录直接降级给主汇总。
- * 策略：按「昨日日期」缓存（内存 + 重启后从落盘文件恢复）；当天首次生成后落盘笔记库「日报/AI活动/<昨日日期>.md」并推送飞书一次；
+ * 策略：按「昨日日期」缓存（内存 + 重启后从落盘文件恢复）；当天首次生成后落盘笔记库
+ * 「qihang-work/简报/<昨日日期>-<设备名>.md」并推送飞书一次（按设备分文件：两台设备各自生成的同日
+ * 简报内容天然不同，分文件落盘互不覆盖，跨设备同步时不冲突）；
  * 手动刷新重新生成并覆盖落盘文件（不重推，防刷屏）。昨日无任何 AI 会话、文档更新与工单动态时不调 AI。
  * 所有时间取本机本地时间（禁止 UTC 转换）。
  */
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import * as appConfig from '../services/app-config';
 import * as db from '../services/database';
@@ -20,6 +23,7 @@ import { flushRoundClosures } from './radar-digest';
 import { distillProjectMemories, radarFollowups } from './radar-project-memory';
 import { generateWithPi } from '../services/ai-tools';
 import { pickTodayTodos, renderTodoCandidates, type PickedTodo, type TodoContextDoc } from './todo-picker';
+import { BRIEFS_DIR } from './note-layout';
 import logger from '../services/logger';
 
 const SHARD_THRESHOLD = 20;    // 昨日会话超过该数量后分片（文档走笔记库子助手，不计入分片）
@@ -30,7 +34,17 @@ const NOTE_TOTAL_CHARS = 16_000;    // 笔记摘录总预算（篇数极多时�
 const NOTE_SUMMARY_CHARS = 4000;    // 笔记库子助手输出并入主汇总的上限
 const PER_MSG_CHARS = 200;     // 会话首条用户消息截断
 const BRIEF_TIMEOUT_MS = 120_000;
-const SAVE_DIR = '日报/AI活动';
+const SAVE_DIR = BRIEFS_DIR;
+
+/** 设备名（文件名清洗版）：简报按「日期-设备」分文件，多设备各自生成不冲突 */
+function deviceTag(): string {
+  try {
+    return String(os.hostname() || '本机')
+      .replace(/[\\/:*?"<>|\r\n\t\s]/g, '-')
+      .replace(/^[.\-]+|[.\-]+$/g, '')
+      .slice(0, 30) || '本机';
+  } catch { return '本机'; }
+}
 
 let cacheDate = '';
 let cacheBrief = '';
@@ -273,21 +287,21 @@ function collectTodayTodos(digest: any, contextDocs: TodoContextDoc[], activeSin
   const s = picked.stats;
   const dropped = s.droppedDone + s.droppedStale + s.droppedArchive + s.droppedDup;
   logger.info(
-    '[RadarBrief] 今日待办筛选：扫描 %s 条未完成条目 → 保留 %s 条（剔除 已完结 %s / 过时 %s / 归档 %s / 重复 %s），取前 %s 条给 AI',
-    s.total, s.kept, s.droppedDone, s.droppedStale, s.droppedArchive, s.droppedDup, picked.items.length,
+    '[RadarBrief] 今日待办筛选：扫描 %s 条未完成条目 → 保留 %s 条（剔除 已完结 %s / App生成 %s / 过时 %s / 归档 %s / 重复 %s），取前 %s 条给 AI',
+    s.total, s.kept, s.droppedDone, s.droppedApp, s.droppedStale, s.droppedArchive, s.droppedDup, picked.items.length,
   );
   return { items: picked.items, dropped };
 }
 
-/** 落盘：默认笔记库「日报/AI活动/YYYY-MM-DD.md」，路径收敛在项目目录内 */
+/** 落盘：默认笔记库「qihang-work/简报/YYYY-MM-DD-<设备名>.md」，路径收敛在项目目录内 */
 function saveToNote(brief: string, dk: string): { ok: boolean; rel?: string; error?: string } {
   try {
     const proj = db.project.getDefault() || (db.project.list() as any[])[0] || null;
     if (!proj?.dir || !fs.existsSync(proj.dir)) return { ok: false, error: '没有可用的笔记库' };
-    const abs = path.resolve(proj.dir, SAVE_DIR, `${dk}.md`);
+    const abs = path.resolve(proj.dir, SAVE_DIR, `${dk}-${deviceTag()}.md`);
     if (!abs.startsWith(path.resolve(proj.dir))) return { ok: false, error: '非法路径' };
     fs.mkdirSync(path.dirname(abs), { recursive: true });
-    fs.writeFileSync(abs, `# 昨日简报 · ${dk}\n\n> 由 AI 汇总生成于 ${dateKey()} ${timeLabel()}；刷新今天页会重新生成并覆盖本文件。\n\n${brief}\n`, 'utf-8');
+    fs.writeFileSync(abs, `# 昨日简报 · ${dk}\n\n> 由 AI 汇总生成于 ${dateKey()} ${timeLabel()}（设备：${deviceTag()}）；刷新今天页会重新生成并覆盖本文件。\n\n${brief}\n`, 'utf-8');
     const rel = path.relative(proj.dir, abs).replace(/\\/g, '/');
     return { ok: true, rel };
   } catch (e: any) {
@@ -317,14 +331,20 @@ async function pushFeishu(brief: string, dk: string): Promise<{ ok: boolean; err
 
 /**
  * 从落盘文件恢复缓存（App 重启后内存缓存清空，避免重复调 AI）。
+ * 优先读本设备文件「<日期>-<设备名>.md」；迁移/旧格式文件「<日期>.md」兜底。
  * 文件格式：首行 `# 标题`，引用行 `> ...生成于 <时间>...`，其后为简报正文。
  */
 function loadBriefFromFile(dk: string): { brief: string; generatedAt: string } | null {
   try {
     const proj = db.project.getDefault() || (db.project.list() as any[])[0] || null;
     if (!proj?.dir || !fs.existsSync(proj.dir)) return null;
-    const abs = path.resolve(proj.dir, SAVE_DIR, `${dk}.md`);
-    if (!abs.startsWith(path.resolve(proj.dir)) || !fs.existsSync(abs)) return null;
+    const dir = path.resolve(proj.dir, SAVE_DIR);
+    const candidates = [path.resolve(dir, `${dk}-${deviceTag()}.md`), path.resolve(dir, `${dk}.md`)];
+    let abs: string | null = null;
+    for (const c of candidates) {
+      if (c.startsWith(path.resolve(proj.dir)) && fs.existsSync(c)) { abs = c; break; }
+    }
+    if (!abs || !fs.existsSync(abs)) return null;
     const lines = fs.readFileSync(abs, 'utf-8').split('\n');
     let genAt = '';
     let i = 0;

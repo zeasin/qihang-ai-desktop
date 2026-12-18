@@ -207,6 +207,11 @@ export class RadarDb {
 
   get conn(): DatabaseSync { return this.db; }
 
+  /** 关闭连接（一次性读写连接用完即关；主进程只读连接与 worker 写入连接不调它） */
+  close(): void {
+    try { this.db.close(); } catch { /* 已关闭 */ }
+  }
+
   /**
    * FTS5 结构自愈。
    *

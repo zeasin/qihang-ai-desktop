@@ -8,7 +8,7 @@
  *   - 只读 radar.db 的只读连接 + 写回走 worker 写入端（与摘要同模式），不出机器。
  * 去重：radar_project_memory 记录每个项目上次蒸馏覆盖的定稿数与最新闭合时间，
  * 两者都没变（该项目没有新定稿）就跳过，避免每天重复调 AI 重写同一份档案。
- * 落盘：默认笔记库「AI活动/项目/<项目名>.md」，按项目名幂等覆盖。
+ * 落盘：默认笔记库「qihang-work/项目/<项目名>.md」，按项目名幂等覆盖。
  * 触发：昨日简报生成前的轮次闭合之后（此时昨日定稿刚落库，档案吃得到最新一轮）。
  */
 import * as fs from 'node:fs';
@@ -18,10 +18,11 @@ import * as db from '../services/database';
 import { agentRadar } from '../services/agent-radar';
 import { generateWithPi } from '../services/ai-tools';
 import { sanitizeName } from './radar-note-save';
+import { PROJECTS_DIR, SESSIONS_DIR } from './note-layout';
 import logger from '../services/logger';
 
 /** 项目档案落盘目录（知识库「项目记忆」页枚举同一目录） */
-export const MEMORY_SAVE_DIR = 'AI活动/项目';
+export const MEMORY_SAVE_DIR = PROJECTS_DIR;
 const SAVE_DIR = MEMORY_SAVE_DIR;
 const MIN_SCORE = 3;            // 与会话摘要门槛一致
 const MAX_ROUNDS = 40;          // 进 AI 的轮次上限（按闭合时间取最近）
@@ -44,7 +45,7 @@ function dateLabel(ts: number): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-/** 落盘：默认笔记库「AI活动/项目/<项目名>.md」，按文件名幂等覆盖 */
+/** 落盘：默认笔记库「qihang-work/项目/<项目名>.md」，按文件名幂等覆盖 */
 function saveMemoryNote(name: string, content: string): { ok: boolean; rel?: string; skipped?: string; error?: string } {
   const body = String(content || '').trim();
   if (!body) return { ok: false, skipped: '空档案' };
@@ -194,7 +195,7 @@ export function radarFollowups(windowDays = 7, limit = 60): Array<{ text: string
         out.push({
           text: seg.slice(0, 80),
           date: r.closedAt || 0,
-          file: `AI活动/会话/${String(r.title || r.sessionId || '').replace(/\s+/g, ' ').slice(0, 30)}`,
+          file: `${SESSIONS_DIR}/${String(r.title || r.sessionId || '').replace(/\s+/g, ' ').slice(0, 30)}`,
         });
       }
       if (out.length >= limit * 2) break;
