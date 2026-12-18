@@ -260,6 +260,26 @@ function createWindow() {
     resolveWindowReady?.();
     resolveWindowReady = null;
   });
+  // 渲染层故障观测与自愈：白屏的根因几乎都在这里（渲染进程崩溃 / chunk 加载失败）。
+  // 这些事件不进 console，必须显式监听，否则日志里永远看不到白屏原因。
+  mainWindow!.webContents.on('render-process-gone', (_e, details) => {
+    logger.error('[Renderer] render-process-gone: reason=%s exitCode=%s', details.reason, details.exitCode);
+    // 崩溃后白屏不会自愈，自动重载恢复（killed/clean-exit 除外）
+    if (details.reason !== 'killed' && details.reason !== 'clean-exit' && mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.reload();
+    }
+  });
+  mainWindow!.webContents.on('unresponsive', () => {
+    logger.error('[Renderer] 页面无响应（可能卡死）');
+  });
+  mainWindow!.webContents.on('did-fail-load', (_e, errorCode, errorDescription, validatedURL) => {
+    logger.error('[Renderer] did-fail-load: %s %s (%s)', errorCode, errorDescription, validatedURL);
+  });
+  mainWindow!.webContents.on('console-message', (details: any) => {
+    // Electron 新版为单参数 details（level 为字符串）；只记 error 级（动态 import 失败、未捕获异常），避免刷屏
+    const level = details?.level;
+    if (level === 'error' || level === 3) logger.error('[Renderer console] %s', details?.message);
+  });
   // 无边框窗口：把最大化状态推给前端标题栏按钮（切换 □ / ❐ 图标）
   mainWindow.on('maximize', () => mainWindow?.webContents.send('win:maximized', true));
   mainWindow.on('unmaximize', () => mainWindow?.webContents.send('win:maximized', false));

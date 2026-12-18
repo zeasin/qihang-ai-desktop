@@ -126,35 +126,47 @@
     </div>
 
     <div v-else class="dashboard">
-      <!-- ① 近 14 天活跃（纯本地聚合，零 AI） -->
-      <div class="section" v-if="usageTotal > 0">
+      <!-- ① 近 14 天活跃（纯本地聚合，零 AI）。框架始终渲染，数据延迟填充，避免启动时整块插入闪动 -->
+      <div class="section">
         <div class="sec-title">
           <i class="bar"></i>近 14 天活跃
-          <span class="sec-note">近 14 天消息 {{ usageTotal }} 条 · 会话 {{ usageSessions }} 个（按消息时间统计）</span>
+          <span class="sec-note" v-if="usageLoaded && usageTotal > 0">近 14 天消息 {{ usageTotal }} 条 · 会话 {{ usageSessions }} 个（按消息时间统计）</span>
+          <span class="sec-note" v-else-if="!usageLoaded">统计加载中…</span>
+          <span class="sec-note" v-else>近 14 天暂无采集数据</span>
         </div>
         <div class="usage-grid">
           <div class="usage-block">
             <div class="ub-label">每日活跃</div>
             <div class="ub-rows">
-              <div v-for="d in usageDaily" :key="d.date" class="ub-row" :title="d.date + '：' + d.messages + ' 条消息 · ' + d.sessions + ' 个会话'">
-                <span class="ub-date">{{ d.date.slice(5) }}</span>
-                <div class="ub-bar"><i :style="{ width: d.pct + '%' }"></i></div>
-                <span class="ub-num">{{ d.messages }}</span>
+              <template v-if="usageLoaded">
+                <div v-for="d in usageDaily" :key="d.date" class="ub-row" :title="d.date + '：' + d.messages + ' 条消息 · ' + d.sessions + ' 个会话'">
+                  <span class="ub-date">{{ d.date.slice(5) }}</span>
+                  <div class="ub-bar"><i :style="{ width: d.pct + '%' }"></i></div>
+                  <span class="ub-num">{{ d.messages }}</span>
+                </div>
+              </template>
+              <!-- 骨架行：与真实行同构同高，数据到位后原位替换，不撑版 -->
+              <div v-else v-for="i in 14" :key="i" class="ub-row ub-skeleton">
+                <span class="ub-date">&nbsp;</span>
+                <div class="ub-bar"><i style="width: 100%"></i></div>
+                <span class="ub-num">&nbsp;</span>
               </div>
             </div>
           </div>
           <div class="usage-block">
             <div class="ub-label">活跃时段（本地时间）</div>
-            <div class="ub-hours">
-              <div v-for="(c, h) in usage.hours" :key="h" class="ub-hour" :title="h + ' 点 · ' + c + ' 条消息'">
-                <i :style="{ height: hourPct(c as number) + '%' }"></i>
+            <div class="ub-hours" :class="{ 'ub-skeleton': !usageLoaded }">
+              <div v-for="(c, h) in usage.hours" :key="h" class="ub-hour" :title="usageLoaded ? h + ' 点 · ' + c + ' 条消息' : ''">
+                <i :style="{ height: (usageLoaded ? hourPct(c as number) : 2) + '%' }"></i>
               </div>
             </div>
             <div class="ub-hour-axis"><span>0</span><span>6</span><span>12</span><span>18</span><span>23</span></div>
-            <div class="ub-label" style="margin-top: 10px;">各工具分布</div>
-            <div class="ub-tools">
-              <span v-for="t in usage.tools.slice(0, 8)" :key="t.tool" class="ub-tool">{{ toolLabel(t.tool) }} {{ t.messages }}</span>
-            </div>
+            <template v-if="usageLoaded && usage.tools.length">
+              <div class="ub-label" style="margin-top: 10px;">各工具分布</div>
+              <div class="ub-tools">
+                <span v-for="t in usage.tools.slice(0, 8)" :key="t.tool" class="ub-tool">{{ toolLabel(t.tool) }} {{ t.messages }}</span>
+              </div>
+            </template>
           </div>
         </div>
       </div>
@@ -247,6 +259,7 @@ const cards = ref<any[]>([]);
 const sessions = ref<any[]>([]);
 const resumeCards = ref<any[]>([]);
 const usage = ref<any>({ daily: [], tools: [], hours: new Array(24).fill(0) });
+const usageLoaded = ref(false); // 用量接口已返回（无论有无数据），用于骨架→实数据原位切换
 const scanning = ref(false);
 const toggling = ref(false);
 
@@ -454,7 +467,9 @@ function cardState(c: any): string {
 }
 function cardBadgeClass(c: any): string {
   const s = cardState(c);
-  return s === 'run' || s === 'just' ? 'badge-success' : 'badge-gray';
+  if (s === 'run' || s === 'just') return 'badge-success';
+  if (s === 'notinstalled') return 'badge-warning';
+  return 'badge-gray';
 }
 function cardBadgeText(c: any): string {
   const s = cardState(c);
@@ -516,13 +531,21 @@ async function loadStatus() {
 async function loadDashboard() {
   try {
     const d = await API.radar.dashboard();
-    cards.value = mergeToolStates(d.cards || [], d.toolStates || []);
+    // 卡片排序：先按固定默认顺序（常用工具在前），未列出的工具跟随其后；未安装的统一排到最后
+    const TOOL_ORDER = ['claude-code', 'codex', 'opencode', 'pi', 'dsh', 'trae', 'qoder', 'zcode'];
+    const rank = (c: any) => {
+      const i = TOOL_ORDER.indexOf(c.tool);
+      return (c.installed === false ? 1000 : 0) + (i === -1 ? 100 : i);
+    };
+    const merged = mergeToolStates(d.cards || [], d.toolStates || []);
+    cards.value = [...merged].sort((a: any, b: any) => rank(a) - rank(b));
     sessions.value = d.sessions || [];
   } catch { /* 静默 */ }
   // 断点续接卡片：独立拉取，失败不挡仪表盘
   try { resumeCards.value = (await API.radar.resume()) || []; } catch { resumeCards.value = []; }
-  // 用量统计：独立拉取，失败不挡仪表盘
+  // 用量统计：独立拉取，失败不挡仪表盘；拿到结果（或失败）后撤掉骨架
   try { usage.value = (await API.radar.usage(14)) || usage.value; } catch { /* 静默 */ }
+  usageLoaded.value = true;
 }
 
 // ========== 交互 ==========
@@ -814,6 +837,10 @@ onUnmounted(() => {
 .ub-hour { flex: 1; height: 100%; display: flex; align-items: flex-end; }
 .ub-hour i { display: block; width: 100%; background: var(--primary); opacity: 0.75; border-radius: 2px 2px 0 0; min-height: 2px; }
 .ub-hour-axis { display: flex; justify-content: space-between; font-family: var(--font-mono); font-size: 10px; color: var(--text-muted); margin-top: 3px; }
+/* 骨架态：同构占位 + 呼吸动画，数据到位后原位替换，版面不跳动 */
+.ub-skeleton .ub-bar i,
+.ub-skeleton.ub-hours .ub-hour i { background: var(--hover); animation: ub-breathe 1.4s ease-in-out infinite; }
+@keyframes ub-breathe { 0%, 100% { opacity: 0.45; } 50% { opacity: 1; } }
 .ub-tools { display: flex; flex-wrap: wrap; gap: 6px; }
 .ub-tool {
   font-size: 11px;

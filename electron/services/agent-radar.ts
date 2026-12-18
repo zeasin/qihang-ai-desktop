@@ -15,6 +15,7 @@ import * as fs from 'fs';
 import * as appConfig from './app-config';
 import logger from './logger';
 import { ALL_TOOLS, ensureDataDir, radarDataDir, type RadarConfig } from '../radar/radar-config';
+import { defaultCollectors } from '../radar/collectors/registry';
 import { RadarDb, dbPath, type SessionRow, type NoteImportEntry } from '../radar/radar-db';
 import type { RoundStat } from '../radar/radar-ingest';
 import type { StateEvent } from '../radar/radar-monitor';
@@ -401,20 +402,34 @@ class AgentRadarService {
   }
 
   /** 工具状态清单（雷达页卡片三态用）：启用集（config 口径，与 defaultCollectors 一致）
-   *  + 最近采集轮回报的 installed/sourcePath；无回报数据（首轮未跑完）时按已安装处理，避免误标 */
+   *  + 最近采集轮回报的 installed/sourcePath；首轮未跑完无回报数据时，主进程同步探测一次
+   *  （sourceStatus 只是 fs.existsSync 级别的检查，代价可忽略），避免未安装工具开局被误标已安装 */
   private toolStates(): { tool: string; enabled: boolean; installed: boolean; sourcePath: string }[] {
     const cfgTools = String(appConfig.getConfig('agentRadarTools') || '')
       .split(',').map((s) => s.trim()).filter(Boolean)
       .filter((t) => (ALL_TOOLS as readonly string[]).includes(t));
     const enabled = new Set(cfgTools.length ? cfgTools : [...ALL_TOOLS]);
     const round = new Map((this.lastRound?.tools || []).map((t) => [t.tool, t]));
+    let probe: Map<string, { installed: boolean; path: string }> | null = null;
     return [...ALL_TOOLS].map((tool) => {
       const stat = round.get(tool);
+      if (stat) {
+        return { tool, enabled: enabled.has(tool), installed: stat.installed !== false, sourcePath: stat.sourcePath || '' };
+      }
+      if (!probe) {
+        probe = new Map();
+        try {
+          for (const c of defaultCollectors(buildConfig())) {
+            try { const st = c.sourceStatus?.(); if (st) probe.set(c.tool, st); } catch { /* 单工具探测失败跳过 */ }
+          }
+        } catch { /* 探测整体失败则全部按已安装兜底 */ }
+      }
+      const p = probe.get(tool);
       return {
         tool,
         enabled: enabled.has(tool),
-        installed: stat ? stat.installed !== false : true,
-        sourcePath: stat?.sourcePath || '',
+        installed: p ? p.installed : true,
+        sourcePath: p?.path || '',
       };
     });
   }
