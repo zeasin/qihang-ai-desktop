@@ -226,7 +226,7 @@ export function kbServerStatus() {
     lastError,
     notesIndexed: countNotes(),
     tools: [
-      'search', 'get_note', 'list_notes', 'get_session', 'recent_sessions',
+      'search', 'get_note', 'list_notes', 'get_session', 'recent_sessions', 'search_rounds',
       'memory_overview', 'memory_read', 'memory_search', 'memory_write',
       'memory_note', 'memory_notes_recent', 'memory_handoff',
       'recent_activity', 'project_list', 'user_memory_write', 'user_memory_read',

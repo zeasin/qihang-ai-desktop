@@ -4,9 +4,9 @@
 
 ## 开发环境
 
-- Node.js 18+
+- Node.js **22.19 或更高**（pi agent SDK 的硬性要求；Electron 39 内置的 Node 也满足）
 - Git
-- 可选：Ollama（本地嵌入模型）
+- 可选：Ollama（本地对话模型）
 
 ## 常用命令
 
@@ -15,9 +15,12 @@ npm install             # 安装依赖
 npm run dev             # 编译主进程 + 前端 + 启动应用（开发模式）
 npm run dev:web         # 仅启动 Vite 前端开发服务器（纯浏览器预览）
 npm run compile:electron  # 编译 Electron 主进程（TS → dist-electron）
+npm run test:router     # 飞书消息路由单元测试（要先 compile:electron）
 npm run build           # 完整打包（前端 + 主进程 + electron-builder）
 npm run build:web       # 仅构建前端产物
 ```
+
+`npm run test:router` 跑的是 `scripts/test-feishu-router.cjs`，它直接读 `dist-electron/` 里的编译产物，所以改完代码要先用当前代码编译一遍；全部断言通过时退出码为 0。
 
 ## 代码约定
 
@@ -29,9 +32,11 @@ npm run build:web       # 仅构建前端产物
 ## 提交 PR 前的检查清单
 
 - [ ] 改动通过 `npm run compile:electron` 与 `npm run build:web`
+- [ ] 改到 `electron/services/feishu-router.ts` 或飞书消息处理时，`npm run test:router` 全部通过
+- [ ] 改到检索逻辑（`electron/kb/`、`electron/radar/radar-ask.ts`）时，`node eval/run-eval.cjs` 在改动前后各跑一次，确认没有退化。它可以指定编译目录，不必占用正在运行的开发版，用法见脚本头注释
 - [ ] 未引入新的敏感信息（API Key、个人路径等）
+- [ ] 影响用户可见行为的改动写进了 `docs/更新日志.md` 最上方的「未发布」区
 - [ ] 新功能在 README 中有对应说明（如有需要）
-- [ ] 涉及飞书/定时任务的改动尽量补冒烟验证（参考 `dist-electron/electron/services/` 下模块的可测试性）
 
 ## 新增依赖的注意点
 
@@ -41,7 +46,7 @@ npm run build:web       # 仅构建前端产物
 
 ## 分支与提交
 
-- 直接向 `main` 提 PR 即可。
+- 直接向 `master` 提 PR 即可。
 - 提交信息建议用一句简明中文概括，如 `feat: 支持飞书任务指令`、`fix: 修复定时任务重复触发`。
 
 ## 协议

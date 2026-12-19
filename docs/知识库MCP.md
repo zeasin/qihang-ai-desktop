@@ -9,14 +9,15 @@
 | 数据来源 | 内容 | 索引方式 |
 |---|---|---|
 | 笔记库 | 各「笔记」类型项目下的 `.md` 文件 | `kb_note_fts`（FTS5 trigram，中文免分词） |
-| 外部 AI 会话 | 雷达已采集的 Claude Code / Codex / Trae / Qoder / opencode / DSH / pi 会话与 AI 摘要 | `radar.db` 只读（消息级 FTS + 会话标题/摘要） |
+| 外部 AI 会话 | 雷达已采集的 Claude Code / Codex / Trae / Qoder / opencode / DSH / pi 等会话、AI 摘要与轮次定稿 | `radar.db` 只读（消息级 FTS + 会话标题/摘要 + 轮次定稿） |
 | 应用内对话 | 工作台自己的对话消息 | `chat_message_fts`（触发器自动同步） |
 
 > 历史报告/模块分析数据源（`ai_analysis` 表）已于 2026-12-18 退役：写入方全部下线（综合日报下线、周报改落笔记库 `qihang-work/周报/`），`search` 的 `reports` scope 一并移除。
 
-知识检索工具全部**只读**；记忆工具（迁移自 mcp4j/ProjectMemory，2026-12-15）可读写：
-长期记忆（用户级/项目级）以笔记库 md 为权威（`用户记忆.md`、`项目记忆/<项目名>.md`），
-过程数据（随手记/交接/活动时间线）存工作台 SQLite（`pm_entries` / `pm_activity`）。
+知识检索工具（6 个）全部**只读**；记忆工具（迁移自 mcp4j/ProjectMemory，2026-12-15）可读写：
+长期记忆（用户级/项目级）与过程记忆（随手记/交接摘要）都以笔记库 md 为权威，
+位于 `qihang-work/` 下的 `用户记忆.md`、`项目记忆/<项目名>.md`、`过程记忆/<项目名>.md`；
+只有跨项目活动时间线存工作台 SQLite（`pm_activity`）。
 
 ## 2. 启动与配置
 
@@ -33,7 +34,7 @@
 | `kbMcpPort` | `"8792"` | 仅本机监听 |
 | `kbMcpToken` | `""` | 为空时首次启动自动生成 |
 
-## 3. 工具说明
+## 3. 工具说明（6 个只读检索工具）
 
 ### `search` —— 统一检索
 
@@ -75,23 +76,52 @@
 最近 N 天（默认 7）活跃的外部 AI 会话（含摘要截断）。
 2026-12-15 记忆工具并入本服务后由 `recent_activity` 改名而来，`recent_activity` 现在是记忆工具（跨项目活动时间线）。
 
+### `search_rounds(query, limit?)`
+
+在「轮次定稿」中检索关键词。定稿是已闭合工作轮次的 AI 摘要卡（做了什么 / 关键决策 / 涉及文件 / 结果与遗留），比暂存摘要可信、比原始消息精炼；问「之前怎么做的 X / 某件事的结论 / 上次遗留了什么」时优先用它。
+
+| 参数 | 说明 |
+|---|---|
+| `query` | 检索关键词（至少 2 个字符，匹配定稿摘要与会话标题） |
+| `limit` | 返回条数上限，默认 6，最大 20 |
+
+返回示例：
+
+```json
+{
+  "total": 1,
+  "records": [
+    {
+      "ref": "radar:claude-code:abc123",
+      "tool": "claude-code",
+      "title": "优化雷达摘要",
+      "project": "D:/projects/qihang-ai-desktop",
+      "closed_at": "2026-12-18 21:04",
+      "summary": "…"
+    }
+  ]
+}
+```
+
+命中后可用 `get_session`（`session_id` 取 `ref` 末段）读全会话；项目级总览可用 `search` / `get_note` 读笔记库 `qihang-work/项目/<项目名>.md`。
+
 ## 3.1 记忆工具（11 个，迁移自 mcp4j/ProjectMemory）
 
 工具名与参数和原 ProjectMemory 服务（localhost:8090，已退役）完全一致，agents 会话规则零改动：
 
 | 工具 | 说明 | 存储 |
 |---|---|---|
-| `memory_overview(projectRoot)` | 项目记忆总览，按名称分组预览 | md + SQLite |
-| `memory_read(projectRoot, name?)` | 读记忆全文，同名记录新→旧 | md + SQLite |
-| `memory_search(projectRoot, keyword)` | 关键词全文搜索，返回 名称:行号:内容 | md + SQLite |
-| `memory_write(projectRoot, name, content)` | 写一条项目记忆（同名追加，不覆盖） | 笔记库 `项目记忆/<项目名>.md` |
-| `memory_note(projectRoot, content, agent?)` | 随手记一条过程笔记（只追加） | SQLite `pm_entries` |
-| `memory_notes_recent(projectRoot, limit?)` | 读最近过程笔记 | SQLite `pm_entries` |
-| `memory_handoff(projectRoot, done, next, agent?)` | 会话交接 + 登记全局活动 | SQLite `pm_entries` + `pm_activity` |
+| `memory_overview(projectRoot)` | 项目记忆总览，按名称分组预览 | 笔记库 md（长期 + 过程记忆） |
+| `memory_read(projectRoot, name?)` | 读记忆全文，同名记录新→旧 | 笔记库 md（长期 + 过程记忆） |
+| `memory_search(projectRoot, keyword)` | 关键词全文搜索，返回 名称:行号:内容 | 笔记库 md（长期 + 过程记忆） |
+| `memory_write(projectRoot, name, content)` | 写一条项目记忆（同名追加，不覆盖） | 笔记库 `qihang-work/项目记忆/<项目名>.md` |
+| `memory_note(projectRoot, content, agent?)` | 随手记一条过程笔记（只追加） | 笔记库 `qihang-work/过程记忆/<项目名>.md` |
+| `memory_notes_recent(projectRoot, limit?)` | 读最近过程笔记 | 笔记库 `qihang-work/过程记忆/<项目名>.md` |
+| `memory_handoff(projectRoot, done, next, agent?)` | 会话交接 + 登记全局活动 | 笔记库 `qihang-work/过程记忆/<项目名>.md` + SQLite `pm_activity` |
 | `recent_activity(limit?)` | 跨项目最近活动时间线（新→旧） | SQLite `pm_activity` |
-| `project_list()` | 登记过的项目盘点 | SQLite `pm_activity` |
-| `user_memory_write(name, content)` | 用户级全局记忆，同名整节替换 | 笔记库 `用户记忆.md` |
-| `user_memory_read(name?)` | 读用户级记忆 | 笔记库 `用户记忆.md` |
+| `project_list()` | 登记过的项目盘点 | SQLite `pm_activity` + 过程记忆文件 |
+| `user_memory_write(name, content)` | 用户级全局记忆，同名整节替换 | 笔记库 `qihang-work/用户记忆.md` |
+| `user_memory_read(name?)` | 读用户级记忆 | 笔记库 `qihang-work/用户记忆.md` |
 
 路径归一对齐原 Java 版 RootPaths：Windows 盘符路径统一小写正斜杠，迁移数据路径无缝沿用。
 

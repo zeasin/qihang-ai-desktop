@@ -98,9 +98,16 @@ check('单项目时 /项目 → 切到它', singleCmd.projectId, 9);
 check('单项目时 /项目 → 无正文', singleCmd.cleanText, '');
 
 console.log('\n[7] 待指派正文暂存');
+// takePendingBody 返回 { text, images? }：待指派的正文连同随行图片一起取走
 router.stashPendingBody('c8', '帮我看下库存');
-check('暂存后可取回', router.takePendingBody('c8'), '帮我看下库存');
+check('暂存后可取回（正文对象）', router.takePendingBody('c8'), { text: '帮我看下库存' });
 check('取一次后即清空', router.takePendingBody('c8'), null);
+router.stashPendingBody('c8i', '看下这张图', [{ image_key: 'img_1' }]);
+check('随行图片一起取回', router.takePendingBody('c8i'), { text: '看下这张图', images: [{ image_key: 'img_1' }] });
+router.stashPendingBody('c8o', '', [{ image_key: 'img_2' }]);
+check('只有图片没有正文也能暂存', router.takePendingBody('c8o'), { text: '', images: [{ image_key: 'img_2' }] });
+router.stashPendingBody('c8z', '');
+check('空正文且无图片不暂存', router.takePendingBody('c8z'), null);
 router.stashPendingBody('c8b', '帮我看下库存');
 check('hasPendingBody 能看到', router.hasPendingBody('c8b'), true);
 router.takePendingBody('c8b');

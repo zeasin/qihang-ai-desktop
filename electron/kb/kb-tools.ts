@@ -35,7 +35,7 @@ function fmtLocal(ms: number): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
-/** 把 5 个工具注册到 McpServer 实例上（server 层每请求新建实例后调用） */
+/** 把 6 个工具注册到 McpServer 实例上（server 层每请求新建实例后调用） */
 export function registerKbTools(server: any): void {
   server.registerTool(
     'search',
