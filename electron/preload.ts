@@ -186,6 +186,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('project:add', { name, type: type || 'note', dir, description, defaultBranch }),
     update: (id: number, data: unknown) => ipcRenderer.invoke('project:update', { id, data }),
     delete: (id: number) => ipcRenderer.invoke('project:delete', { id }),
+    // 「项目」一级模块（工作区 = 真实项目的代码目录）：登记簿 + 按项目聚合的只读视图
+    workspaces: () => ipcRenderer.invoke('project:workspaces'),
+    candidates: () => ipcRenderer.invoke('project:candidates'),
+    workspaceDetail: (id: number, opts?: { tool?: string; limit?: number; offset?: number }) =>
+      ipcRenderer.invoke('project:workspace:detail', { id, ...(opts || {}) }),
+    saveWorkspace: (data: { id?: number; name: string; aliases: string[]; dirs: string[]; description?: string }) =>
+      ipcRenderer.invoke('project:workspace:save', data),
+    unregisterWorkspace: (id: number) => ipcRenderer.invoke('project:workspace:unregister', { id }),
   },
 
   // Agent

@@ -157,7 +157,75 @@ if (import.meta.env.DEV && !(window as any).electronAPI) {
         },
       };
     })(),
-    project: { list: async () => [{ id: 1, name: '旗舰店运营', dir: 'C:/demo/notes', is_default: 1 }] },
+    project: (() => {
+      // 「项目」一级模块（工作区 = 真实项目的代码目录）的示例数据
+      const now = Date.now();
+      const knowledge = { libId: 8, libName: 'richie_learning_notes' };
+      const workspaces: WorkspaceOverview[] = [
+        {
+          id: 9, name: 'qihang-erp-pro', aliases: ['ERP'], dirs: ['D:/projects/qihang-erp-pro'], localDirs: ['D:/projects/qihang-erp-pro'],
+          description: '', createdAt: '', updatedAt: '', ...knowledge,
+          memory: { rel: 'qihang-work/项目记忆/qihang-erp-pro.md', entries: 12, latestMeta: '2026-12-18 [pi]' },
+          archive: { rel: 'qihang-work/项目/qihang-erp-pro.md', rounds: 36, updatedLabel: '2026-12-18' },
+          sessions: 48, running: 1, lastAt: now - 42 * 60000, lastTitle: '供应商后台登录报错 · 诊断', lastTool: 'zcode', openTickets: 3,
+        },
+        {
+          id: 11, name: 'jby-cloud', aliases: ['金箔雲'], dirs: ['D:/projects/jby-cloud'], localDirs: [],
+          description: '', createdAt: '', updatedAt: '', ...knowledge,
+          memory: { rel: 'qihang-work/项目记忆/金箔雲.md', entries: 4, latestMeta: '2026-12-01 [claude-code]' }, archive: null,
+          sessions: 0, running: 0, lastAt: 0, lastTitle: '', lastTool: '', openTickets: 0,
+        },
+      ];
+      const titles = ['供应商后台登录报错 · 诊断', '订单导出超时修复', '重构库存同步任务', 'POS 提成与电子票据打印需求'];
+      const sessions = Array.from({ length: 48 }, (_, i) => ({
+        tool: i % 4 === 1 ? 'claude-code' : 'zcode', sessionId: 'demo-' + i, projectDir: 'D:/projects/qihang-erp-pro',
+        title: titles[i % 4], messageCount: 48 - i, sourceUpdatedAt: now - i * 3 * 3600000, state: i === 0 ? 'running' : 'idle', frozen: 0,
+        summary: i % 3 === 0 ? '**做了什么**：定位到供应商端登录 token 校验失败，原因是网关时间不同步。' : '',
+        firstUser: '帮我看下供应商后台登录报错', category: i % 3 === 0 ? 'Bug修复' : '', valueScore: i % 5 === 0 ? 4 : 1, origin: 'local',
+      }));
+      return {
+        list: async () => [{ id: 1, name: '旗舰店运营', dir: 'C:/demo/notes', is_default: 1 }],
+        workspaces: async () => ({ ok: true, workspaces }),
+        candidates: async () => ({
+          ok: true,
+          candidates: [
+            // localDirs 为空 = 这台电脑上没有这个目录（「认领」置灰）
+            { name: 'qihangerp-site', dirs: ['D:/projects/qihangerp-site'], localDirs: ['D:/projects/qihangerp-site'], sessions: 123, lastAt: now - 3 * 3600000 },
+            { name: 'mcp4j', dirs: ['D:/projects/mcp4j'], localDirs: [], sessions: 72, lastAt: now - 2 * 86400000 },
+            { name: 'qihang-build-studio', dirs: ['D:/projects/qihang-build-studio'], localDirs: [], sessions: 32, lastAt: now - 5 * 86400000 },
+          ],
+        }),
+        workspaceDetail: async (id: number, opts?: { tool?: string; limit?: number; offset?: number }) => {
+          const w = workspaces.find((x) => x.id === id) || workspaces[0];
+          const all = w.id === 9 ? sessions.filter((s) => !opts?.tool || s.tool === opts.tool) : [];
+          const offset = opts?.offset || 0;
+          const page = all.slice(offset, offset + (opts?.limit || 30));
+          return {
+            ok: true,
+            detail: {
+              ...w, sessionsAll: w.sessions, sessions: all.length, loaded: offset + page.length, sessionsRows: page,
+              tools: w.id === 9 ? [{ tool: 'zcode', count: 36 }, { tool: 'claude-code', count: 12 }] : [],
+              tickets: [{ id: 1, title: '供应商后台登录报错', type: '问题', status: '处理中' }],
+            },
+          };
+        },
+        saveWorkspace: async (data: any) => {
+          const idx = workspaces.findIndex((w) => w.id === data.id);
+          const workspace = {
+            id: data.id || 99, name: data.name, aliases: data.aliases || [], dirs: data.dirs, localDirs: data.dirs, description: data.description || '',
+            createdAt: '', updatedAt: '', ...knowledge, memory: null, archive: null,
+            sessions: 0, running: 0, lastAt: 0, lastTitle: '', lastTool: '', openTickets: 0,
+          };
+          if (idx >= 0) workspaces[idx] = workspace; else workspaces.push(workspace);
+          return { ok: true, workspace };
+        },
+        unregisterWorkspace: async (id: number) => {
+          const idx = workspaces.findIndex((w) => w.id === id);
+          if (idx >= 0) workspaces.splice(idx, 1);
+          return { ok: true };
+        },
+      };
+    })(),
     ticket: {
       data: { list: async () => [], create: async () => 0, update: async () => true, remove: async () => true },
       settings: { get: async () => ({}), save: async () => true },

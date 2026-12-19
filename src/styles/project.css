@@ -1,0 +1,114 @@
+/*
+ * 「项目」一级模块（工作区）共用样式：列表页与详情页共用，类名统一 pj- 前缀。
+ * 卡片 / 徽标 / 小字的尺寸与知识库「记忆」页（ProjectMemoryView）保持一致。
+ */
+
+.pj-view { display: flex; flex-direction: column; gap: 14px; overflow-y: auto; }
+
+/* ===== 页头 ===== */
+.pj-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-shrink: 0; }
+.pj-head-left { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
+.pj-title {
+  font-size: 16px; font-weight: 600; color: var(--text-primary); margin: 0;
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+.pj-sub { font-size: 12px; color: var(--text-muted); margin-top: 3px; line-height: 1.5; }
+.pj-dirs { display: flex; flex-wrap: wrap; gap: 2px 14px; }
+.pj-alias { font-size: 11px; font-weight: 500; padding: 1px 6px; border-radius: 5px; background: var(--primary-soft); color: var(--primary); }
+.pj-actions { display: flex; gap: 8px; flex-shrink: 0; }
+.pj-dim { color: var(--text-muted); }
+
+/* ===== 项目卡片 ===== */
+.pj-list { display: flex; flex-direction: column; gap: 6px; }
+.pj-card {
+  display: flex; align-items: center; gap: 12px; padding: 12px 14px;
+  border: 1px solid var(--border); border-radius: 9px; background: var(--surface);
+  cursor: pointer; transition: border-color 0.15s, background 0.15s;
+}
+.pj-card:hover { border-color: var(--primary); background: var(--primary-soft); }
+.pj-icon {
+  width: 34px; height: 34px; border-radius: 8px; background: var(--primary-soft); color: var(--primary);
+  display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+}
+.pj-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.pj-name-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.pj-name { font-size: 13.5px; color: var(--text-primary); }
+.pj-dir {
+  display: flex; align-items: center; gap: 5px; font-size: 11.5px; font-family: var(--font-mono); color: var(--text-muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.pj-warn { color: var(--warning); }
+.pj-meta { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 11.5px; color: var(--text-muted); }
+.pj-meta b { color: var(--text-secondary); font-weight: 600; }
+.pj-last { font-size: 12px; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pj-arrow { color: var(--text-muted); flex-shrink: 0; }
+
+/* 运行中圆点 */
+.pj-dot {
+  display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 5px;
+  background: var(--text-muted); flex-shrink: 0;
+}
+.pj-dot.run { background: var(--warning); box-shadow: 0 0 0 3px var(--warning-soft); }
+
+/* ===== 候选（雷达里发现、尚未登记） ===== */
+.pj-section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 6px; }
+.pj-sec-title { font-size: 13px; font-weight: 600; color: var(--text-primary); margin: 0; }
+.pj-sec-sub { font-weight: 400; font-size: 11.5px; }
+.pj-cands { display: flex; flex-direction: column; }
+.pj-cand { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-radius: 7px; }
+.pj-cand:hover { background: var(--hover); }
+.pj-cand-info { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 10px; }
+.pj-cand-info > b { font-size: 12.5px; color: var(--text-primary); flex-shrink: 0; }
+
+/* ===== 空态 / 提示 / 更多 ===== */
+.pj-empty {
+  flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  color: var(--text-primary); font-size: 13px; padding: 36px 0;
+}
+.pj-empty.small { flex: none; padding: 16px 0; font-size: 12px; }
+.pj-empty p { margin: 0; }
+.pj-more {
+  align-self: flex-start; border: none; background: none; font: inherit; font-size: 12px; color: var(--text-muted);
+  padding: 6px 4px; border-radius: 6px; cursor: pointer;
+}
+.pj-more:hover:not(:disabled) { color: var(--text-primary); background: var(--hover); }
+.pj-more:disabled { cursor: default; opacity: 0.6; }
+.pj-tip { font-size: 12.5px; flex-shrink: 0; }
+.pj-tip.ok { color: var(--success); }
+.pj-tip:not(.ok) { color: var(--danger); }
+
+/* ===== 详情页：概要条 ===== */
+.pj-kv {
+  display: flex; align-items: center; gap: 16px; flex-wrap: wrap; font-size: 12px; color: var(--text-muted);
+  padding: 8px 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); flex-shrink: 0;
+}
+.pj-kv b { color: var(--text-secondary); }
+.pj-link { cursor: pointer; }
+.pj-link:hover { color: var(--primary); }
+
+/* ===== 详情页：工具筛选 ===== */
+.pj-chips { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.pj-chip {
+  border: 1px solid var(--border); background: none; color: var(--text-secondary); font: inherit; font-size: 12px;
+  padding: 4px 10px; border-radius: 999px; cursor: pointer; transition: border-color 0.15s, color 0.15s, background 0.15s;
+}
+.pj-chip i { font-style: normal; color: var(--text-muted); margin-left: 4px; font-family: var(--font-mono); font-size: 11px; }
+.pj-chip:hover { border-color: var(--primary); color: var(--primary); }
+.pj-chip.on { background: var(--primary-soft); border-color: var(--primary); color: var(--primary); font-weight: 600; }
+
+/* ===== 详情页：真实对话时间线 ===== */
+.pj-tl { display: flex; flex-direction: column; gap: 1px; }
+.pj-row { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 7px; cursor: pointer; min-width: 0; }
+.pj-row:hover { background: var(--hover); }
+.pj-time { font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); width: 100px; flex-shrink: 0; }
+.pj-tool { font-size: 11.5px; color: var(--text-secondary); width: 104px; flex-shrink: 0; display: flex; align-items: center; }
+.pj-row-title {
+  font-size: 12.5px; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  max-width: 42%; flex-shrink: 1; min-width: 120px;
+}
+.pj-row-sub { flex: 1 1 0; min-width: 0; font-size: 11.5px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pj-row-badges { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.pj-tag { font-size: 10px; line-height: 1; padding: 3px 5px; border-radius: 4px; background: var(--hover); color: var(--text-muted); }
+.pj-tag.run { background: var(--primary-soft); color: var(--primary); }
+.pj-tag.star { background: var(--warning-soft); color: var(--warning); }
+.pj-count { font-size: 11px; color: var(--text-muted); font-family: var(--font-mono); min-width: 60px; text-align: right; }

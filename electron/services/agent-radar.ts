@@ -354,10 +354,25 @@ class AgentRadarService {
     return db ? db.browseSessions(scope, opts) : { total: 0, withSummary: 0, rows: [], carried: [] };
   }
 
+  /** 「项目」一级模块：某项目的真实对话（目录精确值由 services/workspace.ts 算好），最近活动倒序分页 */
+  projectSessions(projectDirs: string[], opts: { limit?: number; offset?: number; tool?: string } = {}): {
+    total: number; totalAll: number; running: number; lastAt: number; rows: SessionRow[];
+    tools: Array<{ tool: string; count: number }>;
+  } {
+    const db = this.queryDb();
+    return db ? db.projectSessions(projectDirs, opts) : { total: 0, totalAll: 0, running: 0, lastAt: 0, rows: [], tools: [] };
+  }
+
   /** 项目清单（目录 basename 聚合；junk=临时/探针目录里的伪项目）：速查把问题里的项目名解析成过滤条件、筛选 chip 下拉的数据源 */
   projectIndex(): Array<{ name: string; dirs: string[]; sessions: number; lastAt: number; junk: boolean }> {
     const db = this.queryDb();
     return db ? db.projectIndex() : [];
+  }
+
+  /** 各 project_dir 下有内容的会话数与最近活动（口径同 projectSessions）：「项目」候选列表用 */
+  projectActivity(): Map<string, { sessions: number; lastAt: number }> {
+    const db = this.queryDb();
+    return db ? db.projectActivity() : new Map();
   }
 
   /** 多关键词消息检索（一条 FTS + 一条 LIKE，标出每行命中的词）；scope 限定项目 + 消息时间窗 */

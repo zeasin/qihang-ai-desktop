@@ -10,7 +10,8 @@
     "build:web": "vite build",
     "preview": "vite preview",
     "compile:electron": "tsc -p tsconfig.electron.json",
-    "test:router": "node scripts/test-feishu-router.cjs"
+    "test:router": "node scripts/test-feishu-router.cjs",
+    "test:workspace": "node scripts/test-workspace.cjs"
   },
   "dependencies": {
     "@earendil-works/pi-coding-agent": "1.4.0",

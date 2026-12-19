@@ -29,6 +29,18 @@ const routes = [
     component: () => import('@/views/NewChatView.vue')
   },
   {
+    // 项目（工作区 = 真实项目的代码目录）：登记簿；每个项目的真实对话时间线在详情页。
+    // 知识库负责「记得」，项目负责「动手」——在工作区目录里跑 pi 的项目对话与飞书路由在后续阶段接入。
+    path: '/project',
+    name: 'Project',
+    component: () => import('@/views/ProjectListView.vue')
+  },
+  {
+    path: '/project/:id',
+    name: 'ProjectDetail',
+    component: () => import('@/views/ProjectDetailView.vue')
+  },
+  {
     // 知识库：笔记 + AI 会话 + 问雷达 + 项目记忆 + 统一检索（原「笔记」菜单升级）
     path: '/knowledge',
     component: () => import('@/views/KnowledgeView.vue'),

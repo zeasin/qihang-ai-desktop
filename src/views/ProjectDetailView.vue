@@ -1,0 +1,200 @@
+<!--
+  ProjectDetailView —— 「项目」一级模块 · 详情页（一个项目一页）
+  主体是这个项目的真实对话时间线：雷达采集的各个 AI 编码工具在项目目录（含子目录）里的会话，
+  按最近活动倒序；点一条进入会话详情页看原始记录。这是项目的原始过程，不是知识库里的 AI 摘要。
+  顶部的概要条通往知识库里已经提炼好的东西（项目记忆 / 蒸馏档案）和工单——
+  项目产生对话，对话提炼成知识，知识在下次对话时再带回来。
+  「项目对话」（在工作区目录里跑 pi）在后续阶段接入，届时并入同一条时间线。
+-->
+<template>
+  <div v-if="w" class="page pj-view">
+    <div class="pj-head">
+      <div class="pj-head-left">
+        <button class="btn btn-secondary btn-sm" title="返回项目列表" @click="router.push('/project')">
+          <AppIcon name="chevron-right" :size="13" style="transform: rotate(180deg);" />
+        </button>
+        <div>
+          <h2 class="pj-title">
+            {{ w.name }}
+            <span v-for="a in w.aliases" :key="a" class="pj-alias">{{ a }}</span>
+          </h2>
+          <div class="pj-sub pj-dirs">
+            <span v-for="d in w.dirs" :key="d" class="pj-dir" :title="d">
+              <AppIcon :name="w.localDirs.includes(d) ? 'folder' : 'circle-alert'" :size="12" />
+              <span>{{ shortPath(d) }}</span>
+              <span v-if="!w.localDirs.includes(d)" class="pj-warn">本机没有</span>
+            </span>
+          </div>
+          <div v-if="w.description" class="pj-sub">{{ w.description }}</div>
+        </div>
+      </div>
+      <div class="pj-actions">
+        <button class="btn btn-secondary btn-sm" @click="dialogVisible = true"><AppIcon name="pencil" :size="13" />编辑</button>
+        <button class="btn btn-secondary btn-sm" :disabled="busy" @click="unregister">解除登记</button>
+      </div>
+    </div>
+
+    <!-- 概要条：这个项目有多少真实对话，以及知识库里已经提炼好的东西 -->
+    <div class="pj-kv">
+      <span>真实对话 <b>{{ w.sessionsAll }}</b></span>
+      <span v-if="w.running"><i class="pj-dot run"></i>进行中 <b>{{ w.running }}</b></span>
+      <span v-if="w.memory" class="pj-link" title="在笔记中打开" @click="openNote(w.memory.rel)">
+        项目记忆 <b>{{ w.memory.entries }}</b> 条 ›
+      </span>
+      <span v-if="w.archive" class="pj-link" title="在笔记中打开" @click="openNote(w.archive.rel)">
+        蒸馏档案 <b>{{ w.archive.rounds }}</b> 轮 ›
+      </span>
+      <span class="pj-link" title="前往事项页" @click="router.push('/items')">
+        工单<template v-if="w.openTickets"> · 未完结 <b>{{ w.openTickets }}</b></template> ›
+      </span>
+      <span v-if="!w.memory && !w.archive && !w.tickets.length" class="pj-dim">知识库里还没有这个项目的记忆、档案或工单</span>
+    </div>
+
+    <!-- 工具筛选（一条对话都没有就不显示） -->
+    <div v-if="w.sessionsAll" class="pj-chips">
+      <button class="pj-chip" :class="{ on: !tool }" @click="setTool('')">全部<i>{{ w.sessionsAll }}</i></button>
+      <button
+        v-for="t in w.tools"
+        :key="t.tool"
+        class="pj-chip"
+        :class="{ on: tool === t.tool }"
+        @click="setTool(t.tool)"
+      >{{ toolLabel(t.tool) }}<i>{{ t.count }}</i></button>
+    </div>
+
+    <!-- 真实对话时间线 -->
+    <div class="pj-tl">
+      <div v-for="s in rows" :key="s.tool + '/' + s.sessionId" class="pj-row" @click="openSession(s)">
+        <span class="pj-time">{{ fmtTime(s.sourceUpdatedAt) }}</span>
+        <span class="pj-tool"><i class="pj-dot" :class="{ run: s.state === 'running' }"></i>{{ toolLabel(s.tool) }}</span>
+        <span class="pj-row-title" :title="s.title || s.firstUser">{{ s.title || s.firstUser || '（无标题）' }}</span>
+        <span class="pj-row-sub" :title="s.summary || s.firstUser">{{ firstLine(s.summary || s.firstUser) }}</span>
+        <span class="pj-row-badges">
+          <span v-if="s.state === 'running'" class="pj-tag run">活跃</span>
+          <span v-else-if="s.frozen" class="pj-tag">冻结</span>
+          <span v-if="s.category" class="pj-tag">{{ s.category }}</span>
+          <span v-if="(s.valueScore || 0) >= 3" class="pj-tag star" title="高价值会话">★</span>
+          <span v-if="s.origin === 'file'" class="pj-tag" title="来自笔记库里同步过来的会话摘要（另一台设备上的对话）">他机</span>
+          <span class="pj-count">{{ s.messageCount }} 消息</span>
+        </span>
+      </div>
+      <div v-if="!rows.length && !loading" class="pj-empty small">
+        <p class="pj-dim">{{ tool ? '这个工具下还没有对话' : '雷达里还没有这个项目的对话' }}</p>
+      </div>
+      <button v-if="rows.length < w.sessions" class="pj-more" :disabled="loading" @click="loadMore">
+        {{ loading ? '加载中…' : `加载更多（还有 ${w.sessions - rows.length} 个）` }}
+      </button>
+    </div>
+
+    <WorkspaceDialog :visible="dialogVisible" :workspace="w" @close="dialogVisible = false" @saved="onSaved" />
+  </div>
+
+  <div v-else-if="error" class="page pj-view">
+    <div class="pj-empty">
+      <AppIcon name="circle-alert" :size="28" />
+      <p>{{ error }}</p>
+      <button class="btn btn-secondary btn-sm" @click="router.push('/project')">返回项目列表</button>
+    </div>
+  </div>
+
+  <div v-else class="page pj-view">
+    <div class="pj-empty"><AppIcon name="loader" :size="20" />加载中…</div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
+import AppIcon from '@/components/AppIcon.vue';
+import WorkspaceDialog from '@/components/WorkspaceDialog.vue';
+import { toolLabel, shortPath, fmtTime, firstLine } from '@/utils/workspace';
+import '@/styles/project.css';
+
+const API = window.electronAPI;
+const route = useRoute();
+const router = useRouter();
+
+const PAGE = 30;
+const w = ref<WorkspaceDetail | null>(null);
+const rows = ref<WorkspaceSession[]>([]);
+const tool = ref('');
+const loading = ref(false);
+const error = ref('');
+const busy = ref(false);
+const dialogVisible = ref(false);
+const wsId = computed(() => Number(route.params.id) || 0);
+
+/** 取一页对话；offset > 0 为续拉。请求期间切了项目（wsId 变了）就丢弃这次结果 */
+async function fetchPage(offset: number) {
+  const id = wsId.value;
+  loading.value = true;
+  try {
+    const res = await API.project.workspaceDetail(id, { tool: tool.value || undefined, limit: PAGE, offset });
+    if (id !== wsId.value) return;
+    if (!res?.ok || !res.detail) {
+      error.value = res?.error || '读取失败';
+      w.value = null;
+      return;
+    }
+    error.value = '';
+    w.value = res.detail;
+    rows.value = offset ? [...rows.value, ...res.detail.sessionsRows] : res.detail.sessionsRows;
+  } catch (e: any) {
+    if (id !== wsId.value) return;
+    error.value = '读取失败：' + (e?.message || e);
+    w.value = null;
+  } finally {
+    loading.value = false;
+  }
+}
+
+function setTool(t: string) {
+  if (tool.value === t) return;
+  tool.value = t;
+  fetchPage(0);
+}
+
+function loadMore() {
+  if (w.value) fetchPage(w.value.loaded);
+}
+
+function openSession(s: WorkspaceSession) {
+  router.push({ path: `/radar/session/${encodeURIComponent(s.tool)}/${encodeURIComponent(s.sessionId)}` });
+}
+
+/** 跳笔记视图打开（与知识库「记忆」页同一个入口） */
+function openNote(rel: string) {
+  if (!w.value?.libId) return;
+  router.push({ path: '/knowledge/notes', query: { lib: String(w.value.libId), file: rel } });
+}
+
+async function unregister() {
+  if (!w.value || busy.value) return;
+  const name = w.value.name;
+  if (!confirm(`解除「${name}」的登记？\n只移除这条登记；雷达里的对话、笔记库里的记忆和工单都不会被删除。`)) return;
+  busy.value = true;
+  try {
+    const res = await API.project.unregisterWorkspace(wsId.value);
+    if (res?.ok) router.push('/project');
+    else alert('❌ 解除登记失败：' + (res?.error || '未知错误'));
+  } catch (e: any) {
+    alert('❌ 解除登记失败：' + (e?.message || e));
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function onSaved() {
+  dialogVisible.value = false;
+  await fetchPage(0);
+}
+
+onMounted(() => fetchPage(0));
+watch(wsId, () => {
+  tool.value = '';
+  rows.value = [];
+  w.value = null;
+  error.value = '';
+  fetchPage(0);
+});
+</script>

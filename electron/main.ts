@@ -49,6 +49,7 @@ import * as aitool from './services/ai-tools';
 import { getSearchConfig, saveSearchConfig, webSearch } from './services/search';
 import * as backup from './services/backup';
 import * as feishu from './services/feishu';
+import * as workspace from './services/workspace';
 import { resolveFeishuTarget, bindChatToProject, buildProjectChoiceText, stashPendingBody, takePendingBody, markAskedChoice, isAwaitingChoice, clearAskedChoice, buildProjectButtons, boundProjectId, needsProjectChoice, stashPendingFollowup, peekPendingFollowup, clearPendingFollowup, resolveFeishuAsker, buildAskerNote, describeFeishuAsker } from './services/feishu-router';
 import * as scheduler from './services/scheduler';
 import { registerTicketLink } from './services/ticket-link';
@@ -1972,6 +1973,21 @@ ipcMain.handle('project:update', (_, { id, data }) => {
 ipcMain.handle('project:delete', (_, { id }) => {
   db.project.remove(id);
 });
+
+// --- 项目（工作区）：「项目」一级模块的登记簿与只读聚合（services/workspace.ts） ---
+ipcMain.handle('project:workspaces', () => {
+  try { return { ok: true, workspaces: workspace.workspaceOverview() }; }
+  catch (e: any) { return { ok: false, error: e && e.message ? e.message : String(e), workspaces: [] }; }
+});
+ipcMain.handle('project:candidates', () => {
+  try { return { ok: true, candidates: workspace.listCandidates() }; }
+  catch (e: any) { return { ok: false, error: e && e.message ? e.message : String(e), candidates: [] }; }
+});
+ipcMain.handle('project:workspace:detail', (_, { id, tool, limit, offset }) =>
+  workspace.workspaceDetail(Number(id), { tool, limit, offset }));
+ipcMain.handle('project:workspace:save', (_, { id, name, aliases, dirs, description }) =>
+  workspace.saveWorkspace({ name, aliases, dirs, description }, id ? Number(id) : undefined));
+ipcMain.handle('project:workspace:unregister', (_, { id }) => workspace.unregisterWorkspace(Number(id)));
 
 // --- Agent Status ---
 ipcMain.handle('agent:status', async () => {

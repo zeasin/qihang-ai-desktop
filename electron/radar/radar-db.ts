@@ -106,6 +106,9 @@ export interface QueryScope {
 
 /** 会话创建时间（早期会话没有创建时间 → 退回最近更新时间）。速查「按创建时间看」以它为准 */
 const SESS_CREATED = "COALESCE(NULLIF(s.source_created_at,0), s.source_updated_at)";
+/** 「有内容的会话」的判定（s 是 radar_session 的别名）：消息 ≥3 条或有摘要，人工标记无价值的除外。
+ *  探针 / 空会话不算；浏览、项目页、项目候选三处共用，改口径只改这里 */
+const CONTENT_SESS = "IFNULL(s.muted, 0) = 0 AND (s.message_count >= 3 OR s.summary <> '')";
 /** 轮次定稿的真实对话时间：覆盖区间 from_msg..to_msg 的首 / 末条消息时刻。
  *  closed_at 不能拿来做时间过滤——补录轮的 closed_at 是补录时刻
  *  （实测 2026-12-19：qihang-erp-pro 近一个月 111 轮里 45 轮与真实对话时间差一天以上，全部挤在补录当晚） */
@@ -643,6 +646,50 @@ export class RadarDb {
     } catch { return []; }
   }
 
+  /**
+   * 「项目」一级模块：按目录精确值（调用方用 projectIndex 把子目录算进来）列一个项目的真实对话，
+   * 按最近活动时间倒序、分页，并带回会话总数 / 运行中数 / 各工具分布。
+   * 与 browseSessions 同口径（只留有内容的会话：消息 ≥3 条或有摘要；人工标记无价值的除外），
+   * 区别在排序键——项目页的时间线按「最近在聊什么」排，不是按创建时间。tool 只过滤 rows，分布仍按全量算。
+   */
+  projectSessions(projectDirs: string[], opts: { limit?: number; offset?: number; tool?: string } = {}): {
+    total: number; totalAll: number; running: number; lastAt: number; rows: SessionRow[];
+    tools: Array<{ tool: string; count: number }>;
+  } {
+    const empty = { total: 0, totalAll: 0, running: 0, lastAt: 0, rows: [] as SessionRow[], tools: [] as Array<{ tool: string; count: number }> };
+    const dirs = (projectDirs || []).filter(Boolean);
+    if (!dirs.length) return empty;
+    try {
+      const ph = dirs.map(() => '?').join(',');
+      const base = `FROM radar_session s WHERE s.project_dir IN (${ph}) AND ${CONTENT_SESS}`;
+      const state = this.stateExpr('s');
+      const tool = String(opts.tool || '').trim();
+      const cond = `${base}${tool ? ' AND s.tool = ?' : ''}`;
+      const toolParams = tool ? [tool] : [];
+      const agg = this.db.prepare(
+        `SELECT COUNT(*) AS total, COALESCE(SUM((${state}) = 'running'), 0) AS running, COALESCE(MAX(s.source_updated_at), 0) AS lastAt ${cond}`,
+      ).get(...dirs, ...toolParams) as any;
+      const tools = (this.db.prepare(`SELECT s.tool AS tool, COUNT(*) AS count ${base} GROUP BY s.tool ORDER BY count DESC`).all(...dirs) as any[])
+        .map(r => ({ tool: String(r.tool), count: Number(r.count) || 0 }));
+      const rows = this.db.prepare(`
+        SELECT s.*, ${state} AS effective_state, (
+          SELECT content FROM radar_message m WHERE m.tool = s.tool AND m.session_id = s.session_id
+            AND m.role = 'user' AND m.content <> '' ORDER BY m.seq ASC LIMIT 1
+        ) AS first_user
+        ${cond}
+        ORDER BY s.source_updated_at DESC LIMIT ? OFFSET ?
+      `).all(...dirs, ...toolParams, Math.min(Math.max(opts.limit || 50, 1), 200), Math.max(opts.offset || 0, 0)) as any[];
+      return {
+        total: Number(agg?.total) || 0,
+        totalAll: tools.reduce((n, t) => n + t.count, 0),
+        running: Number(agg?.running) || 0,
+        lastAt: Number(agg?.lastAt) || 0,
+        rows: rows.map(rowToSession),
+        tools,
+      };
+    } catch { return empty; }
+  }
+
   /** 按范围取轮次定稿（速查盘点素材）：项目 + 真实对话时间与窗口有交集，按轮次结束时间倒序 */
   browseRounds(scope: QueryScope, limit = 400): any[] {
     try {
@@ -672,7 +719,7 @@ export class RadarDb {
     try {
       const pc = this.projectCond(scope);
       const hasWin = !!(scope && (scope.since || scope.until));
-      const base = ['IFNULL(s.muted, 0) = 0', "(s.message_count >= 3 OR s.summary <> '')", pc.sql].filter(Boolean);
+      const base = [CONTENT_SESS, pc.sql].filter(Boolean);
       const createdIn = hasWin ? `${SESS_CREATED} >= ? AND ${SESS_CREATED} < ?` : '';
       const createdParams = hasWin ? [Number(scope.since) || 0, Number(scope.until) || Number.MAX_SAFE_INTEGER] : [];
       const count = this.db.prepare(`
@@ -1551,6 +1598,19 @@ export class RadarDb {
         .map(({ name, dirs, sessions, lastAt, junk }) => ({ name, dirs, sessions, lastAt, junk: junk === dirs.length }))
         .sort((a, b) => b.lastAt - a.lastAt || b.sessions - a.sessions);
     } catch { return []; }
+  }
+
+  /** 各 project_dir 下「有内容的会话」数与最近活动（与 projectSessions 同口径），键是 project_dir 精确值。
+   *  「项目」候选列表用：projectIndex 数的是全部会话（含探针 / 空会话），拿它展示会与认领之后卡片上的数字对不上 */
+  projectActivity(): Map<string, { sessions: number; lastAt: number }> {
+    try {
+      const rows = this.db.prepare(`
+        SELECT project_dir AS dir, COUNT(*) AS sessions, COALESCE(MAX(source_updated_at), 0) AS lastAt
+        FROM radar_session s WHERE project_dir <> '' AND ${CONTENT_SESS}
+        GROUP BY project_dir
+      `).all() as any[];
+      return new Map(rows.map(r => [String(r.dir), { sessions: Number(r.sessions) || 0, lastAt: Number(r.lastAt) || 0 }]));
+    } catch { return new Map(); }
   }
 
   /**

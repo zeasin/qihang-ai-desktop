@@ -469,6 +469,9 @@ function initSchema() {
   try { getDb().exec("ALTER TABLE prj_sessions ADD COLUMN model_id TEXT DEFAULT ''"); } catch (e) {}
   // 飞书来源会话的锚点（chat_id）：供「继续」按群/私聊定位最近对话，也为回推飞书留映射
   try { getDb().exec("ALTER TABLE prj_sessions ADD COLUMN origin_chat_id TEXT DEFAULT ''"); } catch (e) {}
+  // 工作区（「项目」一级模块，2026-12-19）：别名与目录列表，均为 JSON 数组。只增不删，幂等补列
+  try { getDb().exec("ALTER TABLE prj_projects ADD COLUMN aliases TEXT DEFAULT ''"); } catch (e) {}
+  try { getDb().exec("ALTER TABLE prj_projects ADD COLUMN dirs TEXT DEFAULT ''"); } catch (e) {}
   // 索引路线已整体下线：向量索引表（kb_documents / kb_chunks）连同 rag.ts、indexer.ts 一并删除。
   // 项目库的检索与读写改由 pi agent 用原生 read/bash/write 直接做；概览看板改为实时扫盘统计。
   try { getDb().exec('DROP TABLE IF EXISTS kb_chunks'); } catch (e) {}
@@ -808,7 +811,10 @@ function close() {
 const project = {
   list: (type?) => {
     if (type) return q('SELECT * FROM prj_projects WHERE type = ? ORDER BY sort_order ASC, created_at DESC', type);
-    return q('SELECT * FROM prj_projects ORDER BY sort_order ASC, created_at DESC');
+    // 不带 type = 旧语义的「项目」（笔记库类）。工作区（type='code'，「项目」一级模块登记的真实代码目录）
+    // 不在内：存量调用方（飞书路由、移动端网关、概览扫描、AI 任务工具）都按「项目 = 笔记库」写，
+    // 默认带上工作区会让它们在登记之后被动改变行为。要工作区请显式 list('code')。
+    return q("SELECT * FROM prj_projects WHERE IFNULL(type, 'note') <> 'code' ORDER BY sort_order ASC, created_at DESC");
   },
   get: (id) => qOne('SELECT * FROM prj_projects WHERE id = ?', id),
   getDefault: () => qOne('SELECT * FROM prj_projects WHERE is_default = 1'),
@@ -836,11 +842,21 @@ const project = {
     if (data.dir_settings !== undefined) { fields.push('dir_settings = ?'); params.push(data.dir_settings); }
     if (data.ignore_dirs !== undefined) { fields.push('ignore_dirs = ?'); params.push(data.ignore_dirs); }
     if (data.ignore_files !== undefined) { fields.push('ignore_files = ?'); params.push(data.ignore_files); }
+    // 工作区（type='code'）：别名 / 目录列表，均为 JSON 数组字符串（见 services/workspace.ts）
+    if (data.aliases !== undefined) { fields.push('aliases = ?'); params.push(data.aliases); }
+    if (data.dirs !== undefined) { fields.push('dirs = ?'); params.push(data.dirs); }
     if (fields.length) {
       fields.push("updated_at = datetime('now', '+8 hours')");
       params.push(id);
       run(`UPDATE prj_projects SET ${fields.join(', ')} WHERE id = ?`, ...params);
     }
+  },
+  /**
+   * 解除工作区登记：只删登记行（type='code'），不动任何会话——
+   * 与 remove() 不同，那个是旧的多项目语义（连会话和消息一起删）；这里遵循「只增不删」。
+   */
+  removeWorkspace: (id) => {
+    run("DELETE FROM prj_projects WHERE id = ? AND type = 'code'", id);
   },
   remove: (id) => {
     let sessions: any[] = [];

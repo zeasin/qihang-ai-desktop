@@ -133,6 +133,86 @@ interface KnowledgeSearchResult {
   rounds: any[];
 }
 
+/** 工作区（「项目」一级模块）：prj_projects 里 type='code' 的行 = 真实项目的代码目录 */
+interface Workspace {
+  id: number;
+  name: string;
+  aliases: string[];
+  /** 全部已知目录（跨设备路径都算），第一个是主目录 */
+  dirs: string[];
+  /** 其中本机存在的目录 */
+  localDirs: string[];
+  description: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** 笔记库里已经有的、属于这个项目的东西（按项目名对上） */
+interface WorkspaceKnowledge {
+  libId: number | null;
+  libName: string;
+  /** qihang-work/项目记忆/<项目名>.md */
+  memory: { rel: string; entries: number; latestMeta: string } | null;
+  /** 雷达蒸馏的项目档案 qihang-work/项目/<项目名>.md */
+  archive: { rel: string; rounds: number; updatedLabel: string } | null;
+}
+
+interface WorkspaceOverview extends Workspace, WorkspaceKnowledge {
+  /** 雷达采集到的真实对话数（只算有内容的会话） */
+  sessions: number;
+  running: number;
+  /** 最近一次活动时间；0 = 还没有对话 */
+  lastAt: number;
+  lastTitle: string;
+  lastTool: string;
+  openTickets: number;
+}
+
+/** 项目时间线上的一条真实对话（雷达会话行的子集） */
+interface WorkspaceSession {
+  tool: string;
+  sessionId: string;
+  projectDir: string;
+  title: string;
+  messageCount: number;
+  sourceUpdatedAt: number;
+  state: string;
+  frozen: number;
+  summary?: string;
+  firstUser?: string;
+  category?: string;
+  valueScore?: number;
+  origin?: string;
+}
+
+interface WorkspaceDetail extends WorkspaceOverview {
+  sessionsRows: WorkspaceSession[];
+  /** 已返回的行数（据此续拉） */
+  loaded: number;
+  /** 不带工具筛选的对话总数（按了工具筛选时，继承来的 sessions 只是该工具的数） */
+  sessionsAll: number;
+  tools: Array<{ tool: string; count: number }>;
+  tickets: Array<{ id: number; title: string; type: string; status: string }>;
+}
+
+/** 雷达里发现、尚未登记的项目（按文件夹名聚合） */
+interface WorkspaceCandidate {
+  name: string;
+  /** 雷达库里这个项目的全部路径：同一路径的不同写法已合并，本机存在的排前面（认领时第一个是主目录） */
+  dirs: string[];
+  localDirs: string[];
+  sessions: number;
+  lastAt: number;
+}
+
+interface WorkspaceInput {
+  id?: number;
+  name: string;
+  aliases: string[];
+  dirs: string[];
+  description?: string;
+}
+
 interface ElectronAPI {
   platform: string;
   app: {
@@ -274,6 +354,16 @@ interface ElectronAPI {
     add: (name: string, type?: string, dir?: string, description?: string, defaultBranch?: string) => Promise<any>;
     update: (id: number, data: any) => Promise<void>;
     delete: (id: number) => Promise<void>;
+    /** 「项目」一级模块：已登记的工作区（含对话数 / 记忆 / 工单等聚合） */
+    workspaces: () => Promise<{ ok: boolean; error?: string; workspaces: WorkspaceOverview[] }>;
+    /** 雷达里发现、尚未登记的项目（一键认领的候选） */
+    candidates: () => Promise<{ ok: boolean; error?: string; candidates: WorkspaceCandidate[] }>;
+    workspaceDetail: (id: number, opts?: { tool?: string; limit?: number; offset?: number }) =>
+      Promise<{ ok: boolean; error?: string; detail?: WorkspaceDetail }>;
+    /** 登记（不带 id）/ 修改（带 id）工作区 */
+    saveWorkspace: (data: WorkspaceInput) => Promise<{ ok: boolean; error?: string; workspace?: Workspace }>;
+    /** 解除登记：只删登记行，对话 / 记忆 / 工单都不动 */
+    unregisterWorkspace: (id: number) => Promise<{ ok: boolean; error?: string }>;
   };
   agent: {
     status: () => Promise<{ pi: any; langchain?: any }>;
