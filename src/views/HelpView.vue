@@ -94,7 +94,7 @@
 
       <div class="card" id="sec-nav">
         <h2>🧭 页面导航</h2>
-        <p class="text-muted mb-2">侧栏主导航五个入口，底部是辅助入口（MCP 数据源、运行日志、帮助、主题、设置）。旧地址一律自动跳转到新位置：</p>
+        <p class="text-muted mb-2">侧栏主导航五个入口，底部是辅助入口（MCP 数据源、运行日志、主题、设置）；「帮助」入口在窗口标题栏右侧（mac 和浏览器预览下在侧栏底部）。旧地址一律自动跳转到新位置：</p>
         <table class="help-table">
           <thead><tr><th>菜单</th><th>路由</th><th>说明</th></tr></thead>
           <tbody>
@@ -113,7 +113,7 @@
 
       <div class="card" id="sec-query">
         <h2>🔍 首页速查</h2>
-        <p class="text-muted mb-2">速查只做一件事：<strong>快速查知识库并得到总结</strong>，不新建任务，查完即走。输入一句话回车，主进程先把问题拆成「项目 / 时间范围 / 关键词 / 模式」，再两路并发：本地检索（纯 SQLite，通常一两百毫秒出结果，全部限定在识别出的范围内）和 AI 汇总（同一范围内取材：轮次定稿、会话摘要、项目档案、项目记忆）。</p>
+        <p class="text-muted mb-2">速查只做一件事：<strong>快速查知识库并得到总结</strong>，不新建任务，查完即走。输入一句话回车，主进程先把问题拆成「项目 / 时间范围 / 关键词 / 模式」，再两路并发、共用同一份候选：本地检索（纯 SQLite，通常一两百毫秒出结果，全部限定在识别出的范围内）；AI 汇总按同一候选、同一排序取材（轮次定稿、会话摘要、项目档案、项目记忆），和下方本地结果同源同序。</p>
         <table class="help-table">
           <thead><tr><th>模式</th><th>什么时候</th><th>你看到的</th></tr></thead>
           <tbody>
@@ -170,8 +170,8 @@
         <table class="help-table">
           <thead><tr><th>子页</th><th>路由</th><th>说明</th></tr></thead>
           <tbody>
-          <tr><td>📡 概览</td><td><code>/knowledge/overview</code></td><td>雷达仪表盘：工具卡片（已停用 / 未安装 / 正常）、近 14 天活跃、断点续接（每个项目最近一轮定稿的「结果与遗留」，点击进会话）、最近活跃会话、用量统计、审批通知栈（回合完成/失败、待审批实时推送，可就地允许/拒绝或追问）</td></tr>
-          <tr><td>🔍 检索</td><td><code>/knowledge/search</code></td><td>一次查询聚合三路本地数据：笔记（FTS5）、外部 AI 会话、轮次定稿；全部本地 SQLite 查询、不调 AI；点击结果跳笔记或会话详情</td></tr>
+          <tr><td>📡 概览</td><td><code>/knowledge/overview</code></td><td>雷达仪表盘：工具卡片（已停用 / 未安装 / 运行中 / 刚完成 / 空闲）、近 14 天活跃、断点续接（每个项目最近一轮定稿的「结果与遗留」，点击进会话）、最近活跃会话、用量统计、审批通知栈（回合完成/失败、待审批实时推送，可就地允许/拒绝或追问）</td></tr>
+          <tr><td>🔍 检索</td><td><code>/knowledge/search</code></td><td>一次查询聚合三路本地数据：笔记（FTS5）、外部 AI 会话、轮次定稿；全部本地 SQLite 查询、不调 AI；会话和轮次与首页速查共用同一套检索排序；点击结果跳笔记或会话详情</td></tr>
           <tr><td>📖 笔记</td><td><code>/knowledge/notes</code></td><td>目录树浏览笔记库、Markdown 渲染预览、文件名关键词搜索</td></tr>
           <tr><td>💬 AI 会话</td><td><code>/knowledge/sessions</code></td><td>摘要为主、原始对话为辅：按工具筛选、全文搜索、分页浏览；单条会话可看完整消息流、强制重新生成摘要，或标为无价值（不再提炼）</td></tr>
           <tr><td>🧠 记忆</td><td><code>/knowledge/memory</code></td><td>项目记忆与过程记忆（MCP 记忆文件）列表、手动补充记忆、AI「蒸馏记忆」（从会话定稿提炼草稿，人工审阅后才写入）；项目档案作为次级分区保留</td></tr>
@@ -280,9 +280,9 @@
         <table class="help-table">
           <thead><tr><th>工具</th><th>用途</th><th>主要参数</th></tr></thead>
           <tbody>
-            <tr><td><code>search</code></td><td>统一检索四类数据来源：笔记、外部 AI 会话、应用内对话；命中后可用 get_note / get_session 看详情</td><td><code>query</code>（必填）、<code>scope</code>=all/notes/sessions/chat、<code>agent</code>、<code>days</code>、<code>limit</code></td></tr>
-            <tr><td><code>get_note</code></td><td>读一篇笔记的 Markdown 全文（超长截断并标注）</td><td><code>path</code>：绝对路径或「项目名/相对路径」</td></tr>
-            <tr><td><code>list_notes</code></td><td>列出笔记项目及篇数；传项目名列出该项目文件清单</td><td><code>project</code>、<code>limit</code></td></tr>
+            <tr><td><code>search</code></td><td>统一检索三类数据来源：笔记、外部 AI 会话、应用内对话；命中后可用 get_note / get_session 看详情</td><td><code>query</code>（必填）、<code>scope</code>=all/notes/sessions/chat、<code>agent</code>、<code>days</code>、<code>limit</code></td></tr>
+            <tr><td><code>get_note</code></td><td>读一篇笔记的 Markdown 全文（超长截断并标注）</td><td><code>path</code>：绝对路径，或「笔记库名/相对路径」</td></tr>
+            <tr><td><code>list_notes</code></td><td>列出笔记库及篇数；传 <code>project</code>（笔记库名）列出库内 <code>.md</code> 文件清单</td><td><code>project</code>、<code>limit</code></td></tr>
             <tr><td><code>get_session</code></td><td>读外部 AI 会话的元信息、AI 摘要、最近消息</td><td><code>session_id</code>、<code>messages</code>（0-200）</td></tr>
             <tr><td><code>recent_sessions</code></td><td>最近 N 天活跃的外部 AI 会话（原 recent_activity，记忆工具并入后改名让位）</td><td><code>days</code>（默认 7）、<code>limit</code></td></tr>
             <tr><td><code>search_rounds</code></td><td>在「轮次定稿」（已闭合工作轮次的 AI 摘要卡）中检索关键词；问「之前怎么做的 X / 某件事的结论 / 上次遗留了什么」优先用它，命中后可用 get_session 读全会话</td><td><code>query</code>（必填，至少 2 字符）、<code>limit</code>（默认 6，最大 20）</td></tr>
@@ -368,7 +368,7 @@ http_headers = { "Authorization" = "Bearer YOUR_TOKEN" }</pre>
         <ul>
           <li>服务运行时自动注入，工具以 <code>mcp__qihang_kb__search</code> 等形式出现在工具面，直接提问即可</li>
           <li>opencode 引擎不经过自动注入，按上面第 3 节给 opencode 单独配置</li>
-          <li>重置 Token 后会自动重建会话，新会话立即使用新 Token</li>
+          <li>重置 Token 后不用改应用内配置：之后新开的对话自动使用新 Token；已经打开的对话沿用旧 Token，重启应用后才换用新 Token</li>
         </ul>
 
         <p style="font-weight:600;margin:14px 0 6px;font-size:13px;">五、验证与常见问题</p>
@@ -380,7 +380,7 @@ http_headers = { "Authorization" = "Bearer YOUR_TOKEN" }</pre>
             <tr><td>启动报「端口 8792 已被占用」</td><td>端口被其他进程占用</td><td>改 <code>kbMcpPort</code> 或停掉占用进程，重启应用</td></tr>
             <tr><td>客户端提示 Not Acceptable</td><td>手工 curl 时 Accept 头不完整</td><td>同时带 <code>Accept: application/json, text/event-stream</code></td></tr>
             <tr><td>搜不到刚写的笔记</td><td>文件不在笔记库 / 非 .md / 防抖未完成</td><td>确认文件在笔记库目录，等 1.5 秒或点「重建索引」</td></tr>
-            <tr><td>会话类结果为空</td><td>雷达尚未采集过外部会话</td><td>先确认“设置 → 智能体雷达”已开启且有采集数据；笔记类工具不受影响</td></tr>
+            <tr><td>会话类结果为空</td><td>雷达尚未采集过外部会话</td><td>先确认「设置 → 🛰 智能体雷达」已开启且有采集数据；笔记类工具不受影响</td></tr>
           </tbody>
         </table>
         <p class="tip">安全提醒：知识库语料可能包含密钥、内网路径等敏感内容。保持仅本机监听，不要把 8792 映射到公网；不需要时直接在卡片上关闭服务。</p>

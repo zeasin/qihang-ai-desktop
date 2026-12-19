@@ -206,13 +206,22 @@
               <label>日期</label>
               <input type="date" class="form-control" v-model="editingReminder.date">
             </div>
-            <div class="form-group" v-if="editingReminder.type === 'monthly' || editingReminder.type === 'quarterly'">
+            <div class="form-group" v-if="editingReminder.type === 'yearly'">
+              <label>几月</label>
+              <select class="form-control" v-model.number="yearlyMonth">
+                <option v-for="m in 12" :key="m" :value="m">{{ m }} 月</option>
+              </select>
+            </div>
+            <div class="form-group" v-if="editingReminder.type === 'monthly' || editingReminder.type === 'quarterly' || editingReminder.type === 'yearly'">
               <label>几号</label>
               <input type="number" class="form-control" v-model.number="editingReminder.day_of_month" min="1" max="31" placeholder="1-31">
             </div>
           </div>
           <p class="reminder-preview" v-if="editingReminder.type === 'quarterly' && quarterlyDates">
             将于每年 {{ quarterlyDates }} {{ editingReminder.time || '09:00' }} 提醒
+          </p>
+          <p class="reminder-preview" v-if="editingReminder.type === 'yearly' && yearlyDate">
+            将于每年 {{ yearlyDate }} {{ editingReminder.time || '09:00' }} 提醒
           </p>
           <div class="reminder-notify">
             <label class="reminder-check">
@@ -641,7 +650,10 @@ function createReminder() {
 
 function editReminder(reminder: Reminder) {
   isEditingReminder.value = true;
-  editingReminder.value = { ...reminder };
+  const r = { ...reminder };
+  // 每年提醒的「几号」存在 month_day（"M-D"）里，回填到表单的几号输入框
+  if (r.type === 'yearly') r.day_of_month = Number(String(r.month_day || '').split('-')[1]) || 1;
+  editingReminder.value = r;
   loadFeishuReady();
   showReminderModal.value = true;
 }
@@ -657,17 +669,36 @@ const quarterlyDates = computed(() => {
     .join('、');
 });
 
+// 每年提醒：月份存 month_day 的月位（"M-D"，调度器和今天页都按这个格式解析），日期沿用几号输入框
+const yearlyMonth = computed({
+  get: () => {
+    const m = Number(String(editingReminder.value.month_day || '').split('-')[0]);
+    return m >= 1 && m <= 12 ? m : 1;
+  },
+  set: (m: number) => {
+    editingReminder.value.month_day = `${m}-${Number(editingReminder.value.day_of_month) || 1}`;
+  },
+});
+// 各月允许的最大号（2 月按闰年 29 天算）；该月没有这一号就不让存
+const DAYS_IN_MONTH = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+const yearlyDate = computed(() => {
+  const day = Number(editingReminder.value.day_of_month);
+  if (!(Number.isInteger(day) && day >= 1 && day <= DAYS_IN_MONTH[yearlyMonth.value - 1])) return '';
+  return `${yearlyMonth.value}月${day}日`;
+});
+
 async function saveReminder() {
   if (!editingReminder.value.name.trim()) { alert('请输入提醒名称'); return; }
   const d = editingReminder.value;
   const isByDay = d.type === 'monthly' || d.type === 'quarterly';
   const day = Number(d.day_of_month);
-  if (isByDay && !(Number.isInteger(day) && day >= 1 && day <= 31)) { alert('几号需为 1-31 的整数'); return; }
+  if ((isByDay || d.type === 'yearly') && !(Number.isInteger(day) && day >= 1 && day <= 31)) { alert('几号需为 1-31 的整数'); return; }
+  if (d.type === 'yearly' && !yearlyDate.value) { alert(`${yearlyMonth.value} 月没有 ${day} 号，请换个日期`); return; }
   const data = {
     name: d.name, message: d.message, type: d.type, time: d.time,
     day_of_week: d.type === 'weekly' ? d.day_of_week : 0,
     day_of_month: isByDay ? d.day_of_month : 1,
-    month_day: d.type === 'yearly' ? d.month_day : '',
+    month_day: d.type === 'yearly' ? `${yearlyMonth.value}-${day}` : '',
     date: d.type === 'once' ? d.date : '',
     notify_feishu: d.notify_feishu ? 1 : 0,
   };
@@ -704,6 +735,13 @@ async function confirmDelete() {
   showDeleteModal.value = false;
 }
 
+/** "M-D" → "M月D日"；空值或格式不对（旧数据默认 1 月 1 日）返回空串 */
+function yearlyLabel(monthDay: string): string {
+  const parts = String(monthDay || '').split('-').map(x => Number(x));
+  return parts.length === 2 && parts[0] >= 1 && parts[0] <= 12 && parts[1] >= 1 && parts[1] <= 31
+    ? `${parts[0]}月${parts[1]}日` : '';
+}
+
 function getScheduleText(reminder: Reminder): string {
   const time = reminder.time || '09:00';
   switch (reminder.type) {
@@ -715,7 +753,7 @@ function getScheduleText(reminder: Reminder): string {
     }
     case 'monthly': return '每月' + (reminder.day_of_month || 1) + '号 ' + time;
     case 'quarterly': return '每季度（1/4/7/10月）' + (reminder.day_of_month || 1) + '号 ' + time;
-    case 'yearly': return '每年 ' + (reminder.month_day || '1月1日') + ' ' + time;
+    case 'yearly': return '每年 ' + (yearlyLabel(reminder.month_day) || '1月1日') + ' ' + time;
     default: return time;
   }
 }

@@ -1,7 +1,8 @@
 {
   "name": "radar-retrieval-eval",
   "createdAt": "2026-11-15",
-  "note": "问雷达检索层评测集：问题 → 期望命中的真实会话（从真库人工标注）。跑分：node eval/run-eval.cjs。新增评测题直接往 cases 里加；期望命中随真库变化，session 失效时替换。",
+  "createdBefore": "2026-12-18T15:00:00+08:00",
+  "note": "速查检索层评测集：问题 → 期望命中的真实会话（从真库人工标注）。跑分：node eval/run-eval.cjs。新增评测题直接往 cases 里加；期望命中随真库变化，session 失效时替换。createdBefore 把语料冻结在这个时刻，之后创建的会话 / 消息不参与：改检索、看评测输出、讨论题目本身就是新的会话内容，会把题目原话写进库里，不冻结的话分数会一路走低。",
   "cases": [
     {
       "id": "R1",

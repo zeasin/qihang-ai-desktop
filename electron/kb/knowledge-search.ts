@@ -1,12 +1,16 @@
 /**
  * 知识库 —— 速查检索 + 项目记忆档案列表（knowledge-search.ts）
  *
- * 知识库页（/knowledge）与首页速查（/query）的后端聚合层：
+ * 首页速查（/query）与知识库「检索」页（/knowledge/search）的后端：
  *   - resolveQueryIntent(q, override)：把问题解析成「项目 / 时间范围 / 关键词 / 模式」（query-intent.ts），
- *     再应用筛选 chip 上的覆盖（用户在界面上改过项目 / 时间以界面为准）；knowledgeSearch 与 askRadar 共用，保证两路口径一致。
- *   - knowledgeSearch(q, override)：按意图做本地检索（纯 SQLite，毫秒级，无 AI）——
- *       盘点模式（无实质关键词，如「qihang-erp-pro 最近一个月改了什么」）：项目 + 创建时间窗内的会话（按创建时间倒序）；
- *       检索模式（有关键词）：会话 / 轮次定稿 / 笔记三路都限定在项目 + 时间范围内。
+ *     再应用筛选 chip 上的覆盖（用户在界面上改过项目 / 时间以界面为准）。
+ *   - 检索核心（browseCandidates / searchCandidates）：一次查询只查一次库、只排一次序，产出候选集
+ *     （会话 + 每个会话命中的消息、轮次定稿）。首页的本地结果列表（knowledgeSearch）和 AI 汇总的取材
+ *     （radar-ask 的 askRadar）都从这同一份候选集里取，所以两边看到的会话 / 定稿和先后顺序一致，
+ *     只是各自截断的条数不同。要调检索与排序只改这里。
+ *       盘点模式（无实质关键词，如「qihang-erp-pro 最近一个月改了什么」）：项目 + 创建时间窗内的会话与定稿；
+ *       检索模式（有关键词）：会话（消息级 + 标题 / 摘要级）、轮次定稿都限定在项目 + 时间范围内，按命中的关键词数排。
+ *   - knowledgeSearch(q, override)：候选集 + 笔记检索 → 列表行（纯 SQLite，毫秒级，无 AI）。
  *   - listProjectMemories()：知识库「记忆」页数据源（以 MCP 记忆为主）——
  *     memories 枚举「qihang-work/项目记忆/*.md」（各 AI 工具经记忆 MCP 沉淀的长期记忆，解析分节计数）；
  *     files 枚举「qihang-work/项目/*.md」蒸馏项目档案（雷达自动生成），从文件头解析覆盖轮数与更新时间。
@@ -131,7 +135,7 @@ export function scopeOf(intent: QueryIntent): QueryScope {
   };
 }
 
-// ========== 本地检索 ==========
+// ========== 本地检索结果（列表用的数据形状） ==========
 
 export interface KnowledgeSearchResult {
   ok: boolean;
@@ -169,80 +173,242 @@ function aroundKeywords(text: string, kws: string[], width: number): string {
   return (start > 0 ? '…' : '') + flat.slice(start, start + width) + (start + width < flat.length ? '…' : '');
 }
 
-/** 盘点模式：项目 + 创建时间窗内的会话，按创建时间倒序；轮次定稿并进会话行（副标题取窗口内最新一稿的「做了什么」） */
-function browse(intent: QueryIntent, scope: QueryScope): Pick<KnowledgeSearchResult, 'sessions' | 'rounds' | 'total'> {
-  const b = agentRadar.browseSessions(scope, { limit: 500 });
-  const rounds = agentRadar.browseRounds(scope, 800);
-  const latest = new Map<string, any>();
-  const counts = new Map<string, number>();
-  for (const r of rounds) {
-    const k = sessionKey(r);
-    counts.set(k, (counts.get(k) || 0) + 1);
-    if (!latest.has(k)) latest.set(k, r);   // rounds 已按时间倒序，第一条即最新
-  }
-  const toRow = (s: SessionRow, carried: boolean) => {
-    const k = `${s.tool}|${s.sessionId}`;
-    const round = latest.get(k);
+// ========== 检索核心：本地结果列表与 AI 汇总共用 ==========
+// 同一次查询只查一次库、只排一次序。knowledgeSearch 把候选集整形成列表行，askRadar 整形成 prompt 材料：
+// 列表里排在前面的会话 / 定稿，就是 AI 先看到的材料。下面这一段是检索与排序的唯一实现。
+
+/** 消息级命中（正文已截到首个命中词附近，见 radar-db.searchMessagesAny） */
+export interface MessageHit {
+  seq: number;
+  role: string;
+  ts: number;
+  content: string;
+  /** 这条消息命中的关键词数，以及具体命中了哪些词 */
+  hits: number;
+  hitWords: string[];
+}
+
+/** 检索模式（有关键词）的会话候选 */
+export interface SessionCandidate {
+  tool: string;
+  sessionId: string;
+  title: string;
+  projectDir: string;
+  createdAt: number;
+  /** 会话最近更新时间；只有消息级命中时取命中的消息里最新的一条 */
+  updatedAt: number;
+  state: string;
+  category: string;
+  valueScore: number;
+  /** 命中的不同关键词数（消息 + 标题 / 摘要合计）：越多说明越贴着问题 */
+  kwHits: number;
+  /** 命中的消息条数（单会话最多计 MSG_PER_SESSION 条） */
+  hits: number;
+  /** 标题 / 摘要命中的关键词数：> 0 时摘要可以直接作答 */
+  textHits: number;
+  /** 排序分：命中的关键词每个 1 分，其中在标题 / 摘要里命中的再各加 2 分 */
+  score: number;
+  summary: string;
+  /** 消息级命中，命中词数多的在前 */
+  messages: MessageHit[];
+}
+
+/** 轮次定稿（检索模式 = 关键词命中的定稿；盘点模式 = 窗口内的全部定稿） */
+export interface RoundCandidate {
+  tool: string;
+  sessionId: string;
+  roundNo: number;
+  title: string;
+  projectDir: string;
+  category: string;
+  valueScore: number;
+  messageCount: number;
+  /** 真实对话时间（消息已裁剪 / 影子会话取不到时为 0） */
+  startTs: number;
+  endTs: number;
+  closedAt: number;
+  summary: string;
+  /** 命中的关键词数（盘点模式为 0） */
+  hits: number;
+}
+
+/** 盘点模式的一个会话：窗口内创建（carried = 窗口前创建但窗口内有新定稿），带窗口内的定稿 */
+export interface BrowseSession extends SessionRow {
+  carried: boolean;
+  roundsInWindow: number;
+  /** 窗口内最新的一稿（没有定稿时为 null） */
+  latest: RoundCandidate | null;
+}
+
+export interface BrowseCandidates {
+  total: number;
+  withSummary: number;
+  sessions: BrowseSession[];
+  /** 窗口内的全部定稿，最新在前 */
+  rounds: RoundCandidate[];
+}
+
+const MSG_CANDIDATES = 400;   // 检索模式：一次取回的消息候选上限
+const MSG_PER_SESSION = 5;    // 检索模式：单会话计入的消息上限（防一个高频会话刷屏挤掉别的会话）
+const TEXT_SESSIONS = 60;     // 检索模式：标题 / 摘要命中的会话最多归并多少个（底层每个词本来就查 500 个，多留一些不吃成本）
+const LIST_SESSIONS = 20;     // 本地结果列表：会话上限
+const LIST_ROUNDS = 10;       // 本地结果列表：定稿上限
+
+/** 一次速查里本地检索与 AI 取材前后脚到：同一份查询 5 秒内直接复用候选集，主进程少跑一遍同步 SQL */
+const candidateMemo = new Map<string, { at: number; value: unknown }>();
+/** 范围的缓存键：时间取整到分钟。「最近 N 天 / 本周」这类开放范围的截止时刻是解析时的当前时刻，
+ *  本地检索与 AI 取材两次调用会差几十到几百毫秒，不取整的话同一份查询对不上号。
+ *  取整只影响能否命中缓存（恰好跨过整分的那一次会重新查库），不会让缓存留得更久——过期时间另算。 */
+const scopeKey = (s: QueryScope): string =>
+  JSON.stringify([s.projectDirs || [], s.since ? Math.floor(s.since / 60_000) : 0, s.until ? Math.floor(s.until / 60_000) : 0]);
+function memoized<T>(key: string, build: () => T): T {
+  const hit = candidateMemo.get(key);
+  if (hit && Date.now() - hit.at < 5000) return hit.value as T;
+  const value = build();
+  if (candidateMemo.size > 20) candidateMemo.clear();
+  candidateMemo.set(key, { at: Date.now(), value });
+  return value;
+}
+
+const roundOf = (r: any): RoundCandidate => ({
+  tool: r.tool, sessionId: r.sessionId, roundNo: r.round_no, title: r.title || '', projectDir: r.projectDir || '',
+  category: r.category || '', valueScore: r.valueScore || 0, messageCount: r.messageCount || 0,
+  startTs: Number(r.startTs) || 0, endTs: Number(r.endTs) || 0, closedAt: Number(r.closedAt) || 0, summary: r.summary || '',
+  hits: 0,
+});
+
+/** 盘点模式取材：项目 + 创建时间窗内的会话，和窗口内的轮次定稿，一次查齐 */
+export function browseCandidates(scope: QueryScope): BrowseCandidates {
+  return memoized(`b|${scopeKey(scope)}`, () => {
+    const rounds = agentRadar.browseRounds(scope, 800).map(roundOf);
+    // browseRounds 已按时间倒序：第一次见到某个会话时那一轮就是它在窗口内最新的
+    const latest = new Map<string, RoundCandidate>();
+    const counts = new Map<string, number>();
+    for (const r of rounds) {
+      const k = sessionKey(r);
+      counts.set(k, (counts.get(k) || 0) + 1);
+      if (!latest.has(k)) latest.set(k, r);
+    }
+    const b = agentRadar.browseSessions(scope, { limit: 500 });
+    const toSession = (s: SessionRow, carried: boolean): BrowseSession => {
+      const k = sessionKey(s);
+      return { ...s, carried, roundsInWindow: counts.get(k) || 0, latest: latest.get(k) || null };
+    };
     return {
+      total: b.total,
+      withSummary: b.withSummary,
+      sessions: [...b.rows.map((s) => toSession(s, false)), ...b.carried.map((s) => toSession(s, true))],
+      rounds,
+    };
+  });
+}
+
+/** 盘点模式的列表行：一个会话一行，副标题取窗口内最新一稿的「做了什么」 */
+function browse(scope: QueryScope): Pick<KnowledgeSearchResult, 'sessions' | 'rounds' | 'total'> {
+  const c = browseCandidates(scope);
+  return {
+    sessions: c.sessions.map((s) => ({
       tool: s.tool, sessionId: s.sessionId, title: s.title || '', projectDir: s.projectDir || '',
       createdAt: s.sourceCreatedAt || s.sourceUpdatedAt, updatedAt: s.sourceUpdatedAt,
       state: s.state, category: s.category || '', valueScore: s.valueScore || 0, messageCount: s.messageCount,
-      hasSummary: !!s.summary, roundsInWindow: counts.get(k) || 0, carried,
-      snippet: briefOf(round?.summary || '') || briefOf(s.summary || '') || String(s.firstUser || '').slice(0, 160),
-    };
-  };
-  return {
-    sessions: [...b.rows.map((s) => toRow(s, false)), ...b.carried.map((s) => toRow(s, true))],
+      hasSummary: !!s.summary, roundsInWindow: s.roundsInWindow, carried: s.carried,
+      snippet: briefOf(s.latest?.summary || '') || briefOf(s.summary || '') || String(s.firstUser || '').slice(0, 160),
+    })),
     rounds: [],
-    total: { sessions: b.total, withSummary: b.withSummary, rounds: rounds.length },
+    total: { sessions: c.total, withSummary: c.withSummary, rounds: c.rounds.length },
   };
 }
 
-/** 检索模式：会话（消息级 + 标题/摘要级）、轮次定稿、笔记三路都在项目 + 时间范围内 */
+/**
+ * 检索模式取材：会话（消息级 + 标题 / 摘要级）与轮次定稿，都限定在项目 + 时间范围内。
+ * 排序（会话）：标题 / 摘要里命中的关键词算 3 分，只在消息里命中的算 1 分，总分高的在前；同分依次比命中的关键词数、
+ *   命中的消息数、价值分、时间。标题 / 摘要是提炼过的主题描述，比消息里的词更能说明「这个会话就是讲这件事」，
+ *   多算一些免得消息里凑齐了泛词的会话把它挤下去；但不做绝对优先，标题只蹭到一个泛词的会话仍排在消息里
+ *   命中多个具体词的会话之后。同分才比消息数，且单会话最多计 MSG_PER_SESSION 条，不让一个高频会话刷屏。
+ * 排序（定稿）：命中的关键词数 → 轮次时间。
+ */
+export function searchCandidates(keywords: string[], scope: QueryScope): { sessions: SessionCandidate[]; rounds: RoundCandidate[] } {
+  const kws = [...new Set((keywords || []).map((k) => String(k || '').trim()).filter((k) => k.length >= 2))];
+  if (!kws.length) return { sessions: [], rounds: [] };
+  return memoized(`s|${scopeKey(scope)}|${[...kws].sort().join('\u0001')}`, () => {
+    const bySess = new Map<string, SessionCandidate & { words: Set<string> }>();
+    const sess = (r: any) => {
+      const k = sessionKey(r);
+      let c = bySess.get(k);
+      if (!c) {
+        c = {
+          tool: r.tool, sessionId: r.sessionId, title: r.title || '', projectDir: r.projectDir || '',
+          createdAt: r.createdAt || r.sourceCreatedAt || 0, updatedAt: r.sourceUpdatedAt || 0,
+          state: r.state || '', category: r.category || '', valueScore: r.valueScore || 0,
+          kwHits: 0, hits: 0, textHits: 0, score: 0, summary: r.summary || '', messages: [], words: new Set<string>(),
+        };
+        bySess.set(k, c);
+      }
+      return c;
+    };
+    // ① 消息级：命中消息按会话归并，每个会话只留命中最多的几条
+    for (const m of agentRadar.searchMessagesAny(kws, { limit: MSG_CANDIDATES, scope })) {
+      const c = sess(m);
+      c.messages.push({ seq: m.seq, role: m.role, ts: m.ts, content: m.content, hits: m._hits || 1, hitWords: m._hitWords || [] });
+      c.updatedAt = Math.max(c.updatedAt, m.ts || 0);
+    }
+    // ② 标题 / 摘要级：摘要本身就是提炼过的结论，命中的会话可以直接拿摘要作答
+    for (const s of agentRadar.searchSessionsByText(kws, TEXT_SESSIONS, scope)) {
+      const c = sess(s);
+      const text = `${s.title || ''}\n${s.summary || ''}`.toLowerCase();
+      for (const kw of kws) if (text.includes(kw.toLowerCase())) c.words.add(kw.toLowerCase());
+      c.title = c.title || s.title || '';
+      c.summary = s.summary || c.summary;
+      c.category = c.category || s.category || '';
+      c.valueScore = Math.max(c.valueScore, s.valueScore || 0);
+      if (s.sourceUpdatedAt) c.updatedAt = Math.max(c.updatedAt, s.sourceUpdatedAt);
+      c.textHits = c.words.size;
+    }
+    const sessions = [...bySess.values()].map(({ words, ...c }): SessionCandidate => {
+      // 命中的词按全部候选消息统计（截断前），否则排在后面的消息带的新词会被漏掉
+      for (const m of c.messages) for (const w of m.hitWords) words.add(w.toLowerCase());
+      c.messages.sort((a, b) => b.hits - a.hits || a.ts - b.ts);
+      c.messages = c.messages.slice(0, MSG_PER_SESSION);
+      c.kwHits = words.size;
+      c.hits = c.messages.length;
+      c.score = c.kwHits + 2 * c.textHits;
+      return c;
+    }).sort((a, b) => b.score - a.score || b.kwHits - a.kwHits || b.hits - a.hits
+      || b.valueScore - a.valueScore || b.updatedAt - a.updatedAt);
+    // ③ 轮次定稿：每个词各查一次，合并后按命中的关键词数 → 轮次时间排
+    const roundMap = new Map<string, RoundCandidate>();
+    for (const kw of kws) {
+      for (const r of agentRadar.searchRounds(kw, 8, scope)) {
+        const k = `${r.tool}|${r.sessionId}|${r.round_no}`;
+        const prev = roundMap.get(k);
+        if (prev) prev.hits += 1;
+        else roundMap.set(k, { ...roundOf(r), hits: 1 });
+      }
+    }
+    const rounds = [...roundMap.values()].sort((a, b) => b.hits - a.hits || b.endTs - a.endTs || b.closedAt - a.closedAt);
+    return { sessions, rounds };
+  });
+}
+
+/** 检索模式的列表行：会话取前 LIST_SESSIONS 个；副标题 = 命中摘要的「做了什么」，没有摘要命中就是命中最多的那条消息 */
 function search(intent: QueryIntent, scope: QueryScope): Pick<KnowledgeSearchResult, 'sessions' | 'rounds'> {
   const kws = intent.keywords;
-  // 会话：消息级命中按「命中词数 → 时间」排；标题/摘要命中的会话补进来（同一会话只出一条）
-  const bySess = new Map<string, any>();
-  for (const m of agentRadar.searchMessagesAny(kws, { limit: 60, scope })) {
-    const k = sessionKey(m);
-    const prev = bySess.get(k);
-    if (!prev) {
-      bySess.set(k, {
-        tool: m.tool, sessionId: m.sessionId, title: m.title || '', projectDir: m.projectDir || '',
-        createdAt: m.createdAt || 0, updatedAt: m.ts, state: m.state, category: m.category || '', valueScore: m.valueScore || 0,
-        hits: m._hits, snippet: m.content,
-      });
-    } else prev.hits += m._hits;
-  }
-  for (const s of agentRadar.searchSessionsByText(kws, 12, scope)) {
-    const k = sessionKey(s);
-    const prev = bySess.get(k);
-    const extra = s._hits || 1;
-    if (prev) { prev.hits += extra; prev.title = prev.title || s.title; prev.category = s.category || ''; prev.valueScore = Math.max(prev.valueScore, s.valueScore || 0); continue; }
-    bySess.set(k, {
-      tool: s.tool, sessionId: s.sessionId, title: s.title || '', projectDir: s.projectDir || '',
-      createdAt: s.sourceCreatedAt || 0, updatedAt: s.sourceUpdatedAt || 0, state: '', category: s.category || '',
-      valueScore: s.valueScore || 0, hits: extra,
-      snippet: briefOf(s.summary) || aroundKeywords(s.summary, kws, 220),
-    });
-  }
-  const sessions = [...bySess.values()].sort((a, b) => (b.hits - a.hits) || (b.updatedAt - a.updatedAt)).slice(0, 20);
-  // 轮次定稿：每个词各查一次，按命中词数 → 轮次时间排
-  const roundMap = new Map<string, any>();
-  for (const kw of kws) {
-    for (const r of agentRadar.searchRounds(kw, 8, scope)) {
-      const k = `${r.tool}|${r.sessionId}|${r.round_no}`;
-      const prev = roundMap.get(k);
-      if (prev) prev.hits += 1;
-      else roundMap.set(k, {
-        tool: r.tool, sessionId: r.sessionId, title: r.title || '', projectDir: r.projectDir || '',
-        roundNo: r.round_no, category: r.category || '', hits: 1,
-        closedAt: r.endTs || r.closedAt, snippet: aroundKeywords(r.summary, kws, 300),
-      });
-    }
-  }
-  const rounds = [...roundMap.values()].sort((a, b) => (b.hits - a.hits) || (b.closedAt - a.closedAt)).slice(0, 10);
-  return { sessions, rounds };
+  const { sessions, rounds } = searchCandidates(kws, scope);
+  return {
+    sessions: sessions.slice(0, LIST_SESSIONS).map((c) => ({
+      tool: c.tool, sessionId: c.sessionId, title: c.title, projectDir: c.projectDir,
+      createdAt: c.createdAt, updatedAt: c.updatedAt, state: c.state, category: c.category, valueScore: c.valueScore,
+      hits: c.hits,
+      snippet: c.textHits > 0 && c.summary
+        ? (briefOf(c.summary) || aroundKeywords(c.summary, kws, 220))
+        : (c.messages[0]?.content || ''),
+    })),
+    rounds: rounds.slice(0, LIST_ROUNDS).map((r) => ({
+      tool: r.tool, sessionId: r.sessionId, title: r.title, projectDir: r.projectDir,
+      roundNo: r.roundNo, category: r.category, hits: r.hits,
+      closedAt: r.endTs || r.closedAt, snippet: aroundKeywords(r.summary, kws, 300),
+    })),
+  };
 }
 
 /**
@@ -270,7 +436,7 @@ export function knowledgeSearch(q: string, override: QueryOverride = {}): Knowle
         searchNotesScoped({ scope: { ...noteScope, exclude: DERIVED_NOTE_DIRS } }),
         intent.project?.matched || [],
       );
-      picked = browse(intent, scope);
+      picked = browse(scope);
     } else {
       notes = searchNotesScoped({ keywords: intent.keywords, scope: noteScope });
       picked = { ...search(intent, scope), total: { sessions: 0, withSummary: 0, rounds: 0 } };

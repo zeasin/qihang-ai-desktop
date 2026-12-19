@@ -80,10 +80,10 @@ Claude Code · ZCode · Codex · OpenCode · Qoder · Trae · DSH · pi · MiniM
 
 速查只做一件事：**快速查知识库并得到总结**，不新建任务，查完即走。
 
-输入一句话回车，主进程先把问题拆成「项目 / 时间范围 / 关键词 / 模式」，再两路并发：
+输入一句话回车，主进程先把问题拆成「项目 / 时间范围 / 关键词 / 模式」，再两路并发、共用同一份候选：
 
 - **本地检索**：纯 SQLite，通常一两百毫秒内出结果，全部限定在识别出的范围里。
-- **AI 汇总**：在同一个范围内取材（轮次定稿、会话摘要、项目档案、项目记忆），由模型汇总，答案里的 `S1`、`S2` 可以点开来源会话。
+- **AI 汇总**：按同一候选、同一排序取材（轮次定稿、会话摘要、项目档案、项目记忆），由模型汇总，答案里的 `S1`、`S2` 可以点开来源会话。总结里引用的会话和下方本地列表同源同序。
 
 问题没有实质关键词时是**盘点模式**，有关键词时是**检索模式**：
 
@@ -281,13 +281,13 @@ npm run dev:web            # 仅启动前端，纯浏览器预览（带示例数
 npm run compile:electron   # 只编译主进程（TypeScript → dist-electron）
 npm run build              # 前端 + 主进程 + electron-builder 完整打包，输出到 release/
 npm run build:web          # 只构建前端
-npm run test:router        # 飞书消息路由单元测试
+npm run test:router        # 飞书消息路由单元测试（106 条断言，要先 compile:electron）
 npm run compile:electron && node eval/run-eval.cjs   # 检索层评测，见下
 ```
 
 ### 测试与评测
 
-`eval/radar-retrieval.json` 是检索层的评测集：12 个问题，每个标注期望命中的会话。评测走真实链路，只读本机的 `radar.db`，不调 AI：
+`eval/radar-retrieval.json` 是检索层的评测集：12 个问题，每个标注期望命中的会话。评测走真实链路（意图解析 → 统一候选集与排序），只读本机的 `radar.db`，不调 AI。评测集用 `createdBefore` 把语料冻结在出题时刻：之后新采集的会话（比如你自己讨论这几道题的会话）不参与排名，否则分数会被污染。
 
 ```bash
 node eval/run-eval.cjs          # 对项目根的 dist-electron 跑
@@ -295,7 +295,7 @@ node eval/run-eval.cjs <目录>   # 对别处的编译产物跑
 node eval/run-eval.cjs -v       # 打印每题前 10 名
 ```
 
-输出 recall@5、recall@10 和 MRR。当前为 recall@5 84.7%、MRR 0.837；v0.25.0 的检索把问题拆成关键词后逐个整串匹配消息，不分项目和时间，是 79.2% 和 0.792。改动检索逻辑前后各跑一次，确认没有退化。
+输出 recall@5、recall@10 和 MRR。当前为 recall@5 84.7%、recall@10 87.5%、MRR 0.924；v0.25.0 的检索把问题拆成关键词后逐个整串匹配消息，不分项目和时间，同一份冻结语料下是 79.2% / 79.2% / 0.792。改动检索逻辑前后各跑一次，确认没有退化。
 
 ### 目录结构
 
@@ -313,13 +313,13 @@ node eval/run-eval.cjs -v       # 打印每题前 10 名
 │   │   ├── radar-note-save.ts  摘要落盘到 qihang-work/会话/
 │   │   ├── radar-project-memory.ts  项目档案蒸馏
 │   │   ├── radar-brief.ts    昨日简报；radar-weekly.ts 周报；todo-picker.ts 今日待办挑选
-│   │   ├── radar-ask.ts      速查的 AI 汇总：按范围取材、组装上下文、校验引用
+│   │   ├── radar-ask.ts      速查的 AI 汇总：用 knowledge-search 的候选集取材、组装上下文、校验引用
 │   │   ├── note-layout.ts    笔记库布局注册表（所有落盘路径的唯一来源）
 │   │   ├── note-summaries.ts 直接读 md 的摘要列表；note-import.ts 文件 → radar.db 的索引回填
 │   │   └── note-upgrade.ts   旧格式摘要文件的一次性升级
 │   ├── kb/                   知识库
 │   │   ├── query-intent.ts   意图解析：项目 / 时间 / 关键词 / 模式（纯规则）
-│   │   ├── knowledge-search.ts  本地检索聚合，首页速查与知识库检索页共用
+│   │   ├── knowledge-search.ts  检索核心：统一候选集与排序，速查的本地结果、AI 取材和知识库检索页共用
 │   │   ├── kb-index.ts       笔记索引：kb_note_docs + FTS5 trigram，启动差量同步 + 文件监听
 │   │   └── kb-server.ts     知识库 MCP 服务端；kb-tools.ts 工具定义
 │   ├── memory/               memory-store.ts（文件即权威）· memory-tools.ts（记忆 MCP 工具）· memory-distill.ts（蒸馏草稿）
@@ -364,15 +364,19 @@ node eval/run-eval.cjs -v       # 打印每题前 10 名
 
 **启动顺序。** 主进程先打开应用库、注册工单的保存钩子链、建托盘和窗口；窗口就绪后再做重活——迁移、初始化 `qihang-work/` 目录、回填工单和会话索引、启动知识库 MCP 与笔记索引同步。雷达、飞书、手机网关、frpc 按配置决定是否自启。
 
-**检索链路。** 速查的两个入口共用同一份意图解析：
+**检索链路。** 速查的两个入口共用同一份意图解析和同一份候选：
 
 ```text
 问题 ─► query-intent（项目 / 时间 / 关键词 / 模式，纯规则，毫秒级）
-      ├─► knowledge-search ─► radar-db 带范围的查询 + kb-index 笔记检索 ─► 本地结果
-      └─► radar-ask ─► 同一范围内取材（定稿 / 摘要 / 项目档案 / 记忆）─► 模型汇总 ─► 答案 + 来源
+      ─► knowledge-search ─► radar-db 带范围的查询 + kb-index 笔记检索
+                             ─► 统一候选集 + 排序（searchCandidates / browseCandidates）
+                                   ├─► 本地结果
+                                   └─► radar-ask ─► 按同一候选、同一排序取材（定稿 / 摘要 / 项目档案 / 记忆）─► 模型汇总 ─► 答案 + 来源
 ```
 
-`radar-db.ts` 里带范围的检索方法（`searchRounds`、`browseSessions`、`browseRounds`、`searchSessionsByText`、`searchMessagesAny`）接受同一个范围参数 `QueryScope`（项目目录列表 + 时间窗）。新增检索入口时沿用这个参数，不要另写一套过滤。
+候选集和排序只在 `knowledge-search.ts` 里有一份（会话：命中关键词数 + 2 × 标题 / 摘要命中数，再依次比关键词数、命中消息数、价值分、更新时间；轮次：命中关键词数、结束时间），带 5 秒缓存，本地结果和 AI 取材只查一次库。要调检索与排序只改这里。
+
+`radar-db.ts` 里带范围的检索方法（`searchRounds`、`browseSessions`、`browseRounds`、`searchSessionsByText`、`searchMessagesAny`）接受同一个范围参数 `QueryScope`（项目目录列表 + 时间窗）。新增检索入口时沿用这个参数和上面的候选集，不要另写一套过滤或排序。
 
 **AI 调用。** 一次性生成的后台 AI 任务（摘要、简报、工单整理、速查汇总、偏好判断）都经 `generateWithPi`，它负责注入 Agent 偏好，也是这类任务换模型、加偏好的唯一改动点。对话走 `pi-agent.ts` 的流式会话。
 

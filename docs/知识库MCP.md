@@ -8,7 +8,7 @@
 
 | 数据来源 | 内容 | 索引方式 |
 |---|---|---|
-| 笔记库 | 各「笔记」类型项目下的 `.md` 文件 | `kb_note_fts`（FTS5 trigram，中文免分词） |
+| 笔记库 | 笔记库目录（「设置 → 📚 笔记库」指定的唯一目录）下的 `.md` 文件 | `kb_note_fts`（FTS5 trigram，中文免分词） |
 | 外部 AI 会话 | 雷达已采集的 Claude Code / Codex / Trae / Qoder / opencode / DSH / pi 等会话、AI 摘要与轮次定稿 | `radar.db` 只读（消息级 FTS + 会话标题/摘要 + 轮次定稿） |
 | 应用内对话 | 工作台自己的对话消息 | `chat_message_fts`（触发器自动同步） |
 
@@ -24,7 +24,7 @@
 - 默认随应用启动：`config.json` 中 `kbMcpEnabled !== "0"` 即启用。
 - 监听地址固定 `127.0.0.1`，端口默认 `8792`（`kbMcpPort` 可改）。**不要做端口映射/公网暴露**。
 - 鉴权：`Authorization: Bearer <kbMcpToken>`。首次启动自动生成 token，写入 `config.json` 的 `kbMcpToken`。
-- 管理入口：MCP 页顶部「本机知识库服务」卡片，可查看状态/端口/已索引篇数、复制或重置 Token、启停服务、重建笔记索引。
+- 管理入口：「MCP 数据源」页顶部「📚 本机知识库服务」卡片，可查看状态/端口/已索引篇数、复制或重置 Token、启停服务、重建笔记索引。
 
 相关配置键：
 
@@ -42,7 +42,7 @@
 |---|---|
 | `query` | 检索词，中英文均可；少于 3 字符时笔记只匹配标题 |
 | `scope` | `all`（默认）/ `notes` / `sessions` / `chat` |
-| `agent` | 仅 sessions：按工具过滤（`claude`、`codex`、`trae`、`qoder`、`opencode`、`dsh`、`pi`） |
+| `agent` | 仅 sessions：按工具名包含匹配（不区分大小写，如 `claude` 命中 `claude-code`；也可写 `codex`、`trae`、`qoder`、`opencode`、`dsh`、`pi`） |
 | `days` | 只检索最近 N 天 |
 | `limit` | 每个数据源返回上限，默认 10，最大 50 |
 
@@ -61,11 +61,11 @@
 
 ### `get_note(path)`
 
-读笔记全文。`path` 传 `search` 返回的 `ref`（绝对路径），或「项目名/相对路径」。只允许读笔记项目根下的 `.md`；超过 100k 字符截断并标 `truncated`。
+读笔记全文。`path` 传 `search` 返回的 `ref`（绝对路径），或「笔记库名/相对路径」。只允许读笔记库目录下的 `.md`；超过 100k 字符截断并标 `truncated`。
 
 ### `list_notes(project?, limit?)`
 
-无参返回全部笔记项目及篇数；传 `project` 返回该项目 `.md` 清单（默认 200 条，`has_more` 标识是否截断）。推荐先 list 再 search/get_note。
+无参返回笔记库及篇数；传 `project`（笔记库名）返回库内 `.md` 清单（默认 200 条，`has_more` 标识是否截断）。推荐先 list 再 search/get_note。
 
 ### `get_session(session_id, messages?)`
 
@@ -105,6 +105,8 @@
 
 命中后可用 `get_session`（`session_id` 取 `ref` 末段）读全会话；项目级总览可用 `search` / `get_note` 读笔记库 `qihang-work/项目/<项目名>.md`。
 
+> 应用内的首页速查、知识库「检索」页走另一条检索核心（`electron/kb/knowledge-search.ts`：统一候选集 + 排序），和这里的 `search` 是两套独立实现；本服务的 `search` 按整串检索词匹配。
+
 ## 3.1 记忆工具（11 个，迁移自 mcp4j/ProjectMemory）
 
 工具名与参数和原 ProjectMemory 服务（localhost:8090，已退役）完全一致，agents 会话规则零改动：
@@ -127,7 +129,7 @@
 
 ## 4. 各客户端接入
 
-地址均为 `http://127.0.0.1:8792/mcp`，token 从 MCP 页卡片复制。
+地址均为 `http://127.0.0.1:8792/mcp`，token 从「MCP 数据源」页的本机知识库服务卡片复制。
 
 **Claude Code**（项目根 `.mcp.json`）
 
@@ -178,7 +180,7 @@ http_headers = { "Authorization" = "Bearer <kbMcpToken>" }
 }
 ```
 
-**应用内对话**：无需配置。服务运行中时自动注入，工具以 `mcp__qihang_kb__search` 等名称出现。
+**应用内对话**：无需配置。服务运行中时自动注入，工具以 `mcp__qihang_kb__search` 等名称出现。重置 Token 后应用内不用改任何配置：新开的对话直接用新 Token，已经打开的对话沿用旧 Token，重启应用后才换用新 Token。
 
 ## 5. 手工验证（curl）
 
@@ -209,17 +211,17 @@ curl -s http://127.0.0.1:8792/mcp \
 
 ## 6. 索引维护
 
-- **笔记**：启动时差量同步（按文件 `size + mtime` 比对）；运行中 `fs.watch` 监听笔记项目目录，1.5s 防抖后只重索引变化的 `.md`；MCP 页「重建索引」可强制全量重建。watcher 失效不影响正确性，启动同步与手动重建兜底。
+- **笔记**：启动时差量同步（按文件 `size + mtime` 比对）；运行中 `fs.watch` 监听笔记库目录，1.5s 防抖后只重索引变化的 `.md`；「MCP 数据源」页「重建索引」可强制全量重建。watcher 失效不影响正确性，启动同步与手动重建兜底。
 - **应用内对话**：建表后首次启动后台 `rebuild` 一次；之后新消息由 `prj_messages` 触发器自动进索引，应用层零维护。
 - **外部会话**：直接只读复用雷达库，无需额外索引；雷达库不存在时会话类结果为空，其余工具正常。
 
 ## 7. 常见问题
 
 **Q：MCP 连不上 / 返回 401？**
-先看 MCP 页卡片是否「运行中」，再确认 Token 与客户端配置一致。重置 Token 后所有已接入客户端都要更新。
+先看「MCP 数据源」页的本机知识库服务卡片是否「运行中」，再确认 Token 与客户端配置一致。重置 Token 后所有已接入的外部客户端都要更新（应用内对话不用改，见第 4 节）。
 
 **Q：搜索不到刚写的笔记？**
-确认该笔记属于 `prj_projects(type='note')` 的笔记项目且是 `.md`；等待 1.5s 防抖，或点「重建索引」。
+确认该笔记在笔记库目录（「设置 → 📚 笔记库」指定的目录）下且是 `.md`；等待 1.5s 防抖，或点「重建索引」。
 
 **Q：应用关闭后外部 AI 还能用吗？**
 不能。服务随应用进程启动/停止，这是当前产品的取舍。
