@@ -241,6 +241,45 @@ check('单项目 + 无线索 → 不问', router.needsProjectChoice(
 // 认不出项目 → 必须问
 check('认不出项目 → 需确认', npc('/项目 999', 'cnone', 3), true);
 
+console.log('\n[13] 提问人识别（设置页配置的 open_id = 工作台主人本人）');
+const OWNER = 'ou_owner00000000000000000000000';
+const asker = (openId, chatType, ownerOpenId, name) =>
+  router.resolveFeishuAsker(openId, { chatType, ownerOpenId, name });
+check('命中配置的 open_id → 本人', asker(OWNER, 'p2p', OWNER).isOwner, true);
+check('open_id 两端空白不影响命中', asker(' ' + OWNER + ' ', 'p2p', ' ' + OWNER).isOwner, true);
+check('本人从群里 @ 也认得出', asker(OWNER, 'group', OWNER).channel, 'group');
+check('别人发来的 → 不是本人', asker('ou_other', 'p2p', OWNER).isOwner, false);
+check('没配 open_id → 谁都不是本人', asker(OWNER, 'p2p', '').isOwner, false);
+check('没配 open_id → ownerConfigured=false', asker(OWNER, 'p2p', '').ownerConfigured, false);
+check('私聊 → p2p', asker('ou_other', 'p2p', OWNER).channel, 'p2p');
+check('未知 chatType 当私聊', asker('ou_other', '', OWNER).channel, 'p2p');
+check('姓名透传并去空白', asker('ou_other', 'group', OWNER, ' 张三 ').name, '张三');
+
+const noteOwner = router.buildAskerNote(asker(OWNER, 'p2p', OWNER, '老齐'));
+check('本人提示词：声明是主人本人', noteOwner.includes('工作台主人本人'), true);
+check('本人提示词：「我」指主人自己', noteOwner.includes('指主人自己'), true);
+check('本人提示词：标明来自私聊', noteOwner.includes('飞书私聊'), true);
+const noteOther = router.buildAskerNote(asker('ou_other', 'group', OWNER, '张三'));
+check('他人提示词：带姓名', noteOther.includes('「张三」'), true);
+check('他人提示词：不是主人本人', noteOther.includes('不是工作台主人本人'), true);
+check('他人提示词：不把主人记录当成对方的', noteOther.includes('不要把主人的个人记录当成对方的'), true);
+check('他人提示词：标明来自群聊', noteOther.includes('群聊里 @ 机器人'), true);
+const noteUnknown = router.buildAskerNote(asker('ou_other', 'p2p', ''));
+check('未配置提示词：不冒认本人', noteUnknown.includes('无法判断提问人是否为工作台主人本人'), true);
+check('日志描述：本人', router.describeFeishuAsker(asker(OWNER, 'p2p', OWNER, '老齐')), '老齐｜私聊｜工作台主人本人');
+check('日志描述：他人无姓名时回退 open_id', router.describeFeishuAsker(asker('ou_other', 'group', OWNER)), 'ou_other｜群聊｜其他飞书用户');
+
+console.log('\n[14] 接收权限自检（飞书按具体权限决定推不推消息，老的 im:message 不算数）');
+const GRANTED_TODAY = [
+  'im:message:readonly', 'im:chat:readonly', 'im:message:send_as_bot', 'im:resource',
+  'im:message.group_at_msg.include_bot:readonly', 'im:chat', 'im:message', 'im:chat:read', 'im:chat.members:read',
+];
+check('当前线上权限 → 只缺私聊接收', feishu.missingReceiveAbilities(GRANTED_TODAY).map(m => m.scope), ['im:message.p2p_msg:readonly']);
+check('缺失项带现象说明', feishu.missingReceiveAbilities(GRANTED_TODAY)[0].label, '收不到私聊消息');
+check('补上 p2p_msg:readonly → 不缺', feishu.missingReceiveAbilities([...GRANTED_TODAY, 'im:message.p2p_msg:readonly']), []);
+check('历史版 im:message.p2p_msg 也算开通', feishu.missingReceiveAbilities(['im:message.p2p_msg', 'im:message.group_at_msg:readonly']), []);
+check('什么权限都没开 → 两类都缺', feishu.missingReceiveAbilities([]).map(m => m.scope), ['im:message.p2p_msg:readonly', 'im:message.group_at_msg:readonly']);
+
 console.log('\n————————————————');
 console.log('通过 ' + pass + ' / 失败 ' + fail);
 process.exit(fail ? 1 : 0);

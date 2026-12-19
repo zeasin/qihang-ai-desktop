@@ -5,6 +5,7 @@
   "feishuAppSecret": "",
   "feishuModel": "",
   "feishuChatId": "",
+  "feishuOwnerOpenId": "",
   "approverEnabled": "0",
   "approverPort": "8790",
   "kbMcpEnabled": "1",

@@ -427,6 +427,68 @@ export function clearPendingFollowup(chatId: string): void {
   if (chatId) pendingFollowups.delete(chatId);
 }
 
+// ========== 提问人识别（这条消息是谁发的） ==========
+// 私聊和群 @ 一样，事件里只带 open_id。设置页配置「我的飞书 open_id」后，命中的消息就是
+// 工作台主人本人发的——提示词据此告诉模型「我」指谁：主人问「我今天做了什么」按主人本人的
+// 记录答；别人问则按对方本人的记录答，查不到如实说，不把主人的个人记录说成对方的。
+
+export interface FeishuAsker {
+  openId: string;
+  /** 命中设置页配置的 open_id → 工作台主人本人 */
+  isOwner: boolean;
+  /** 已知姓名（卡片回调 / 群成员名单带出），未知为空串 */
+  name: string;
+  /** 来自私聊还是群聊 */
+  channel: 'p2p' | 'group';
+  /** 设置页是否配置了主人 open_id（没配时谁都无法被认出） */
+  ownerConfigured: boolean;
+}
+
+export function resolveFeishuAsker(
+  openId: string,
+  opts: { chatType?: string; ownerOpenId?: string; name?: string } = {},
+): FeishuAsker {
+  const id = String(openId || '').trim();
+  const owner = String(opts.ownerOpenId || '').trim();
+  return {
+    openId: id,
+    isOwner: !!owner && id === owner,
+    name: String(opts.name || '').trim(),
+    channel: opts.chatType === 'group' ? 'group' : 'p2p',
+    ownerConfigured: !!owner,
+  };
+}
+
+/** 日志用的一行描述 */
+export function describeFeishuAsker(asker: FeishuAsker): string {
+  const role = asker.isOwner
+    ? '工作台主人本人'
+    : (asker.ownerConfigured ? '其他飞书用户' : '未配置主人 open_id，无法判断身份');
+  return `${asker.name || asker.openId || '(未知)'}｜${asker.channel === 'group' ? '群聊' : '私聊'}｜${role}`;
+}
+
+/** 提示词里的「提问人」段：告诉模型这句话是谁说的、「我」指谁 */
+export function buildAskerNote(asker: FeishuAsker): string {
+  const from = asker.channel === 'group' ? '群聊里 @ 机器人' : '飞书私聊';
+  const who = asker.name ? `「${asker.name}」` : '';
+  if (asker.isOwner) {
+    return [
+      `【提问人】这句话是工作台主人本人发来的（${from}），不是转述。`,
+      '问题里的「我 / 我今天做了什么」指主人自己：按主人本人的记录回答，称呼与身份以用户记忆为准。',
+    ].join('\n');
+  }
+  if (asker.ownerConfigured) {
+    return [
+      `【提问人】飞书用户${who}（open_id ${asker.openId}，${from}），不是工作台主人本人。`,
+      '问题里的「我」指提问人自己：先查库里有没有该用户本人的记录，查不到就如实说明，不要把主人的个人记录当成对方的。',
+    ].join('\n');
+  }
+  return [
+    `【提问人】飞书用户${who}（open_id ${asker.openId}，${from}）。`,
+    '无法判断提问人是否为工作台主人本人；涉及个人记录（如「我今天做了什么」）的问题，先向提问人确认是谁再答。',
+  ].join('\n');
+}
+
 /**
  * 生成项目选择按钮组。按钮 value 携带动作类型与项目 id，
  * 点击后由 card.action.trigger 回调接管（需要飞书后台订阅卡片回调事件）。

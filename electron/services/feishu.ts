@@ -25,10 +25,200 @@ let client: any = null;
 let running = false;
 let messageHandler: any = null;
 let cardActionHandler: any = null;
+/** 最近一次 start() 的入参：长连接放弃重连后按它自动重建 */
+let lastStartConfig: any = null;
 
 /** 设置卡片按钮回调处理器（点击按钮时触发，入参见 card.action.trigger 事件结构） */
 function setCardActionHandler(fn: ((action: any) => void) | null) {
   cardActionHandler = fn;
+}
+
+// ========== 长连接状态 ==========
+// 「运行中」只说明 Bot 启动过，不代表长连接真的通着。SDK 默认不做存活探测：
+// 睡眠唤醒 / Wi-Fi 切换后的半开连接不会报错，表现为「Bot 运行中，但消息收不到」。
+// 这里把连接状态记下来（写日志 + 供设置页/托盘查询），并在 SDK 放弃重连时自动重建。
+
+export type FeishuConnState = 'stopped' | 'connecting' | 'connected' | 'reconnecting' | 'failed';
+
+export interface FeishuConnInfo {
+  running: boolean;
+  state: FeishuConnState;
+  /** 进入当前状态的时间戳 */
+  since: number;
+  /** 最近一次收到事件（消息 / 卡片回调）的时间戳，0 = 还没收到过 */
+  lastEventAt: number;
+}
+
+let connState: FeishuConnState = 'stopped';
+let connStateAt = Date.now();
+let lastEventAt = 0;
+let restartTimer: any = null;
+let connListener: ((info: FeishuConnInfo) => void) | null = null;
+/** SDK 放弃重连后隔多久重建长连接 */
+const RESTART_DELAY_MS = 30 * 1000;
+/** 每次 ping 后多少秒内没有任何入站帧就判定连接已死 */
+const PING_TIMEOUT_SEC = 20;
+/** 握手超时：DNS / 代理 / NAT 卡住时不让 connect 无限挂着 */
+const HANDSHAKE_TIMEOUT_MS = 15 * 1000;
+
+function setConnState(next: FeishuConnState, detail = '') {
+  if (connState !== next) {
+    connState = next;
+    connStateAt = Date.now();
+  }
+  logger.info('[Feishu] 长连接状态 → %s%s', next, detail ? `（${detail}）` : '');
+  if (connListener) {
+    try { connListener(getConnectionInfo()); } catch { /* 监听方出错不影响连接 */ }
+  }
+}
+
+/** 长连接状态快照（设置页 / 托盘用） */
+function getConnectionInfo(): FeishuConnInfo {
+  return { running, state: connState, since: connStateAt, lastEventAt };
+}
+
+/** 订阅连接状态变化（托盘用它刷新「运行中」字样） */
+function setConnectionListener(fn: ((info: FeishuConnInfo) => void) | null) {
+  connListener = fn;
+}
+
+/** SDK 自带日志只打控制台，打包后看不到：转进 app.log，断开 / 重连才有迹可循 */
+const sdkLogger = {
+  trace() {},
+  debug() {},
+  info: (msg: any[]) => logger.info('[LarkWS] %s', msg.join(' ')),
+  warn: (msg: any[]) => logger.warn('[LarkWS] %s', msg.join(' ')),
+  error: (msg: any[]) => logger.error('[LarkWS] %s', msg.join(' ')),
+};
+
+/**
+ * SDK 放弃重连（重试次数耗尽 / 服务端繁忙被判为不可重试）后自动重建长连接。
+ * 不重建的话 Bot 会一直显示「运行中」却永远收不到事件，只能靠人工重启。
+ */
+function scheduleRestart(reason: string) {
+  if (!running || restartTimer) return;
+  logger.error('[Feishu] 长连接已放弃重连：%s；%d 秒后自动重建', reason, RESTART_DELAY_MS / 1000);
+  restartTimer = setTimeout(() => {
+    restartTimer = null;
+    if (running && lastStartConfig) void start(lastStartConfig, messageHandler);
+  }, RESTART_DELAY_MS);
+}
+
+// ========== 最近发送人 ==========
+// 设置页「我的飞书 open_id」靠它一键填入：open_id 在飞书客户端里无处可查，只能从事件里拿。
+// 姓名拿得到就记（卡片回调带 operator.name；群消息按群成员列表补），拿不到留空。
+export interface FeishuSender {
+  openId: string;
+  name: string;
+  /** 最近一次是从私聊还是群聊发来的；未知为空串 */
+  chatType: string;
+  at: number;
+}
+
+const RECENT_SENDER_MAX = 30;
+const recentSenders = new Map<string, FeishuSender>();
+/** 每个群的成员名单上次拉取时间（一小时拉一次就够） */
+const chatMemberFetchedAt = new Map<string, number>();
+
+function rememberSender(openId: string, patch: { name?: string; chatType?: string }): void {
+  if (!openId) return;
+  const prev = recentSenders.get(openId);
+  recentSenders.delete(openId);
+  recentSenders.set(openId, {
+    openId,
+    name: patch.name || (prev ? prev.name : ''),
+    chatType: patch.chatType || (prev ? prev.chatType : ''),
+    at: Date.now(),
+  });
+  while (recentSenders.size > RECENT_SENDER_MAX) {
+    const oldest = recentSenders.keys().next().value;
+    if (oldest === undefined) break;
+    recentSenders.delete(oldest);
+  }
+}
+
+/** 已知的发送人姓名（提示词里称呼提问人用）；没记录过返回空串 */
+function getSenderName(openId: string): string {
+  return recentSenders.get(openId)?.name || '';
+}
+
+/** 最近发过消息 / 点过卡片按钮的飞书用户，按最近活跃排序 */
+function listRecentSenders(): FeishuSender[] {
+  return [...recentSenders.values()].sort((a, b) => b.at - a.at);
+}
+
+/** 按群成员名单补全群内发送人的姓名；尽力而为，失败不影响消息处理 */
+async function fillNamesFromChat(chatId: string): Promise<void> {
+  if (!client || !chatId) return;
+  if (Date.now() - (chatMemberFetchedAt.get(chatId) || 0) < 60 * 60 * 1000) return;
+  chatMemberFetchedAt.set(chatId, Date.now());
+  try {
+    const res: any = await client.im.chatMembers.get({
+      path: { chat_id: chatId },
+      params: { member_id_type: 'open_id', page_size: 100 },
+    });
+    for (const m of res?.data?.items || []) rememberSender(m.member_id, { name: m.name });
+  } catch (e: any) {
+    logger.warn('[Feishu] 拉取群成员名单失败（仅影响提问人姓名显示）: %s', e?.message);
+  }
+}
+
+// ========== 接收权限自检 ==========
+// 「连接正常」不等于什么消息都收得到：飞书按应用已开通的具体权限决定推哪类消息——
+// 群里 @ 机器人要 group_at_msg 类权限，私聊要 p2p_msg 类权限，老的 im:message 不算数。
+// 这一点很隐蔽：连接通着、群里也正常，私聊却永远收不到。启动后查一次已授权权限，
+// 缺哪类在日志和设置页里说清楚。
+export interface FeishuScopeCheck {
+  /** 工作台依赖的接收权限都已开通 */
+  ok: boolean;
+  /** 缺失的接收能力：scope 名 + 现象说明 */
+  missing: Array<{ scope: string; label: string }>;
+  /** 已授权的权限名 */
+  granted: string[];
+  /** 查询失败时的原因 */
+  error?: string;
+}
+
+/** 工作台依赖的接收能力，任一 scope 命中即视为已开通 */
+const RECEIVE_ABILITIES = [
+  {
+    scope: 'im:message.p2p_msg:readonly',
+    anyOf: ['im:message.p2p_msg', 'im:message.p2p_msg:readonly'],
+    label: '收不到私聊消息',
+  },
+  {
+    scope: 'im:message.group_at_msg:readonly',
+    anyOf: ['im:message.group_at_msg', 'im:message.group_at_msg:readonly', 'im:message.group_at_msg.include_bot:readonly'],
+    label: '收不到群里 @ 机器人的消息',
+  },
+];
+
+let lastScopeCheck: FeishuScopeCheck = { ok: false, missing: [], granted: [] };
+
+/** 已授权权限 → 对照工作台依赖的接收能力，返回缺失项（纯函数，便于单测） */
+export function missingReceiveAbilities(granted: string[]): Array<{ scope: string; label: string }> {
+  return RECEIVE_ABILITIES
+    .filter((a) => !a.anyOf.some((s) => granted.includes(s)))
+    .map((a) => ({ scope: a.scope, label: a.label }));
+}
+
+/** 查应用在当前租户已授权的权限，对照工作台依赖的接收能力；结果同时留给设置页读取 */
+async function checkReceiveScopes(): Promise<FeishuScopeCheck> {
+  if (!client) return { ok: false, missing: [], granted: [], error: '飞书 Bot 未启动' };
+  try {
+    const res: any = await client.request({ method: 'GET', url: '/open-apis/application/v6/scopes' });
+    if (!res || !res.data || (res.code !== undefined && res.code !== 0)) {
+      return { ok: false, missing: [], granted: [], error: (res && res.msg) || '查询结果为空' };
+    }
+    const granted: string[] = (res.data.scopes || [])
+      .filter((s: any) => s.grant_status === 1)
+      .map((s: any) => String(s.scope_name));
+    const missing = missingReceiveAbilities(granted);
+    lastScopeCheck = { ok: missing.length === 0, missing, granted };
+    return lastScopeCheck;
+  } catch (e: any) {
+    return { ok: false, missing: [], granted: [], error: e?.message || String(e) };
+  }
 }
 
 // ========== Webhook (simple send-only, no SDK needed) ==========
@@ -112,7 +302,9 @@ async function downloadMessageImage(messageId: string, fileKey: string): Promise
 async function start(configData, onMessage) {
   if (running) stop();
   messageHandler = onMessage;
+  lastStartConfig = configData;
   running = true;
+  setConnState('connecting');
 
   try {
     const baseConfig = {
@@ -122,6 +314,8 @@ async function start(configData, onMessage) {
     if (!baseConfig.appId || !baseConfig.appSecret) {
       logger.error('[Feishu] start: missing appId or appSecret');
       running = false;
+      lastStartConfig = null;
+      setConnState('stopped');
       return false;
     }
 
@@ -134,7 +328,21 @@ async function start(configData, onMessage) {
     logger.info('[Feishu] Creating Lark.WSClient...');
     wsClient = new lark.WSClient({
       ...baseConfig,
-      loggerLevel: lark.LoggerLevel.debug,
+      loggerLevel: lark.LoggerLevel.info,
+      logger: sdkLogger,
+      autoReconnect: true,
+      // 存活探测：每次 ping 后 PING_TIMEOUT_SEC 秒内没有任何入站帧，就主动断开触发重连。
+      // SDK 默认关闭——半开连接（睡眠唤醒、网络切换）不报错也不重连，发来的消息就这么丢了。
+      wsConfig: { pingTimeout: PING_TIMEOUT_SEC },
+      handshakeTimeoutMs: HANDSHAKE_TIMEOUT_MS,
+      onReady: () => setConnState('connected'),
+      onReconnecting: () => setConnState('reconnecting'),
+      onReconnected: () => setConnState('connected'),
+      onError: (err: any) => {
+        const reason = err?.message || String(err);
+        setConnState('failed', reason);
+        scheduleRestart(reason);
+      },
     });
 
     logger.info('[Feishu] Starting WSClient...');
@@ -142,6 +350,7 @@ async function start(configData, onMessage) {
       eventDispatcher: new lark.EventDispatcher({}).register({
         'im.message.receive_v1': async (data) => {
           logger.info('[Feishu] WS event received: im.message.receive_v1');
+          lastEventAt = Date.now();
           try {
             logger.info('[Feishu] Raw event data: %s', JSON.stringify(data).slice(0, 1000));
             const event = (data as any).event || data;
@@ -162,6 +371,9 @@ async function start(configData, onMessage) {
             const chatType = message.chat_type || 'p2p';
             const messageId = message.message_id || '';
             logger.info('[Feishu] Parsed message - text: "%s", openId: %s, chatId: %s, chatType: %s, messageId: %s', text.slice(0, 200), openId, chatId, chatType, messageId);
+            // 记下发送人（设置页选「我的 open_id」用）；群聊顺带按成员名单补姓名
+            rememberSender(openId, { chatType });
+            if (chatType === 'group') void fillNamesFromChat(chatId);
 
             // 图片消息：content 是 {"image_key":"..."}，没有 text；下载后随消息一起下发
             const msgType = message.msg_type || message.message_type || '';
@@ -199,6 +411,7 @@ async function start(configData, onMessage) {
         // 这里只做事件解析，handler 只能做快速校验并返回响应体（如 { toast: {...} }），
         // 慢活（派 AI 任务）由 handler 自己丢到后台执行，绝不能在这里 await。
         'card.action.trigger': async (data: any) => {
+          lastEventAt = Date.now();
           try {
             const event = (data as any).event || data;
             const action = event.action || {};
@@ -218,6 +431,8 @@ async function start(configData, onMessage) {
             };
             logger.info('[Feishu] Card action: value=%s chatId=%s operator=%s',
               JSON.stringify(payload.value), payload.chatId, payload.operatorOpenId);
+            // 卡片回调自带点击人姓名，是发送人姓名最可靠的来源
+            rememberSender(payload.operatorOpenId, { name: payload.operatorName });
             // 返回值（toast / card）作为回调响应回传，点击后立刻轻提示，不用等任务执行完
             if (cardActionHandler) return await cardActionHandler(payload);
             logger.warn('[Feishu] Card action received but no handler registered');
@@ -231,11 +446,20 @@ async function start(configData, onMessage) {
     });
 
     logger.info('[Feishu] WSClient started successfully');
+    // 连接通不代表消息都能收到：查一下应用开了哪些接收权限，缺的写进日志（设置页也会显示）
+    void checkReceiveScopes().then((check) => {
+      for (const m of check.missing) {
+        logger.warn('[Feishu] %s：应用未开通 %s，请在飞书开放平台开通并创建版本发布后生效', m.label, m.scope);
+      }
+      if (check.error) logger.warn('[Feishu] 接收权限自检失败: %s', check.error);
+    });
     return true;
   } catch (e) {
     logger.error('[Feishu] SDK start error: %s', e.message);
     logger.error('[Feishu] SDK start error stack: %s', e.stack);
     running = false;
+    lastStartConfig = null;
+    setConnState('stopped');
     return false;
   }
 }
@@ -341,11 +565,23 @@ async function replyCard(msg, content, headerText?, extra?: { note?: string; but
 function stop() {
   logger.info('[Feishu] Stopping...');
   running = false;
+  lastStartConfig = null;
+  if (restartTimer) {
+    clearTimeout(restartTimer);
+    restartTimer = null;
+  }
   if (wsClient) {
-    try { wsClient.stop?.(); } catch (e) { logger.error('[Feishu] stop error: %s', e?.message); }
+    try {
+      // SDK 的关闭方法是 close()，并没有 stop()。原先写 wsClient.stop?.() 会被可选链静默吞掉：
+      // 连接其实一直没断——「停止」后仍在收事件，「重启」则累积出多条长连接，
+      // 飞书把事件随机分给其中一条，表现出来就是消息时灵时不灵。
+      wsClient.close({ force: true });
+    } catch (e) { logger.error('[Feishu] stop error: %s', e?.message); }
     wsClient = null;
   }
   client = null;
+  setConnState('stopped');
+  lastScopeCheck = { ok: false, missing: [], granted: [] };
   logger.info('[Feishu] Stopped');
 }
 
@@ -434,4 +670,4 @@ async function listChats(): Promise<Array<{ chatId: string; name: string }>> {
   }
 }
 
-export { sendViaWebhook, setWebhook, getWebhook, start, stop, isRunning, sendMessage, replyMessage, replyCard, setCardActionHandler, sendCardToChat, patchCard, sendTextToChat, listChats };
+export { sendViaWebhook, setWebhook, getWebhook, start, stop, isRunning, sendMessage, replyMessage, replyCard, setCardActionHandler, sendCardToChat, patchCard, sendTextToChat, listChats, getConnectionInfo, setConnectionListener, getSenderName, listRecentSenders, checkReceiveScopes };

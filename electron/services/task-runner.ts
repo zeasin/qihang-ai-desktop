@@ -23,8 +23,9 @@ import { projectDirOf } from './feishu-router';
 /**
  * 项目库会话的提示词骨架。
  * originLabel：后台任务追问时带上原始任务，帮助模型对齐上下文；普通续聊不传。
+ * askerNote：提问人说明（飞书消息用，见 feishu-router.buildAskerNote），告诉模型这句话是谁说的。
  */
-export function buildKbPrompt(projectName: string, projectDir: string, question: string, originLabel?: string): string {
+export function buildKbPrompt(projectName: string, projectDir: string, question: string, originLabel?: string, askerNote?: string): string {
   const lines = [
     `以下是项目「${projectName || '默认项目'}」的项目库目录，请直接检索该目录下的文件后回答：`,
     `项目路径：${projectDir || '（未配置）'}`,
@@ -34,6 +35,7 @@ export function buildKbPrompt(projectName: string, projectDir: string, question:
     '需要往项目库写内容时，直接用 write / edit 工具写进项目目录。',
   ];
   if (originLabel) lines.push('', `原始任务：${originLabel}`);
+  if (askerNote) lines.push('', askerNote);
   lines.push(`${originLabel ? '用户追问' : '用户问题'}：${question}`);
   return lines.join('\n');
 }
@@ -43,6 +45,8 @@ export function buildKbPrompt(projectName: string, projectDir: string, question:
 export interface FollowupTurnOptions {
   /** 提示词里的「原始任务」行（后台任务追问用） */
   originLabel?: string;
+  /** 提示词里的「提问人」段（飞书：这句话是谁发的，见 feishu-router.buildAskerNote） */
+  askerNote?: string;
   /** 显式模型 pattern */
   model?: string;
   /** 随本轮问题一起发给模型的图片（飞书/移动端图片消息续聊） */
@@ -91,7 +95,7 @@ export async function runFollowupTurn(db: any, sessionId: string, question: stri
   if (notesDir) customTools.push(...(await buildDataToolDefs(notesDir)));
 
   await runPi({
-    prompt: buildKbPrompt((noteProj && noteProj.name) || '', notesDir, question, opts.originLabel),
+    prompt: buildKbPrompt((noteProj && noteProj.name) || '', notesDir, question, opts.originLabel, opts.askerNote),
     sessionId,
     cwd: notesDir || undefined,
     modelPattern: opts.model || undefined,

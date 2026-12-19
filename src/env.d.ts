@@ -25,6 +25,38 @@ interface ApprovalRequest {
   feishuMessageId?: string;
 }
 
+/** 飞书发送人（设置页「我的飞书 open_id」从最近发送人里点选） */
+interface FeishuSender {
+  openId: string;
+  /** 已知姓名，未知为空串 */
+  name: string;
+  /** 'p2p' | 'group'，未知为空串 */
+  chatType: string;
+  at: number;
+}
+
+/** 飞书长连接状态：Bot「运行中」不代表连接通着 */
+interface FeishuConnInfo {
+  running: boolean;
+  state: 'stopped' | 'connecting' | 'connected' | 'reconnecting' | 'failed';
+  /** 进入当前状态的时间戳 */
+  since: number;
+  /** 最近一次收到事件（消息 / 卡片回调）的时间戳，0 = 还没收到过 */
+  lastEventAt: number;
+}
+
+/** 飞书接收权限自检：连接通不代表私聊 / 群 @ 消息都能收到，缺权限飞书就不推 */
+interface FeishuScopeCheck {
+  /** 工作台依赖的接收权限都已开通 */
+  ok: boolean;
+  /** 缺失的接收能力：scope 名 + 现象说明 */
+  missing: Array<{ scope: string; label: string }>;
+  /** 已授权的权限名 */
+  granted: string[];
+  /** 查询失败时的原因 */
+  error?: string;
+}
+
 declare module '*.vue' {
   import type { DefineComponent } from 'vue';
   const component: DefineComponent<{}, {}, any>;
@@ -152,8 +184,11 @@ interface ElectronAPI {
     setWebhook: (url: string) => Promise<{ ok: boolean }>;
     testWebhook: (url: string) => Promise<{ ok: boolean; error?: string }>;
     send: (message: string) => Promise<{ ok: boolean; error?: string }>;
-    saveBot: (appId: string, appSecret: string, model?: string) => Promise<{ ok: boolean }>;
+    saveBot: (appId: string, appSecret: string, model?: string, ownerOpenId?: string) => Promise<{ ok: boolean }>;
     testBot: (appId: string, appSecret: string) => Promise<{ ok: boolean; botName?: string; error?: string }>;
+    recentSenders: () => Promise<FeishuSender[]>;
+    connection: () => Promise<FeishuConnInfo>;
+    scopeCheck: () => Promise<FeishuScopeCheck>;
   };
   kb: {
     getDir: () => Promise<string>;
@@ -258,7 +293,7 @@ interface ElectronAPI {
     configTest: (cfg: { baseUrl: string; apiKey: string; modelName: string }) => Promise<{ ok: boolean; error?: string; latencyMs?: number }>;
   };
   service: {
-    status: () => Promise<{ feishu: boolean; scheduler: boolean; radar?: boolean }>;
+    status: () => Promise<{ feishu: boolean; scheduler: boolean; radar?: boolean; feishuConn?: FeishuConnInfo }>;
     startFeishu: (config: any) => Promise<boolean>;
     stopFeishu: () => Promise<boolean>;
     startScheduler: () => Promise<boolean>;

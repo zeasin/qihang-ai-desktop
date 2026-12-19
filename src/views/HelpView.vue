@@ -426,6 +426,29 @@ http_headers = { "Authorization" = "Bearer YOUR_TOKEN" }</pre>
           <li>追问最近一条对话：<code>继续 把刚才的报告补充一段风险说明</code>；续聊期间发 <code>/</code> 开头的命令即开始新话题</li>
         </ul>
 
+        <p style="font-weight:600;margin:14px 0 6px;font-size:13px;">飞书应用权限配置（一次性开通，收发消息必需）</p>
+        <p class="text-muted" style="margin-bottom:6px;">登录 <a href="#" @click.prevent="openExternal('https://open.feishu.cn/')">飞书开放平台</a> → 你的自建应用 → 「开发配置」→「权限管理」，搜索并开通以下权限。<strong>每改一次权限 / 事件 / 回调，都要到「应用发布 → 版本管理与发布」创建版本并发布，管理员审核通过后才生效。</strong></p>
+        <table class="help-table">
+          <thead><tr><th>权限 ID</th><th>显示名</th><th>用途</th></tr></thead>
+          <tbody>
+          <tr><td><code>im:message.p2p_msg:readonly</code></td><td>读取用户发给机器人的单聊消息</td><td>接收私聊消息（<strong>必需</strong>）。群里正常、私聊没反应，通常就是缺这一条</td></tr>
+          <tr><td><code>im:message.group_at_msg:readonly</code></td><td>接收群聊中@机器人消息事件</td><td>接收群里 @机器人的消息（<strong>必需</strong>）</td></tr>
+          <tr><td><code>im:message:send_as_bot</code></td><td>以应用的身份发消息</td><td>发送回复文本与交互卡片（<strong>必需</strong>）</td></tr>
+          <tr><td><code>im:resource</code></td><td>获取与上传图片或文件资源</td><td>接收图片消息：下载图片内容交给 AI（可选，要用图片消息时开通）</td></tr>
+          <tr><td><code>im:chat:readonly</code></td><td>获取群组信息</td><td>「列出机器人所在会话」，用于选择审批通知群 chat_id（可选）</td></tr>
+          <tr><td><code>im:chat.members:read</code></td><td>获取群成员信息</td><td>群聊里补全提问人姓名，仅显示用，缺少不影响对话（可选）</td></tr>
+          <tr><td><code>im:message:readonly</code></td><td>获取单聊、群组消息</td><td>读取消息资源的兜底权限（可选）</td></tr>
+          </tbody>
+        </table>
+        <p class="text-muted" style="margin-top:6px;">⚠️ 大权限 <code>im:message</code> <strong>不能代替</strong>前两条接收权限：飞书只按具体权限决定推不推 <code>im.message.receive_v1</code> 事件，只开 <code>im:message</code> 时连接正常、群里 @ 也能用，但私聊消息永远不会推送过来。工作台启动时会自检已授权限，缺哪类会写进运行日志（搜 <code>[Feishu] 收不到私聊消息</code>）并在「设置 → 📱 移动端 → 飞书 Bot」里提示。</p>
+        <p style="font-weight:600;margin:14px 0 6px;font-size:13px;">飞书事件订阅配置（一次性开通，接收消息必需）</p>
+        <ol style="margin:0;padding-left:20px;font-size:13px;line-height:2;">
+          <li>进入自建应用 → 「开发配置」→「事件与回调」→「事件配置」</li>
+          <li>订阅方式选择「<strong>长连接</strong>」（推荐，无需公网域名；选「将事件发送至开发者服务器」会收不到任何消息）</li>
+          <li>在「已订阅的事件」中添加「<strong>接收消息（im.message.receive_v1）</strong>」</li>
+          <li>创建版本并发布生效，然后重启本应用</li>
+        </ol>
+
         <p style="font-weight:600;margin:14px 0 6px;font-size:13px;">飞书卡片回调配置（一次性开通，按钮功能必需）</p>
         <ol style="margin:0;padding-left:20px;font-size:13px;line-height:2;">
           <li>登录 <a href="#" @click.prevent="openExternal('https://open.feishu.cn/')">飞书开放平台</a>，进入你的自建应用 → 「开发配置」→「事件与回调」</li>
@@ -556,7 +579,9 @@ remotePort = 18791</pre>
           <tr><td>工单承诺时间到点没提醒</td><td>工单已进入终态，或承诺时间早于当前</td><td>终态会自动停提醒；退回流转态或重新设置承诺时间即可</td></tr>
           <tr><td>提醒没弹出</td><td>提醒未启用或时间/日期不对</td><td>到「事项」页检查提醒开关状态，点「测试触发」验证通知；需要飞书通知时确认单条提醒的「推送飞书」已打开</td></tr>
           <tr><td>飞书审批卡不弹 / 收不到</td><td>审批通道未开启，或机器人不在配置的群里</td><td>确认「设置 → 🛡️ 智能体审批与雷达通知」已启用，chat_id 对应的群里已加入机器人；点「测试」验证</td></tr>
-          <tr><td>飞书消息收不到</td><td>Webhook 或 Bot 配置有误</td><td>在「设置 → 📱 移动端」检查飞书配置，点「测试」验证</td></tr>
+          <tr><td>飞书消息收不到</td><td>Webhook 或 Bot 配置有误，或未订阅「接收消息」事件 / 订阅方式不是长连接</td><td>在「设置 → 📱 移动端」检查飞书配置，点「测试」验证；按上方「📩 飞书卡片交互」检查事件订阅（<code>im.message.receive_v1</code> + 长连接）并重新发布版本</td></tr>
+          <tr><td>私聊没反应，群里 @机器人 正常</td><td>未开通 <code>im:message.p2p_msg:readonly</code>（只开 <code>im:message</code> 不算）</td><td>按上方「飞书应用权限配置」在「权限管理」开通 → 创建版本并发布 → 重启本应用；运行日志搜「收不到私聊消息」可确认</td></tr>
+          <tr><td>群里 @机器人 没反应，私聊正常</td><td>未开通 <code>im:message.group_at_msg:readonly</code></td><td>按上方「飞书应用权限配置」补开权限 → 创建版本并发布 → 重启本应用</td></tr>
           <tr><td>飞书卡片按钮点了没反应</td><td>飞书后台未订阅「卡片回传交互」回调</td><td>按上方「📩 飞书卡片交互」的开通步骤，在「回调配置」订阅 <code>card.action.trigger</code>（长连接）并发布生效；或直接回复序号 /「/项目 名称」</td></tr>
           <tr><td>MCP 页面看不到外部服务的数据</td><td>按需读取，进入页面不会主动拉取</td><td>先在左侧选中服务并「读取工具清单」，再选择业务域拉取记录；日常查询可直接在「💬 专属对话」里问该服务的数据</td></tr>
           <tr><td>数据会丢失吗</td><td>—</td><td>数据在本机数据库和笔记库里，正常退出不丢失；「设置 → 💾 数据备份与恢复」可一键备份、开启每日自动备份或恢复，但备份只包含 SQLite，笔记库需要你自己备份</td></tr>

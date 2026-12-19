@@ -49,7 +49,7 @@ import * as aitool from './services/ai-tools';
 import { getSearchConfig, saveSearchConfig, webSearch } from './services/search';
 import * as backup from './services/backup';
 import * as feishu from './services/feishu';
-import { resolveFeishuTarget, bindChatToProject, buildProjectChoiceText, stashPendingBody, takePendingBody, markAskedChoice, isAwaitingChoice, clearAskedChoice, buildProjectButtons, boundProjectId, needsProjectChoice, stashPendingFollowup, peekPendingFollowup, clearPendingFollowup } from './services/feishu-router';
+import { resolveFeishuTarget, bindChatToProject, buildProjectChoiceText, stashPendingBody, takePendingBody, markAskedChoice, isAwaitingChoice, clearAskedChoice, buildProjectButtons, boundProjectId, needsProjectChoice, stashPendingFollowup, peekPendingFollowup, clearPendingFollowup, resolveFeishuAsker, buildAskerNote, describeFeishuAsker } from './services/feishu-router';
 import * as scheduler from './services/scheduler';
 import { registerTicketLink } from './services/ticket-link';
 import * as tracker from './services/ticket-tracker';
@@ -178,6 +178,15 @@ function createTray() {
   tray.on('double-click', () => showWindow());
 }
 
+/** 托盘上的飞书状态：运行中 ≠ 连接通着，重连 / 断开都要如实显示 */
+function feishuTrayLabel() {
+  const conn = feishu.getConnectionInfo();
+  if (!conn.running) return '○ 已停止';
+  if (conn.state === 'connected') return '● 运行中';
+  if (conn.state === 'failed') return '○ 连接断开，自动重建中';
+  return '◐ 连接中';
+}
+
 function updateTrayMenu(servicesStatus?) {
   const s = servicesStatus || {};
   const contextMenu = Menu.buildFromTemplate([
@@ -187,7 +196,7 @@ function updateTrayMenu(servicesStatus?) {
     },
     { type: 'separator' },
     {
-      label: `飞书机器人: ${s.feishu ? '● 运行中' : '○ 已停止'}`,
+      label: `飞书机器人: ${feishuTrayLabel()}`,
       click: () => mainWindow?.webContents.send('service:toggle', 'feishu'),
     },
     {
@@ -330,6 +339,7 @@ function getServicesStatus() {
     feishu: feishu.isRunning(),
     scheduler: scheduler.isRunning(),
     radar: agentRadar.isRunning(),
+    feishuConn: feishu.getConnectionInfo(),
   };
 }
 
@@ -416,6 +426,9 @@ function sendFeishuResultCard(msg: any, text: string, opts: { incomplete?: boole
 // 所以这里只做快速校验并返回 toast（点击即刻有反馈），真正的派活用 void 丢到
 // 后台执行，绝不 await —— AI 任务以分钟计，回调响应等不起。
 // 按钮不可用时（飞书后台未订阅卡片回调事件）用户仍可回复「/项目 N」，功能不丢。
+// 长连接状态变化 → 刷新托盘字样（「运行中」之外还要能看出重连 / 断开）
+feishu.setConnectionListener(() => updateTrayMenu(getServicesStatus()));
+
 feishu.setCardActionHandler(async (action: any) => {
   try {
     const v = action?.value;
@@ -488,6 +501,15 @@ const feishuMessageHandler = async (msg) => {
   if (msgImages.length) logger.info(' 图片: %s 张', msgImages.length);
   if (msg.chatId) feishuChatTypes.set(msg.chatId, msg.chatType || 'p2p');
 
+  // ===== 提问人识别：命中设置页配置的 open_id → 工作台主人本人，提示词据此区分「我」指谁 =====
+  const asker = resolveFeishuAsker(msg.sender, {
+    chatType: msg.chatType,
+    ownerOpenId: appConfig.getConfig('feishuOwnerOpenId') || '',
+    name: feishu.getSenderName(msg.sender),
+  });
+  const askerNote = buildAskerNote(asker);
+  logger.info('[Feishu] 提问人: %s', describeFeishuAsker(asker));
+
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('feishu:message', msg);
     // 新消息提醒：最小化则恢复聚焦 + 任务栏闪烁 + 系统通知（点通知聚焦窗口）
@@ -528,6 +550,7 @@ const feishuMessageHandler = async (msg) => {
       const ok = await followUpFeishuSession(sid, question, db, {
         // 飞书 Bot 使用设置页指定的模型
         model: appConfig.getConfig('feishuModel') || undefined,
+        askerNote,
         onDelta: (delta: string) => emitChatEvent('chat:delta', { sessionId: sid, text: delta }),
         onDone: (text, meta) => {
           feishuRunningSessions.delete(sid);
@@ -617,6 +640,7 @@ const feishuMessageHandler = async (msg) => {
         const ok = await followUpFeishuSession(followupSid, followQuestion, db, {
           // 飞书 Bot 使用设置页指定的模型
           model: appConfig.getConfig('feishuModel') || undefined,
+          askerNote,
           images: msgImages.length ? msgImages : undefined,
           onDelta: (delta: string) => emitChatEvent('chat:delta', { sessionId: followupSid, text: delta }),
           onTool: (toolEvent: any) => emitChatEvent('chat:tool', { sessionId: followupSid, ...toolEvent }),
@@ -727,7 +751,7 @@ const feishuMessageHandler = async (msg) => {
       : '';
     // 检索由 agent 自己跑：用 bash（rg/find/grep）搜、用 read 读，直接对着项目目录操作。
     // 提示词骨架与「继续」/后台任务追问共用一份口径（task-runner.buildKbPrompt）。
-    const prompt = buildKbPrompt(feishuProject.name, projectDir, bodyText) + recordHint;
+    const prompt = buildKbPrompt(feishuProject.name, projectDir, bodyText, undefined, askerNote) + recordHint;
     const toolDefs: any[] = [];
     // 数据集工具按目标项目目录绑定、cwd 也用目标项目目录，两者必须与落库的 project_id 同源，
     // 否则会出现「会话记在项目 B、AI 却读写项目 A 目录」的跨项目错位。
@@ -2207,11 +2231,20 @@ ipcMain.handle('feishu:webhook:test', async (_, { url }) => {
   const result = await feishu.sendViaWebhook(url, '🔔 启航AI工作台 桌面端连接测试成功！');
   return result;
 });
-ipcMain.handle('feishu:bot:save', (_, { app_id, app_secret, model }) => {
-  appConfig.saveConfig({ feishuAppId: app_id || '', feishuAppSecret: app_secret || '', feishuModel: model || '' });
+ipcMain.handle('feishu:bot:save', (_, { app_id, app_secret, model, owner_open_id }) => {
+  // owner_open_id 没传时保留原配置：只存凭据的调用不该把主人身份清掉
+  appConfig.saveConfig({
+    feishuAppId: app_id || '', feishuAppSecret: app_secret || '', feishuModel: model || '',
+    ...(owner_open_id === undefined ? {} : { feishuOwnerOpenId: owner_open_id || '' }),
+  });
   logger.info('[Feishu] Bot credentials saved');
   return { ok: true };
 });
+// 最近发过消息 / 点过卡片按钮的飞书用户：设置页选「我的 open_id」用
+ipcMain.handle('feishu:recentSenders', () => feishu.listRecentSenders());
+ipcMain.handle('feishu:connection', () => feishu.getConnectionInfo());
+// 接收权限自检：连接通不代表私聊 / 群 @ 消息都能收到，缺权限在这里直接说明
+ipcMain.handle('feishu:scopeCheck', () => feishu.checkReceiveScopes());
 ipcMain.handle('feishu:send', async (_, { message }) => {
   const url = appConfig.getConfig('feishuWebhookUrl');
   if (!url) return { ok: false, error: 'Webhook URL 未配置' };
@@ -2248,6 +2281,7 @@ ipcMain.handle('config:get', () => {
     feishuAppId: appConfig.getConfig('feishuAppId') || '',
     feishuAppSecret: appConfig.getConfig('feishuAppSecret') || '',
     feishuModel: appConfig.getConfig('feishuModel') || '',
+    feishuOwnerOpenId: appConfig.getConfig('feishuOwnerOpenId') || '',
     agentRadarEnabled: appConfig.getConfig('agentRadarEnabled') || '0',
     agentRadarIntervalMs: appConfig.getConfig('agentRadarIntervalMs') || '60000',
     agentRadarMonitorMs: appConfig.getConfig('agentRadarMonitorMs') || '3000',

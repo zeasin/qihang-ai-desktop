@@ -388,6 +388,29 @@
           </div>
         </div>
         <div class="text-muted" style="font-size:12px;margin-top:4px;">飞书 Bot 的首轮对话与「接着问」都使用这里选择的模型；不选择时跟随 pi 默认模型。</div>
+        <div class="form-row" style="gap:8px;flex-wrap:wrap;align-items:end;margin-top:10px;">
+          <div class="form-group" style="flex:1;min-width:300px;">
+            <label style="font-size:12px;">我的飞书 open_id（机器人据此认出你）</label>
+            <input v-model="feishuOwnerOpenId" type="text" class="form-control" placeholder="ou_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx">
+          </div>
+          <button class="btn btn-secondary" style="margin-bottom:12px;" @click="loadRecentSenders" :disabled="senderLoading">
+            {{ senderLoading ? '查询中…' : '从最近发消息的人里选' }}
+          </button>
+        </div>
+        <div v-if="feishuSenders.length" style="margin-bottom:6px;">
+          <div v-for="s in feishuSenders" :key="s.openId"
+               style="font-size:13px;padding:4px 8px;cursor:pointer;border-radius:6px;display:inline-block;margin:2px 6px 2px 0;border:1px solid var(--border);"
+               :style="feishuOwnerOpenId.trim() === s.openId ? { borderColor: 'var(--primary)', color: 'var(--primary)' } : {}"
+               @click="feishuOwnerOpenId = s.openId">
+            {{ s.name || s.openId }}<span v-if="s.name" class="text-muted"> · {{ s.openId }}</span>
+            <span class="text-muted"> · {{ s.chatType === 'p2p' ? '私聊' : (s.chatType === 'group' ? '群聊' : '点过卡片') }}</span>
+          </div>
+          <div class="text-muted" style="font-size:12px;">点名字即可填入，再点「保存」生效。</div>
+        </div>
+        <div class="text-muted" style="font-size:12px;margin-top:4px;">
+          填上后，你的私聊和群里 @ 它的消息都会以「工作台主人本人」的身份交给 AI，「我今天做了什么」这类问题按你本人的记录回答；
+          其他人发来的消息则按对方本人的视角回答，不会把你的个人记录说成是对方的。
+        </div>
         <div class="flex" style="gap:8px;margin-top:8px;">
           <button class="btn btn-primary" @click="saveFeishuBot">保存</button>
           <button class="btn btn-primary" @click="startFeishuBot">{{ feishuRunning ? '重启 Bot' : '启动 Bot' }}</button>
@@ -395,8 +418,43 @@
           <button class="btn btn-secondary" @click="testFeishuBot">测试</button>
           <span v-if="feishuRunning" class="badge badge-success">● 运行中</span>
           <span v-else class="badge badge-gray">○ 已停止</span>
+          <span v-if="feishuConnText" class="text-muted" style="font-size:12px;"
+                :style="{ color: feishuConnText.startsWith('✅') ? 'var(--success)' : 'var(--danger)' }">{{ feishuConnText }}</span>
         </div>
         <span v-if="feishuStatus" class="text-muted" :style="{ color: feishuStatus.startsWith('✅') ? 'var(--success)' : 'var(--danger)' }">{{ feishuStatus }}</span>
+        <div v-if="feishuRunning" class="flex" style="gap:8px;align-items:center;margin-top:6px;">
+          <button class="btn btn-secondary" style="font-size:12px;padding:2px 10px;" @click="checkFeishuScopes" :disabled="scopeChecking">
+            {{ scopeChecking ? '检查中…' : '检查接收权限' }}
+          </button>
+          <span v-if="feishuScopeText" class="text-muted" style="font-size:12px;"
+                :style="{ color: feishuScopeOk ? 'var(--success)' : 'var(--danger)' }">{{ feishuScopeText }}</span>
+        </div>
+
+        <div style="margin-top:10px;">
+          <div style="font-size:13px;font-weight:600;margin-bottom:4px;">飞书应用权限清单</div>
+          <div class="text-muted" style="font-size:12px;margin-bottom:4px;">
+            到飞书开放平台 → 你的自建应用 → 「开发配置」→「权限管理」，搜索并开通以下权限；每次改动后都要到「应用发布 → 版本管理与发布」创建版本并发布才会生效。状态随上方「检查接收权限」更新。
+          </div>
+          <table class="vars-table">
+            <thead><tr><th>状态</th><th>权限 ID</th><th>显示名</th><th>用途</th></tr></thead>
+            <tbody>
+              <tr v-for="p in FEISHU_PERMISSIONS" :key="p.scope">
+                <td style="white-space:nowrap;">
+                  <span v-if="feishuPermState(p) === 'granted'" style="color: var(--success);">✅ 已开通</span>
+                  <span v-else-if="feishuPermState(p) === 'missing'" style="color: var(--danger);">❌ 未开通</span>
+                  <span v-else class="text-muted">{{ p.required ? '必需' : '可选' }}</span>
+                </td>
+                <td><code>{{ p.scope }}</code></td>
+                <td>{{ p.name }}</td>
+                <td>{{ p.usage }}</td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="text-muted" style="font-size:12px;margin-top:6px;">
+            ⚠️ 大权限 <code>im:message</code> 不能代替前两条接收权限：只开它时连接正常、群里 @ 也能用，但私聊消息飞书不会推送。
+            另需在「事件与回调」订阅 <code>im.message.receive_v1</code>（长连接），完整步骤见「帮助 → 📩 飞书卡片交互」。
+          </div>
+        </div>
 
         <hr class="mobile-divider">
 
@@ -729,7 +787,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { promptDialog } from '@/composables/usePromptDialog';
 import MarkdownEditor from '@/components/MarkdownEditor.vue';
 
@@ -869,6 +927,87 @@ const feishuAppSecret = ref('');
 const feishuModel = ref('');
 const feishuRunning = ref(false);
 const feishuStatus = ref('');
+
+// 「我的飞书 open_id」：机器人据此认出主人本人。open_id 在飞书客户端里无处可查，从最近发送人里点选最省事
+const feishuOwnerOpenId = ref('');
+const feishuSenders = ref<FeishuSender[]>([]);
+const senderLoading = ref(false);
+// 长连接状态：Bot「运行中」不代表连接通着，断开 / 重连要能看出来
+const feishuConn = ref<FeishuConnInfo | null>(null);
+let connTimer: number | undefined;
+const feishuConnText = computed(() => {
+  const c = feishuConn.value;
+  if (!feishuRunning.value || !c) return '';
+  if (c.state === 'connected') {
+    return c.lastEventAt
+      ? `✅ 长连接正常，最近收到事件 ${new Date(c.lastEventAt).toLocaleTimeString('zh-CN', { hour12: false })}`
+      : '✅ 长连接正常（启动后还没收到过事件）';
+  }
+  if (c.state === 'reconnecting') return '⚠️ 长连接断开，正在重连…';
+  if (c.state === 'connecting') return '⚠️ 长连接建立中…';
+  if (c.state === 'failed') return '❌ 长连接已断开，30 秒后自动重建';
+  return '';
+});
+
+async function loadFeishuConn() {
+  try { feishuConn.value = await API.feishu.connection(); } catch { /* ignore */ }
+}
+
+async function loadRecentSenders() {
+  senderLoading.value = true;
+  try {
+    feishuSenders.value = await API.feishu.recentSenders();
+    if (!feishuSenders.value.length) {
+      feishuStatus.value = '还没有记录：Bot 启动后在群里 @ 它发一句，或点一下卡片按钮，再点这里就有了';
+      setTimeout(() => { if (feishuStatus.value.startsWith('还没有')) feishuStatus.value = ''; }, 6000);
+    }
+  } catch (e: any) { feishuStatus.value = '❌ ' + (e.message || '查询失败'); }
+  finally { senderLoading.value = false; }
+}
+
+// 接收权限自检：连接通着也可能收不到——飞书按应用开通的具体权限决定推不推私聊 / 群 @ 消息
+const feishuScope = ref<FeishuScopeCheck | null>(null);
+const scopeChecking = ref(false);
+const SCOPE_FIX: Record<string, string> = {
+  'im:message.p2p_msg:readonly': '「读取用户发给机器人的单聊消息」im:message.p2p_msg:readonly',
+  'im:message.group_at_msg:readonly': '「接收群聊中@机器人消息事件」im:message.group_at_msg:readonly',
+};
+const feishuScopeOk = computed(() => !!feishuScope.value?.ok);
+const feishuScopeText = computed(() => {
+  const c = feishuScope.value;
+  if (!c) return '';
+  if (c.error) return '⚠️ 接收权限检查失败：' + c.error;
+  if (c.ok) return '✅ 私聊与群 @ 消息的接收权限都已开通';
+  return c.missing
+    .map((m) => `⚠️ ${m.label}：到飞书开放平台 → 本应用 → 权限管理，开通 ${SCOPE_FIX[m.scope] || m.scope}，再创建版本并发布`)
+    .join('；');
+});
+
+async function checkFeishuScopes() {
+  if (!feishuRunning.value) return;
+  scopeChecking.value = true;
+  try {
+    feishuScope.value = await API.feishu.scopeCheck();
+  } catch (e: any) {
+    feishuScope.value = { ok: false, missing: [], granted: [], error: e.message || '查询失败' };
+  } finally { scopeChecking.value = false; }
+}
+
+// 飞书应用权限清单：必需 + 工作台各功能用到的可选权限；任一 anyOf 命中即视为已开通
+const FEISHU_PERMISSIONS = [
+  { scope: 'im:message.p2p_msg:readonly', name: '读取用户发给机器人的单聊消息', usage: '接收私聊消息（必需；群里正常、私聊没反应通常缺这条）', required: true, anyOf: ['im:message.p2p_msg', 'im:message.p2p_msg:readonly'] },
+  { scope: 'im:message.group_at_msg:readonly', name: '接收群聊中@机器人消息事件', usage: '接收群里 @机器人的消息（必需）', required: true, anyOf: ['im:message.group_at_msg', 'im:message.group_at_msg:readonly', 'im:message.group_at_msg.include_bot:readonly'] },
+  { scope: 'im:message:send_as_bot', name: '以应用的身份发消息', usage: '发送回复文本与交互卡片（必需）', required: true, anyOf: ['im:message:send_as_bot'] },
+  { scope: 'im:resource', name: '获取与上传图片或文件资源', usage: '接收图片消息：下载图片交给 AI（可选）', required: false, anyOf: ['im:resource'] },
+  { scope: 'im:chat:readonly', name: '获取群组信息', usage: '「列出机器人所在会话」，选择审批通知群 chat_id（可选）', required: false, anyOf: ['im:chat:readonly', 'im:chat'] },
+  { scope: 'im:chat.members:read', name: '获取群成员信息', usage: '群聊里补全提问人姓名，仅显示用（可选）', required: false, anyOf: ['im:chat.members:read', 'im:chat:read', 'im:chat:readonly', 'im:chat'] },
+  { scope: 'im:message:readonly', name: '获取单聊、群组消息', usage: '读取消息资源的兜底权限（可选）', required: false, anyOf: ['im:message:readonly', 'im:message'] },
+];
+function feishuPermState(p: { anyOf: string[] }): 'granted' | 'missing' | 'unknown' {
+  const c = feishuScope.value;
+  if (!c || c.error || !c.granted || !c.granted.length) return 'unknown';
+  return p.anyOf.some((s) => c.granted.includes(s)) ? 'granted' : 'missing';
+}
 
 // 移动端本机网关
 const mobileEnabled = ref(false);
@@ -1445,7 +1584,7 @@ async function testWebhook() {
 
 async function saveFeishuBot() {
   try {
-    await API.feishu.saveBot(feishuAppId.value, feishuAppSecret.value, feishuModel.value);
+    await API.feishu.saveBot(feishuAppId.value, feishuAppSecret.value, feishuModel.value, feishuOwnerOpenId.value.trim());
     feishuStatus.value = '✅ 配置已保存';
     setTimeout(() => feishuStatus.value = '', 3000);
   } catch (e: any) { feishuStatus.value = '❌ ' + (e.message || '保存失败'); }
@@ -1454,11 +1593,13 @@ async function saveFeishuBot() {
 async function startFeishuBot() {
   if (!feishuAppId.value || !feishuAppSecret.value) { feishuStatus.value = '❌ 请先填写 App ID 和 App Secret'; return; }
   try {
-    await API.feishu.saveBot(feishuAppId.value, feishuAppSecret.value, feishuModel.value);
+    await API.feishu.saveBot(feishuAppId.value, feishuAppSecret.value, feishuModel.value, feishuOwnerOpenId.value.trim());
     const ok = await API.service.startFeishu({ app_id: feishuAppId.value, app_secret: feishuAppSecret.value });
     feishuRunning.value = true;
     feishuStatus.value = ok ? '✅ Bot 已启动' : '❌ 启动失败，请检查配置';
     if (!ok) feishuRunning.value = false;
+    loadFeishuConn();   // 刚启动时多半还是「连接建立中」，之后由定时刷新跟上
+    setTimeout(checkFeishuScopes, 4000);   // 等 SDK 加载完再查，太早会报「Bot 未启动」
     setTimeout(() => feishuStatus.value = '', 5000);
   } catch (e: any) { feishuStatus.value = '❌ ' + (e.message || '启动失败'); }
 }
@@ -1467,6 +1608,7 @@ async function stopFeishuBot() {
   try {
     await API.service.stopFeishu();
     feishuRunning.value = false;
+    loadFeishuConn();
     feishuStatus.value = '✅ Bot 已停止';
     setTimeout(() => feishuStatus.value = '', 3000);
   } catch (e: any) { feishuStatus.value = '❌ ' + (e.message || '停止失败'); }
@@ -1493,6 +1635,7 @@ async function loadConfig() {
     feishuAppId.value = cfg.feishuAppId || '';
     feishuAppSecret.value = cfg.feishuAppSecret || '';
     feishuModel.value = cfg.feishuModel || '';
+    feishuOwnerOpenId.value = cfg.feishuOwnerOpenId || '';
     feishuChatId.value = cfg.feishuChatId || '';
     approverEnabled.value = cfg.approverEnabled === '1';
     approverPort.value = cfg.approverPort || '8790';
@@ -1962,7 +2105,12 @@ onMounted(async () => {
     const svc = await API.service.status();
     feishuRunning.value = svc.feishu;
   } catch {}
+  loadFeishuConn();
+  checkFeishuScopes();
+  connTimer = window.setInterval(loadFeishuConn, 10000);
 });
+
+onUnmounted(() => { if (connTimer) window.clearInterval(connTimer); });
 </script>
 
 <style scoped>
