@@ -937,6 +937,17 @@ const chat = {
     const rows = q("SELECT * FROM prj_messages WHERE session_id = ? ORDER BY id", sessionId);
     return rows.map(r => ({ ...r, images: r.images ? JSON.parse(r.images) : null }));
   },
+  /** 「项目」一级模块的「项目对话」：挂在 type='code' 工作区（project_id）上、mode='project' 的会话。
+   *  带回首条用户消息、最后一条助手回复（作时间线副标题）与消息数，供 workspace.ts 并进项目时间线 */
+  projectConversations: (projectId) => {
+    try {
+      return q(`SELECT s.session_id, s.title, s.source, s.created_at, s.updated_at,
+        (SELECT COUNT(*) FROM prj_messages m WHERE m.session_id = s.session_id) AS msg_count,
+        (SELECT content FROM prj_messages m WHERE m.session_id = s.session_id AND m.role = 'user' ORDER BY m.id ASC LIMIT 1) AS first_user,
+        (SELECT content FROM prj_messages m WHERE m.session_id = s.session_id AND m.role = 'assistant' AND content <> '' ORDER BY m.id DESC LIMIT 1) AS last_assistant
+        FROM prj_sessions s WHERE s.project_id = ? AND s.mode = 'project' ORDER BY s.updated_at DESC`, Math.trunc(Number(projectId)));
+    } catch { return []; }
+  },
   addMessage: (sessionId, role, content, mode?, images?, thinking?, durationMs?) => {
     const imagesJson = images?.length ? JSON.stringify(images) : null;
     run("INSERT INTO prj_messages (session_id, role, content, mode, images, thinking, duration_ms) VALUES (?, ?, ?, ?, ?, ?, ?)", sessionId, role, content, mode || 'general', imagesJson, thinking || '', Math.max(0, Math.round(Number(durationMs) || 0)));

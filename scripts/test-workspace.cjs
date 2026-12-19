@@ -19,6 +19,7 @@ let radarIndex = [];
 let radarSessions = [];
 let memoryList = { ok: true, libId: 8, libName: 'notes', memories: [], files: [] };
 let ticketRows = [];
+let chatRows = [];
 
 const dbStub = {
   project: {
@@ -31,6 +32,12 @@ const dbStub = {
     },
     update: (id, data) => { Object.assign(projectRows.find((r) => r.id === id) || {}, data); },
     removeWorkspace: (id) => { projectRows = projectRows.filter((r) => r.id !== id); },
+  },
+  chat: {
+    // 模拟 database.ts 的 projectConversations：某工作区（project_id）下 mode='project' 的会话
+    projectConversations: (pid) => chatRows
+      .filter((r) => r.project_id === pid)
+      .sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at))),
   },
 };
 
@@ -89,6 +96,7 @@ const reset = () => {
   projectRows = []; radarIndex = []; radarSessions = [];
   memoryList = { ok: true, libId: 8, libName: 'notes', memories: [], files: [] };
   ticketRows = [];
+  chatRows = [];
 };
 
 console.log('\n[1] 目录归一化与「目录及子目录」覆盖');
@@ -268,6 +276,48 @@ check('登记行已移除', ws.listWorkspaces().length, 0);
 // 桩里的 project 没有 remove()：解除登记若误走旧的 remove（连会话一起删）会在这里抛错
 check('雷达里的对话不受影响', radarSessions.length, 1);
 check('再次解除', ws.unregisterWorkspace(9).ok, false);
+
+console.log('\n[9] 项目对话：并入时间线、工作目录解析与提示词');
+reset();
+const realDir = path.join(__dirname, '..');
+projectRows = [{ id: 21, name: 'erp', type: 'code', dir: realDir, aliases: '["ERP"]', dirs: '', description: 'ERP 系统', created_at: '', updated_at: '' }];
+radarIndex = [{ name: 'erp', dirs: [realDir], sessions: 2, lastAt: NOW, junk: false }];
+radarSessions = [
+  { tool: 'zcode', sessionId: 'r1', projectDir: realDir, title: '旧会话', messageCount: 9, sourceUpdatedAt: NOW - 5000, state: 'idle', summary: '' },
+  { tool: 'zcode', sessionId: 'r2', projectDir: realDir, title: '更旧', messageCount: 9, sourceUpdatedAt: NOW - 9000, state: 'idle', summary: '' },
+];
+// prj_sessions.updated_at 是东八区墙上时间（无时区后缀）
+const dbTime = (ms) => new Date(ms + 8 * 3600 * 1000).toISOString().slice(0, 19).replace('T', ' ');
+chatRows = [
+  { project_id: 21, session_id: 'c1', title: '修登录', msg_count: 4, first_user: '修一下登录', last_assistant: '已修复', created_at: dbTime(NOW - 8000), updated_at: dbTime(NOW - 1000) },
+  { project_id: 21, session_id: 'c2', title: '写单测', msg_count: 2, first_user: '补单测', last_assistant: '', created_at: dbTime(NOW - 12000), updated_at: dbTime(NOW - 7000) },
+  { project_id: 99, session_id: 'other', title: '别的项目', msg_count: 2, first_user: 'x', last_assistant: '', created_at: dbTime(NOW - 500), updated_at: dbTime(NOW - 500) },
+];
+{
+  const d = ws.workspaceDetail(21, { limit: 30 });
+  check('项目对话并入时间线并按时间倒序', d.detail.sessionsRows.map(s => s.sessionId), ['c1', 'r1', 'c2', 'r2']);
+  check('项目对话行 tool 固定 qihang、带首条用户消息与最后回复', [d.detail.sessionsRows[0].tool, d.detail.sessionsRows[0].firstUser, d.detail.sessionsRows[0].summary], ['qihang', '修一下登录', '已修复']);
+  check('总数包含雷达会话与项目对话，别的项目的不算', [d.detail.sessions, d.detail.sessionsAll], [4, 4]);
+  check('工具分布含项目对话', [d.detail.tools.find(t => t.tool === 'qihang'), d.detail.tools.length], [{ tool: 'qihang', count: 2 }, 2]);
+  const onlyChat = ws.workspaceDetail(21, { tool: 'qihang' });
+  check('按项目对话筛选只剩应用内会话', onlyChat.detail.sessionsRows.map(s => s.sessionId), ['c1', 'c2']);
+  check('筛选时 sessions 是该工具的数，sessionsAll 仍是全部', [onlyChat.detail.sessions, onlyChat.detail.sessionsAll], [2, 4]);
+  const paged = ws.workspaceDetail(21, { limit: 2, offset: 2 });
+  check('合并分页续拉', paged.detail.sessionsRows.map(s => s.sessionId), ['c2', 'r2']);
+  check('总览的最近活动取合并后的第一条', [ws.workspaceOverview()[0].lastTool, ws.workspaceOverview()[0].sessions], ['qihang', 4]);
+}
+{
+  const ok = ws.resolveChatProject(21);
+  check('工作区会话解析出本机工作目录', [ok.ok, ok.cwd], [true, realDir]);
+  check('笔记库项目 / 无项目不算项目对话', [ws.resolveChatProject(null), ws.resolveChatProject(99)], [null, null]);
+  projectRows.push({ id: 22, name: 'gone', type: 'code', dir: 'Z:\\no-such-project-dir-xyz', aliases: '', dirs: '' });
+  const bad = ws.resolveChatProject(22);
+  check('本机没有目录时返回可读错误', [bad.ok, /本机没有/.test(bad.error || '')], [false, true]);
+  memoryList = { ok: true, libId: 8, libName: 'notes', memories: [{ name: 'ERP', rel: 'qihang-work/项目记忆/ERP.md', entries: 2, latestMeta: '' }], files: [] };
+  const prompt = ws.buildProjectPrompt(ok.workspace, '修一下登录', realDir);
+  check('提示词带项目名、工作目录与用户请求', [prompt.includes('erp') && prompt.includes(realDir) && prompt.includes('修一下登录')], [true]);
+  check('提示词带知识库里的项目记忆路径', prompt.includes('项目记忆') && prompt.includes('ERP.md'), true);
+}
 
 Module._load = origLoad;
 console.log(`\n————————————————\n通过 ${pass} / 失败 ${fail}`);

@@ -40,6 +40,7 @@
           <AppIcon name="message-square" :size="13" class="l-ic" />
           <span v-if="s.source === 'feishu'" class="fs-badge" title="来自飞书">飞书</span>
           <span v-else-if="s.source === 'mobile'" class="fs-badge" title="来自移动端">手机</span>
+          <span v-if="s.mode === 'project'" class="fs-badge" title="项目对话（在工作区代码目录里运行）">项目</span>
           <span v-if="taskOf(s)" class="task-badge" :title="taskTip(s)">⏱ 自动</span>
           <span class="nm">{{ s.title || '新任务' }}</span>
           <span class="tm">{{ fmtRelTime(s) }}</span>

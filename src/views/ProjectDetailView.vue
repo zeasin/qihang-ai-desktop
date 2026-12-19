@@ -50,6 +50,33 @@
       <span v-if="!w.memory && !w.archive && !w.tickets.length" class="pj-dim">知识库里还没有这个项目的记忆、档案或工单</span>
     </div>
 
+    <!-- 项目对话：在工作区的真实代码目录里跑 pi，对话会并入下方时间线，也可在对话页续聊 -->
+    <div class="pj-chat">
+      <div class="pj-chat-head">
+        <AppIcon name="message-square" :size="13" />
+        <b>项目对话</b>
+        <span v-if="w.localDirs.length" class="pj-dim pj-chat-dir" :title="w.localDirs[0]">
+          AI 的工作目录：<code>{{ w.localDirs[0] }}</code>，可直接读写代码、查知识库
+        </span>
+        <span v-else class="pj-warn">这台电脑上没有该项目的目录，无法发起项目对话</span>
+      </div>
+      <div class="pj-chat-bar">
+        <textarea
+          v-model="chatInput"
+          class="pj-chat-input"
+          rows="2"
+          :disabled="!canChat"
+          :placeholder="canChat ? '描述要在「' + w.name + '」里做的事，Enter 开始…' : '无法发起项目对话'"
+          @keydown.enter.exact.prevent="startProjectChat"
+        ></textarea>
+        <button
+          class="btn btn-primary btn-sm pj-chat-send"
+          :disabled="!canChat || !chatInput.trim() || chatSending"
+          @click="startProjectChat"
+        >{{ chatSending ? '创建中…' : '开始对话' }}</button>
+      </div>
+    </div>
+
     <!-- 工具筛选（一条对话都没有就不显示） -->
     <div v-if="w.sessionsAll" class="pj-chips">
       <button class="pj-chip" :class="{ on: !tool }" @click="setTool('')">全部<i>{{ w.sessionsAll }}</i></button>
@@ -159,7 +186,40 @@ function loadMore() {
 }
 
 function openSession(s: WorkspaceSession) {
+  // 应用内「项目对话」在对话页续聊；雷达采集的外部工具会话进会话档案页
+  if (s.tool === 'qihang') {
+    router.push({ path: '/chat', query: { session: s.sessionId } });
+    return;
+  }
   router.push({ path: `/radar/session/${encodeURIComponent(s.tool)}/${encodeURIComponent(s.sessionId)}` });
+}
+
+// ========== 项目对话：新建会话并把首条消息交接给对话页发送（与新建对话页同一套交接） ==========
+const chatInput = ref('');
+const chatSending = ref(false);
+const canChat = computed(() => !!w.value && w.value.localDirs.length > 0);
+const CHAT_HANDOFF_KEY = 'new_chat_handoff';
+
+async function startProjectChat() {
+  const text = chatInput.value.trim();
+  if (!text || chatSending.value || !w.value || !canChat.value) return;
+  const wsId = w.value.id;
+  chatSending.value = true;
+  const id = 'session_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+  const title = text.length > 30 ? text.slice(0, 30) + '...' : text;
+  try {
+    // project_id = 工作区 id，mode='project'：主进程按它解析代码目录并走项目提示词
+    await API.chat.createSession(id, wsId, title, 'project', 'pi', 'ui');
+    try {
+      sessionStorage.setItem(CHAT_HANDOFF_KEY, JSON.stringify({ sessionId: id, text, images: [], outputMode: 'chat' }));
+    } catch {}
+    chatInput.value = '';
+    await router.push({ path: '/chat', query: { session: id } });
+  } catch (e: any) {
+    alert('创建项目对话失败: ' + (e?.message || e));
+  } finally {
+    chatSending.value = false;
+  }
 }
 
 /** 跳笔记视图打开（与知识库「记忆」页同一个入口） */

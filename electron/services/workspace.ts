@@ -15,9 +15,13 @@
  * 雷达 / 知识库 / 工单三个模块一律惰性 require：它们之间已有循环依赖，顶层 import 会在启动期拿到半成品。
  */
 import * as fs from 'fs';
+import * as path from 'path';
 import * as db from './database';
 import logger from './logger';
 import type { SessionRow } from '../radar/radar-db';
+
+/** 时间线上应用内「项目对话」的 tool 标识（雷达采集的外部工具各有自己的 tool 名） */
+export const PROJECT_CHAT_TOOL = 'qihang';
 
 export interface Workspace {
   id: number;
@@ -198,6 +202,152 @@ function ticketsOf(ws: Workspace, all: any[]): WorkspaceTicket[] {
 
 const isOpenTicket = (status: string) => !['已完成', '已关闭'].includes(status);
 
+/** 库里 datetime('now', '+8 hours') 的东八区墙上时间（无时区后缀）→ 毫秒时间戳 */
+function parseDbTime(s: unknown): number {
+  const str = String(s || '').trim();
+  if (!str) return 0;
+  const iso = /[zZ]|[+-]\d\d:?\d\d$/.test(str) ? str : str.replace(' ', 'T') + '+08:00';
+  const t = Date.parse(iso);
+  return Number.isFinite(t) ? t : 0;
+}
+
+/** 应用内「项目对话」（prj_sessions.mode='project'）→ 与雷达会话同形的时间线行，tool 固定 'qihang' */
+function conversationsOf(ws: Workspace): SessionRow[] {
+  let rows: any[] = [];
+  try {
+    const chat: any = (db as any).chat;
+    if (chat && typeof chat.projectConversations === 'function') rows = chat.projectConversations(ws.id) || [];
+  } catch (e: any) {
+    logger.warn('[Workspace] 读取项目对话失败: %s', e?.message || e);
+    rows = [];
+  }
+  return rows.map(r => ({
+    tool: PROJECT_CHAT_TOOL,
+    sessionId: String(r.session_id || ''),
+    projectDir: ws.localDirs[0] || ws.dirs[0] || '',
+    title: String(r.title || ''),
+    messageCount: Number(r.msg_count) || 0,
+    sourceUpdatedAt: parseDbTime(r.updated_at) || parseDbTime(r.created_at),
+    state: 'idle',
+    frozen: 0,
+    summary: String(r.last_assistant || ''),
+    firstUser: String(r.first_user || ''),
+    origin: 'chat',
+  }) as any);
+}
+
+/**
+ * 项目对话的合并时间线：雷达采集的外部工具会话（按目录及子目录）+ 应用内项目对话（按 project_id），
+ * 按最近活动时间倒序，同一分页口径返回总数 / 工具分布 / 进行中数。
+ * 两个关键口径：不带工具筛选时的总数与分布用于顶部概要条；过滤只影响返回的行与本工具的总数。
+ */
+function activityOf(ws: Workspace, index: ReturnType<RadarModule['agentRadar']['projectIndex']>, opts: { limit: number; offset?: number; tool?: string }) {
+  const dirs = coveredDirs(ws, index);
+  const tool = String(opts.tool || '').trim();
+  const limit = Math.min(Math.max(Number(opts.limit) || 30, 1), 200);
+  const offset = Math.max(Number(opts.offset) || 0, 0);
+  const appAll = conversationsOf(ws);
+  const appRows = !tool || tool === PROJECT_CHAT_TOOL ? appAll : [];
+  const radarAll = radar().projectSessions(dirs, { limit: 1, offset: 0 });
+  const radarScopedTotal = tool === PROJECT_CHAT_TOOL
+    ? 0
+    : (tool ? radar().projectSessions(dirs, { limit: 1, offset: 0, tool }).total : radarAll.total);
+  const tools = radarAll.tools.slice();
+  if (appAll.length) {
+    tools.push({ tool: PROJECT_CHAT_TOOL, count: appAll.length });
+    tools.sort((a, b) => b.count - a.count);
+  }
+  // 合并分页：拿到前 offset+limit 条雷达会话就够（合并后的前 N 条最多用到雷达的前 N 条）
+  const need = offset + limit;
+  const radarRows: SessionRow[] = [];
+  if (tool !== PROJECT_CHAT_TOOL) {
+    while (radarRows.length < need && radarRows.length < radarScopedTotal) {
+      const chunkLimit = Math.min(200, need - radarRows.length);
+      const chunk = radar().projectSessions(dirs, { limit: chunkLimit, offset: radarRows.length, tool: tool || undefined });
+      if (!chunk.rows.length) break;
+      radarRows.push(...chunk.rows);
+      if (chunk.rows.length < chunkLimit) break;
+    }
+  }
+  const rowTime = (r: any) => Number(r.sourceUpdatedAt) || 0;
+  // 雷达与项目对话各自已按时间倒序；同刻的雷达行在前（稳定、可预期）
+  const merged: SessionRow[] = [...radarRows, ...appRows].sort((a: any, b: any) =>
+    rowTime(b) - rowTime(a) || Number(a.tool === PROJECT_CHAT_TOOL) - Number(b.tool === PROJECT_CHAT_TOOL));
+  const appLast = appAll[0] ? rowTime(appAll[0]) : 0;
+  return {
+    total: radarScopedTotal + appRows.length,
+    totalAll: radarAll.totalAll + appAll.length,
+    running: radarAll.running,
+    lastAt: Math.max(radarAll.lastAt, appLast),
+    rows: merged.slice(offset, offset + limit),
+    tools,
+    first: (merged[0] || null) as any,
+  };
+}
+
+// ========== 对外：项目对话 ==========
+
+export interface ProjectChatTarget {
+  ok: boolean;
+  error?: string;
+  workspace?: Workspace;
+  /** 项目对话的工作目录（本机存在的第一个目录） */
+  cwd?: string;
+}
+
+/**
+ * 解析一轮项目对话的目标工作区：会话的 project_id 指向 type='code' 的工作区时返回工作目录。
+ * 不是工作区（笔记库项目 / 空 / 非数字）返回 null。
+ * 工作目录只取本机存在的目录——项目对话只能在有代码的那台机器上跑。
+ */
+export function resolveChatProject(projectId: unknown): ProjectChatTarget | null {
+  const id = Number(projectId);
+  if (!Number.isFinite(id) || id <= 0) return null;
+  const row = db.project.get(id);
+  if (!row || row.type !== 'code') return null;
+  const ws = toWorkspace(row);
+  if (!ws.localDirs.length) {
+    return {
+      ok: false,
+      workspace: ws,
+      error: `本机没有项目「${ws.name}」的目录（${ws.dirs.join('、') || '未配置'}），无法发起项目对话`,
+    };
+  }
+  return { ok: true, workspace: ws, cwd: ws.localDirs[0] };
+}
+
+/**
+ * 项目对话的提示词骨架：工作目录、项目身份、知识库里已有的沉淀（项目记忆 / 蒸馏档案 / 未完结工单），
+ * 再附用户请求。项目对话的 cwd 是真实代码目录，与笔记库会话的提示词（buildKbPrompt）不是一份口径。
+ */
+export function buildProjectPrompt(ws: Workspace, question: string, cwd?: string): string {
+  const workDir = cwd || ws.localDirs[0] || ws.dirs[0] || '';
+  const kn = knowledgeOf(ws, memories());
+  const root = noteRoot();
+  const abs = (rel: string) => (root ? path.join(root, rel) : rel);
+  const openTickets = ticketsOf(ws, allTickets()).filter(t => isOpenTicket(t.status));
+  const lines = [
+    `你现在在「项目对话」中：项目「${ws.name}」的工作目录是 ${workDir}（也是本次会话的当前工作目录）。`,
+    '请直接在这个代码目录里工作：用 read / bash 查看代码与运行命令，需要改动时用 edit / write；遵守仓库里的 AGENTS.md / CLAUDE.md / README 等约定。',
+  ];
+  if (ws.description) lines.push(`项目说明：${ws.description}`);
+  if (ws.aliases.length) lines.push(`项目别名：${ws.aliases.join('、')}`);
+  const kbLines: string[] = [];
+  if (kn.memory) kbLines.push(`- 项目记忆（${kn.memory.entries} 条）：${abs(kn.memory.rel)}`);
+  if (kn.archive) kbLines.push(`- 项目蒸馏档案（${kn.archive.rounds} 轮）：${abs(kn.archive.rel)}`);
+  if (kbLines.length) lines.push('', '知识库里这个项目已有的沉淀（动手前可按需先读，了解历史与既有约定）：', ...kbLines);
+  if (openTickets.length) {
+    lines.push('', `未完结工单（${openTickets.length} 条）：` + openTickets.slice(0, 8).map(t => `#${t.id} [${t.type || '工单'}/${t.status}] ${t.title}`).join('；'));
+  }
+  lines.push(
+    '',
+    '完成工作后，在回复末尾用简短中文小结：做了什么 / 改了哪些文件 / 还有什么遗留。',
+    '',
+    `用户请求：${question}`,
+  );
+  return lines.join('\n');
+}
+
 // ========== 对外：候选 / 总览 / 详情 ==========
 
 /** 雷达里发现、尚未登记的项目：目录已被某个工作区覆盖的不再出现；笔记库自身不算项目。
@@ -226,10 +376,6 @@ export function listCandidates(): WorkspaceCandidate[] {
     .sort((a, b) => b.lastAt - a.lastAt);
 }
 
-function activityOf(ws: Workspace, index: ReturnType<RadarModule['agentRadar']['projectIndex']>, opts: { limit: number; offset?: number; tool?: string }) {
-  return radar().projectSessions(coveredDirs(ws, index), opts);
-}
-
 export function workspaceOverview(): WorkspaceOverview[] {
   const mem = memories();
   const tickets = allTickets();
@@ -237,7 +383,7 @@ export function workspaceOverview(): WorkspaceOverview[] {
   return listWorkspaces()
     .map(ws => {
       const act = activityOf(ws, index, { limit: 1 });
-      const last = act.rows[0];
+      const last = act.first;
       return {
         ...ws,
         ...knowledgeOf(ws, mem),
@@ -262,7 +408,7 @@ export function workspaceDetail(id: number, opts: { limit?: number; offset?: num
   const act = activityOf(ws, radar().projectIndex(), { limit: Math.min(Math.max(Number(opts.limit) || 30, 1), 200), offset, tool });
   const mem = memories();
   const tickets = ticketsOf(ws, allTickets());
-  const last = act.rows[0];
+  const last = act.first;
   return {
     ok: true,
     detail: {

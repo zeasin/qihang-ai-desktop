@@ -7,6 +7,8 @@
 const TOOL_LABELS: Record<string, string> = {
   zcode: 'ZCode', 'claude-code': 'Claude Code', codex: 'Codex', opencode: 'OpenCode',
   qoder: 'Qoder', trae: 'Trae', dsh: 'DSH', pi: 'Pi', mcode: 'MiniMax Code', autoclaw: 'AutoClaw', stepcode: 'StepCode',
+  // 应用内「项目对话」（在工作区代码目录里跑 pi，存在 prj_sessions.mode='project'）
+  qihang: '项目对话',
 };
 
 export function toolLabel(tool: string): string {

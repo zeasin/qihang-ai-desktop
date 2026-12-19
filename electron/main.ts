@@ -1276,9 +1276,24 @@ async function runChatTurn(
 
     db.chat.addMessage(sid, 'user', question, activeAgent, images);
 
+    // 「项目对话」：会话挂在 type='code' 工作区上（prj_sessions.mode='project'）。
+    // 工作目录以落库的 project_id 为准，不信客户端传来的 projectDir——
+    // 与飞书派活同一原则：会话记在哪个项目，AI 就在哪个项目的代码目录里干活。
+    const wsChat = sessionRow ? workspace.resolveChatProject(sessionRow.project_id) : null;
+    if (wsChat) {
+      if (!wsChat.ok || !wsChat.cwd) {
+        const tip = `❌ ${wsChat.error || '无法发起项目对话'}`;
+        db.chat.addMessage(sid, 'assistant', tip, activeAgent);
+        emit('chat:delta', { sessionId: sid, text: tip });
+        emit('chat:done', { sessionId: sid });
+        return;
+      }
+      projectDir = wsChat.cwd;
+    }
+
     // ===== 项目前置检查 =====
     // 查询事务/笔记/记录等本地知识类问题，若未添加项目则先引导用户配置，不再调用 AI
-    if (!scopedServer && isKBQuery(question) && !getDefaultNoteRoot()) {
+    if (!scopedServer && !wsChat && isKBQuery(question) && !getDefaultNoteRoot()) {
       emit('chat:status', { sessionId: sid, text: '需要项目支持...' });
       const guide = [
         '🤖 我需要先添加一个本地项目目录，才能查询这类本地知识/事务类内容。',
@@ -1334,7 +1349,10 @@ async function runChatTurn(
     // 项目库会话（mode='kb'，飞书来源）在软件内续聊时，与飞书侧同一份提示词骨架：
     // pi 会话文件每轮只带本轮 prompt，上一轮的项目路径/AGENTS.md 约束不会自动延续
     let turnPrompt = question;
-    if (sessionRow && sessionRow.mode === 'kb' && projectDir) {
+    if (wsChat && wsChat.ok && wsChat.workspace) {
+      // 项目对话：工作目录是真实代码目录，提示词带上项目身份与知识库里已有的记忆 / 档案 / 工单
+      turnPrompt = workspace.buildProjectPrompt(wsChat.workspace, question, projectDir);
+    } else if (sessionRow && sessionRow.mode === 'kb' && projectDir) {
       const proj = Number.isFinite(Number(sessionRow.project_id)) ? db.project.get(Number(sessionRow.project_id)) : null;
       turnPrompt = buildKbPrompt((proj && proj.name) || '', projectDir, question);
     }

@@ -6,8 +6,8 @@
     <ChatListPanel />
     <!-- ========== 对话区 ========== -->
     <div class="chat-main">
-      <!-- 未添加项目：AI 功能门禁 -->
-      <NotesGate v-if="kbLoaded && !kbLibraries.length" @ready="onGateReady" />
+      <!-- 未添加项目：AI 功能门禁（项目对话自带工作目录，不受笔记库门禁限制） -->
+      <NotesGate v-if="kbLoaded && !kbLibraries.length && !currentProject" @ready="onGateReady" />
 
       <!-- 有会话：对话详情 -->
       <template v-else-if="currentSessionId">
@@ -20,6 +20,13 @@
               title="来自飞书 · 在软件内回复不会推送到飞书"
             >飞书</span>
             <span v-if="notesLib" class="chat-project-badge" :title="notesDir">📚 {{ notesLib.name || '笔记库' }}</span>
+            <span
+              v-if="currentProject"
+              class="chat-project-badge"
+              :title="'项目对话 · 工作目录：' + (currentProject.dir || '') + '（点击回到项目页）'"
+              style="cursor: pointer;"
+              @click="router.push('/project/' + currentProject.id)"
+            >📁 {{ currentProject.name }}</span>
           </div>
           <div class="chat-header-right">
             <button v-if="!currentTask" class="btn btn-secondary btn-sm task-open-btn" title="把当前对话设为按周期运行的自动任务，结果自动输出到笔记库" @click="openTaskModal()">⏱ 自动任务</button>
@@ -511,9 +518,22 @@ const CHAT_STATE_KEY = 'chat_home_state';
 const CHAT_MODEL_KEY = 'chat_home_model_pi';
 
 // ========== 加载数据 ==========
-/** 会话这一轮的工作目录：统一取唯一笔记库目录 */
+// 项目对话：会话的 project_id 指向 type='code' 工作区时，工作目录 / 提示词由主进程按 project_id 解析
+// （ChatView 只负责展示与把 projectDir 带上；主进程会以落库的 project_id 为准覆盖）。
+const currentProject = ref<any>(null);
+async function loadCurrentProject(session: any) {
+  const pid = session && session.mode === 'project' ? Number(session.project_id) : NaN;
+  if (!Number.isFinite(pid)) { currentProject.value = null; return; }
+  if (currentProject.value && currentProject.value.id === pid) return;
+  try {
+    const p = await API.project.get(pid);
+    currentProject.value = p && p.type === 'code' ? p : null;
+  } catch { currentProject.value = null; }
+}
+
+/** 会话这一轮的工作目录：项目对话用项目目录，其余统一取唯一笔记库目录 */
 function chatContext(): { projectDir: string } {
-  return { projectDir: notesDir.value };
+  return { projectDir: currentProject.value?.dir || notesDir.value };
 }
 async function loadKbLibraries() {
   try { kbLibraries.value = await API.kb.list(); } catch { kbLibraries.value = []; }
@@ -593,6 +613,7 @@ async function selectSession(session: any) {
   currentSession.value = session;
   savedNoteHint.value = '';
   await loadMessages(sid);
+  await loadCurrentProject(session);
   saveState();
 }
 

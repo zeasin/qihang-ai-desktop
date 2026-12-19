@@ -86,6 +86,27 @@
 .pj-link { cursor: pointer; }
 .pj-link:hover { color: var(--primary); }
 
+/* ===== 详情页：项目对话输入框 ===== */
+.pj-chat {
+  display: flex; flex-direction: column; gap: 8px; padding: 10px 12px;
+  border: 1px solid var(--border); border-radius: 9px; background: var(--surface); flex-shrink: 0;
+}
+.pj-chat:focus-within { border-color: var(--primary); }
+.pj-chat-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12.5px; color: var(--text-primary); }
+.pj-chat-head b { font-weight: 600; }
+.pj-chat-dir { font-size: 11.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pj-chat-dir code { font-family: var(--font-mono); font-size: 11px; }
+.pj-chat-bar { display: flex; align-items: flex-end; gap: 8px; }
+.pj-chat-input {
+  flex: 1; min-width: 0; resize: vertical; border: 1px solid var(--border); border-radius: 7px;
+  background: var(--bg-main); color: var(--text-primary); font: inherit; font-size: 12.5px; line-height: 1.6;
+  padding: 7px 10px; outline: none;
+}
+.pj-chat-input:focus { border-color: var(--primary); }
+.pj-chat-input::placeholder { color: var(--text-muted); }
+.pj-chat-input:disabled { opacity: 0.6; cursor: not-allowed; }
+.pj-chat-send { flex-shrink: 0; }
+
 /* ===== 详情页：工具筛选 ===== */
 .pj-chips { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .pj-chip {
