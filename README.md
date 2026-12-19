@@ -1,328 +1,421 @@
 # 启航AI工作台（Qihang AI Desktop）
 
-> 一个**本地优先的个人 AI 工作台**：你的本地项目库（Markdown 笔记目录）是数据主体，AI 围绕它记笔记、找资料、跟任务、守日程、写日报；日常使用的 Claude Code、Codex、Trae、Qoder 等智能体，也在这里被统一观测、审批与检索。**开箱免费用，数据留本地，手机上指挥。**
+> 一个**本地优先、以笔记库为中心**的个人 AI 工作台。你和 Claude Code、ZCode、Codex 等 AI 编码智能体每天的工作过程会被自动采集、提炼成 Markdown 沉淀进你的笔记库；首页速查用一句话（项目 + 时间 + 关键词）把这些沉淀查出来，并给出带来源的 AI 总结；今天页、任务、事项把每天要做的事管住。**数据留本地，笔记库永远是正本。**
 
 ![License](https://img.shields.io/badge/license-MIT-blue.svg)
 
-> 功能使用说明见应用内「帮助」页（今天页、对话、任务、事项与工单、MCP、审批、手机访问等章节）；本机知识库 MCP 接入见 [docs/知识库MCP.md](docs/知识库MCP.md)，飞书开通步骤见 [docs/飞书连接指南.md](docs/飞书连接指南.md)，历次更新记录见 [docs/更新日志.md](docs/更新日志.md)。
+> 相关文档：[更新日志](docs/更新日志.md) · [知识库 MCP 接入](docs/知识库MCP.md) · [飞书连接指南](docs/飞书连接指南.md) · [贡献指南](docs/CONTRIBUTING.md)
 
----
+## 目录
 
-## 项目说明
+- [定位](#定位)
+- [它是怎么运转的](#它是怎么运转的)
+- [功能地图](#功能地图)
+- [首页速查](#首页速查)
+- [笔记库布局](#笔记库布局)
+- [本机知识库 MCP](#本机知识库-mcp)
+- [快速开始](#快速开始)
+- [配置项](#配置项)
+- [飞书、审批与手机访问](#飞书审批与手机访问)
+- [数据与隐私](#数据与隐私)
+- [开发者指南](#开发者指南)
+- [常见问题](#常见问题faq)
 
-**项目就是本地目录**：每个「项目」指向你磁盘上的一个文件夹（笔记库 / 代码库 / 资料库都行），AI 对话按所选项目目录运行，直接读取、写入目录里的 Markdown 文件作答；飞书派活、任务结果存档默认写入默认项目。
+## 定位
 
-- 📚 **项目库为主体**：多项目管理，AI 对话按项目目录运行，直接读写 Markdown 文件作答，不凭空瞎编
-- 💬 **AI 对话**：pi / opencode 双引擎、多轮对话、图片识别、流式输出、模型切换；飞书 / 手机端无缝接续
-- 📋 **任务中心**：定时/循环任务、执行历史、追问续跑，结果自动归档项目库
-- 🧾 **事项与工单**：待办、工单、定时提醒统一入口——待办快速记录并同步笔记；工单支持类型/来源/项目/处理人/承诺时间/状态流转/自定义字段，处理人变更按节点 webhook 通知，流转节点账可回放，承诺时间到点自动提醒；AI 与飞书可直接建单、查单、改单
-- 📅 **今天页**：一页聚合每日概览——昨日简报（AI 多 agent 分片生成，含 AI 动态、笔记动态与工单进展）、等你处理（本地待办 + 笔记待办，勾选即回写笔记）、AI 工具动态（实时探测 8 大智能体运行状态与活动时段）、工作日志（笔记库最近更新文档一键打开）
-- 🕘 **会话档案与问雷达**：Claude Code / Codex / Trae / Qoder / opencode / DSH / pi 等智能体的对话统一采集沉淀本地，支持工具筛选、全文搜索（标题 + 正文、命中词高亮）、分页浏览；「问雷达」对历史对话溯源问答，答案带来源标注
-- 🔌 **MCP 双向能力**：
-  - 作为客户端接入外部 MCP 服务（Streamable HTTP），业务数据直接进入 AI 对话工具面；服务列表 / 详情按需读取，并支持只调用单个服务工具的「专属对话」
-  - 作为服务端对外提供本机知识库 MCP（qihang-kb），把笔记库、已采集会话、应用内对话、历史报告以 5 个只读工具开放给外部智能体，一条配置即可接入
-- 🛡️ **审批与通知**：Claude Code / OpenCode / pi / DSH 的敏感工具调用可推送飞书审批卡，回合完成/失败实时通知到飞书、桌面与手机
-- 🔗 **飞书集成**：Bot 对话、卡片选项目、「接着问」续聊、定时日报推送、工单指派通知
-- 📰 **自动日报**：每天定时汇总所有项目笔记、任务、对话，生成 AI 日报并推送（支持自定义提示词与模板）
-- 🛠️ **技能（beta）**：演示大纲、周报日报、思维导图、文案、网站抓取、图片生成，历史记录可管理
-- 📱 **随身可用**：frp 内网穿透 + 手机浏览器 H5，出差在外遥控家里电脑的 AI
-- 🔒 **数据安全**：笔记、对话、待办、工单、采集数据全部存本机，不上传云端；本机 MCP 仅监听 127.0.0.1 并需 Token 鉴权
+大多数 AI 工作台以「对话」为中心，这个项目以「**知识库**」为中心：
 
-> 外部连接都是可选项：断开飞书、手机与 MCP，工作台依然完整可用。
+- **笔记库是数据正本。** AI 会话的摘要与轮次定稿、项目档案、工单、记忆、昨日简报、周报，都是笔记库里的 Markdown 文件，集中在 `qihang-work/` 目录下。这些内容在 SQLite 里只保留可重建的索引和流转状态。用 Obsidian 能直接打开，用 git 或同步盘就能带走。对话记录、任务、提醒这类工作台数据仍只存在本机 SQLite 里。
+- **采集只读、不出机器。** 「智能体雷达」只读各 AI 工具落在磁盘上的会话文件，写进自己的 `radar.db`。只有在提炼摘要、回答问题时，才会把必要的片段发给你配置的模型。
+- **一次沉淀，处处可用。** 同一份沉淀同时服务首页速查、今天页、知识库页，以及你的外部智能体（通过本机 MCP）。
+- **AI 调用收口在一处。** 所有后台 AI 任务走同一个入口，统一带上「Agent 偏好」，各场景可以单独选模型。
 
-## 功能明细
+## 它是怎么运转的
 
-| 功能 | 说明 |
-|------|------|
-| 🌅 **今天（概览）** | 默认首页：昨日简报（AI 多 agent 分片生成，含昨日工单的新建/流转/完结与当前未完结工单）、等你处理（本地待办 + 笔记待办，勾选即回写笔记）、AI 工具动态（8 大智能体运行状态与活动时段）、工作日志（最近更新文档一键打开）一页聚合 |
-| 💬 **AI 对话** | 多轮对话、图片上传/粘贴与识别、模型切换、流式输出与思考过程展示；会话按项目管理，可从飞书无缝接续 |
-| 📋 **任务中心** | 定时/循环任务（每天/每周/每月/Cron）、立即执行、执行历史、对话追问续跑，结果自动保存到项目库并可选推送飞书 |
-| 🧾 **事项与工单** | 待办与工单同表存储、分开显示：待办快速记录并同步笔记；工单含类型/来源/项目/处理人/承诺时间/状态流转/自定义字段，处理人变更按节点 webhook 通知，流转节点账可回放，承诺时间到点自动提醒；AI 与飞书可直接建单、查单、改单 |
-| ✅ **定时提醒** | 每日/每周/每月/每年/一次性提醒，系统通知 + 飞书推送；与笔记提炼看板联动 |
-| 📚 **笔记** | 多项目管理（默认项目切换）、目录树浏览、按项目全文搜索 |
-| 🔌 **MCP** | 双向能力，页面按「服务端 / 客户端」两段组织：服务端以 `qihang-kb` 对外提供本机知识库检索（笔记 / 会话 / 对话 / 日报，5 个只读工具，Token 鉴权）；客户端接入外部 MCP server（Streamable HTTP），左侧服务列表 + 右侧详情，工具清单与业务域数据均按需读取，并可为单个服务开启「专属对话」——只调用该服务的工具 |
-| 🕘 **会话档案与问雷达** | 采集 Claude Code / Codex / Trae / Qoder / opencode / DSH / pi 等智能体会话，支持工具筛选、全文搜索（标题 + 正文、命中高亮）、分页浏览；「问雷达」对历史对话溯源问答并标注来源 |
-| 🛡️ **审批与通知** | Claude Code / pi / DSH 的敏感工具调用推送飞书审批卡（允许一次 / 允许本会话 / 拒绝）；回合完成、失败实时通知到飞书、桌面与手机 |
-| 📱 **手机端 H5** | frp 内网穿透 + 手机浏览器访问：对话、待办、问雷达、实时通知，无需安装 App |
-| 🛠️ **技能（beta）** | 演示大纲（PPTX/HTML）、周报日报、思维导图（.mm）、文案、网站抓取、图片生成，支持历史记录管理 |
-| 🔗 **飞书集成** | Webhook 推送群通知；Bot 长连接在飞书里直接对话；**卡片交互**——每条消息先弹项目选择卡片，结果卡片支持「💬 接着问」续聊与跨项目重跑 |
-| 📰 **自动日报** | 每天定时汇总所有项目笔记、任务、对话，生成 AI 日报并推送（支持自定义提示词与模板） |
-| 🤖 **双引擎** | pi SDK 内置主进程（模型注册/会话/流式输出/本地工具注入），无需安装 CLI；opencode 作为外部引擎按需切换，对话、飞书、定时任务、技能共用同一工具面 |
+```text
+Claude Code · ZCode · Codex · OpenCode · Qoder · Trae · DSH · pi · MiniMax Code · AutoClaw · StepCode
+        │  只读采集（独立线程：collectors → ingest → monitor）
+        ▼
+~/.qihang-ai-desktop/radar/radar.db     会话 · 消息（全文索引）· 轮次定稿
+        │  提炼（AI）：会话摘要与轮次定稿 · 项目档案 · 昨日简报 / 周报
+        ▼
+笔记库 <notesDir>/qihang-work/          数据正本（Markdown）
+        │  笔记索引（kb_note_docs + FTS5 trigram，启动差量同步 + 文件监听）
+        ▼
+速查（意图解析 → 范围检索 → AI 汇总）· 统一检索 · 今天页 · 本机知识库 MCP（127.0.0.1:8792）
+```
+
+采集之后有四层提炼产出。项目档案和周报以定稿、摘要为素材；昨日简报不用摘要，只取昨天实际发生的消息、笔记改动和工单变动：
+
+| 层 | 产出 | 落在哪 | 什么时候触发 |
+|---|---|---|---|
+| 会话摘要 | 四段卡片（做了什么 / 结果 / 涉及文件 / 遗留） | `radar_session.summary`，同步刷到 `qihang-work/会话/*.md` 顶部 | 会话收口时滚动修订；只对价值分达标的会话调模型 |
+| 轮次定稿 | 不可变的一轮结论，追加到文件末尾的「轮次时间线」 | `radar_session_round` + `qihang-work/会话/*.md` | 手动存档立即闭合；跨天自动闭合；补摘扫描兜底（启动 90 秒后一次，之后每 6 小时） |
+| 项目档案 | 项目现状 / 已完成 / 关键决策 / 遗留 | `qihang-work/项目/<项目名>.md` | 同一项目的定稿有更新时自动重新蒸馏 |
+| 昨日简报 / 周报 | 昨日 AI 动态、笔记动态、工单动态、今日待办；本周开发动态 | `qihang-work/简报/<昨日日期>-<设备名>.md`、`qihang-work/周报/<周一日期>.md` | 按日期缓存，页面请求时生成，当天只生成一次；简报生成后推送飞书一次 |
+
+## 功能地图
+
+按左侧导航组织：
+
+| 页面 | 路由 | 做什么 |
+|---|---|---|
+| **首页 · 速查** | `/query` | 一句话查你的工作记录，先出本地结果，再给带来源的 AI 总结。详见[首页速查](#首页速查) |
+| **今天** | `/overview` | 昨日简报、等你处理（笔记待办 + 循环待办）、提醒日程、未处理工单、最近更新、AI 会话动态 |
+| **任务** | `/chat` | 对话中心：纯对话或「输出到笔记库」（每轮可切）、流式输出、模型切换、会话列表；定时 / 循环任务也在这里管理。AI 能读笔记库、联网搜索、建工单、设提醒、建任务、查会话记录 |
+| **知识库** | `/knowledge` | 五个子页：概览（雷达仪表盘：工具状态、近 14 天活跃、断点续接、最近会话、审批通知）、统一检索、笔记、AI 会话（摘要为主、原始对话为辅）、记忆 |
+| **事项** | `/items` | 待办、工单、提醒、工单设置；从工单可发起「需求 → 整理 → 拆工单」 |
+| **MCP 数据源** | `/sources` | 服务端：管理本机知识库服务；客户端：接入外部 MCP 服务，按需读工具清单与数据，可开只调用单个服务的专属对话 |
+| 运行日志 / 设置 / 帮助 | `/log` `/config` `/help` | 日志查看；全部配置；使用说明 |
+
+不在导航里但仍然存在的后台能力：
+
+- **智能体审批通道**：Claude Code、DSH 的敏感工具调用推到飞书审批卡，桌面和手机也能处理；自动部署并自愈各工具的 hook / 插件。
+- **飞书**：Bot 长连接对话、Webhook 群通知、审批卡、昨日简报与提醒推送。
+- **手机访问**：本机网关 + frp 内网穿透，手机浏览器直接用。
+- **Agent 偏好记忆**：笔记库根目录的 `Agent偏好.md`，注入每一次 AI 调用；对话或建单过程中发现的偏好，会变成草稿等你审阅。
+- **自动备份**：每日备份 SQLite，保留最近 N 份。
+
+## 首页速查
+
+速查只做一件事：**快速查知识库并得到总结**，不新建任务，查完即走。
+
+输入一句话回车，主进程先把问题拆成「项目 / 时间范围 / 关键词 / 模式」，再两路并发：
+
+- **本地检索**：纯 SQLite，通常一两百毫秒内出结果，全部限定在识别出的范围里。
+- **AI 汇总**：在同一个范围内取材（轮次定稿、会话摘要、项目档案、项目记忆），由模型汇总，答案里的 `S1`、`S2` 可以点开来源会话。
+
+问题没有实质关键词时是**盘点模式**，有关键词时是**检索模式**：
+
+| 你输入 | 识别结果 | 你看到的 |
+|---|---|---|
+| `qihang-erp-pro 最近一个月改了什么` | 项目 qihang-erp-pro + 最近一个月，无关键词 | 该范围内按创建日分组的会话、每篇摘要的「做了什么」、项目档案与记忆；AI 按时间线回顾工作 |
+| `qihang-erp-pro 上周支付相关的会话` | 同上范围 + 关键词「支付」 | 范围内提到「支付」的会话、轮次定稿、笔记，命中处高亮 |
+| `昨天做了什么` | 时间昨天，不限项目 | 昨天创建的全部会话 |
+
+搜索框下方的**范围条**显示识别出的项目和时间，各是一个下拉，可以改也可以去掉，改完立即重查。识别错了，在那里纠正即可。
+
+时间的口径是**会话创建时间**。更早创建、但在这段时间里有新定稿的会话，单独折叠在列表底部。
+
+时间的写法支持「最近 N 天 / 最近一个月 / 近三个月 / 上周 / 本月 / 昨天 / 12月15日 / 12月1日到12月10日」等；项目名来自雷达采集到的目录名，以及项目记忆、过程记忆的文件名；其余被当作关键词。
+
+## 笔记库布局
+
+在「设置 → 📚 笔记库」指定一个 Markdown 文件夹，它就是唯一的数据主体。所有 AI 生成的内容都在它的 `qihang-work/` 目录下，这也是跨设备同步的边界：
+
+```text
+<notesDir>/
+├── Agent偏好.md          你对 AI 的长期偏好，注入每一次 AI 调用
+├── 循环待办.md            周期性事项：- [ ] 税务月报 @每月20日 提前3天
+└── qihang-work/
+    ├── README.md          目录说明与使用约定（首次自动生成，已有不覆盖）
+    ├── AGENTS.md          给外部 AI 工具读的规则：库里有什么、怎么查
+    ├── 会话/              会话摘要 + 轮次时间线   YYYY-MM-DD-<工具>-<标题>-<会话短id>.md
+    ├── 项目/              项目档案（按项目蒸馏）   <项目名>.md
+    ├── 项目记忆/          各 AI 工具经记忆 MCP 写入的长期记忆   <项目名>.md
+    ├── 过程记忆/          随手记与会话交接摘要，按时间追加   <项目名>.md
+    ├── 用户记忆.md        用户级全局记忆
+    ├── 工单/              工单与待办的内容正本（图片在 _附件/）
+    ├── 简报/              昨日简报   <昨日日期>-<设备名>.md
+    ├── 周报/              本周开发动态   <周一日期>.md
+    └── 输出/              对话或任务选择「输出到笔记库」时的结果
+```
+
+几条约定：
+
+- **唯一性锚点在内容里**（frontmatter 里的 id 或确定性文件名），不在路径。挪动文件也能被找回。
+- **工单和待办**：内容在 `工单/*.md`，流转节点和处理记录在本机 SQLite。`tickets` 表只是可重建的索引。
+- **记忆只存文件**：项目记忆、过程记忆、用户记忆都以 md 为权威；SQLite 里只留一条全局活动时间线。
+- 你自己写的笔记、工作日志放在库根目录，不进 `qihang-work/`。
+
+## 本机知识库 MCP
+
+工作台自带一个 MCP 服务（`qihang-kb`），把笔记库、已采集的 AI 会话、记忆开放给外部智能体。Claude Code、Codex、ZCode、OpenCode、Trae 等都能直接接入。
+
+- 地址：`http://127.0.0.1:8792/mcp`，只监听本机，默认开启。
+- 鉴权：`Authorization: Bearer <kbMcpToken>`。token 首次启动自动生成，在「MCP 数据源」页可查看或重置。
+- 不要把 8792 端口映射到公网。
+
+共 17 个工具，全部只读或只写记忆文件，不改动笔记正文：
+
+| 类别 | 工具 |
+|---|---|
+| 知识库（6） | `search` 多源统一检索 · `get_note` 读笔记全文 · `list_notes` 浏览笔记库 · `get_session` 读会话详情 · `recent_sessions` 最近会话活动 · `search_rounds` 检索会话定稿 |
+| 记忆（11） | `memory_overview` · `memory_read` · `memory_search` · `memory_write` · `memory_note` · `memory_notes_recent` · `memory_handoff` · `recent_activity` · `project_list` · `user_memory_write` · `user_memory_read` |
+
+接入示例（各客户端的完整配置见 [docs/知识库MCP.md](docs/知识库MCP.md)）：
+
+```json
+{
+  "mcpServers": {
+    "qihang-kb": {
+      "url": "http://127.0.0.1:8792/mcp",
+      "headers": { "Authorization": "Bearer <kbMcpToken>" }
+    }
+  }
+}
+```
+
+反方向，工作台也能作为客户端接入外部 MCP 服务（Streamable HTTP）：在「MCP 数据源」页填 URL 和 Token，工具清单和数据按需读取，也可以为单个服务开启专属对话。
 
 ## 快速开始
 
-1. **安装启动**：双击安装包（pi 内核已内置，无需安装 Node 或任何 CLI）。
-2. **设置项目**：「设置 → 📁 项目」，添加你的 Markdown 文件夹并设为默认——这是你的数据主体，之后所有对话、任务、日报都围绕它展开。
-3. **配置模型**：「设置 → 💬 对话模型配置」，选「默认（DeepSeek）」只填 API Key，或「自定义」接任意 OpenAI 兼容接口。
-4. **开始使用**：在「对话」页提问（AI 会直接读你的项目文件作答），「今天」页看待办与日报，「事项」页管理待办、工单与提醒，「任务」页建定时任务，「MCP」页接入外部 MCP 服务（可选）。
-5. **连接手机（可选）**：配置飞书 Bot 在手机上下发任务、收日报；或开启「设置 → 📱 移动端」并配置 frpc，用手机浏览器直接访问工作台。
+1. **安装**：用 `npm run build` 打出的安装包（输出在 `release/`），或直接 `npm run dev` 跑开发版。
+2. **指定笔记库**：「设置 → 📚 笔记库」，选一个 Markdown 文件夹。它是数据主体，目录结构会自动初始化。
+3. **配置模型**：「设置 → 💬 对话模型配置」，添加 Provider（OpenAI 兼容接口或 Ollama）和模型。会话摘要、昨日简报等后台任务，以及飞书对话和定时任务，都可以分别指定模型，不指定则跟随默认模型。
+4. **开启雷达**：「设置 → 🛰 智能体雷达」打开开关并勾选要采集的工具。雷达默认关闭，需要你显式开启。
+5. **开始用**：首页输入「`<项目名>` 最近一个月改了什么」；「今天」页看昨日简报和待办；「任务」页对话或建定时任务；「事项」页管待办、工单和提醒。
+6. **接入你的智能体（可选）**：把上面的 MCP 配置加到 Claude Code、Codex 等工具里，它们就能查你的笔记库和会话记忆。
 
-## 飞书使用指南
+## 配置项
 
-> 📖 **飞书没配过、不知道从哪开始？** 请看 [docs/飞书连接指南.md](docs/飞书连接指南.md)：两种接入方式的完整开通步骤、所需权限清单、卡片回调订阅与常见问题排查，一篇讲清。
+开发版的配置在项目根目录 `config.json`（已在 `.gitignore` 里），安装版在 `~/.qihang-ai-desktop/config.json`。完整字段见 [`config.json.template`](config.json.template)，常用的几组：
 
-### 1. Webhook 推送
+| 配置 | 默认 | 说明 |
+|---|---|---|
+| `notesDir` | 空 | 唯一笔记库目录 |
+| `kbMcpEnabled` `kbMcpPort` `kbMcpToken` | `"1"` `"8792"` 自动生成 | 本机知识库 MCP |
+| `agentRadarEnabled` | `"0"` | 雷达开关，默认关闭 |
+| `agentRadarTools` | 空 = 全部 | 只采集勾选的工具 |
+| `agentRadarExclude` | 空 | 不采集的项目目录 |
+| `agentRadarAutoFreezeDays` | `30` | 会话多少天没有更新后自动存档，`0` 关闭 |
+| `agentRadarRetentionDays` | `90` | 消息正文保留天数；超期只删消息，会话和摘要保留 |
+| `approverEnabled` `approverPort` | `"0"` `"8790"` | 审批通道 |
+| `feishuWebhookUrl` `feishuAppId` `feishuAppSecret` | 空 | 飞书群通知与 Bot，二者互相独立 |
+| `mobileEnabled` `mobilePort` | 关 `8791` | 手机网页访问的本机网关 |
+| `frpcEnabled` `frpcPath` `frpcConfigPath` | 关 | frp 内网穿透 |
+| `autoBackupEnabled` `backupRetention` | `"1"` `30` | 每日自动备份 SQLite，保留最近 30 份 |
+| `launchAtStartup` | 关 | 开机自启 |
 
-粘贴飞书群机器人 Webhook 地址，AI 日报、提醒即可推送到群。
+以上各项都能在「设置」页或「MCP 数据源」页修改，不必手动编辑文件。
 
-### 2. Bot 对话
+## 飞书、审批与手机访问
 
-在飞书开放平台创建应用，填 `App ID` / `App Secret`，启动后可在飞书私聊/群聊中直接使用 AI。
+### 飞书
 
-### 3. 卡片交互
+- **Webhook**：粘贴群机器人地址，昨日简报和提醒推送到群。
+- **Bot**：填 `App ID` 和 `App Secret`，在飞书里直接对话。卡片按钮需要在飞书开放平台订阅「卡片回调」事件。
 
-- **项目选择卡片**：多项目时每条消息先弹「请选择项目」卡片，点按钮即指派；也可用 `/项目 名称`、`/项目 序号`、直接回复序号、消息开头写项目名或行内标记 `[笔记库：X]` 指定。
-- **结果卡片**：执行结果标注「本条发到：X」，点「💬 接着问」可在飞书里继续该话题（同一会话续聊 30 分钟窗口），不点则每条消息都是新话题。
-- **前置条件**：需在飞书开放平台为应用订阅「卡片回调」（`card.action.trigger`）事件；未订阅时按钮不可用，回复序号/指令仍然有效。
+两种接入方式的开通步骤、权限清单和排查方法见 [docs/飞书连接指南.md](docs/飞书连接指南.md)。
 
-## 手机访问与内网穿透（frp）
+### 审批通道
 
-出差不带电脑也能用：手机浏览器直接访问家里电脑上的工作台，对话、选项目、看历史都走 App 自带的本机网关。公网入口通过 [frp](https://github.com/fatedier/frp) 打通，**服务端装在云服务器，客户端由 App 托管**。
+雷达只负责观测，审批是另一条独立的「拦截通道」，在「设置 → 🛡️ 智能体审批与雷达通知」开启：
 
-### 链路
+- **Claude Code**：PermissionRequest 和 Stop 两个 http hook，启动时自动写入 `~/.claude/settings.json`，被覆盖后会自动补回。
+- **DSH**：ACP 反向请求加 `dsh-approver` 插件。
+- **OpenCode**：`qihang-gate` 插件，启动时自动部署。
+- **pi**：`pi-approver-gate` 扩展只做回合上报和「接着问」，不拦截审批。
+
+审批请求推到飞书审批卡（允许一次 / 允许本会话 / 拒绝），知识库概览页和手机上也能处理；飞书不可用时退到 REST 接口。
+
+### 手机访问
+
+手机浏览器访问家里电脑上的工作台，公网入口靠 [frp](https://github.com/fatedier/frp) 打通：服务端装 frps，客户端 frpc 由工作台托管。
 
 ```text
-手机浏览器
-   │  http(s)://<公网IP或域名>:18791
-   ▼
-frps（云服务器，常驻）
-   ▲  出站长连接（7000）
-   │
-frpc（家里电脑，由 App 启动和守护）
-   │
-工作台本机网关 127.0.0.1:8791
+手机浏览器 → frps（云服务器） → frpc（工作台托管） → 本机网关 127.0.0.1:8791
 ```
 
-- App 网关只监听 `127.0.0.1:8791`，不直接暴露到公网
-- frpc 随 App 自启、异常退出自动重连（3s 起、最长 60s 退避），关闭 App 即断开
-- 手机首次访问需输入配对码（6 位、5 分钟有效、一次性），换取该设备的随机 token
+1. 到 [frp releases](https://github.com/fatedier/frp/releases) 下载对应平台的 `frps` 和 `frpc`。
+2. 云服务器上的 `frps.toml`：
 
-### 一、下载安装 frp
+   ```toml
+   bindPort = 7000
+   auth.token = "YOUR_STRONG_TOKEN"
+   ```
 
-1. 打开 <https://github.com/fatedier/frp/releases>，下载对应平台的发行包（以 `frp_0.72.0` 为例）
-   - Windows（家里电脑）：`frp_0.72.0_windows_amd64.zip`
-   - Linux（云服务器）：`frp_0.72.0_linux_amd64.tar.gz`
-2. 解压后只需要 `frpc`/`frpc.exe`、`frps`/`frps.exe` 和各自的 `*.toml` 配置文件，其余可删。
+   放行 `7000` 和对外映射端口 `18791`。
+3. 运行工作台的电脑上的 `frpc.toml`：
 
-### 二、服务端 frps（云服务器）
+   ```toml
+   serverAddr = "你的云服务器IP"
+   serverPort = 7000
+   auth.token = "YOUR_STRONG_TOKEN"
 
-1. 把 `frps` 与 `frps.toml` 上传到服务器，例如 `/opt/frp/`
-2. `frps.toml` 示例：
+   [[proxies]]
+   name = "qihang-mobile"
+   type = "tcp"
+   localIP = "127.0.0.1"
+   localPort = 8791
+   remotePort = 18791
+   ```
 
-```toml
-bindPort = 7000
-# 鉴权 token，客户端必须一致，请改成你自己的强随机串
-auth.token = "YOUR_STRONG_TOKEN"
+4. 「设置 → 📱 移动端」打开「手机网页访问」，再填 frpc 程序和配置路径，勾选「随 App 启动 frpc」。
+5. 点「生成配对码」，手机打开 `http://<公网IP>:18791/`，输入 6 位配对码绑定设备。
 
-# 可选：管理面板（建议只绑 127.0.0.1，通过 SSH 隧道查看）
-webServer.addr = "127.0.0.1"
-webServer.port = 7500
-```
+安全上要留意的：
 
-3. 放行端口：云厂商安全组和系统防火墙都要放行 `7000`（frps 控制端口）和 `18791`（对外映射端口）
-4. 启动：
-   - Linux：`chmod +x frps && ./frps -c frps.toml`
-   - Windows：`frps.exe -c frps.toml`
-5. 常驻用 systemd（可选）：
-
-```ini
-[Unit]
-Description=frps
-After=network.target
-
-[Service]
-Type=simple
-ExecStart=/opt/frp/frps -c /opt/frp/frps.toml
-Restart=always
-
-[Install]
-WantedBy=multi-user.target
-```
-
-```bash
-systemctl enable --now frps
-```
-
-### 三、客户端 frpc（运行工作台的电脑）
-
-`frpc.toml` 示例，端口与工作台默认网关一致：
-
-```toml
-serverAddr = "你的云服务器IP"
-serverPort = 7000
-auth.token = "YOUR_STRONG_TOKEN"
-
-[[proxies]]
-name = "qihang-mobile"
-type = "tcp"
-localIP = "127.0.0.1"
-localPort = 8791
-remotePort = 18791
-```
-
-### 四、在 App 内开启（推荐，不用手动跑 frpc）
-
-1. 「设置 → 📱 移动端」打开「启用移动端网关」，端口保持 `8791`
-2. 在「🔗 frpc 内网穿透」中：
-   - **frpc 程序路径**：选择 `frpc.exe` 实际位置
-   - **frpc 配置文件**：选择上面的 `frpc.toml`
-   - 勾选「随 App 启动 frpc」，点「应用 / 重启」
-3. 状态区显示「运行中 + PID」即成功；App 退出时会一并关闭 frpc
-4. 点「生成配对码」，手机打开 `http://<公网IP>:18791/`，输入 6 位配对码绑定
-
-之后每次启动 App，网关和 frpc 都会自动拉起，无需再手动运行或保留终端脚本。
-
-### 五、安全建议
-
-- `frpc.toml` 属于本机私密配置，不要提交到仓库（本文档中的 token 一律为占位符）
-- 公网 `18791` 适合联调期；长期方案建议域名 + HTTPS（nginx 反代到 18791），随后关闭公网端口
-- 手机丢失或更换：清空 `~/.qihang-ai-desktop/mobile-devices.json` 可撤销全部配对设备，再重新生成配对码
-
-### 六、常见问题
-
-| 现象 | 原因 | 处理 |
-|---|---|---|
-| 设置页 frpc 显示未运行 | 程序或配置文件路径不存在 | 检查两个路径是否存在，查看日志中的 `[Frpc]` 行 |
-| 日志 `token in login doesn't match` | 客户端与服务端 token 不一致 | 两端 `auth.token` 保持一致后重启 |
-| 日志 `port already used` | `remotePort` 被其他进程占用 | 改 `remotePort`，或停掉占用进程 |
-| 手机打不开页面 | 端口未放行或 frpc 未连上 | 先测 `http://IP:18791/api/health`，再查安全组/防火墙 |
-| frpc 反复重启 | 网络抖动或地址错误 | App 会自动退避重连；持续失败看设置页 `lastError` |
-
-## 配置指南
-
-### 1. AI 模型
-
-- **默认（DeepSeek）**：只需填 API Key 即可快速开始
-- **自定义**：任意 OpenAI 兼容接口（DeepSeek、Ollama、LM Studio 等），填 Base URL / API Key / 模型名，可配多个 Provider、多个模型，对话页随时切换
-
-### 2. 网络搜索
-
-- **自动引擎（默认）**：免费可用，百度 / Bing / DuckDuckGo 自动降级
-- **增强（可选）**：配置博查或 Serper 的 API Key，更稳定、中文效果更好
-
-### 3. 飞书
-
-- 飞书 Webhook（群推送）与飞书 Bot（应用凭据）互相独立，可任选或同时开启
-- 卡片按钮需在飞书开放平台订阅「卡片回调」事件
-
-### 4. 任务
-
-- 「任务」页创建任务，支持立即、指定时间或定时循环触发，结果保存到项目库，可选推送飞书
-
-### 5. 事项与工单
-
-- 「事项」页统一管理待办、工单与定时提醒：待办回车即建并同步笔记；工单支持类型/来源/项目/处理人/承诺时间/状态流转与自定义字段
-- 「工单设置」维护类型、来源、项目、状态枚举与自定义字段；状态链为待处理 → 处理中 →（自定义流转态）→ 已完成 → 已关闭，自定义状态可标记为终态
-- 「处理人节点」= 名字 + webhook：工单处理人填了/改了谁，匹配到节点就通知谁；未匹配时降级到全局飞书 Webhook
-- 工单承诺时间会自动派生系统提醒（终态停提醒、改期顺延）；关联待办随工单终态自动收尾、退回自动复活
-- 对话里可直接说「帮我记个工单 / 查一下某项目的工单」，AI 通过 `create_ticket` / `query_tickets` / `update_ticket` 读写工单；飞书「帮我记录」也直接落工单
-
-### 6. 数据备份
-
-- 「设置 → 💾 数据备份与恢复」一键备份、开启每日自动备份（保留最近 N 份）、从备份文件一键恢复（恢复后重启应用生效）
+- 网关只监听 `127.0.0.1`，不要直接暴露到公网；`frpc.toml` 含 token，不要提交到仓库。
+- 长期使用建议域名 + HTTPS（nginx 反代到 18791），随后关闭公网端口。
+- 手机丢失时清空 `~/.qihang-ai-desktop/mobile-devices.json`，即可撤销全部已配对设备。
 
 ## 数据与隐私
 
-- 所有数据保存在本机：SQLite 数据库（`~/.qihang-ai-desktop/qihang-ai-desktop.db`）与你的项目文件夹。
-- 对话内容默认会发送给你所配置的模型服务商用于生成回复。
-- 如需**完全离线**：对话模型配置为 Ollama 本地模型即可（此时除软件自动更新外无任何网络请求）。
-- 飞书凭据等敏感配置保存在本机 `config.json`（已加入 `.gitignore`，不会进入仓库）。
+| 数据 | 位置 | 说明 |
+|---|---|---|
+| 笔记库 | 你指定的目录 | 数据正本。AI 摘要、档案、工单、记忆、简报都在 `qihang-work/` |
+| 应用数据库 | `~/.qihang-ai-desktop/qihang-ai-desktop.db` | 对话记录、任务、提醒、工单流转、需求、笔记索引、偏好草稿 |
+| 雷达数据库 | `~/.qihang-ai-desktop/radar/radar.db` | 采集到的会话、消息、轮次定稿。可由笔记库里的会话文件回填 |
+| 其余 | `~/.qihang-ai-desktop/` 下的 `logs/` `backups/` `approval/` `config.json` `mobile-devices.json` | 日志、备份、审批记录、安装版配置、已配对设备 |
 
-## 常见问题（FAQ）
-
-**Q：首次对话提示需要配置模型？**
-A：在「设置 → 💬 对话模型配置」填 API Key（默认 DeepSeek）或自定义 OpenAI 兼容接口，点「测试」验证。
-
-**Q：AI 答非所问，没有用到我的笔记？**
-A：检查「设置 → 📁 项目」是否已添加并选中目标项目；对话页顶部可切换会话所属项目。
-
-**Q：飞书卡片按钮点了没反应？**
-A：需在飞书开放平台为应用订阅「卡片回调」（`card.action.trigger`）事件并重新发布版本；未订阅时直接回复序号或 `/项目 N` 同样有效。完整排查见 [docs/飞书连接指南.md](docs/飞书连接指南.md)。
-
-**Q：飞书里怎么接着上一个话题聊？**
-A：点击结果卡片上的「💬 接着问」进入续聊模式，之后直接回复即可；发 `/` 开头命令或点项目选择按钮则退出续聊开始新话题。
-
-**Q：可以完全离线使用吗？**
-A：可以。对话模型配置为 Ollama 本地模型即可，不开启飞书/联网搜索就没有任何外部依赖。
-
-**Q：工单和待办有什么区别？**
-A：待办是「要动手的事」，勾掉即完成并同步笔记；工单是「要跟进的事」，带状态流转、处理人、承诺时间与流转节点账。两者同表存储、在「事项」页分开显示，待办本质是类型为「待办」的工单。
-
-**Q：工单改了处理人，对方没收到通知？**
-A：到「事项 → 工单设置 → 处理人节点」确认处理人名字与节点完全一致、节点已启用且 webhook 可访问；未匹配到节点时会降级到「设置 → 飞书 Webhook」的全局地址。
-
-**Q：数据会丢失吗？**
-A：数据保存在本机数据库，正常退出不丢失。可在「设置 → 数据备份与恢复」一键备份、开启每日自动备份（保留最近 N 份），或从备份文件一键恢复（恢复后重启应用生效）。
+- **什么会离开这台机器**：只有你主动配置的通道——模型服务商（对话和各类 AI 提炼）、联网搜索、飞书，以及你接入的外部 MCP 服务。知识库 MCP 只监听本机并需要 token。
+- **完全离线**：模型配成 Ollama 本地模型，不开飞书和联网搜索即可。
+- **备份范围**：应用内的备份只包含 SQLite 数据库。笔记库请自行用 git 或同步盘备份。
+- **库体积**：`radar.db` 会随采集增长。退出应用后运行 `node scripts/radar-compact.js` 可以重建索引、裁剪超期消息并回收空间，用法见脚本头注释。
 
 ## 开发者指南
 
 ### 环境要求
 
-- Node.js 22.19+（pi agent SDK 的硬性要求；Electron 39 内置 Node 22.22，开发用的命令行 Node 建议同版本）
-- Electron 39（应用内已固定，**不要单独升级/降级**；升级后必须 `npx electron-rebuild -f -w better-sqlite3` 重编原生模块）
-- 可选：Ollama（本地对话模型）
+- Node.js **22.19 或更高**（pi agent SDK 的硬性要求；Electron 39 内置 Node 22.22）
+- Electron 39（版本已固定，不要单独升降；升降后必须执行 `npx electron-rebuild -f -w better-sqlite3` 重编原生模块）
+- 可选：Ollama（本地模型）
 
-### 开发调试
-
-```bash
-npm install            # 安装依赖（含 Electron 原生模块编译）
-npm run dev            # 编译主进程 + 启动 Vite 开发服务器 + 启动 Electron
-npm run dev:web        # 仅启动 Vite 前端（纯浏览器预览，带示例数据垫片，不开 Electron）
-```
-
-### 测试
+### 常用命令
 
 ```bash
-npm run test:router    # 飞书多项目路由单元测试（103 条断言）
+npm install                # 安装依赖（含 Electron 原生模块编译）
+npm run dev                # 编译主进程 + 启动 Vite + 启动 Electron
+npm run dev:web            # 仅启动前端，纯浏览器预览（带示例数据垫片，不开 Electron）
+npm run compile:electron   # 只编译主进程（TypeScript → dist-electron）
+npm run build              # 前端 + 主进程 + electron-builder 完整打包，输出到 release/
+npm run build:web          # 只构建前端
+npm run test:router        # 飞书消息路由单元测试
+npm run compile:electron && node eval/run-eval.cjs   # 检索层评测，见下
 ```
 
-### 构建
+### 测试与评测
+
+`eval/radar-retrieval.json` 是检索层的评测集：12 个问题，每个标注期望命中的会话。评测走真实链路，只读本机的 `radar.db`，不调 AI：
 
 ```bash
-npm run build            # vite build + tsc 编译 + electron-builder 完整打包
-npm run build:web        # 仅构建前端产物（不打包安装程序）
+node eval/run-eval.cjs          # 对项目根的 dist-electron 跑
+node eval/run-eval.cjs <目录>   # 对别处的编译产物跑
+node eval/run-eval.cjs -v       # 打印每题前 10 名
 ```
 
-### 项目结构
+输出 recall@5、recall@10 和 MRR。当前为 recall@5 84.7%、MRR 0.837；上一版按整串关键词检索，是 79.2% 和 0.792。改动检索逻辑前后各跑一次，确认没有退化。
 
-```
-├── electron/          # Electron 主进程
-│   ├── main.ts        # 入口：窗口、IPC、飞书、定时任务接线
-│   ├── preload.ts     # 渲染进程桥接（contextBridge）
-│   └── services/      # 核心服务
-│       ├── pi-agent.ts      # AI 引擎：模型注册/会话/流式输出/customTools/MCP 扩展挂载
-│       ├── mcp-manager.ts  # MCP 服务端（qihang-kb）/ 客户端（外部服务、工具清单、按需拉数）
-│       ├── tools.ts         # 本地工具（项目文件/搜索/对话/提醒/任务/工单查询）
-│       ├── tickets.ts       # 工单专表服务（字段归一、状态时间戳、onSave 钩子链）
-│       ├── ticket-flow.ts   # 工单流转：处理人节点、节点账、处理人变更通知
-│       ├── ticket-link.ts   # 工单承诺时间 → 提醒派生与终态收尾
-│       ├── ai-tools.ts      # 技能工具（演示/日报周报/思维导图/文案/抓取/图片）
-│       ├── feishu.ts        # 飞书 WebSocket 长连接 / Webhook / 卡片交互
-│       ├── feishu-router.ts # 飞书多项目路由（指令解析/会话绑定/项目选择卡片）
-│       ├── task-runner.ts   # 飞书任务记录与追问续跑
-│       ├── scheduler.ts     # 定时任务调度器
-│       ├── project-scan.ts  # 项目目录实时扫描（概览统计口径）
-│       ├── note-digest.ts   # 笔记提炼（待办/跟进/工作日志提取）
-│       ├── database.ts      # SQLite 本地数据库
-│       ├── backup.ts        # 数据备份与恢复
-│       ├── search.ts        # 联网搜索（自动引擎/博查/Serper）
-│       └── agent-versions.ts   # 引擎版本信息
-└── src/               # 渲染进程（Vue 3）
-    ├── views/         # 页面（今天/对话/任务/事项/笔记/MCP/技能/设置/日志/帮助）
-    ├── components/    # 组件（AppSidebar 侧边栏外壳 / TicketFormModal 工单编辑 / McpChatPanel 专属对话 等）
-    ├── composables/   # 组合式函数（明暗主题等）
-    └── router/        # 路由
+### 目录结构
+
+```text
+├── electron/                 主进程（TypeScript，CommonJS）
+│   ├── main.ts               入口：窗口、托盘、IPC、启动序列、各服务编排
+│   ├── preload.ts            contextBridge，渲染层通过 window.electronAPI 调用
+│   ├── radar/                智能体雷达
+│   │   ├── collectors/       11 个工具的采集器 + registry；trae-db-worker 负责解密 Trae 的 SQLCipher 库
+│   │   ├── radar-ingest.ts   指纹增量入库（delta / full 两态）
+│   │   ├── radar-worker.ts   采集内核所在的工作线程
+│   │   ├── radar-monitor.ts  运行状态监控（running / idle）
+│   │   ├── radar-db.ts       radar.db：表结构、全文索引、带范围的检索查询
+│   │   ├── radar-digest.ts   提炼：会话摘要与轮次定稿
+│   │   ├── radar-note-save.ts  摘要落盘到 qihang-work/会话/
+│   │   ├── radar-project-memory.ts  项目档案蒸馏
+│   │   ├── radar-brief.ts    昨日简报；radar-weekly.ts 周报；todo-picker.ts 今日待办挑选
+│   │   ├── radar-ask.ts      速查的 AI 汇总：按范围取材、组装上下文、校验引用
+│   │   ├── note-layout.ts    笔记库布局注册表（所有落盘路径的唯一来源）
+│   │   ├── note-summaries.ts 直接读 md 的摘要列表；note-import.ts 文件 → radar.db 的索引回填
+│   │   └── note-upgrade.ts   旧格式摘要文件的一次性升级
+│   ├── kb/                   知识库
+│   │   ├── query-intent.ts   意图解析：项目 / 时间 / 关键词 / 模式（纯规则）
+│   │   ├── knowledge-search.ts  本地检索聚合，首页速查与知识库检索页共用
+│   │   ├── kb-index.ts       笔记索引：kb_note_docs + FTS5 trigram，启动差量同步 + 文件监听
+│   │   └── kb-server.ts     知识库 MCP 服务端；kb-tools.ts 工具定义
+│   ├── memory/               memory-store.ts（文件即权威）· memory-tools.ts（记忆 MCP 工具）· memory-distill.ts（蒸馏草稿）
+│   ├── approval/             审批通道：approver.ts · server.ts · agents/ · card.ts · 各工具的自动部署
+│   ├── mobile/               gateway.ts 本机网关 · frpc.ts 内网穿透托管
+│   └── services/             通用服务
+│       ├── pi-agent.ts       AI 引擎：pi agent SDK 进程内集成
+│       ├── agent-radar.ts    雷达服务：启动和看护采集线程，向主进程提供 radar.db 的只读查询
+│       ├── ai-tools.ts       generateWithPi：所有后台 AI 调用的统一入口，注入 Agent 偏好
+│       ├── agent-prefs.ts    Agent偏好.md 读写；pref-drafts.ts 偏好草稿
+│       ├── tools.ts          内置 agent 的本地工具（笔记、搜索、工单、提醒、任务、会话）
+│       ├── database.ts       应用 SQLite 的表结构与迁移
+│       ├── tickets.ts        工单：正本读写 + 索引 + 保存钩子链
+│       ├── ticket-notes.ts   工单正本在笔记库；ticket-flow.ts 流转与节点账；ticket-tracker.ts 处理记录；ticket-link.ts 承诺时间 → 提醒
+│       ├── requirements.ts   需求实体；requirement-organizer.ts 需求整理与拆工单
+│       ├── scheduler.ts      提醒与定时 / 循环任务调度；task-runner.ts 追问的公共逻辑
+│       ├── note-digest.ts    笔记提炼（待办 / 跟进 / 工作日志）；note-todo.ts 今天页待办过滤；recurring-todo.ts 循环待办
+│       ├── page-data.ts      今天页数据，重活交给 page-data-worker.ts
+│       ├── mcp-manager.ts    外部 MCP 服务的配置、连接与数据拉取
+│       ├── feishu.ts         飞书长连接与 Webhook；feishu-router.ts 消息路由
+│       ├── search.ts         联网搜索（百度 / Bing / DuckDuckGo 自动降级，可选博查、Serper）
+│       └── 其余              backup.ts 备份 · app-config.ts 配置读写 · note-output.ts 输出落盘口径 · logger.ts 日志 · agent-versions.ts 引擎版本
+├── src/                      渲染层（Vue 3 + Vite，hash 路由）
+│   ├── router/index.ts       路由；旧入口一律重定向到新位置
+│   ├── views/                页面，文件名与路由对应
+│   ├── components/           AppSidebar 侧栏 · ChatListPanel · MarkdownEditor · McpChatPanel · TicketFormModal 等
+│   ├── composables/          theme · useTickets · usePromptDialog · warmup（启动后预热各页数据）
+│   ├── styles/               tokens.css 设计变量 · global.css（纸墨设计系统）
+│   └── main.ts               入口，含纯浏览器预览的示例数据垫片
+├── eval/                     检索评测集与跑分脚本
+├── scripts/                  radar-compact.js 库压缩、test-feishu-router.cjs 等
+├── docs/                     设计方案与使用文档
+├── pi-approver-gate/         pi 扩展源文件，打包时作为额外资源分发
+└── opencode-qihang-gate/     OpenCode 插件源文件，同上
 ```
 
-> pi 引擎实现位于 `electron/services/pi-agent.ts`（opencode 作为外部引擎按需切换）；内置工具以 customTools 直接注入，外部系统经 MCP 接入同一工具面（在 MCP 页配置）。历次改动见 [docs/更新日志.md](docs/更新日志.md)。
+### 架构要点
+
+**进程与线程。** 渲染层没有 Node 能力，所有读写都经 `preload.ts` 暴露的 `window.electronAPI` 走 IPC。雷达的采集内核（解析、解压、解密、批量入库）整体跑在独立工作线程里；主进程对 `radar.db` 只持有只读连接，写入一律经 worker。今天页的 Markdown 扫描同理，交给另一个 worker。
+
+**两个 SQLite 库的分工。** 应用库管「工作台自己的数据」：对话、任务、提醒、工单流转、需求、笔记索引。雷达库管「采集来的数据」：会话、消息、定稿。其中源自笔记库的部分（工单、会话摘要与定稿、笔记索引）可以由文件重建；对话记录、任务、提醒只存在应用库里，靠备份保全。
+
+**启动顺序。** 主进程先打开应用库、注册工单的保存钩子链、建托盘和窗口；窗口就绪后再做重活——迁移、初始化 `qihang-work/` 目录、回填工单和会话索引、启动知识库 MCP 与笔记索引同步。雷达、飞书、手机网关、frpc 按配置决定是否自启。
+
+**检索链路。** 速查的两个入口共用同一份意图解析：
+
+```text
+问题 ─► query-intent（项目 / 时间 / 关键词 / 模式，纯规则，毫秒级）
+      ├─► knowledge-search ─► radar-db 带范围的查询 + kb-index 笔记检索 ─► 本地结果
+      └─► radar-ask ─► 同一范围内取材（定稿 / 摘要 / 项目档案 / 记忆）─► 模型汇总 ─► 答案 + 来源
+```
+
+`radar-db.ts` 里带范围的检索方法（`searchRounds`、`browseSessions`、`browseRounds`、`searchSessionsByText`、`searchMessagesAny`）接受同一个范围参数 `QueryScope`（项目目录列表 + 时间窗）。新增检索入口时沿用这个参数，不要另写一套过滤。
+
+**AI 调用。** 一次性生成的后台 AI 任务（摘要、简报、工单整理、速查汇总、偏好判断）都经 `generateWithPi`，它负责注入 Agent 偏好，也是这类任务换模型、加偏好的唯一改动点。对话走 `pi-agent.ts` 的流式会话。
+
+## 常见问题（FAQ）
+
+**Q：速查识别的项目或时间不对？**
+A：搜索框下方的范围条可以直接改。项目名来自雷达采集到的目录名，没被采集过的项目认不出来，会被当作关键词。
+
+**Q：知识库里看不到我的会话？**
+A：雷达默认关闭，先在「设置 → 🛰 智能体雷达」开启并勾选工具。只读采集，不会修改各工具的会话文件。
+
+**Q：会话的摘要什么时候出来？**
+A：会话收口后先滚动生成暂存稿，只对价值分达标的会话调模型。手动存档、跨天或补摘扫描时才闭合出一轮不可变的定稿，写进笔记库文件的轮次时间线。
+
+**Q：首次对话提示需要配置模型？**
+A：「设置 → 💬 对话模型配置」添加 Provider 和模型，点「测试」验证。
+
+**Q：可以完全离线吗？**
+A：可以。模型配成 Ollama 本地模型，不开飞书和联网搜索，就没有任何外部依赖。
+
+**Q：换一台电脑，数据怎么带过去？**
+A：把整个笔记库目录拷过去或同步过去，在设置里指向它。`qihang-work/` 里的文件带着 id，启动时会自动回填成本机的索引。简报按设备名分文件，两台电脑各自生成，互不覆盖。
+
+**Q：工单和待办有什么区别？**
+A：待办是「要动手的事」，勾掉即完成；工单是「要跟进的事」，带状态流转、处理人、承诺时间和流转记录。两者内容都在 `qihang-work/工单/`，待办本质上是类型为「待办」的工单。
+
+**Q：工单改了处理人，对方没收到通知？**
+A：到「事项 → 工单设置 → 处理人节点」确认名字完全一致、节点已启用、webhook 可访问。没匹配到节点时，会退到「设置」里配置的飞书 Webhook。
+
+**Q：飞书卡片按钮点了没反应？**
+A：在飞书开放平台为应用订阅「卡片回调」（`card.action.trigger`）事件并重新发布版本。完整排查见 [docs/飞书连接指南.md](docs/飞书连接指南.md)。
+
+**Q：数据会丢失吗？**
+A：数据在本机数据库和笔记库里，正常退出不丢失。「设置 → 💾 数据备份与恢复」可以一键备份、开启每日自动备份或恢复，但备份只包含 SQLite，笔记库需要你自己备份。
 
 ## 演进方向
 
-- 移动端 App 能力扩展：事项与工单管理、MCP 服务浏览与审批
+- 跨设备数据共享：以 `qihang-work/` 为同步单元。会话文件回填本机索引的管道已落地，完整方案见 [docs/跨设备数据共享设计方案.md](docs/跨设备数据共享设计方案.md)。
+- 偏好自动沉淀扩展到雷达采集的外部 AI 会话。
 
 ## 参与贡献
 
-欢迎提交 Issue 和 PR。开发流程见 [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md)。
+欢迎提交 Issue 和 PR。开发流程和代码约定见 [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md)。
 
 ## License
 
