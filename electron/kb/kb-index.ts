@@ -441,6 +441,140 @@ export function listNoteProjects(): Array<{ projectId: number; name: string; dir
   return [{ projectId: Number(lib.id) || 0, name: lib.name || '', dir: lib.dir || '', docCount }];
 }
 
+/** 速查笔记检索的范围 */
+export interface NoteSearchScope {
+  /** 正文必须出现任一项目名（会话摘要 frontmatter 带 project、项目记忆 / 过程记忆 / 工单里都会写到项目名） */
+  project?: string[];
+  /** 时间窗 [since, until)：普通笔记按修改时间，会话摘要按文件名里的对话日期 */
+  since?: number;
+  until?: number;
+  /** 按相对路径前缀排除（盘点模式排除会话摘要 / 简报 / 周报这类二次汇总） */
+  exclude?: string[];
+  limit?: number;
+}
+
+/** 笔记的时间口径：会话摘要（qihang-work/会话/YYYY-MM-DD-工具-标题-id.md）按文件名里的对话日期——
+ *  补摘老会话时文件 mtime 是今天，对话却在很久以前；其余笔记按修改时间 */
+const NOTE_TIME_SQL = `CASE WHEN d.rel_path LIKE 'qihang-work/会话/%' AND d.title GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]-*'
+  THEN (julianday(substr(d.title, 1, 10)) - 2440587.5) * 86400000 ELSE d.mtime_ms END`;
+
+/** 正文截到首个关键词附近（比截开头有信息量）；没有关键词时截开头 */
+function snippetAround(body: string, kws: string[], before = 80, width = 200): string {
+  const flat = String(body || '').replace(/\s+/g, ' ').trim();
+  const low = flat.toLowerCase();
+  let at = -1;
+  for (const k of kws) { const i = low.indexOf(k.toLowerCase()); if (i >= 0 && (at < 0 || i < at)) at = i; }
+  const start = at > before ? at - before : 0;
+  return (start > 0 ? '…' : '') + flat.slice(start, start + width) + (start + width < flat.length ? '…' : '');
+}
+
+/**
+ * 速查笔记检索：关键词（≥3 字走 FTS5 trigram、2 字词走正文 LIKE，各一条查询）+ 可选项目 / 时间过滤。
+ * searchNotes 只会拿整串做 trigram 短语匹配——「qihang-erp-pro最近一个月改了什么」这种问法必然 0 命中。
+ * 关键词模式下每条结果都必须含关键词（项目名只是过滤条件）；盘点模式（无关键词）才按项目名找。
+ */
+export function searchNotesScoped(opts: { keywords?: string[]; scope?: NoteSearchScope }): Array<NoteHit & { hits: number }> {
+  const kws = [...new Set((opts.keywords || []).map((k) => String(k || '').trim()).filter((k) => k.length >= 2))];
+  const scope = opts.scope || {};
+  const projs = [...new Set((scope.project || []).map((p) => String(p || '').trim()).filter(Boolean))];
+  const lim = Math.min(Math.max(scope.limit || 12, 1), 100);
+  if (!kws.length && !projs.length) return [];
+  const escLike = (s: string) => s.replace(/[\\%_]/g, (c) => '\\' + c);
+  const timeSql = (scope.since || scope.until)
+    ? `${NOTE_TIME_SQL} >= ${Number(scope.since) || 0} AND ${NOTE_TIME_SQL} < ${Number(scope.until) || Number.MAX_SAFE_INTEGER}`
+    : '';
+  const excludes = (scope.exclude || []).filter(Boolean);
+  const tail = [timeSql, ...excludes.map(() => "d.rel_path NOT LIKE ? ESCAPE '\\'")].filter(Boolean);
+  const tailSql = tail.length ? 'AND ' + tail.join(' AND ') : '';
+  const tailParams = excludes.map((p) => escLike(p) + '%');
+  const out = new Map<string, NoteHit & { hits: number }>();
+  const cols = `d.abs_path AS absPath, d.rel_path AS rel, d.title AS title, d.mtime_ms AS mtimeMs, COALESCE(p.name, '') AS project`;
+  const hasKw = (text: string) => kws.some((k) => text.toLowerCase().includes(k.toLowerCase()));
+  // ① FTS5 trigram：≥3 字的关键词 / 项目名，一条查询（关键词之间 OR，与项目之间 AND）。
+  //    关键词模式下必须有长词才走 FTS：只拿项目名查会把「提到项目但不含关键词」的笔记混进结果
+  const kwLong = kws.filter((k) => [...k].length >= 3).map((k) => `"${k.replace(/"/g, '""')}"`);
+  const prjLong = projs.filter((k) => [...k].length >= 3).map((k) => `"${k.replace(/"/g, '""')}"`);
+  const expr = kwLong.length
+    ? (prjLong.length ? `(${kwLong.join(' OR ')}) AND (${prjLong.join(' OR ')})` : `(${kwLong.join(' OR ')})`)
+    : (!kws.length && prjLong.length ? `(${prjLong.join(' OR ')})` : '');
+  let ftsFailed = false;
+  if (expr) {
+    try {
+      // 关键词模式用 snippet() 截关键词附近；盘点模式没有关键词，snippet() 只会高亮项目名（「…『qihang-erp-pro』…」），
+      // 不如直接取正文开头，改取 content 自己截
+      const snippetCol = kws.length ? "snippet(kb_note_fts, 0, '『', '』', '…', 14) AS snippet" : "'' AS snippet, kb_note_fts.content AS body";
+      const rows = db.q(`
+        SELECT ${cols}, ${snippetCol}, bm25(kb_note_fts) AS score
+        FROM kb_note_fts
+        JOIN kb_note_docs d ON d.abs_path = kb_note_fts.abs_path
+        LEFT JOIN prj_projects p ON p.id = d.project_id
+        WHERE kb_note_fts MATCH ? ${tailSql}
+        ORDER BY score LIMIT ?`, expr, ...tailParams, lim * 2) as any[];
+      for (const r of rows) {
+        let snippet = String(r.snippet || '');
+        if (kws.length) {
+          // trigram 的 snippet() 高亮的可能是项目名而不是关键词：摘要里看不到关键词时，从正文截关键词附近
+          if (!hasKw(snippet)) {
+            const body = (db.qOne('SELECT content FROM kb_note_fts WHERE abs_path = ?', r.absPath) || {}).content;
+            if (body && hasKw(String(body))) snippet = snippetAround(String(body), kws);
+          }
+        } else {
+          snippet = snippetAround(String(r.body || ''), [], 0, 220);
+        }
+        out.set(r.absPath, {
+          absPath: r.absPath, project: r.project, rel: r.rel, title: r.title, snippet,
+          mtimeMs: Number(r.mtimeMs) || 0, score: Number(r.score) || 0,
+          hits: kws.filter((k) => `${r.title}\n${snippet}`.toLowerCase().includes(k.toLowerCase())).length,
+        });
+      }
+    } catch (e: any) {
+      ftsFailed = true;
+      logger.warn('[KbIndex] 速查笔记 FTS 检索失败，退到 LIKE: %s', e?.message || e);
+    }
+  }
+  // ② 正文 LIKE：2 字词（trigram 最短 3 字）；项目名同样以 LIKE 限定
+  const likeKws = ftsFailed ? kws : kwFallback(kws, out.size);
+  if (likeKws.length) {
+    try {
+      const kwLikes = likeKws.map(() => "kb_note_fts.content LIKE ? ESCAPE '\\'");
+      const prjLikes = projs.map(() => "kb_note_fts.content LIKE ? ESCAPE '\\'");
+      const params = [...likeKws, ...projs].map((k) => `%${escLike(k)}%`);
+      const rows = db.q(`
+        SELECT ${cols}, kb_note_fts.content AS body
+        FROM kb_note_fts
+        JOIN kb_note_docs d ON d.abs_path = kb_note_fts.abs_path
+        LEFT JOIN prj_projects p ON p.id = d.project_id
+        WHERE (${kwLikes.join(' OR ')})${prjLikes.length ? ' AND (' + prjLikes.join(' OR ') + ')' : ''} ${tailSql}
+        ORDER BY ${NOTE_TIME_SQL} DESC LIMIT ?`, ...params, ...tailParams, lim * 2) as any[];
+      for (const r of rows) {
+        if (out.has(r.absPath)) continue;
+        const body = String(r.body || '');
+        out.set(r.absPath, {
+          absPath: r.absPath, project: r.project, rel: r.rel, title: r.title, snippet: snippetAround(body, kws),
+          mtimeMs: Number(r.mtimeMs) || 0, score: 0,
+          hits: kws.filter((k) => body.toLowerCase().includes(k.toLowerCase())).length,
+        });
+      }
+    } catch (e: any) {
+      logger.warn('[KbIndex] 速查笔记检索失败: %s', e?.message || e);
+    }
+  }
+  const rows = [...out.values()];
+  // 关键词模式按命中词数（同数保持 FTS 相关度 / 时间序）；
+  // 盘点模式：项目自己的档案 / 记忆（文件名就是项目名）排前面，其余提到该项目的笔记按时间倒序
+  if (kws.length) return rows.sort((a, b) => b.hits - a.hits).slice(0, lim);
+  const own = (n: NoteHit) => (projs.some((p) => n.title.trim().toLowerCase() === p.toLowerCase()) ? 1 : 0);
+  return rows.sort((a, b) => (own(b) - own(a)) || (b.mtimeMs - a.mtimeMs)).slice(0, lim);
+}
+
+/** LIKE 兜底要查的词：2 字词（trigram 查不了）；或 FTS 没结果时长词也一起兜一次 */
+function kwFallback(kws: string[], ftsHits: number): string[] {
+  const short = kws.filter((k) => [...k].length < 3);
+  const long = kws.filter((k) => [...k].length >= 3);
+  if (short.length) return short;           // 已有短词命中就够了，长词不再全表扫
+  return ftsHits ? [] : long;
+}
+
 /** 单项目的已索引文件清单 */
 export function listProjectFiles(projectId: number, limit = 200): { files: Array<{ rel: string; title: string; mtimeMs: number }>; hasMore: boolean } {
   const rows = db.q(`

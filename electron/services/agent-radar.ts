@@ -16,7 +16,7 @@ import * as appConfig from './app-config';
 import logger from './logger';
 import { ALL_TOOLS, ensureDataDir, radarDataDir, type RadarConfig } from '../radar/radar-config';
 import { defaultCollectors } from '../radar/collectors/registry';
-import { RadarDb, dbPath, type SessionRow, type NoteImportEntry } from '../radar/radar-db';
+import { RadarDb, dbPath, type QueryScope, type SessionRow, type NoteImportEntry } from '../radar/radar-db';
 import type { RoundStat } from '../radar/radar-ingest';
 import type { StateEvent } from '../radar/radar-monitor';
 
@@ -339,10 +339,48 @@ class AgentRadarService {
     return db ? db.latestRoundPerProject(minScore, limit) : [];
   }
 
-  /** 轮次定稿检索（问雷达一等素材；表未迁移时回退空） */
-  searchRounds(q: string, limit = 6): any[] {
+  /** 轮次定稿检索（问雷达一等素材；表未迁移时回退空）。scope 限定项目 + 轮次真实对话时间窗 */
+  searchRounds(q: string, limit = 6, scope?: QueryScope): any[] {
     const db = this.queryDb();
-    return db ? db.searchRounds(q, limit) : [];
+    return db ? db.searchRounds(q, limit, scope) : [];
+  }
+
+  /** 按范围取轮次定稿（速查盘点素材）：项目 + 真实对话时间与窗口有交集，最新在前 */
+  browseRounds(scope: QueryScope, limit = 400): any[] {
+    const db = this.queryDb();
+    return db ? db.browseRounds(scope, limit) : [];
+  }
+
+  /** 按范围浏览会话（速查盘点）：创建时间落在窗口内，按创建时间倒序；carried = 窗口前创建但窗口内有新定稿 */
+  browseSessions(scope: QueryScope, opts: { limit?: number } = {}): { total: number; withSummary: number; rows: SessionRow[]; carried: SessionRow[] } {
+    const db = this.queryDb();
+    return db ? db.browseSessions(scope, opts) : { total: 0, withSummary: 0, rows: [], carried: [] };
+  }
+
+  /** 项目清单（目录 basename 聚合；junk=临时/探针目录里的伪项目）：速查把问题里的项目名解析成过滤条件、筛选 chip 下拉的数据源 */
+  projectIndex(): Array<{ name: string; dirs: string[]; sessions: number; lastAt: number; junk: boolean }> {
+    const db = this.queryDb();
+    return db ? db.projectIndex() : [];
+  }
+
+  /** 多关键词消息检索（一条 FTS + 一条 LIKE，标出每行命中的词）；scope 限定项目 + 消息时间窗 */
+  searchMessagesAny(keywords: string[], opts: { limit?: number; scope?: QueryScope } = {}): any[] {
+    const db = this.queryDb();
+    return db ? db.searchMessagesAny(keywords, opts) : [];
+  }
+
+  /** 词频语料：全部会话标题 + 摘要 + 轮次定稿拼成一个字符串（速查切词数词频用；约 1MB，调用方自行缓存） */
+  keywordCorpus(): string {
+    const db = this.queryDb();
+    if (!db) return '';
+    try {
+      const one = (sql: string): string => String((db.conn.prepare(sql).get() as any)?.t || '');
+      return [
+        one("SELECT group_concat(title, '\n') AS t FROM radar_session WHERE muted = 0"),
+        one("SELECT group_concat(summary, '\n') AS t FROM radar_session WHERE muted = 0"),
+        one("SELECT group_concat(summary, '\n') AS t FROM radar_session_round"),
+      ].join('\n');
+    } catch { return ''; }
   }
 
   /** 近期轮次定稿（遗留闭环原料，按闭合时间新鲜度） */
@@ -471,10 +509,10 @@ class AgentRadarService {
     return db ? db.searchMessages(q, limit) : [];
   }
 
-  /** 会话级检索（摘要注入）：关键词命中标题/摘要的会话，按命中词数排序 */
-  searchSessionsByText(keywords: string[], limit = 8): any[] {
+  /** 会话级检索（摘要注入）：关键词命中标题/摘要的会话，按命中词数排序；scope 限定项目 + 会话创建时间窗 */
+  searchSessionsByText(keywords: string[], limit = 8, scope?: QueryScope): any[] {
     const db = this.queryDb();
-    return db ? db.searchSessionsByText(keywords, limit) : [];
+    return db ? db.searchSessionsByText(keywords, limit, scope) : [];
   }
 
   getMessages(tool: string, sessionId: string): any[] {

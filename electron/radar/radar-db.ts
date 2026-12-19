@@ -95,6 +95,25 @@ export interface NoteImportEntry {
 /** 僵尸 running 判定窗口：running 超过该时长无同步心跳，读路径一律按 idle 展示 */
 const ZOMBIE_MS = 15 * 60_000;
 
+/** 速查范围（项目 + 时间）：会话 / 消息 / 轮次定稿检索的过滤条件，缺省字段 = 不限 */
+export interface QueryScope {
+  /** radar_session.project_dir 精确值列表（同一项目的多平台路径由调用方用 projectIndex 算进来） */
+  projectDirs?: string[];
+  /** 时间窗 [since, until)，epoch ms */
+  since?: number;
+  until?: number;
+}
+
+/** 会话创建时间（早期会话没有创建时间 → 退回最近更新时间）。速查「按创建时间看」以它为准 */
+const SESS_CREATED = "COALESCE(NULLIF(s.source_created_at,0), s.source_updated_at)";
+/** 轮次定稿的真实对话时间：覆盖区间 from_msg..to_msg 的首 / 末条消息时刻。
+ *  closed_at 不能拿来做时间过滤——补录轮的 closed_at 是补录时刻
+ *  （实测 2026-12-19：qihang-erp-pro 近一个月 111 轮里 45 轮与真实对话时间差一天以上，全部挤在补录当晚） */
+const ROUND_START_TS = '(SELECT m.ts FROM radar_message m WHERE m.tool = r.tool AND m.session_id = r.session_id AND m.seq > r.from_msg ORDER BY m.seq ASC LIMIT 1)';
+const ROUND_END_TS = '(SELECT m.ts FROM radar_message m WHERE m.tool = r.tool AND m.session_id = r.session_id AND m.seq <= r.to_msg ORDER BY m.seq DESC LIMIT 1)';
+/** 轮次与窗口有交集（消息已按保留期裁剪 / 影子会话没有本地消息 → 退回闭合时间） */
+const ROUND_IN_WINDOW = `COALESCE(${ROUND_START_TS}, ${ROUND_END_TS}, r.closed_at) < ? AND COALESCE(${ROUND_END_TS}, ${ROUND_START_TS}, r.closed_at) >= ?`;
+
 export class RadarDb {
   private db: DatabaseSync;
   readonly root: string;
@@ -621,20 +640,92 @@ export class RadarDb {
     } catch { return []; }
   }
 
-  /** 轮次定稿检索（问雷达一等素材）：关键词 LIKE 匹配定稿摘要/会话标题，最新闭合优先 */
-  searchRounds(q: string, limit = 6): any[] {
+  /** 轮次定稿检索（问雷达一等素材）：关键词 LIKE 匹配定稿摘要/会话标题，最新闭合优先。
+   *  scope 限定项目，并按轮次真实对话时间与窗口取交集（见 ROUND_IN_WINDOW）。 */
+  searchRounds(q: string, limit = 6, scope?: QueryScope): any[] {
     try {
       const p = `%${this.likeEscape(String(q || '').trim())}%`;
       if (String(q || '').trim().length < 2) return [];
+      const pc = this.projectCond(scope);
+      const win = this.roundWindow(scope);
+      const conds = ["(r.summary LIKE ? ESCAPE '!' OR s.title LIKE ? ESCAPE '!')", "r.summary <> ''", 'IFNULL(s.muted, 0) = 0', pc.sql, win.sql];
       return this.db.prepare(`
         SELECT s.tool, s.session_id AS sessionId, s.title, s.project_dir AS projectDir,
-               r.round_no, r.summary, r.closed_at AS closedAt
+               r.round_no AS round_no, r.summary, r.closed_at AS closedAt, s.category, s.value_score AS valueScore,
+               ${ROUND_START_TS} AS startTs, ${ROUND_END_TS} AS endTs
         FROM radar_session_round r
         JOIN radar_session s ON s.tool = r.tool AND s.session_id = r.session_id
-        WHERE (r.summary LIKE ? ESCAPE '!' OR s.title LIKE ? ESCAPE '!') AND r.summary <> '' AND IFNULL(s.muted, 0) = 0
-        ORDER BY r.closed_at DESC LIMIT ?
-      `).all(p, p, Math.min(Math.max(limit, 1), 20)) as any[];
+        WHERE ${conds.filter(Boolean).join(' AND ')}
+        ORDER BY COALESCE(${ROUND_END_TS}, r.closed_at) DESC LIMIT ?
+      `).all(p, p, ...pc.params, ...win.params, Math.min(Math.max(limit, 1), 50)) as any[];
     } catch { return []; }
+  }
+
+  /** 按范围取轮次定稿（速查盘点素材）：项目 + 真实对话时间与窗口有交集，按轮次结束时间倒序 */
+  browseRounds(scope: QueryScope, limit = 400): any[] {
+    try {
+      const pc = this.projectCond(scope);
+      const win = this.roundWindow(scope);
+      const conds = ["r.summary <> ''", 'IFNULL(s.muted, 0) = 0', pc.sql, win.sql];
+      return this.db.prepare(`
+        SELECT s.tool, s.session_id AS sessionId, s.title, s.project_dir AS projectDir,
+               r.round_no AS round_no, r.summary, r.closed_at AS closedAt, s.category, s.value_score AS valueScore,
+               s.message_count AS messageCount, ${SESS_CREATED} AS createdAt,
+               ${ROUND_START_TS} AS startTs, ${ROUND_END_TS} AS endTs
+        FROM radar_session_round r
+        JOIN radar_session s ON s.tool = r.tool AND s.session_id = r.session_id
+        WHERE ${conds.filter(Boolean).join(' AND ')}
+        ORDER BY COALESCE(${ROUND_END_TS}, r.closed_at) DESC LIMIT ?
+      `).all(...pc.params, ...win.params, Math.min(Math.max(limit, 1), 1000)) as any[];
+    } catch { return []; }
+  }
+
+  /**
+   * 按范围浏览会话（速查盘点模式）：创建时间落在窗口内，按创建时间倒序。
+   * 只留有内容的会话（消息 ≥3 条或有摘要），探针 / 空会话不进列表。
+   * carried = 窗口之前创建、但窗口内有新定稿的会话（长会话跨窗口继续工作时，这部分工作不该漏）。
+   */
+  browseSessions(scope: QueryScope, opts: { limit?: number } = {}): { total: number; withSummary: number; rows: SessionRow[]; carried: SessionRow[] } {
+    const empty = { total: 0, withSummary: 0, rows: [], carried: [] };
+    try {
+      const pc = this.projectCond(scope);
+      const hasWin = !!(scope && (scope.since || scope.until));
+      const base = ['IFNULL(s.muted, 0) = 0', "(s.message_count >= 3 OR s.summary <> '')", pc.sql].filter(Boolean);
+      const createdIn = hasWin ? `${SESS_CREATED} >= ? AND ${SESS_CREATED} < ?` : '';
+      const createdParams = hasWin ? [Number(scope.since) || 0, Number(scope.until) || Number.MAX_SAFE_INTEGER] : [];
+      const count = this.db.prepare(`
+        SELECT COUNT(*) AS total, SUM(CASE WHEN s.summary <> '' THEN 1 ELSE 0 END) AS withSummary
+        FROM radar_session s WHERE ${[...base, createdIn].filter(Boolean).join(' AND ')}
+      `).get(...pc.params, ...createdParams) as any;
+      const limit = Math.min(Math.max(opts.limit || 200, 1), 1000);
+      const rows = this.db.prepare(`
+        SELECT s.*, ${this.stateExpr('s')} AS effective_state, (
+          SELECT content FROM radar_message m WHERE m.tool = s.tool AND m.session_id = s.session_id
+            AND m.role = 'user' AND m.content <> '' ORDER BY m.seq ASC LIMIT 1
+        ) AS first_user
+        FROM radar_session s
+        WHERE ${[...base, createdIn].filter(Boolean).join(' AND ')}
+        ORDER BY ${SESS_CREATED} DESC LIMIT ?
+      `).all(...pc.params, ...createdParams, limit) as any[];
+      // 跨窗口的长会话：窗口之前创建、窗口内有新定稿（这部分工作不该因为「按创建时间筛」漏掉）
+      let carried: SessionRow[] = [];
+      if (hasWin && createdParams[0] > 0) {
+        const win = this.roundWindow(scope);
+        carried = (this.db.prepare(`
+          SELECT s.*, ${this.stateExpr('s')} AS effective_state, (
+            SELECT content FROM radar_message m WHERE m.tool = s.tool AND m.session_id = s.session_id
+              AND m.role = 'user' AND m.content <> '' ORDER BY m.seq ASC LIMIT 1
+          ) AS first_user
+          FROM radar_session s
+          WHERE ${SESS_CREATED} < ? AND EXISTS (
+            SELECT 1 FROM radar_session_round r
+            WHERE r.tool = s.tool AND r.session_id = s.session_id AND r.summary <> '' AND ${ROUND_IN_WINDOW}
+          ) AND ${base.join(' AND ')}
+          ORDER BY ${SESS_CREATED} DESC LIMIT ?
+        `).all(createdParams[0], ...win.params, ...pc.params, 200) as any[]).map(rowToSession);
+      }
+      return { total: Number(count?.total) || 0, withSummary: Number(count?.withSummary) || 0, rows: rows.map(rowToSession), carried };
+    } catch { return empty; }
   }
 
   /** 近期轮次定稿（遗留闭环原料）：供解析「结果与遗留」进今日待办候选，新鲜度按闭合时间 */
@@ -1371,22 +1462,26 @@ export class RadarDb {
   /** 会话级检索（摘要注入）：关键词 LIKE 匹配标题/摘要，按命中词数+价值分+更新时间排序。
    *  消息级检索的兜底：高频主题词的消息命中被少数会话刷满时，标题/摘要整串命中能直接点名会话。
    *  会话表行数小（千级），LIKE 全表扫描毫秒级，无需 FTS。
-   *  含冻结会话：冻结只停采集，已沉淀的标题/摘要照常参与检索；无价值（muted）不参与。 */
-  searchSessionsByText(keywords: string[], limit = 8): any[] {
+   *  含冻结会话：冻结只停采集，已沉淀的标题/摘要照常参与检索；无价值（muted）不参与。
+   *  scope 限定项目，并要求会话创建时间落在窗口内。 */
+  searchSessionsByText(keywords: string[], limit = 8, scope?: QueryScope): any[] {
     const kws = (keywords || []).filter((k) => k && k.length >= 2);
     if (!kws.length) return [];
+    const pc = this.projectCond(scope);
+    const created = this.createdInWindow(scope);
+    const extra = [pc.sql, created.sql].filter(Boolean).join(' AND ');
     const seen = new Map<string, { row: any; hits: number }>();
     for (const kw of kws) {
       const p = `%${this.likeEscape(kw)}%`;
       let rows: any[] = [];
       try {
         rows = this.db.prepare(`
-          SELECT tool, session_id AS sessionId, title, project_dir AS projectDir, summary,
-                 message_count AS messageCount, source_updated_at AS sourceUpdatedAt,
+          SELECT tool, session_id AS sessionId, title, project_dir AS projectDir, summary, category,
+                 message_count AS messageCount, source_updated_at AS sourceUpdatedAt, source_created_at AS sourceCreatedAt,
                  value_score AS valueScore
-          FROM radar_session WHERE (title LIKE ? ESCAPE '!' OR summary LIKE ? ESCAPE '!') AND muted = 0
+          FROM radar_session s WHERE (title LIKE ? ESCAPE '!' OR summary LIKE ? ESCAPE '!') AND muted = 0${extra ? ' AND ' + extra : ''}
           LIMIT 500
-        `).all(p, p) as any[];
+        `).all(p, p, ...pc.params, ...created.params) as any[];
       } catch { continue; }
       for (const r of rows) {
         const key = `${r.tool}|${r.sessionId}`;
@@ -1416,6 +1511,197 @@ export class RadarDb {
 
   private likeEscape(s: string): string {
     return s.replace(/[!%_]/g, (c) => '!' + c);
+  }
+
+  // ========== 速查范围（项目 + 时间）的 SQL 片段 ==========
+
+  /** 范围里的项目条件（会话表别名默认 s）：`s.project_dir IN (?,…)`；不限项目时为空 */
+  private projectCond(scope: QueryScope | undefined, alias = 's'): { sql: string; params: any[] } {
+    const dirs = (scope?.projectDirs || []).filter((d) => !!d);
+    return dirs.length ? { sql: `${alias}.project_dir IN (${dirs.map(() => '?').join(',')})`, params: [...dirs] } : { sql: '', params: [] };
+  }
+
+  /** 会话创建时间落在窗口内（不限时间时为空） */
+  private createdInWindow(scope: QueryScope | undefined): { sql: string; params: any[] } {
+    if (!scope || (!scope.since && !scope.until)) return { sql: '', params: [] };
+    const since = Number(scope.since) || 0;
+    const until = Number(scope.until) || Number.MAX_SAFE_INTEGER;
+    return {
+      sql: `${SESS_CREATED} >= ${since} AND ${SESS_CREATED} < ${until}`,
+      params: [],
+    };
+  }
+
+  /** 某列（消息时间 m.ts 等）落在窗口内（不限时间时为空） */
+  private colInWindow(scope: QueryScope | undefined, col: string): { sql: string; params: any[] } {
+    if (!scope || (!scope.since && !scope.until)) return { sql: '', params: [] };
+    return { sql: `${col} >= ? AND ${col} < ?`, params: [Number(scope.since) || 0, Number(scope.until) || Number.MAX_SAFE_INTEGER] };
+  }
+
+  /** 轮次真实对话时间与窗口有交集（不限时间时为空） */
+  private roundWindow(scope: QueryScope | undefined): { sql: string; params: any[] } {
+    if (!scope || (!scope.since && !scope.until)) return { sql: '', params: [] };
+    return { sql: ROUND_IN_WINDOW, params: [Number(scope.until) || Number.MAX_SAFE_INTEGER, Number(scope.since) || 0] };
+  }
+
+  /**
+   * 项目清单：按目录 basename 聚合（不分大小写；同一项目的 Windows / macOS 路径算一个项目），
+   * 带会话数与最近活跃时间。会话表千级行，聚合毫秒级，每次调用现算。
+   * 速查意图解析用它把问题里的项目名解析成过滤条件，筛选 chip 的项目下拉也用它。
+   */
+  projectIndex(): Array<{ name: string; dirs: string[]; sessions: number; lastAt: number; junk: boolean }> {
+    try {
+      const rows = this.db.prepare(`
+        SELECT project_dir AS dir, COUNT(*) AS sessions, MAX(source_updated_at) AS lastAt
+        FROM radar_session WHERE project_dir <> '' GROUP BY project_dir
+      `).all() as any[];
+      const byName = new Map<string, { name: string; dirs: string[]; sessions: number; lastAt: number; nameSessions: number; junk: number }>();
+      for (const r of rows) {
+        const dir = String(r.dir || '');
+        const base = dir.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || dir;
+        const key = base.toLowerCase();
+        // 临时目录 / 探针目录（temp、tmp、.tmp-xxx 段）里的「项目」不算正经项目：下拉里不列，模糊匹配不认
+        const junk = /(?:^|[\\/])(?:temp|tmp|\.tmp-[^\\/]*)(?:[\\/]|$)/i.test(dir) ? 1 : 0;
+        let g = byName.get(key);
+        if (!g) { g = { name: base, dirs: [], sessions: 0, lastAt: 0, nameSessions: 0, junk: 0 }; byName.set(key, g); }
+        g.dirs.push(dir);
+        g.sessions += Number(r.sessions) || 0;
+        g.lastAt = Math.max(g.lastAt, Number(r.lastAt) || 0);
+        g.junk += junk;
+        // 展示名取会话最多的那种写法（d:\X 与 /users/x/X 只差大小写时不重要）
+        if ((Number(r.sessions) || 0) > g.nameSessions) { g.name = base; g.nameSessions = Number(r.sessions) || 0; }
+      }
+      return [...byName.values()]
+        .map(({ name, dirs, sessions, lastAt, junk }) => ({ name, dirs, sessions, lastAt, junk: junk === dirs.length }))
+        .sort((a, b) => b.lastAt - a.lastAt || b.sessions - a.sessions);
+    } catch { return []; }
+  }
+
+  /**
+   * 多关键词消息检索（速查关键词检索用）：≥3 字的词合并成一条 FTS 查询，2 字词合并成一条 LIKE 扫描——
+   * 不再每个词各扫一遍表（10 个词从 ~10 次全表扫降到 1~2 次）。
+   * 每行标出命中了哪些词（_hits），并把正文截到首个命中词附近（片段更有信息量，也给 AI 的上下文省字数）。
+   * scope：项目 + 消息时间窗；带项目时 LIKE 走「范围内会话 → 主键前缀」定位，不做全表扫描。
+   * 思维链兜底（FTS 只索引正文）只在不限范围且正文命中不足时补一次。
+   */
+  searchMessagesAny(keywords: string[], opts: { limit?: number; scope?: QueryScope } = {}): any[] {
+    const kws = [...new Set((keywords || []).map((k) => String(k || '').trim()).filter((k) => k.length >= 2))];
+    if (!kws.length) return [];
+    // 默认取较多候选再由调用方按「命中词数」排序：常见词 newest-first 只留几十条会把老会话挤出去
+    const limit = Math.min(Math.max(opts.limit || 300, 1), 600);
+    const scope = opts.scope;
+    const pc = this.projectCond(scope);
+    const mw = this.colInWindow(scope, 'm.ts');
+    const cols = `m.tool, m.session_id AS sessionId, m.seq, m.role, m.ts, s.title, s.project_dir AS projectDir, s.category,
+                  s.source_created_at AS createdAt, ${this.stateExpr('s')} AS state, s.value_score AS valueScore,
+                  m.content AS fullContent, m.thinking AS fullThinking`;
+    const out = new Map<string, any>();
+    const collect = (rows: any[]) => {
+      for (const r of rows) {
+        const key = `${r.tool}|${r.sessionId}|${r.seq}`;
+        if (out.has(key)) continue;
+        out.set(key, r);
+      }
+    };
+
+    // ① ≥3 字：FTS5 trigram，一条查询
+    const long = kws.filter((k) => [...k].length >= 3);
+    let ftsHit = false;
+    if (long.length) {
+      try {
+        const term = long.map((k) => `"${k.replace(/"/g, '""')}"`).join(' OR ');
+        const conds = ['radar_message_fts MATCH ?', "m.content <> ''", 'IFNULL(s.muted, 0) = 0', pc.sql, mw.sql].filter(Boolean);
+        collect(this.db.prepare(`
+          SELECT ${cols}
+          FROM radar_message_fts f
+          JOIN radar_message m ON m.rowid = f.rowid
+          LEFT JOIN radar_session s ON s.tool = m.tool AND s.session_id = m.session_id
+          WHERE ${conds.join(' AND ')}
+          ORDER BY rank, m.ts DESC LIMIT ?
+        `).all(term, ...pc.params, ...mw.params, limit) as any[]);
+        ftsHit = out.size > 0;
+      } catch { /* FTS 不可用时退回 LIKE */ }
+    }
+
+    // ② 2 字词（trigram 最短 3 字，2 字中文词必须走 LIKE）一条 OR 链；FTS 没命中时长词也一并走 LIKE
+    const short = kws.filter((k) => [...k].length < 3);
+    const likeKws = ftsHit ? short : short.concat(long);
+    if (likeKws.length) {
+      try {
+        const likes = likeKws.map(() => "(m.content LIKE ? ESCAPE '!' OR m.thinking LIKE ? ESCAPE '!')").join(' OR ');
+        const params = likeKws.flatMap((k) => { const p = `%${this.likeEscape(k)}%`; return [p, p]; });
+        let from = 'FROM radar_message m LEFT JOIN radar_session s ON s.tool = m.tool AND s.session_id = m.session_id';
+        let orderBy = 'ORDER BY m.ts DESC';
+        let timeSql = mw.sql;
+        // 参数顺序要和 SQL 里 ? 的出现顺序一致
+        let likeParams: any[] = [];
+        if (pc.sql) {
+          // 限定项目：从「范围内的会话」走主键前缀进消息表，只扫这个项目的消息。
+          // 有时间窗时先按会话自己的起止时间收窄（消息只会落在 创建~更新 之间），一周的窗口不必扫全部 600 多个会话；
+          // 不带 ORDER BY（否则规划器会改走时间索引、把窗口内所有项目的消息扫一遍），时间条件前加 + 禁用索引，结果由调用方排序
+          const win = mw.sql
+            ? { sql: ' AND s.source_updated_at >= ? AND COALESCE(NULLIF(s.source_created_at,0), s.source_updated_at) < ?', params: [...mw.params] }
+            : { sql: '', params: [] as any[] };
+          from = `FROM (SELECT tool, session_id FROM radar_session s WHERE ${pc.sql}${win.sql}) sc
+                  JOIN radar_message m ON m.tool = sc.tool AND m.session_id = sc.session_id
+                  LEFT JOIN radar_session s ON s.tool = m.tool AND s.session_id = m.session_id`;
+          orderBy = '';
+          timeSql = mw.sql.replace(/m\.ts (>=|<) /g, '+m.ts $1 ');
+          likeParams = [...pc.params, ...win.params, ...params, ...mw.params];
+        }
+        else likeParams = [...params, ...mw.params];
+        const conds = [`(${likes})`, "m.content <> ''", 'IFNULL(s.muted, 0) = 0', timeSql].filter(Boolean);
+        collect(this.db.prepare(`
+          SELECT ${cols} ${from}
+          WHERE ${conds.join(' AND ')}
+          ${orderBy} LIMIT ?
+        `).all(...likeParams, limit) as any[]);
+      } catch { /* 忽略 */ }
+    }
+
+    // ③ 思维链兜底：FTS 只索引正文；只在不限范围、长词没走 LIKE、且命中不足时补一次（带范围的 LIKE 已含 thinking）
+    // 正文几乎没命中（<12 条）才补：这是一次全表扫描，正文命中已经不少时不值得
+    if (!scope && ftsHit && out.size < 12) {
+      try {
+        const likes = long.map(() => "m.thinking LIKE ? ESCAPE '!'").join(' OR ');
+        const params = long.map((k) => `%${this.likeEscape(k)}%`);
+        collect(this.db.prepare(`
+          SELECT ${cols} FROM radar_message m
+          LEFT JOIN radar_session s ON s.tool = m.tool AND s.session_id = m.session_id
+          WHERE (${likes}) AND m.thinking <> '' AND IFNULL(s.muted, 0) = 0
+          ORDER BY m.ts DESC LIMIT ?
+        `).all(...params, limit) as any[]);
+      } catch { /* 忽略 */ }
+    }
+
+    // 标注命中词 + 正文截到首个命中附近
+    const lower = kws.map((k) => k.toLowerCase());
+    const rows: any[] = [];
+    for (const r of out.values()) {
+      const content = String(r.fullContent || '');
+      const thinking = String(r.fullThinking || '');
+      const lc = content.toLowerCase();
+      const lt = thinking.toLowerCase();
+      const hits: string[] = [];
+      let first = -1;
+      lower.forEach((k, i) => {
+        let at = lc.indexOf(k);
+        if (at < 0 && lt.includes(k)) at = -2;
+        if (at >= 0) { hits.push(kws[i]); if (first < 0 || at < first) first = at; }
+        else if (at === -2) hits.push(kws[i]);
+      });
+      const start = first > 60 ? first - 60 : 0;
+      delete r.fullContent;
+      delete r.fullThinking;
+      rows.push({
+        ...r,
+        content: content.slice(start, start + 500).replace(/\s+/g, ' ').trim(),
+        thinking: '',
+        _hits: hits.length,
+        _hitWords: hits,
+      });
+    }
+    return rows;
   }
 
   /** 会话聚合检索（find：项目/标题/消息命中）。命中消息的按 BM25 相关度排在前面 */

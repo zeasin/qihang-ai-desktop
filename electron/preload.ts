@@ -135,7 +135,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     unfreeze: (tool: string, sessionId: string) => ipcRenderer.invoke('radar:unfreeze', { tool, sessionId }),
     freeze: (tool: string, sessionId: string) => ipcRenderer.invoke('radar:freeze', { tool, sessionId }),
     search: (q: string, limit?: number) => ipcRenderer.invoke('radar:search', { q, limit }),
-    ask: (question: string, model?: string) => ipcRenderer.invoke('radar:ask', { question, model }),
+    // opts = 筛选 chip 的覆盖（project / preset / since / until）：界面上改过项目、时间就以界面为准
+    ask: (question: string, model?: string, opts?: { project?: string | null; preset?: string; since?: number; until?: number }) =>
+      ipcRenderer.invoke('radar:ask', { question, model, opts }),
     digestBackfill: () => ipcRenderer.invoke('radar:digest-backfill'),
     summaryRegen: (tool: string, sessionId: string) => ipcRenderer.invoke('radar:summary-regen', { tool, sessionId }),
     summaryRegenBatch: (opts?: { tool?: string; q?: string; category?: string; date?: string }) =>
@@ -148,9 +150,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('radar:followup', { tool, sessionId, text }),
   },
 
-  // 知识库（统一全文检索 + 项目记忆）
+  // 知识库（速查检索：按意图解析出的项目 + 时间范围聚合三路结果；项目记忆）
   knowledge: {
-    search: (q: string) => ipcRenderer.invoke('knowledge:search', { q }),
+    search: (q: string, opts?: { project?: string | null; preset?: string; since?: number; until?: number }) =>
+      ipcRenderer.invoke('knowledge:search', { q, opts }),
     memoryList: () => ipcRenderer.invoke('knowledge:memory-list'),
     memoryEntryAdd: (project: string, name: string, content: string, agent?: string) =>
       ipcRenderer.invoke('memory:entry-add', { project, name, content, agent }),

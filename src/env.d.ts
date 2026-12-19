@@ -67,6 +67,40 @@ interface KbBackfillResult {
   imported?: { ok: boolean; scanned: number; skipped?: string; error?: string };
 }
 
+/** 速查筛选 chip 的覆盖参数（界面上改过项目 / 时间就以界面为准）；project=null / preset='all' 表示明确不限 */
+interface QueryOverride {
+  project?: string | null;
+  preset?: string;
+  since?: number;
+  until?: number;
+}
+
+/** 速查意图：主进程从问题里解析出的项目 / 时间范围 / 关键词 / 模式 */
+interface QueryIntent {
+  /** 识别出的项目；exact=精确命中已知项目名，matched=命中的全部项目名 */
+  project: { name: string; exact: boolean; matched: string[] } | null;
+  /** 时间范围 [since, until)；inferred=不是用户明说、按默认补的 */
+  range: { since: number; until: number; label: string; preset?: string; inferred?: boolean } | null;
+  /** 剥掉项目名、时间词、虚词后的检索关键词 */
+  keywords: string[];
+  /** browse=按项目+时间盘点（无实质关键词）；search=范围内做关键词检索 */
+  mode: 'browse' | 'search';
+}
+
+/** 速查本地检索结果（knowledge:search） */
+interface KnowledgeSearchResult {
+  ok: boolean;
+  error?: string;
+  intent: QueryIntent;
+  /** 项目下拉数据 */
+  projects: Array<{ name: string; sessions: number }>;
+  /** 盘点模式：窗口内会话总数 / 其中有摘要的 / 轮次定稿数 */
+  total: { sessions: number; withSummary: number; rounds: number };
+  notes: any[];
+  sessions: any[];
+  rounds: any[];
+}
+
 interface ElectronAPI {
   platform: string;
   app: {
@@ -163,7 +197,7 @@ interface ElectronAPI {
     unfreeze: (tool: string, sessionId: string) => Promise<{ ok: boolean; error?: string }>;
     freeze: (tool: string, sessionId: string) => Promise<{ ok: boolean; error?: string }>;
     search: (q: string, limit?: number) => Promise<{ ok: boolean; rows: any[] }>;
-    ask: (question: string, model?: string) => Promise<{ ok: boolean; answer?: string; refs?: any[]; hits?: number; error?: string }>;
+    ask: (question: string, model?: string, opts?: QueryOverride) => Promise<{ ok: boolean; answer?: string; refs?: any[]; hits?: number; intent?: QueryIntent; error?: string }>;
     digestBackfill: () => Promise<{ ok: boolean; count?: number; error?: string }>;
     summaryRegen: (tool: string, sessionId: string) => Promise<{ ok: boolean; error?: string }>;
     summaryRegenBatch: (opts?: { tool?: string; q?: string; category?: string; date?: string }) =>
@@ -176,7 +210,7 @@ interface ElectronAPI {
     followup: (tool: string, sessionId: string, text: string) => Promise<{ ok: boolean; error?: string }>;
   };
   knowledge: {
-    search: (q: string) => Promise<{ ok: boolean; notes: any[]; sessions: any[]; rounds: any[]; error?: string }>;
+    search: (q: string, opts?: QueryOverride) => Promise<KnowledgeSearchResult>;
     memoryList: () => Promise<{ ok: boolean; libId: number | null; libName: string; files: any[]; memories: any[]; error?: string }>;
     memoryEntryAdd: (project: string, name: string, content: string, agent?: string) =>
       Promise<{ ok: boolean; message?: string; error?: string }>;

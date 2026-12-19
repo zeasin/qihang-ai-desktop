@@ -74,7 +74,7 @@ import { startMobileGateway, stopMobileGateway, mobileGatewayStatus, requestMobi
 import { startFrpc, stopFrpc, restartFrpc, frpcStatus, resolveFrpcPaths } from './mobile/frpc';
 import { startKbMcpServer, stopKbMcpServer, kbServerStatus, regenKbToken, manualReindex, bootstrapKbIndex } from './kb/kb-server';
 import * as kbIndex from './kb/kb-index';
-import { knowledgeSearch, listProjectMemories } from './kb/knowledge-search';
+import { knowledgeSearch, listProjectMemories, sanitizeQueryOverride } from './kb/knowledge-search';
 import { migrateMemoryIntoWork, migrateProcessEntriesToFiles, addProjectEntryByName } from './memory/memory-store';
 import { distillProjectMemoryDraft } from './memory/memory-distill';
 import logger from './services/logger';
@@ -1522,10 +1522,11 @@ ipcMain.handle('radar:resume', () => resumeCards(8));
 ipcMain.handle('radar:usage', (_, days) => agentRadar.usageStats(Number(days) || 14));
 // 项目记忆蒸馏（手动触发）：忽略去重游标全部重蒸，落盘笔记库「AI活动/项目/」
 ipcMain.handle('radar:memory-distill', async () => distillProjectsManual());
-// 知识库页：统一全文检索（笔记 / 外部 AI 会话 / 轮次定稿三路聚合）
+// 知识库页 / 首页速查：按意图检索（笔记 / 外部 AI 会话 / 轮次定稿三路聚合，全部限定在识别出的项目 + 时间范围内）
+// opts = 筛选 chip 的覆盖（用户在界面上改过项目 / 时间以界面为准）
 ipcMain.handle('knowledge:search', (_, payload: any) => {
   const q = typeof payload === 'string' ? payload : payload?.q;
-  return knowledgeSearch(String(q || ''));
+  return knowledgeSearch(String(q || ''), sanitizeQueryOverride(payload?.opts));
 });
 
 ipcMain.handle('knowledge:memory-list', () => listProjectMemories());
@@ -1641,9 +1642,10 @@ ipcMain.handle('radar:search', (_, { q, limit }) => {
   }
 });
 // 问雷达：检索已采集对话 → AI 汇总回答（一次性轻量调用，无命中不调 AI）；model 可选，缺省用 pi 默认模型
-ipcMain.handle('radar:ask', async (_, { question, model }) => {
+// opts = 筛选 chip 的覆盖，与 knowledge:search 同一口径（保证 AI 汇总与本地结果范围一致）
+ipcMain.handle('radar:ask', async (_, { question, model, opts }) => {
   try {
-    return { ok: true, ...(await askRadar(String(question || ''), typeof model === 'string' ? model : undefined)) };
+    return { ok: true, ...(await askRadar(String(question || ''), typeof model === 'string' ? model : undefined, sanitizeQueryOverride(opts))) };
   } catch (e: any) {
     return { ok: false, error: e && e.message ? e.message : String(e), refs: [] };
   }
