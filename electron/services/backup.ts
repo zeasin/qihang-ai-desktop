@@ -98,7 +98,7 @@ export function listBackups(dir?: string): { path: string; name: string; size: n
   }
 }
 
-/** 清理旧备份，仅保留最近 N 份 */
+/** 手动清理旧备份（设置页「清理旧备份」按钮），仅保留最近 N 份；没有任何调用方会自动执行它 */
 export function pruneBackups(retention: number, dir?: string): number {
   const d = dir || getBackupDir();
   const list = listBackups(d);
@@ -214,13 +214,12 @@ async function maybeAutoBackup(): Promise<void> {
     logger.info('[Backup] auto backup skipped, last backup within 24h (%s)', last.toISOString());
     return;
   }
-  const retention = getAutoRetention();
   await createBackup();
-  pruneBackups(retention);
-  logger.info('[Backup] auto backup done, retention=%d', retention);
+  // 备份之后不自动清理旧备份（2026-12-19 用户决策：不设任何自动清理）；清理只保留设置页的手动入口
+  logger.info('[Backup] auto backup done');
 }
 
-/** 读取保留份数（config.json: backupRetention），默认 30 */
+/** 读取手动清理旧备份时的保留份数（config.json: backupRetention），默认 30 */
 export function getAutoRetention(): number {
   try {
     const cfg = require('./app-config');

@@ -3,14 +3,11 @@ import * as fs from 'fs';
 
 const LOG_DIR = path.join(require('os').homedir(), '.qihang-ai-desktop', 'logs');
 
-const MAX_SIZE = 5 * 1024 * 1024;
-const MAX_FILES = 5;
 const LEVELS = { DEBUG: 0, INFO: 1, WARN: 2, ERROR: 3 };
 const LEVEL_NAMES = ['DEBUG', 'INFO', 'WARN', 'ERROR'];
 
 let currentLogLevel = 'DEBUG';
 let currentFile: any = null;
-let currentSize = 0;
 
 // 防止 stdout/stderr pipe 断裂时触发未捕获异常
 function setupPipeErrorHandler() {
@@ -35,41 +32,13 @@ function getLogPath() {
   return path.join(LOG_DIR, 'app.log');
 }
 
-function getArchivedPath(index) {
-  return path.join(LOG_DIR, `app.${index}.log`);
-}
-
-function rotateIfNeeded() {
-  ensureDir();
-  const logPath = getLogPath();
-  if (!fs.existsSync(logPath)) return;
-  const stat = fs.statSync(logPath);
-  if (stat.size < MAX_SIZE) {
-    currentSize = stat.size;
-    return;
-  }
-  for (let i = MAX_FILES - 1; i >= 1; i--) {
-    const oldPath = getArchivedPath(i);
-    const newPath = getArchivedPath(i + 1);
-    if (fs.existsSync(oldPath)) {
-      try { fs.renameSync(oldPath, newPath); } catch {}
-    }
-  }
-  const firstArchive = getArchivedPath(1);
-  if (fs.existsSync(firstArchive)) {
-    try { fs.unlinkSync(firstArchive); } catch {}
-  }
-  try { fs.renameSync(logPath, firstArchive); } catch {}
-  currentSize = 0;
-}
-
+// 日志不轮转、不自动删除（2026-12-19 用户决策：不设任何自动清理）：
+// app.log 只追加，清空只保留手动入口（clearLog）；已有的历史轮转文件 app.N.log 原样保留。
 function append(line) {
   ensureDir();
-  rotateIfNeeded();
   const logPath = getLogPath();
   try {
     fs.appendFileSync(logPath, line + '\n');
-    currentSize += Buffer.byteLength(line, 'utf-8') + 1;
   } catch (e) {
     try { console.error('[Logger] Write error:', e.message); } catch {}
   }
@@ -126,7 +95,6 @@ const logger = {
     for (const f of files) {
       try { fs.unlinkSync(path.join(LOG_DIR, f)); } catch {}
     }
-    currentSize = 0;
   },
 
   getLogDir() {

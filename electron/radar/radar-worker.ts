@@ -47,22 +47,20 @@ let scoreTimer: NodeJS.Timeout | null = null;
 let maintenanceTimer: NodeJS.Timeout | null = null;
 let collectors: HubCollector[] = [];
 
-/** 定期维护间隔（6 小时）：裁剪超保留期的正文 + 状态事件，并把 WAL 归零 */
+/** 定期维护间隔（6 小时）：WAL 归零 + 记录磁盘占用。维护不删任何数据。 */
 const MAINTENANCE_INTERVAL_MS = 6 * 60 * 60_000;
 
 /**
- * 库维护：正本库只增不减是最大的问题（FTS 索引 + 正文 + WAL 一路涨）。
- * 这里做三件事：裁剪超保留期的消息正文、裁剪旧状态事件、WAL 归零。
- * 裁剪只删 radar_message 行，会话行与 AI 摘要照常保留 —— 列表/统计/摘要检索不受影响。
+ * 库维护：只做 WAL 归零（把 WAL 并回主库文件，不丢数据）并记录磁盘占用。
+ * 不裁剪消息正文和状态事件（2026-12-19 用户决策：不设任何自动清理，雷达库只增不删）；
+ * 需要回收空间时手动运行 scripts/radar-compact.js。
  */
-function runMaintenance(cfg: RadarConfig, tag: string): void {
+function runMaintenance(tag: string): void {
   if (!db) return;
   try {
-    const cutMsgs = db.pruneOldMessages(cfg.retentionDays);
-    const cutEvents = db.pruneStateEvents(30);
     db.checkpointWal('TRUNCATE');
     const usage = db.diskUsage();
-    LOG(`maintenance(${tag}): pruned ${cutMsgs} messages / ${cutEvents} events, `
+    LOG(`maintenance(${tag}): wal checkpointed, `
       + `disk=${(usage.total / 1048576).toFixed(0)}MB (db=${(usage.db / 1048576).toFixed(0)}MB wal=${(usage.wal / 1048576).toFixed(0)}MB)`);
   } catch (e: any) {
     LOG('maintenance failed:', String(e?.message || e));
@@ -87,8 +85,8 @@ function start(payload: StartPayload): void {
     } catch { /* 下一轮再试 */ }
   }, 10 * 60_000);
   // 库维护：启动后先跑一轮（延迟避开首轮采集），之后每 6 小时一次
-  setTimeout(() => runMaintenance(cfg, 'startup'), 120_000);
-  maintenanceTimer = setInterval(() => runMaintenance(cfg, 'scheduled'), MAINTENANCE_INTERVAL_MS);
+  setTimeout(() => runMaintenance('startup'), 120_000);
+  maintenanceTimer = setInterval(() => runMaintenance('scheduled'), MAINTENANCE_INTERVAL_MS);
   collectors = defaultCollectors(cfg);
   ingest = new RadarIngestLoop(db, fps, collectors, cfg);
   ingest.onRound = (stat) => post({ type: 'round', stat });

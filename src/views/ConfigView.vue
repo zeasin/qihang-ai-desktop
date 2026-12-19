@@ -687,9 +687,11 @@
             <span class="slider"></span>
           </label>
           <span class="text-muted">自动备份（运行期间，距上次超 24 小时自动补一份）</span>
-          <div class="form-group" style="margin:0 0 0 16px;display:flex;align-items:center;gap:6px;">
-            <label style="font-size:12px;margin:0;">保留份数</label>
+          <div class="form-group" style="margin:0 0 0 16px;display:flex;align-items:center;gap:6px;" title="备份不会被自动删除；需要腾空间时在这里手动清理">
+            <label style="font-size:12px;margin:0;">清理旧备份，保留最近</label>
             <input v-model="backupRetention" type="number" min="1" max="365" class="form-control" style="width:80px;" @change="saveAutoBackup">
+            <label style="font-size:12px;margin:0;">份</label>
+            <button class="btn btn-sm btn-secondary" :disabled="backupBusy" @click="pruneBackups">清理</button>
           </div>
         </div>
         <span v-if="backupStatus" class="text-muted" :style="{ color: backupStatus.startsWith('✅') ? 'var(--success)' : backupStatus.startsWith('⏳') ? 'var(--warning)' : 'var(--danger)' }">{{ backupStatus }}</span>
@@ -1508,6 +1510,25 @@ async function saveAutoBackup() {
     backupStatus.value = autoBackupEnabled.value ? '✅ 自动备份已开启' : '✅ 自动备份已关闭';
     setTimeout(() => { if (backupStatus.value.startsWith('✅')) backupStatus.value = ''; }, 3000);
   } catch (e: any) { backupStatus.value = '❌ ' + (e.message || '保存失败'); }
+}
+
+// 手动清理旧备份：只保留最近 N 份（N 取上方输入框）。自动备份之后不再自动清理，删除只走这里
+async function pruneBackups() {
+  const n = Math.max(1, Math.min(365, Number(backupRetention.value) || 30));
+  if (!confirm(`删除较早的备份，只保留最近 ${n} 份？此操作不可撤销。`)) return;
+  backupBusy.value = true;
+  backupStatus.value = '⏳ 正在清理...';
+  try {
+    const res = await API.backup.prune(n);
+    if (res.ok) {
+      backupStatus.value = `✅ 已清理 ${res.removed || 0} 份旧备份，保留最近 ${n} 份`;
+      await loadBackups();
+    } else {
+      backupStatus.value = '❌ ' + (res.error || '清理失败');
+    }
+  } catch (e: any) { backupStatus.value = '❌ ' + (e.message || '清理失败'); }
+  backupBusy.value = false;
+  setTimeout(() => { if (backupStatus.value.startsWith('✅')) backupStatus.value = ''; }, 6000);
 }
 
 async function openBackupDir() {

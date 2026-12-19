@@ -179,12 +179,11 @@ Claude Code · ZCode · Codex · OpenCode · Qoder · Trae · DSH · pi · MiniM
 | `agentRadarTools` | 空 = 全部 | 只采集勾选的工具 |
 | `agentRadarExclude` | 空 | 不采集的项目目录 |
 | `agentRadarAutoFreezeDays` | `30` | 会话多少天没有更新后自动存档，`0` 关闭 |
-| `agentRadarRetentionDays` | `90` | 消息正文保留天数；超期只删消息，会话和摘要保留 |
 | `approverEnabled` `approverPort` | `"0"` `"8790"` | 审批通道 |
 | `feishuWebhookUrl` `feishuAppId` `feishuAppSecret` | 空 | 飞书群通知与 Bot，二者互相独立 |
 | `mobileEnabled` `mobilePort` | 关 `8791` | 手机网页访问的本机网关 |
 | `frpcEnabled` `frpcPath` `frpcConfigPath` | 关 | frp 内网穿透 |
-| `autoBackupEnabled` `backupRetention` | `"1"` `30` | 每日自动备份 SQLite，保留最近 30 份 |
+| `autoBackupEnabled` `backupRetention` | `"1"` `30` | 每日自动备份 SQLite；`backupRetention` 是设置页手动「清理旧备份」时保留的份数，备份不会被自动删除 |
 | `launchAtStartup` | 关 | 开机自启 |
 
 以上各项都能在「设置」页或「MCP 数据源」页修改，不必手动编辑文件。

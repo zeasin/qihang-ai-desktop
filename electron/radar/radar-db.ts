@@ -398,26 +398,6 @@ export class RadarDb {
   }
 
   /**
-   * 保留期裁剪：删掉 N 天前的消息正文。
-   * 只删 radar_message 行 —— 会话行（radar_session）与 AI 摘要照常保留，
-   * 列表 / 统计 / 摘要检索不受影响；FTS 由 DELETE 触发器同步清理。
-   * 保留期的收益主要在 FTS 侧（正文占 FTS 的比例即节省比例）。
-   */
-  pruneOldMessages(retentionDays: number): number {
-    if (!retentionDays || retentionDays <= 0) return 0;
-    const cutoff = Date.now() - retentionDays * 86_400_000;
-    const info = this.db.prepare('DELETE FROM radar_message WHERE ts > 0 AND ts < ?').run(cutoff);
-    return Number(info.changes);
-  }
-
-  /** 状态跃迁事件裁剪：只留近期（默认 30 天），状态历史没有长期价值 */
-  pruneStateEvents(days = 30): number {
-    const cutoff = Date.now() - days * 86_400_000;
-    const info = this.db.prepare('DELETE FROM radar_state_event WHERE ts > 0 AND ts < ?').run(cutoff);
-    return Number(info.changes);
-  }
-
-  /**
    * WAL 归零。普通 checkpoint 只把数据搬回主库、不回收 -wal 文件；
    * TRUNCATE 会把 -wal 截到 0 字节（库里数据越多、写入越频繁，WAL 涨得越快）。
    */
