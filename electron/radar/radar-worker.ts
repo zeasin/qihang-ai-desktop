@@ -185,7 +185,7 @@ if (parentPort) {
         const sessionId = String(msg.sessionId || '');
         if (db && tool && sessionId) db.setMuted(tool, sessionId, msg.muted === true);
       } else if (msg.type === 'import-session-notes') {
-        // 笔记库会话文件回填（note-import 管道）：影子行/本机行差量 upsert + 影子清理（24h 宽限期）
+        // 笔记库会话文件回填（note-import 管道）：影子行/本机行差量 upsert + 影子缺失标记（只标记，不删行）
         const entries = Array.isArray(msg.entries) ? msg.entries : [];
         const seenKeys = Array.isArray(msg.seenKeys) ? msg.seenKeys.map(String) : [];
         if (db) {
@@ -200,10 +200,10 @@ if (parentPort) {
               LOG('import session note failed:', `${e?.tool}/${String(e?.sessionId || '').slice(0, 24)}`, String(err?.message || err));
             }
           }
-          let removed = 0;
-          try { removed = db.pruneShadowSessions(seenKeys); } catch (err: any) { LOG('prune shadow sessions failed:', String(err?.message || err)); }
-          if (inserted || updated || removed) {
-            LOG(`note import: scanned=${entries.length} inserted=${inserted} updated=${updated} removed=${removed}`);
+          let missing = 0;
+          try { missing = db.markShadowSessions(seenKeys); } catch (err: any) { LOG('mark shadow sessions failed:', String(err?.message || err)); }
+          if (inserted || updated || missing) {
+            LOG(`note import: scanned=${entries.length} inserted=${inserted} updated=${updated} missing-files=${missing}`);
           }
         }
       } else if (msg.type === 'stop') {

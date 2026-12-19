@@ -328,7 +328,8 @@ export class RadarIngestLoop {
       const loaded = await load();
       const totalCount = normalizedCount(loaded);
       if (totalCount < fp.messageCount) {
-        // 源消息减少（重解析/撤回）→ 全量重建，清掉本地多余 seq
+        // 源消息减少（重解析/撤回）→ 全量重写：按源头现状覆盖同序号的消息；
+        // 本地多出的消息不删（2026-12-19 用户决策：只增不删）
         mode = 'full';
       } else if (totalCount > Math.max(fp.messageCount, localSeq)) {
         mode = 'delta';

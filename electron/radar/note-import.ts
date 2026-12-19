@@ -8,7 +8,7 @@
  *    不新增解析逻辑），落库写操作统一走 worker 写入端（主进程只持只读连接的约定不破坏）；
  *  - 触发：启动延迟后台跑一遍 + fs.watch 会话目录防抖（本机编辑摘要/另一设备同步进来的文件都走这里）
  *    + 手动重建索引顺带执行；
- *  - 删除语义：本轮扫描没看到的影子行打缺失标记，满 24h 宽限期才真正删行（worker 端实现）；
+ *  - 缺失语义：本轮扫描没看到的影子行只打缺失标记、不删行（2026-12-19 用户决策：不设任何自动清理）；
  *  - 雷达未启用（worker 不存在）时跳过，只记日志。
  */
 import * as fs from 'node:fs';
@@ -51,7 +51,7 @@ export function parseSessionFile(abs: string): NoteImportEntry | null {
     // 旧格式升级产物 id 为空：先反查本机库补真实锚（升级轮会回写文件，此处兜底 watcher 场景）；
     // 仍查不到 → 合成影子锚 `<短锚>-file`（sessionTag 取前 8 位仍是短锚，重摘定位/UI 跳转
     // 依旧锚定本文件）：库中没有该会话行时补一行 origin='file' 影子记录供档案页/检索消费；
-    // 真实会话行日后出现（升级补全 id）后影子锚不再出现在 seenKeys，24h 宽限期后自然清理。
+    // 真实会话行日后出现（升级补全 id）后影子锚不再出现在 seenKeys，该行只被标记为缺失、不会删除（可能与真实行并存）。
     const tag = path.basename(abs).replace(/\.md$/i, '').split('-').pop() || '';
     const usable = !!tag && tag !== 'nosid';
     const hit = usable ? agentRadar.findSessionByTag(tool, tag) : null;
@@ -156,7 +156,7 @@ export function runNoteImport(reason: string): NoteImportResult {
     const dir = resolveNoteDir(SESSIONS_DIR);
     if (!dir || !fs.existsSync(dir)) return { ...empty, skipped: '没有可用的笔记库会话目录' };
     const { entries, seenKeys } = scanSessions();
-    // 目录没有可回填的文件也要跑清理：影子文件可能已全部同步删除（宽限期保护，不会立即删）
+    // 目录没有可回填的文件也要跑一遍：影子文件可能已全部同步删除，这里只更新缺失标记（不删行）
     if (!agentRadar.importSessionNotes(entries, seenKeys)) {
       return { ...empty, scanned: entries.length, skipped: '雷达服务未运行' };
     }

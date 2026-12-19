@@ -278,7 +278,7 @@ export class RadarDb {
     }
     // 增量迁移：跨设备影子索引（2026-12-18，见 docs/跨设备数据共享设计方案.md §4.2）——
     // origin 标记行来源（file=笔记库会话文件回填的影子行）；shadow_missing_since 记影子文件
-    // 消失时刻（24h 宽限期防 git pull / 同步盘短暂缺失误删，满期才真正删行）
+    // 消失时刻（只标记不删行：2026-12-19 起不再有宽限期清理）
     if (!cols.includes('origin')) {
       this.db.exec("ALTER TABLE radar_session ADD COLUMN origin TEXT NOT NULL DEFAULT 'local'");
     }
@@ -472,15 +472,17 @@ export class RadarDb {
     return n;
   }
 
-  /** 消息 upsert（delta/full 两态；事务内 update session 游标） */
+  /**
+   * 消息 upsert（delta/full 两态；事务内 update session 游标）。
+   * 只增不删（2026-12-19 用户决策：不设任何自动清理）：full 态按源头现状覆盖同序号的消息，
+   * 但不再先删整会话——源头自己压缩/撤回后少掉的消息，本地已有的（seq 超出 last_synced_seq 的尾部）一律保留。
+   * 代价：源头重排序号后，尾部会留下一些源头已经没有的旧消息；源头继续增长、序号重新用到时会逐条被覆盖。
+   */
   applyMessages(u: { tool: string; sessionId: string; projectDir: string; title: string; mode: 'delta'|'full';
       lastSyncedSeq: number; messageCount: number; sourceUpdatedAt: number; sourceCreatedAt: number;
       messages: { seq: number; role: string; content: string; thinking: string; toolsJson: string; ts: number }[] }): void {
     const now = Date.now();
     this.withTx(() => {
-      if (u.mode === 'full') {
-        this.db.prepare('DELETE FROM radar_message WHERE tool = ? AND session_id = ?').run(u.tool, u.sessionId);
-      }
       const ups = this.db.prepare(`
         INSERT INTO radar_message (tool, session_id, seq, role, content, thinking, tools_json, ts)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -1186,11 +1188,11 @@ export class RadarDb {
   }
 
   /**
-   * 影子会话清理（文件消失 = 正本删除）：本轮扫描没看到的影子行先打缺失标记，
-   * 满 graceMs（默认 24h）宽限期才真正删行（防 git pull / 同步盘短暂缺失误删）；
-   * 重新出现则清标记。origin='local' 的行永不清理。返回本次实际删除的行数。
+   * 影子会话缺失标记：本轮扫描没看到的影子行记下文件消失时刻（shadow_missing_since），重新出现则清标记。
+   * 只标记、不删行（2026-12-19 用户决策：不设任何自动清理）——笔记文件删除、或被真实会话行取代之后，
+   * 影子行连同摘要与轮次都留在库里。origin='local' 的行不参与。返回当前处于缺失状态的影子行数。
    */
-  pruneShadowSessions(seenKeys: string[], graceMs = 24 * 3_600_000): number {
+  markShadowSessions(seenKeys: string[]): number {
     const seen = new Set(seenKeys);
     const now = Date.now();
     let rows: any[] = [];
@@ -1199,28 +1201,22 @@ export class RadarDb {
         "SELECT tool, session_id, shadow_missing_since FROM radar_session WHERE origin = 'file'",
       ).all() as any[];
     } catch { return 0; }
-    let removed = 0;
+    let missing = 0;
     this.withTx(() => {
       const mark = this.db.prepare(
         'UPDATE radar_session SET shadow_missing_since = ? WHERE tool = ? AND session_id = ? AND shadow_missing_since = 0');
       const clear = this.db.prepare(
         'UPDATE radar_session SET shadow_missing_since = 0 WHERE tool = ? AND session_id = ? AND shadow_missing_since <> 0');
-      const delRounds = this.db.prepare('DELETE FROM radar_session_round WHERE tool = ? AND session_id = ?');
-      const delSess = this.db.prepare("DELETE FROM radar_session WHERE tool = ? AND session_id = ? AND origin = 'file'");
       for (const r of rows) {
         if (seen.has(`${r.tool}/${r.session_id}`)) {
           if (Number(r.shadow_missing_since) || 0) clear.run(r.tool, r.session_id);
           continue;
         }
-        const since = Number(r.shadow_missing_since) || 0;
-        if (!since) { mark.run(now, r.tool, r.session_id); continue; }
-        if (now - since >= graceMs) {
-          delRounds.run(r.tool, r.session_id);
-          removed += Number(delSess.run(r.tool, r.session_id).changes || 0);
-        }
+        missing++;
+        if (!Number(r.shadow_missing_since || 0)) mark.run(now, r.tool, r.session_id);
       }
     });
-    return removed;
+    return missing;
   }
 
   /**
