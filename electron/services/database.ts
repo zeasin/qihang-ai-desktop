@@ -276,6 +276,7 @@ function initSchema() {
     CREATE INDEX IF NOT EXISTS idx_ticket_todos_todo ON ticket_todos(todo_id);
 
     -- 处理人节点：人=名字+webhook一体；流转/指派到该节点时触发通知到其 url
+    -- （保留表名兼容旧库；新版本用户体系统一走 app_users，旧行由 users.migrateUsers 迁入）
     CREATE TABLE IF NOT EXISTS ticket_handlers (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       name TEXT NOT NULL UNIQUE,
@@ -285,6 +286,20 @@ function initSchema() {
       created_at TEXT DEFAULT (datetime('now', '+8 hours')),
       updated_at TEXT DEFAULT (datetime('now', '+8 hours'))
     );
+
+    -- 统一用户表：飞书身份（open_id）、工单处理人/指派通知（webhook_url）、角色权限
+    CREATE TABLE IF NOT EXISTS app_users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL UNIQUE,
+      feishu_open_id TEXT DEFAULT '',
+      webhook_url TEXT DEFAULT '',
+      role TEXT DEFAULT 'member',
+      enabled INTEGER DEFAULT 1,
+      remark TEXT DEFAULT '',
+      created_at TEXT DEFAULT (datetime('now', '+8 hours')),
+      updated_at TEXT DEFAULT (datetime('now', '+8 hours'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_app_users_open_id ON app_users(feishu_open_id);
 
     -- 流转节点实例：一次状态变更一行，工单的完整生命周期账本（可回放/审计）
     CREATE TABLE IF NOT EXISTS ticket_flow_nodes (

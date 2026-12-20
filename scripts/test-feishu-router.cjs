@@ -271,6 +271,18 @@ check('日志描述：他人无姓名时回退 open_id', router.describeFeishuAs
 check('未配置主人 open_id → 拒绝访问（防止泄露知识库 / 项目）', router.isFeishuAccessAllowed(asker(OWNER, 'p2p', '')), false);
 check('已配置主人 open_id → 允许访问', router.isFeishuAccessAllowed(asker(OWNER, 'p2p', OWNER)), true);
 
+// 统一用户表：open_id 匹配到已登记启用用户 → 允许；未登记/停用（member:null）→ 拒绝
+const memberAsker = (openId, member, chatType = 'p2p') => router.resolveFeishuAsker(openId, { chatType, member });
+const adminA = memberAsker(OWNER, { id: 1, name: '老齐', role: 'admin' });
+const memberA = memberAsker('ou_member', { id: 2, name: '张三', role: 'member' }, 'group');
+const unknownA = memberAsker('ou_stranger', null);
+check('登记管理员允许访问且 isOwner=true', [router.isFeishuAccessAllowed(adminA), adminA.isOwner, adminA.name, adminA.role], [true, true, '老齐', 'admin']);
+check('登记成员允许访问、不是管理员', [router.isFeishuAccessAllowed(memberA), memberA.isOwner, memberA.name, memberA.role], [true, false, '张三', 'member']);
+check('未登记用户拒绝访问', [router.isFeishuAccessAllowed(unknownA), unknownA.registered], [false, false]);
+check('成员提示词带姓名与角色', [router.buildAskerNote(memberA).includes('张三'), router.buildAskerNote(memberA).includes('成员')], [true, true]);
+check('管理员提示词带姓名与管理员角色', router.buildAskerNote(adminA).includes('管理员'), true);
+check('未登记日志标记已拒绝', router.describeFeishuAsker(unknownA).includes('未登记'), true);
+
 console.log('\n[14] 接收权限自检（飞书按具体权限决定推不推消息，老的 im:message 不算数）');
 const GRANTED_TODAY = [
   'im:message:readonly', 'im:chat:readonly', 'im:message:send_as_bot', 'im:resource',

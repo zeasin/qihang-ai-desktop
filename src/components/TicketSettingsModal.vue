@@ -66,23 +66,18 @@
           <p class="set-note">流转顺序：待处理 → 处理中 →（自定义）→ 已完成 → 已关闭。自定义状态填在中间就是流转态；点「流」变「终」即终态（结束后盖完结时间、停止承诺提醒）。</p>
         </div>
 
-        <!-- 处理人节点（人=名字+webhook一体；流转/指派到该节点时触发通知） -->
+        <!-- 处理人：已合并统一用户表，在设置页用户管理里维护 -->
         <div class="set-sec">
-          <div class="set-title">处理人节点 <em class="hint">流转/指派到某节点时，通知到该节点的 webhook；名字与工单「处理人」字段对齐</em></div>
-          <div class="handler-list" v-if="handlers.length">
-            <div class="handler-row" v-for="h in handlers" :key="h.id" :class="{ off: !h.enabled }">
-              <input v-model="h.name" class="handler-name" type="text" placeholder="节点名（如 张三 / 售前组）" @blur="saveHandler(h)">
-              <input v-model="h.webhook_url" class="handler-webhook" type="text" placeholder="webhook url（飞书/钉钉/企微…）" @blur="saveHandler(h)">
-              <button class="handler-toggle" :class="{ on: !!h.enabled }" :title="h.enabled ? '停用该节点' : '启用该节点'" @click="toggleHandler(h)">{{ h.enabled ? '开' : '关' }}</button>
-              <button class="chip-x" title="删除节点（历史节点账不受影响）" @click="removeHandlerRow(h)"><AppIcon name="trash-2" :size="12" /></button>
-            </div>
+          <div class="set-title">处理人 <em class="hint">已统一到「设置 → 移动端 → 用户管理」维护（姓名 / 飞书 open_id / 通知 Webhook / 角色）</em></div>
+          <div class="chip-row" v-if="handlers.length">
+            <span v-for="h in handlers" :key="h.id" class="chip" :style="h.enabled ? {} : { opacity: 0.5 }">
+              {{ h.name }}
+              <span v-if="h.webhook_url" class="text-muted" style="font-size:11px;">· 已配通知</span>
+              <span v-if="!h.enabled" class="text-muted" style="font-size:11px;">· 停用</span>
+            </span>
           </div>
-          <div class="handler-add">
-            <input v-model="newHandlerName" class="chip-input handler-input" type="text" placeholder="节点名…" @keyup.enter="addHandlerRow">
-            <input v-model="newHandlerWebhook" class="chip-input handler-input handler-webhook-new" type="text" placeholder="webhook url（可选）" @keyup.enter="addHandlerRow">
-            <button class="btn btn-secondary btn-sm" :disabled="!newHandlerName.trim()" @click="addHandlerRow">添加节点</button>
-          </div>
-          <p class="set-note">「处理人」字段填了/改了谁，匹配到这里的节点且有 webhook 就通知谁——与状态无关。删掉节点不影响已有工单的流转历史（历史靠名字冗余留存）。</p>
+          <p v-else class="set-note">还没有用户：到「设置 → 移动端 → 用户管理」添加用户后再指派工单。</p>
+          <p class="set-note">工单「处理人」从用户中选择；处理人变更时若该用户配置了通知 Webhook，就通知到该 Webhook。飞书对话与工单指派使用同一份用户名单；删改用户不影响已有工单的流转历史（历史靠名字冗余留存）。</p>
         </div>
 
         <!-- 自定义字段 -->
@@ -118,20 +113,17 @@ import { useTickets, RESERVED_STATUSES, isFixedTerminal } from '@/composables/us
 const props = defineProps<{ show: boolean }>();
 const emit = defineEmits<{ (e: 'close'): void }>();
 
-const { typeOptions, sourceOptions, projectOptions, statusOptions, customFields, addEnumOption, removeEnumOption, addCustomField, removeCustomField, toggleTerminalStatus, isTerminalStatus, handlers, loadHandlers, addHandler, updateHandler, removeHandler } = useTickets();
+const { typeOptions, sourceOptions, projectOptions, statusOptions, customFields, addEnumOption, removeEnumOption, addCustomField, removeCustomField, toggleTerminalStatus, isTerminalStatus, handlers, loadHandlers } = useTickets();
 
 const newType = ref('');
 const newSource = ref('');
 const newProject = ref('');
 const newStatus = ref('');
 const newField = ref('');
-const newHandlerName = ref('');
-const newHandlerWebhook = ref('');
 
 watch(() => props.show, (v) => {
   if (!v) return;
   newType.value = ''; newSource.value = ''; newProject.value = ''; newStatus.value = ''; newField.value = '';
-  newHandlerName.value = ''; newHandlerWebhook.value = '';
   void loadHandlers();
 });
 
@@ -159,33 +151,6 @@ function addField(): void {
 }
 
 function removeField(name: string): void { removeCustomField(name); }
-
-// ========== 处理人节点 ==========
-
-async function addHandlerRow(): Promise<void> {
-  const name = newHandlerName.value.trim();
-  if (!name) return;
-  const r = await addHandler({ name, webhook_url: newHandlerWebhook.value.trim() });
-  if (r && r.ok) {
-    newHandlerName.value = '';
-    newHandlerWebhook.value = '';
-  } else {
-    alert((r && r.error) || '添加失败');
-  }
-}
-
-async function saveHandler(h: any): Promise<void> {
-  await updateHandler(h.id, { name: String(h.name || '').trim(), webhook_url: String(h.webhook_url || '') });
-}
-
-async function toggleHandler(h: any): Promise<void> {
-  await updateHandler(h.id, { enabled: !h.enabled });
-}
-
-async function removeHandlerRow(h: any): Promise<void> {
-  if (!confirm('删除处理人节点「' + h.name + '」？（历史流转账不受影响）')) return;
-  await removeHandler(h.id);
-}
 
 function close(): void { emit('close'); }
 </script>

@@ -25,7 +25,18 @@ interface ApprovalRequest {
   feishuMessageId?: string;
 }
 
-/** 飞书发送人（设置页「我的飞书 open_id」从最近发送人里点选） */
+/** 统一用户：飞书身份 + 工单处理人 + 角色 */
+interface AppUser {
+  id: number;
+  name: string;
+  feishu_open_id: string;
+  webhook_url: string;
+  role: 'admin' | 'member';
+  enabled: number;
+  remark: string;
+}
+
+/** 飞书发送人（设置页「用户管理」从最近发送人里点选绑定 open_id） */
 interface FeishuSender {
   openId: string;
   /** 已知姓名，未知为空串 */
@@ -266,10 +277,17 @@ interface ElectronAPI {
     send: (message: string) => Promise<{ ok: boolean; error?: string }>;
     saveBot: (appId: string, appSecret: string, model?: string, ownerOpenId?: string) => Promise<{ ok: boolean }>;
     testBot: (appId: string, appSecret: string) => Promise<{ ok: boolean; botName?: string; error?: string }>;
-    saveIdentity: (openId: string, name?: string) => Promise<{ ok: boolean }>;
     recentSenders: () => Promise<FeishuSender[]>;
     connection: () => Promise<FeishuConnInfo>;
     scopeCheck: () => Promise<FeishuScopeCheck>;
+  };
+  users: {
+    list: () => Promise<AppUser[]>;
+    add: (data: { name: string; feishu_open_id?: string; webhook_url?: string; role?: string; enabled?: number | boolean; remark?: string }) =>
+      Promise<{ ok: boolean; id?: number; error?: string }>;
+    update: (id: number, data: { name?: string; feishu_open_id?: string; webhook_url?: string; role?: string; enabled?: number | boolean; remark?: string }) =>
+      Promise<{ ok: boolean; error?: string }>;
+    remove: (id: number) => Promise<{ ok: boolean; error?: string }>;
   };
   kb: {
     getDir: () => Promise<string>;

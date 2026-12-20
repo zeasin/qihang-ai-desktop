@@ -354,17 +354,51 @@
         <h2>📱 移动端</h2>
         <div class="text-muted mb-2">手机指挥桌面端：<b>飞书</b>在飞书里 @助手 下发任务、收日报、审批与对话。</div>
 
-        <h3>👤 用户身份（我的飞书账号）</h3>
-        <div class="text-muted mb-2">配置你自己的飞书 open_id 与称呼：机器人据此认出「工作台主人本人」，回复时按称呼问好，涉及「我」的问题按你本人的记录回答。</div>
+        <h3>👥 用户管理（飞书身份 + 工单处理人）</h3>
+        <div class="text-muted mb-2">一个用户 = 姓名 + 飞书 open_id + 通知 Webhook + 角色。<b>飞书 Bot 只允许这里已启用且绑定了 open_id 的用户使用</b>；事项页工单的「处理人」、指派通知也统一使用这份名单。</div>
+        <div v-if="appUsers.length" style="margin-bottom:10px;">
+          <div v-for="u in appUsers" :key="u.id"
+               style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:6px 0;border-bottom:1px solid var(--border);"
+               :style="u.enabled ? {} : { opacity: 0.55 }">
+            <input v-model="u.name" type="text" class="form-control" style="flex:0 1 110px;min-width:90px;" placeholder="姓名" title="用户姓名（工单处理人与飞书对话里的「我」都用这个名字）">
+            <input v-model="u.feishu_open_id" type="text" class="form-control" style="flex:1 1 220px;min-width:180px;" placeholder="飞书 open_id（ou_…）">
+            <input v-model="u.webhook_url" type="text" class="form-control" style="flex:1 1 180px;min-width:150px;" placeholder="通知 Webhook（可选）" title="工单指派给该用户时通知的 webhook">
+            <select v-model="u.role" class="form-control" style="flex:0 0 92px;" title="角色：管理员可管理用户；成员可被指派工单">
+              <option value="admin">管理员</option>
+              <option value="member">成员</option>
+            </select>
+            <button class="btn btn-secondary" style="font-size:12px;padding:3px 10px;"
+                    :title="u.enabled ? '点击停用' : '点击启用'" @click="toggleUserEnabled(u)">
+              {{ u.enabled ? '已启用' : '已停用' }}
+            </button>
+            <button class="btn btn-primary" style="font-size:12px;padding:3px 10px;" @click="saveUserRow(u)">保存</button>
+            <button class="btn btn-danger" style="font-size:12px;padding:3px 10px;" @click="removeUserRow(u)">删除</button>
+          </div>
+        </div>
+        <div v-else class="text-muted" style="font-size:12px;margin-bottom:8px;">
+          还没有用户：至少添加一个管理员（你自己）并绑定飞书 open_id，飞书 Bot 才能使用。
+        </div>
         <div class="form-row" style="gap:8px;flex-wrap:wrap;align-items:end;">
+          <div class="form-group" style="flex:1;min-width:110px;">
+            <label style="font-size:12px;">新用户姓名</label>
+            <input v-model="newUserName" type="text" class="form-control" placeholder="例如：张三">
+          </div>
           <div class="form-group" style="flex:1;min-width:200px;">
-            <label style="font-size:12px;">我的称呼（可选）</label>
-            <input v-model="feishuOwnerName" type="text" class="form-control" placeholder="例如：张三；留空用飞书昵称或「用户」">
+            <label style="font-size:12px;">飞书 open_id（可用下方「从最近发消息的人里选」）</label>
+            <input v-model="newUserOpenId" type="text" class="form-control" placeholder="ou_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx">
           </div>
-          <div class="form-group" style="flex:1;min-width:300px;">
-            <label style="font-size:12px;">我的飞书 open_id（机器人据此认出你）</label>
-            <input v-model="feishuOwnerOpenId" type="text" class="form-control" placeholder="ou_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx">
+          <div class="form-group" style="flex:1;min-width:160px;">
+            <label style="font-size:12px;">通知 Webhook（可选）</label>
+            <input v-model="newUserWebhook" type="text" class="form-control" placeholder="https://…">
           </div>
+          <div class="form-group" style="flex:0 0 100px;">
+            <label style="font-size:12px;">角色</label>
+            <select v-model="newUserRole" class="form-control">
+              <option value="member">成员</option>
+              <option value="admin">管理员</option>
+            </select>
+          </div>
+          <button class="btn btn-primary" style="margin-bottom:12px;" @click="addUserRow">添加用户</button>
           <button class="btn btn-secondary" style="margin-bottom:12px;" @click="loadRecentSenders" :disabled="senderLoading">
             {{ senderLoading ? '查询中…' : '从最近发消息的人里选' }}
           </button>
@@ -372,21 +406,20 @@
         <div v-if="feishuSenders.length" style="margin-bottom:6px;">
           <div v-for="s in feishuSenders" :key="'id-' + s.openId"
                style="font-size:13px;padding:4px 8px;cursor:pointer;border-radius:6px;display:inline-block;margin:2px 6px 2px 0;border:1px solid var(--border);"
-               :style="feishuOwnerOpenId.trim() === s.openId ? { borderColor: 'var(--primary)', color: 'var(--primary)' } : {}"
+               :style="newUserOpenId.trim() === s.openId ? { borderColor: 'var(--primary)', color: 'var(--primary)' } : {}"
                @click="pickSender(s)">
             {{ s.name || s.openId }}<span v-if="s.name" class="text-muted"> · {{ s.openId }}</span>
             <span class="text-muted"> · {{ s.chatType === 'p2p' ? '私聊' : (s.chatType === 'group' ? '群聊' : '点过卡片') }}</span>
           </div>
-          <div class="text-muted" style="font-size:12px;">点名字即可填入 open_id 与称呼，再点「保存身份」生效。</div>
+          <div class="text-muted" style="font-size:12px;">点名字即可填入新用户的 open_id 与姓名，再点「添加用户」。</div>
         </div>
         <div class="text-muted" style="font-size:12px;margin-top:4px;">
-          填上后，你的私聊和群里 @ 它的消息都会以「工作台主人本人」的身份交给 AI，「我今天做了什么」这类问题按你本人的记录回答；
-          其他人发来的消息则按对方本人的视角回答，不会把你的个人记录说成是对方的。
+          飞书消息按发送者 open_id 匹配用户：匹配到已启用用户才允许使用对话，并知道「我」是谁；未登记或已停用的人会被拒绝，避免泄露知识库与项目信息。
+          角色说明：<b>管理员</b> = 管理用户；<b>成员</b> = 可使用飞书对话、可被指派工单（更细的权限后续扩展）。
         </div>
         <div class="flex" style="gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px;">
-          <button class="btn btn-primary" @click="saveFeishuIdentity">保存身份</button>
-          <span class="text-muted" style="font-size:12px;">当前身份：{{ feishuIdentityText }}</span>
-          <span v-if="identityStatus" class="text-muted" :style="{ color: identityStatus.startsWith('✅') ? 'var(--success)' : 'var(--danger)' }">{{ identityStatus }}</span>
+          <span class="text-muted" style="font-size:12px;">已登记 {{ appUsers.length }} 人，其中启用 {{ appUsers.filter(u => u.enabled).length }} 人</span>
+          <span v-if="userStatus" class="text-muted" :style="{ color: userStatus.startsWith('✅') ? 'var(--success)' : 'var(--danger)' }">{{ userStatus }}</span>
         </div>
 
         <hr class="mobile-divider">
@@ -944,15 +977,70 @@ const feishuModel = ref('');
 const feishuRunning = ref(false);
 const feishuStatus = ref('');
 
-// 「我的飞书 open_id」：机器人据此认出主人本人。open_id 在飞书客户端里无处可查，从最近发送人里点选最省事
-const feishuOwnerOpenId = ref('');
-const feishuOwnerName = ref('');
-const identityStatus = ref('');
-const feishuIdentityText = computed(() => {
-  const id = feishuOwnerOpenId.value.trim();
-  if (!id) return '未配置（机器人认不出你）';
-  return `${feishuOwnerName.value.trim() || '用户'}（${id}）`;
-});
+// 统一用户管理：飞书身份（open_id）+ 工单处理人（webhook）+ 角色
+const appUsers = ref<any[]>([]);
+const userStatus = ref('');
+const newUserName = ref('');
+const newUserOpenId = ref('');
+const newUserWebhook = ref('');
+const newUserRole = ref<'admin' | 'member'>('member');
+let userStatusTimer: number | undefined;
+function flashUserStatus(msg: string) {
+  userStatus.value = msg;
+  if (userStatusTimer) clearTimeout(userStatusTimer);
+  if (msg.startsWith('✅')) userStatusTimer = window.setTimeout(() => { if (userStatus.value === msg) userStatus.value = ''; }, 3000);
+}
+async function loadUsers() {
+  try { appUsers.value = await API.users.list(); } catch { appUsers.value = []; }
+}
+async function addUserRow() {
+  const name = newUserName.value.trim();
+  if (!name) { flashUserStatus('❌ 请填写用户姓名'); return; }
+  try {
+    const r = await API.users.add({
+      name,
+      feishu_open_id: newUserOpenId.value.trim(),
+      webhook_url: newUserWebhook.value.trim(),
+      role: newUserRole.value,
+    });
+    if (!r.ok) { flashUserStatus('❌ ' + (r.error || '添加失败')); return; }
+    newUserName.value = ''; newUserOpenId.value = ''; newUserWebhook.value = ''; newUserRole.value = 'member';
+    await loadUsers();
+    flashUserStatus('✅ 用户已添加');
+  } catch (e: any) { flashUserStatus('❌ ' + (e.message || '添加失败')); }
+}
+async function saveUserRow(u: any) {
+  try {
+    const r = await API.users.update(u.id, {
+      name: String(u.name || '').trim(),
+      feishu_open_id: String(u.feishu_open_id || '').trim(),
+      webhook_url: String(u.webhook_url || '').trim(),
+      role: u.role,
+      enabled: !!u.enabled,
+    });
+    if (!r.ok) { flashUserStatus('❌ ' + (r.error || '保存失败')); await loadUsers(); return; }
+    await loadUsers();
+    flashUserStatus('✅ 用户已保存');
+  } catch (e: any) { flashUserStatus('❌ ' + (e.message || '保存失败')); }
+}
+async function toggleUserEnabled(u: any) {
+  try {
+    const r = await API.users.update(u.id, { enabled: !u.enabled });
+    if (!r.ok) { flashUserStatus('❌ ' + (r.error || '操作失败')); return; }
+    await loadUsers();
+    flashUserStatus('✅ 已' + (u.enabled ? '停用' : '启用'));
+  } catch (e: any) { flashUserStatus('❌ ' + (e.message || '操作失败')); }
+}
+async function removeUserRow(u: any) {
+  if (!confirm(`删除用户「${u.name}」？（已有工单上的处理人名字与流转历史不受影响）`)) return;
+  try {
+    const r = await API.users.remove(u.id);
+    if (!r.ok) { flashUserStatus('❌ ' + (r.error || '删除失败')); return; }
+    await loadUsers();
+    flashUserStatus('✅ 用户已删除');
+  } catch (e: any) { flashUserStatus('❌ ' + (e.message || '删除失败')); }
+}
+
 const feishuSenders = ref<FeishuSender[]>([]);
 const senderLoading = ref(false);
 // 长连接状态：Bot「运行中」不代表连接通着，断开 / 重连要能看出来
@@ -977,16 +1065,8 @@ async function loadFeishuConn() {
 }
 
 function pickSender(s: FeishuSender) {
-  feishuOwnerOpenId.value = s.openId;
-  if (s.name) feishuOwnerName.value = s.name;
-}
-
-async function saveFeishuIdentity() {
-  try {
-    await API.feishu.saveIdentity(feishuOwnerOpenId.value.trim(), feishuOwnerName.value.trim());
-    identityStatus.value = '✅ 用户身份已保存';
-    setTimeout(() => { if (identityStatus.value.startsWith('✅')) identityStatus.value = ''; }, 3000);
-  } catch (e: any) { identityStatus.value = '❌ ' + (e.message || '保存失败'); }
+  newUserOpenId.value = s.openId;
+  if (s.name && !newUserName.value.trim()) newUserName.value = s.name;
 }
 
 async function loadRecentSenders() {
@@ -1639,7 +1719,7 @@ async function testWebhook() {
 
 async function saveFeishuBot() {
   try {
-    await API.feishu.saveBot(feishuAppId.value, feishuAppSecret.value, feishuModel.value, feishuOwnerOpenId.value.trim());
+    await API.feishu.saveBot(feishuAppId.value, feishuAppSecret.value, feishuModel.value);
     feishuStatus.value = '✅ 配置已保存';
     setTimeout(() => feishuStatus.value = '', 3000);
   } catch (e: any) { feishuStatus.value = '❌ ' + (e.message || '保存失败'); }
@@ -1648,7 +1728,7 @@ async function saveFeishuBot() {
 async function startFeishuBot() {
   if (!feishuAppId.value || !feishuAppSecret.value) { feishuStatus.value = '❌ 请先填写 App ID 和 App Secret'; return; }
   try {
-    await API.feishu.saveBot(feishuAppId.value, feishuAppSecret.value, feishuModel.value, feishuOwnerOpenId.value.trim());
+    await API.feishu.saveBot(feishuAppId.value, feishuAppSecret.value, feishuModel.value);
     const ok = await API.service.startFeishu({ app_id: feishuAppId.value, app_secret: feishuAppSecret.value });
     feishuRunning.value = true;
     feishuStatus.value = ok ? '✅ Bot 已启动' : '❌ 启动失败，请检查配置';
@@ -1690,8 +1770,6 @@ async function loadConfig() {
     feishuAppId.value = cfg.feishuAppId || '';
     feishuAppSecret.value = cfg.feishuAppSecret || '';
     feishuModel.value = cfg.feishuModel || '';
-    feishuOwnerOpenId.value = cfg.feishuOwnerOpenId || '';
-    feishuOwnerName.value = cfg.feishuOwnerName || '';
     feishuChatId.value = cfg.feishuChatId || '';
     approverEnabled.value = cfg.approverEnabled === '1';
     approverPort.value = cfg.approverPort || '8790';
@@ -2143,6 +2221,7 @@ async function applyFrpc(): Promise<void> {
 onMounted(async () => {
   try { if (API?.app?.version) appVersion.value = await API.app.version(); } catch { /* ignore */ }
   await loadConfig();
+  await loadUsers();
   await loadStartupSetting();
   await loadLlmConfig();
   await loadBgModels();

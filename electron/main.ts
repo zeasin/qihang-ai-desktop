@@ -50,6 +50,7 @@ import { getSearchConfig, saveSearchConfig, webSearch } from './services/search'
 import * as backup from './services/backup';
 import * as feishu from './services/feishu';
 import * as workspace from './services/workspace';
+import * as userStore from './services/users';
 import { resolveFeishuTarget, listRoutingProjects, bindChatToProject, buildProjectChoiceText, stashPendingBody, takePendingBody, markAskedChoice, isAwaitingChoice, clearAskedChoice, buildProjectButtons, boundProjectId, needsProjectChoice, stashPendingFollowup, peekPendingFollowup, clearPendingFollowup, resolveFeishuAsker, buildAskerNote, describeFeishuAsker, buildFeishuAckText, isFeishuAccessAllowed } from './services/feishu-router';
 import * as scheduler from './services/scheduler';
 import { registerTicketLink } from './services/ticket-link';
@@ -513,16 +514,16 @@ const feishuMessageHandler = async (msg) => {
   if (msgImages.length) logger.info(' 图片: %s 张', msgImages.length);
   if (msg.chatId) feishuChatTypes.set(msg.chatId, msg.chatType || 'p2p');
 
-  // ===== 提问人识别：命中设置页配置的 open_id → 工作台主人本人，提示词据此区分「我」指谁 =====
+  // ===== 提问人识别：统一用户表按飞书 open_id 匹配已登记且启用的用户，提示词据此区分「我」指谁 =====
+  const memberRow = userStore.findEnabledByOpenId(msg.sender);
   const asker = resolveFeishuAsker(msg.sender, {
     chatType: msg.chatType,
-    ownerOpenId: appConfig.getConfig('feishuOwnerOpenId') || '',
     name: feishu.getSenderName(msg.sender),
+    member: memberRow ? { id: memberRow.id, name: memberRow.name, role: memberRow.role } : null,
   });
   const askerNote = buildAskerNote(asker);
-  // 接单回复里的称呼：主人优先用设置页配置的称呼，其次飞书昵称，未配置时回落「用户」
-  const ownerName = String(appConfig.getConfig('feishuOwnerName') || '').trim();
-  const ackName = (asker.isOwner && ownerName) || asker.name || '';
+  // 接单回复里的称呼：优先用用户表里的姓名，其次飞书昵称，未配置时回落「用户」
+  const ackName = asker.name || '';
   logger.info('[Feishu] 提问人: %s', describeFeishuAsker(asker));
 
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -534,13 +535,15 @@ const feishuMessageHandler = async (msg) => {
     notify('飞书新消息', preview ? preview.slice(0, 50) + (preview.length > 50 ? '…' : '') : '收到一条消息', () => showWindow());
   }
 
-  // 未配置主人 open_id → 谁都无法被认出，拒绝一切查询 / 派活，避免泄露知识库与项目信息
+  // 未登记 / 已停用的飞书用户 → 一律拒绝，避免泄露知识库、项目与工单信息
   if (!isFeishuAccessAllowed(asker)) {
-    logger.warn('[Feishu] 未配置主人 open_id，已拒绝消息（避免泄露知识库 / 项目信息）');
+    logger.warn('[Feishu] 未登记或已停用的用户，已拒绝消息（避免泄露知识库 / 项目信息）');
     feishu.replyCard(
       msg,
-      '🔒 工作台还没有配置主人身份，暂时不能通过飞书查询知识库、笔记或项目信息。\n\n请先在电脑端「设置 → 移动端 → 用户身份」填写你的飞书 open_id 并保存，然后再发消息。',
-      '🔒 请先配置用户身份'
+      `🔒 你还不是启航AI工作台的登记用户，暂时不能通过飞书使用对话或查询信息。
+
+请联系管理员在电脑端「设置 → 移动端 → 用户管理」里添加你的飞书 open_id 并启用，然后再发消息。`,
+      '🔒 请先联系管理员登记'
     );
     return;
   }
@@ -764,13 +767,13 @@ const feishuMessageHandler = async (msg) => {
       // 纯项目切换命令且没有待执行正文 → 回一句确认绑定结果即可
       feishu.replyCard(
         msg,
-        `✅ 当前会话的默认上下文已切换为项目「${feishuProject.name}」，下一条消息会默认带出它（仍会再让你确认一次）。`,
+        `✅ 当前会话的默认上下文已切换为项目「${feishuProject.name}」，后续消息会直接带着它执行，不用每次再选。`,
         '📂 项目已切换'
       );
       return;
     }
 
-    // 显式选定项目 → 写入会话绑定，作为本会话的默认上下文（下一条消息默认带出它，仍会确认一次）
+    // 显式选定项目 → 写入会话绑定，作为本会话的默认上下文（后续消息默认带出它，不再重复确认）
     if (target.explicit && target.isCommand && msg.chatId) {
       bindChatToProject(db, msg.chatId, msg.chatType, feishuProjectId);
       logger.info('[Feishu] session bound: chatId=%s project=%s', msg.chatId, feishuProject.name);
@@ -1230,6 +1233,12 @@ ipcMain.handle('ticket:handler:list', () => ticketFlow.listHandlers());
 ipcMain.handle('ticket:handler:add', (_, data) => ticketFlow.addHandler(data || {}));
 ipcMain.handle('ticket:handler:update', (_, { id, data }) => ticketFlow.updateHandler(Number(id), data || {}));
 ipcMain.handle('ticket:handler:remove', (_, { id }) => ticketFlow.removeHandler(Number(id)));
+
+// ---- 用户管理（统一用户：飞书身份 + 工单处理人 + 角色） ----
+ipcMain.handle('users:list', () => userStore.listUsers());
+ipcMain.handle('users:add', (_, data) => userStore.addUser(data || {}));
+ipcMain.handle('users:update', (_, { id, data }) => userStore.updateUser(Number(id), data || {}));
+ipcMain.handle('users:remove', (_, { id }) => userStore.removeUser(Number(id)));
 ipcMain.handle('ticket:flowNodes:list', (_, { recordId }) => ticketFlow.listFlowNodes(Number(recordId)));
 
 // --- Backup / Restore ---
@@ -2344,14 +2353,6 @@ ipcMain.handle('feishu:bot:save', (_, { app_id, app_secret, model, owner_open_id
   return { ok: true };
 });
 // 最近发过消息 / 点过卡片按钮的飞书用户：设置页选「我的 open_id」用
-// 设置页「用户身份」：保存我的飞书 open_id 与称呼（不依赖 Bot 凭据，单独保存立即生效）
-ipcMain.handle('feishu:identity:save', (_, { open_id, name }) => {
-  const openId = String(open_id || '').trim();
-  const displayName = String(name || '').trim();
-  appConfig.saveConfig({ feishuOwnerOpenId: openId, feishuOwnerName: displayName });
-  logger.info('[Feishu] 用户身份已保存：open_id=%s 称呼=%s', openId || '(空)', displayName || '(空)');
-  return { ok: true };
-});
 ipcMain.handle('feishu:recentSenders', () => feishu.listRecentSenders());
 ipcMain.handle('feishu:connection', () => feishu.getConnectionInfo());
 // 接收权限自检：连接通不代表私聊 / 群 @ 消息都能收到，缺权限在这里直接说明
@@ -2657,6 +2658,13 @@ app.whenReady().then(async () => {
     ensureNotesLibraryMigration();
   } catch (e) {
     logger.error('ensureNotesLibraryMigration error: %s', e);
+  }
+
+  // 统一用户迁移：旧处理人节点 + 旧单主人身份配置 → app_users（幂等）
+  try {
+    userStore.migrateUsers();
+  } catch (e: any) {
+    logger.error('migrateUsers error: %s', e?.message || e);
   }
 
   // 飞书一次性消息不再算任务（2026-10-31 会话化）：任务页只保留后台调度任务，

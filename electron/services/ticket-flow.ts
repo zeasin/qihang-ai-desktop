@@ -23,6 +23,7 @@ import * as tickets from './tickets';
 import logger from './logger';
 import * as feishu from './feishu';
 import * as appConfig from './app-config';
+import * as users from './users';
 import { nowLocal, parseLocal } from './ticket-notes';
 
 /** 本次流转事件的时刻：人工/页面写入取当前时间；笔记库正本回填取 md 的 modified / 文件 mtime */
@@ -34,47 +35,33 @@ function eventTime(meta?: tickets.TicketSaveMeta): string {
   return nowLocal();
 }
 
-// ==================== 处理人节点 CRUD ====================
+// ==================== 处理人（统一用户表 app_users） ====================
+// 旧版本「处理人节点」已合并为统一用户：名字、webhook 通知、启用状态都读写 app_users，
+// 设置页「用户管理」与工单处理人共用同一份名单（旧接口保留，内部委托 users 服务）。
 
 export function listHandlers(): any[] {
-  try { return db.q('SELECT * FROM ticket_handlers ORDER BY id DESC'); }
-  catch (e) { logger.warn('[TicketFlow] 读处理人节点失败: ' + (e && e.message)); return []; }
+  return users.listHandlers();
 }
 
 export function addHandler(data: { name: string; webhook_url?: string; remark?: string }): any {
-  const name = String(data.name || '').trim();
-  if (!name) return { ok: false, error: '节点名不能为空' };
-  const exists = db.qOne('SELECT id FROM ticket_handlers WHERE name = ?', name);
-  if (exists) return { ok: false, error: '同名节点已存在' };
-  db.run('INSERT INTO ticket_handlers (name, webhook_url, remark) VALUES (?, ?, ?)',
-    name, String(data.webhook_url || ''), String(data.remark || ''));
-  const row = db.qOne('SELECT id FROM ticket_handlers WHERE name = ?', name);
-  return { ok: true, id: row && row.id };
+  return users.addHandler(data);
 }
 
 export function updateHandler(id: number, data: { name?: string; webhook_url?: string; remark?: string; enabled?: boolean }): boolean {
-  const fields: string[] = []; const params: any[] = [];
-  if (data.name !== undefined) { fields.push('name = ?'); params.push(String(data.name).trim()); }
-  if (data.webhook_url !== undefined) { fields.push('webhook_url = ?'); params.push(String(data.webhook_url)); }
-  if (data.remark !== undefined) { fields.push('remark = ?'); params.push(String(data.remark)); }
-  if (data.enabled !== undefined) { fields.push('enabled = ?'); params.push(data.enabled ? 1 : 0); }
-  if (!fields.length) return false;
-  fields.push("updated_at = datetime('now', '+8 hours')"); params.push(id);
-  db.run(`UPDATE ticket_handlers SET ${fields.join(', ')} WHERE id = ?`, ...params);
-  return true;
+  return users.updateHandler(id, data);
 }
 
 export function removeHandler(id: number): boolean {
-  // 只删档案：历史节点靠 handler_name 冗余不受影响
-  db.run('DELETE FROM ticket_handlers WHERE id = ?', id);
-  return true;
+  return users.removeHandler(id);
 }
 
-/** 按名字查处理人节点（启用中的；名字即节点名） */
+/** 按名字查启用中的处理人（名字即用户名） */
 function findHandlerByName(name: string): any | null {
   const n = String(name || '').trim();
   if (!n) return null;
-  return db.qOne('SELECT id, name, webhook_url, enabled FROM ticket_handlers WHERE name = ? AND enabled = 1', n) || null;
+  const u = users.findHandlerByName(n);
+  if (!u) return null;
+  return { id: u.id, name: u.name, webhook_url: u.webhook_url, enabled: u.enabled, role: u.role };
 }
 
 // ==================== 流转节点账 ====================

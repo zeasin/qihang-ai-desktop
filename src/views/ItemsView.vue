@@ -301,7 +301,7 @@
             @click="handlerPick.picked = handlerPick.picked === h.name ? '' : h.name"
           ><AppIcon name="user" :size="12" />{{ h.name }}<em v-if="h.webhook_url">🔔</em></button>
         </div>
-        <p class="hp-note" v-else>还没有启用的处理人节点：可直接手输名字（通知走全局兜底 webhook），或在「工单设置 → 处理人节点」里配置。</p>
+        <p class="hp-note" v-else>还没有启用中的用户：可直接手输名字（通知走全局兜底 webhook），或到「设置 → 移动端 → 用户管理」添加用户。</p>
         <input
           v-model="handlerPick.picked"
           class="hp-input" type="text"
@@ -512,7 +512,7 @@ async function advanceStatus(t: any): Promise<void> {
 
 // ========== 流转确认（快捷切状态：选处理节点 + 处理结果，确认后一次落库） ==========
 const handlerPick = ref<{ open: boolean; ticket: any; status: string; picked: string; result: string }>({ open: false, ticket: null, status: '', picked: '', result: '' });
-/** 启用中的处理人节点（弹窗里的快选项） */
+/** 启用中的用户（工单处理人快选项，来自统一用户表） */
 const enabledHandlerNodes = computed(() => handlers.value.filter((h: any) => h && Number(h.enabled) === 1));
 
 /**

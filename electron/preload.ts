@@ -61,7 +61,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
     send: (message: string) => ipcRenderer.invoke('feishu:send', { message }),
     saveBot: (app_id: string, app_secret: string, model?: string, owner_open_id?: string) => ipcRenderer.invoke('feishu:bot:save', { app_id, app_secret, model, owner_open_id }),
     testBot: (app_id: string, app_secret: string) => ipcRenderer.invoke('feishu:testBot', { app_id, app_secret }),
-    saveIdentity: (open_id: string, name?: string) => ipcRenderer.invoke('feishu:identity:save', { open_id, name }),
     recentSenders: () => ipcRenderer.invoke('feishu:recentSenders'),
     connection: () => ipcRenderer.invoke('feishu:connection'),
     scopeCheck: () => ipcRenderer.invoke('feishu:scopeCheck'),
@@ -404,6 +403,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
     status: () => ipcRenderer.invoke('frpc:status'),
     set: (payload: { enabled: boolean; binPath: string; configPath: string }) =>
       ipcRenderer.invoke('frpc:set', payload),
+  },
+
+  // 用户管理（统一用户：飞书身份 + 工单处理人 + 角色）
+  users: {
+    list: () => ipcRenderer.invoke('users:list'),
+    add: (data: { name: string; feishu_open_id?: string; webhook_url?: string; role?: string; enabled?: number | boolean; remark?: string }) =>
+      ipcRenderer.invoke('users:add', data),
+    update: (id: number, data: { name?: string; feishu_open_id?: string; webhook_url?: string; role?: string; enabled?: number | boolean; remark?: string }) =>
+      ipcRenderer.invoke('users:update', { id, data }),
+    remove: (id: number) => ipcRenderer.invoke('users:remove', { id }),
   },
 
   // Config

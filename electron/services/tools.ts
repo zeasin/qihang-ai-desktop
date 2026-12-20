@@ -364,7 +364,7 @@ async function createTicketTool({ title, content, handler, type, source, project
   // 通知口径与 ticket-flow 一致：处理人匹配到节点档案且有 webhook 才定向通知
   let notify = '承诺时间到点会自动提醒。';
   if (form['处理人']) {
-    const node = db.qOne('SELECT webhook_url FROM ticket_handlers WHERE name = ? AND enabled = 1', form['处理人']);
+    const node = db.qOne('SELECT webhook_url FROM app_users WHERE name = ? AND enabled = 1', form['处理人']);
     notify = node && node.webhook_url
       ? '已按处理人触发飞书指派通知。'
       : '处理人没匹配到节点档案/webhook，走全局兜底 webhook（未配置则不通知）。';

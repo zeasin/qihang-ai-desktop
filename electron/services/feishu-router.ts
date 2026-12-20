@@ -392,7 +392,7 @@ export function buildProjectChoiceText(projects: any[], hint = ''): string {
     hint ? `\n${hint}` : '',
     `\n${lines.join('\n')}`,
     `\n直接回复序号（如「2」或「/项目 2」）即可指派；也可以写项目名（如「/项目 笔记库」）。`,
-    `选中的项目会成为本会话的默认上下文，下一条消息默认带出它（仍会让你确认一次）。`,
+    `选中的项目会成为本会话的默认上下文，后续消息会直接带着它执行，不用每次再选。`,
     `只对这一条生效请写「[笔记库：项目名]」。`,
   ].join('\n');
 }
@@ -508,53 +508,86 @@ export function clearPendingFollowup(chatId: string): void {
 // 工作台主人本人发的——提示词据此告诉模型「我」指谁：主人问「我今天做了什么」按主人本人的
 // 记录答；别人问则按对方本人的记录答，查不到如实说，不把主人的个人记录说成对方的。
 
+export interface FeishuMemberIdentity {
+  id?: number;
+  name: string;
+  role?: string;
+}
+
 export interface FeishuAsker {
   openId: string;
-  /** 命中设置页配置的 open_id → 工作台主人本人 */
+  /** 工作台管理员 / 旧版主人本人 */
   isOwner: boolean;
-  /** 已知姓名（卡片回调 / 群成员名单带出），未知为空串 */
+  /** 已知姓名（统一用户表里的姓名优先，其次卡片回调 / 群成员名单带出的飞书昵称） */
   name: string;
   /** 来自私聊还是群聊 */
   channel: 'p2p' | 'group';
-  /** 设置页是否配置了主人 open_id（没配时谁都无法被认出） */
+  /** 是否匹配到已登记且启用的用户（旧版未传 member 时退化为「是否配置了主人 open_id」） */
   ownerConfigured: boolean;
+  /** 统一用户表匹配结果：true=已登记启用用户；false=未登记/已停用；undefined=旧调用未传 member */
+  registered?: boolean;
+  /** 统一用户表中的用户 id / 角色（registered=true 时存在） */
+  userId?: number;
+  role?: 'admin' | 'member';
 }
 
 export function resolveFeishuAsker(
   openId: string,
-  opts: { chatType?: string; ownerOpenId?: string; name?: string } = {},
+  opts: { chatType?: string; ownerOpenId?: string; name?: string; member?: FeishuMemberIdentity | null } = {},
 ): FeishuAsker {
   const id = String(openId || '').trim();
+  const hasMemberArg = opts.member !== undefined;
+  const m = opts.member || null;
   const owner = String(opts.ownerOpenId || '').trim();
+  const legacyOwner = !!owner && id === owner;
+  const role: 'admin' | 'member' | undefined = m ? (String(m.role || '') === 'admin' ? 'admin' : 'member') : undefined;
   return {
     openId: id,
-    isOwner: !!owner && id === owner,
-    name: String(opts.name || '').trim(),
+    isOwner: m ? role === 'admin' : legacyOwner,
+    name: (m && String(m.name || '').trim()) || String(opts.name || '').trim(),
     channel: opts.chatType === 'group' ? 'group' : 'p2p',
-    ownerConfigured: !!owner,
+    ownerConfigured: m ? true : !!owner,
+    registered: hasMemberArg ? !!m : undefined,
+    userId: m && m.id !== undefined ? m.id : undefined,
+    role,
   };
 }
 
 /**
- * 访问闸门：设置页没有配置工作台主人的 open_id 时，机器人认不出任何人，
- * 一律拒绝在飞书里执行查询 / 派活，避免把知识库与项目信息泄露给任意发消息的人。
+ * 访问闸门：飞书 Bot 只允许统一用户表里已登记且启用的用户使用；
+ * 未登记 / 已停用的人一律拒绝，避免泄露知识库、项目与工单信息。
+ * （旧调用未传 member 时按 ownerConfigured 判断，兼容旧测试与旧逻辑）
  */
 export function isFeishuAccessAllowed(asker: FeishuAsker): boolean {
+  if (asker.registered !== undefined) return asker.registered;
   return asker.ownerConfigured;
 }
 
 /** 日志用的一行描述 */
 export function describeFeishuAsker(asker: FeishuAsker): string {
+  const ch = asker.channel === 'group' ? '群聊' : '私聊';
+  if (asker.registered === false) return `${asker.name || asker.openId || '(未知)'}｜${ch}｜未登记用户（已拒绝）`;
+  if (asker.registered === true) {
+    return `${asker.name || asker.openId || '(未知)'}｜${ch}｜已登记用户（${asker.role === 'admin' ? '管理员' : '成员'}）`;
+  }
   const role = asker.isOwner
     ? '工作台主人本人'
     : (asker.ownerConfigured ? '其他飞书用户' : '未配置主人 open_id，无法判断身份');
-  return `${asker.name || asker.openId || '(未知)'}｜${asker.channel === 'group' ? '群聊' : '私聊'}｜${role}`;
+  return `${asker.name || asker.openId || '(未知)'}｜${ch}｜${role}`;
 }
 
 /** 提示词里的「提问人」段：告诉模型这句话是谁说的、「我」指谁 */
 export function buildAskerNote(asker: FeishuAsker): string {
   const from = asker.channel === 'group' ? '群聊里 @ 机器人' : '飞书私聊';
   const who = asker.name ? `「${asker.name}」` : '';
+  if (asker.registered === true) {
+    const roleLabel = asker.role === 'admin' ? '管理员' : '成员';
+    const name = asker.name || asker.openId;
+    return [
+      `【提问人】这句话是已登记用户「${name}」发来的（${from}，角色：${roleLabel}），不是转述。`,
+      `问题里的「我 / 我今天做了什么」指该用户本人：按该用户本人（工单处理人 / 新建人对应「${name}」）的记录回答，不要把其他用户或管理员的个人记录当成对方的。`,
+    ].join('\n');
+  }
   if (asker.isOwner) {
     return [
       `【提问人】这句话是工作台主人本人发来的（${from}），不是转述。`,

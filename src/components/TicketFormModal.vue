@@ -63,8 +63,8 @@
             <input v-model="form.新建人" class="form-control" type="text" placeholder="谁提的">
           </div>
           <div class="form-group">
-            <label>处理人 <em class="hint" title="与「处理人节点」同名即触发 webhook 通知">同名触发通知</em></label>
-            <input v-model="form.处理人" class="form-control" type="text" list="handlerNames" placeholder="谁跟进" title="与「处理人节点」同名即触发 webhook 通知">
+            <label>处理人 <em class="hint" title="来自「设置 → 移动端 → 用户管理」；该用户配了通知 Webhook 会触发指派通知">用户列表</em></label>
+            <input v-model="form.处理人" class="form-control" type="text" list="handlerNames" placeholder="谁跟进" title="从用户中选择；配了 Webhook 的用户会收到指派通知">
             <datalist id="handlerNames">
               <option v-for="h in handlers" :key="h.id" :value="h.name">{{ h.webhook_url ? '已配通知' : '未配通知' }}</option>
             </datalist>
