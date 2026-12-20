@@ -50,7 +50,7 @@ import { getSearchConfig, saveSearchConfig, webSearch } from './services/search'
 import * as backup from './services/backup';
 import * as feishu from './services/feishu';
 import * as workspace from './services/workspace';
-import { resolveFeishuTarget, bindChatToProject, buildProjectChoiceText, stashPendingBody, takePendingBody, markAskedChoice, isAwaitingChoice, clearAskedChoice, buildProjectButtons, boundProjectId, needsProjectChoice, stashPendingFollowup, peekPendingFollowup, clearPendingFollowup, resolveFeishuAsker, buildAskerNote, describeFeishuAsker } from './services/feishu-router';
+import { resolveFeishuTarget, listRoutingProjects, bindChatToProject, buildProjectChoiceText, stashPendingBody, takePendingBody, markAskedChoice, isAwaitingChoice, clearAskedChoice, buildProjectButtons, boundProjectId, needsProjectChoice, stashPendingFollowup, peekPendingFollowup, clearPendingFollowup, resolveFeishuAsker, buildAskerNote, describeFeishuAsker, buildFeishuAckText } from './services/feishu-router';
 import * as scheduler from './services/scheduler';
 import { registerTicketLink } from './services/ticket-link';
 import * as tracker from './services/ticket-tracker';
@@ -65,7 +65,7 @@ import { startRadarDigest, backfillSummaries, requestDigest, requestDigestForce,
 import { getWeekly } from './radar/radar-weekly';
 import { resumeCards, distillProjectsManual } from './radar/radar-project-memory';
 import { saveResultToNote } from './services/note-output';
-import { ensureNoteLayout, getDefaultNoteRoot, getNoteLibrary } from './radar/note-layout';
+import { ensureNoteLayout, getDefaultNoteRoot, getNoteLibrary, migrateNoteLibraryFromProjects } from './radar/note-layout';
 import { runNoteImport, ensureSessionWatch, startNoteImport, findSummaryNoteFile, reportSessionGap } from './radar/note-import';
 import { hasSummaryNotesDir, summariesFromNotes, summaryDateCountsFromNotes, findSummaryNote } from './radar/note-summaries';
 import { upgradeLegacySummaryNotes } from './radar/note-upgrade';
@@ -373,6 +373,17 @@ function sendToRenderer(channel, data) {
 // 显式指令 > 行内标记 > 开头项目名 > 会话绑定 > 单一项目 > 询问用户。
 // 多项目且无线索时返回 needChoice，绝不静默落到默认项目。
 
+/** 按 id 找项目：工作区 / 历史项目行优先；找不到时匹配单笔记库的合成 id（笔记库已脱离 prj_projects） */
+function projectOrNoteLib(id: any): any {
+  if (id === null || id === undefined || id === '') return null;
+  const n = Number(id);
+  if (!Number.isFinite(n)) return null;
+  const row = db.project.get(n);
+  if (row) return row;
+  const lib = getNoteLibrary();
+  return lib && Number(lib.id) === n ? { ...lib, is_default: 1 } : null;
+}
+
 /** 工单记录指令 → 确定性写入"项目工单"数据集（不经过 AI，保证落库） */
 function parseWorkOrderRecord(text: string) {
   const m = text.match(/帮我记录\s*[：:]\s*([^\s，。；;]+?)(?:项目)?(工单|需求|BUG|bug)/)
@@ -455,7 +466,7 @@ feishu.setCardActionHandler(async (action: any) => {
     // 「1. 项目名」/「就用当前项目」按钮：按项目 id 派活
     if (v.act === 'pick_project') {
       const pid = Number(v.pid);
-      const proj = Number.isFinite(pid) ? db.project.get(pid) : null;
+      const proj = Number.isFinite(pid) ? projectOrNoteLib(pid) : null;
       if (!proj) {
         logger.warn('[Feishu] Card action: unknown project id %s', v.pid);
         return { toast: { type: 'error', content: '该项目不存在或已删除，请重新选择' } };
@@ -509,6 +520,9 @@ const feishuMessageHandler = async (msg) => {
     name: feishu.getSenderName(msg.sender),
   });
   const askerNote = buildAskerNote(asker);
+  // 接单回复里的称呼：主人优先用设置页配置的称呼，其次飞书昵称，未配置时回落「用户」
+  const ownerName = String(appConfig.getConfig('feishuOwnerName') || '').trim();
+  const ackName = (asker.isOwner && ownerName) || asker.name || '';
   logger.info('[Feishu] 提问人: %s', describeFeishuAsker(asker));
 
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -565,7 +579,7 @@ const feishuMessageHandler = async (msg) => {
         },
       });
       if (ok) {
-        feishu.replyCard(msg, '已接单，执行中…', '🤖 启航AI');
+        feishu.replyCard(msg, buildFeishuAckText({ name: ackName }), '🤖 启航AI');
       } else {
         feishuRunningSessions.delete(sid);
         feishu.replyCard(msg, '找不到可继续的对话，请重新发一条消息。', '⚠️ 无对话');
@@ -648,7 +662,7 @@ const feishuMessageHandler = async (msg) => {
           onDone: (text, meta) => {
             feishuRunningSessions.delete(followupSid);
             emitChatEvent('chat:done', { sessionId: followupSid });
-            const followProj: any = followSession.project_id ? db.project.get(Number(followSession.project_id)) : null;
+            const followProj: any = followSession.project_id ? projectOrNoteLib(followSession.project_id) : null;
             sendFeishuResultCard(msg, text || '', { incomplete: meta?.incomplete, sid: followupSid, projectName: followProj ? followProj.name : '' });
           },
           onError: (err) => {
@@ -665,7 +679,7 @@ const feishuMessageHandler = async (msg) => {
         }
         // 续聊成功 → 刷新滑动的 30 分钟窗口，接下来这条会话里可以继续直接追问
         stashPendingFollowup(msg.chatId, followupSid);
-        feishu.replyCard(msg, '已接上原对话，执行中…', '🤖 启航AI');
+        feishu.replyCard(msg, buildFeishuAckText({ name: ackName }), '🤖 启航AI');
         return;
       }
     }
@@ -673,25 +687,33 @@ const feishuMessageHandler = async (msg) => {
     // ===== 项目路由：统一走 feishu-router；多项目且无线索时先问，绝不静默落默认项目 =====
     // awaitingChoice：机器人刚问过「落哪个项目」→ 允许只回一个裸数字
     const awaitingChoice = isAwaitingChoice(msg.chatId);
-    const target = resolveFeishuTarget({ text: msg.text, chatId: msg.chatId, chatType: msg.chatType, db, awaitingChoice });
-    const allProjects = db.project.list();
+    // 未指定项目时的默认目标 = 单笔记库（config.notesDir）→ 知识库 / 笔记库问答，不再弹项目选择卡片
+    const noteLib = getNoteLibrary();
+    const defaultProject = noteLib ? { id: noteLib.id, name: noteLib.name, dir: noteLib.dir, type: 'note', is_default: 1 } : null;
+    const target = resolveFeishuTarget({ text: msg.text, chatId: msg.chatId, chatType: msg.chatType, db, awaitingChoice, defaultProject: defaultProject || undefined });
+    // 候选 = 笔记库类项目 + 已登记的工作区（type='code'，真实代码目录）；只用于「/项目」显式选项目时的卡片
+    const allProjects = listRoutingProjects(db);
 
-    if (!allProjects.length) {
+    if (!allProjects.length && !defaultProject) {
       feishu.replyCard(msg, '⚠️ 请先在「设置 → 项目」中添加项目目录，配置完成后即可通过飞书派活。', '⚠️ 项目未配置');
       return;
     }
 
     if (needsProjectChoice(target, allProjects.length)) {
-      // 统一先问：正文暂存 → 用户点按钮或回序号 → 自动执行挂起的那条消息。
-      // 会话绑定不再静默执行，而是变成卡片上的默认选项「就用当前项目」。
-      // 注意措辞不是「继续对话」：点它只是沿用绑定的项目执行本条消息，仍会新开会话；
-      // 真正接着原会话聊的是结果卡片的「💬 接着问」按钮（continue_task）。
+      // 只有 /项目 没写项目名（或项目名认不出来）才走到这里：正文暂存 → 用户点按钮或回序号 → 自动执行挂起的那条消息。
+      // 普通提问（未点名项目）在路由层已默认落笔记库 / 知识库问答，不会弹卡片。
+      // 会话绑定变成卡片上的默认选项「就用当前项目」；真正接着原会话聊的是结果卡片的「💬 接着问」按钮（continue_task）。
+      if (!allProjects.length) {
+        // 没有可选项目（只有默认笔记库）：直接按默认问答执行，不再问
+        feishu.replyCard(msg, '当前没有可切换的项目，普通提问会默认走笔记库 / 知识库问答；需要指定项目请先在「项目」页登记工作区。', '📂 没有可选项目');
+        return;
+      }
       const pendingBody = String(target.cleanText || '').trim();
       // 图片消息（可能没有正文）也要挂起：用户选定项目后图片才能跟着执行
       if ((pendingBody || msgImages.length) && !/^\d{1,4}$/.test(pendingBody)) stashPendingBody(msg.chatId, pendingBody, msgImages);
       markAskedChoice(msg.chatId);
       const boundId = boundProjectId(db, msg.chatId);
-      const boundProj = boundId ? db.project.get(boundId) : null;
+      const boundProj = boundId ? projectOrNoteLib(boundId) : null;
       const hint = boundProj
         ? `继续用当前会话的项目「${boundProj.name}」，还是换一个？`
         : (target.isCommand ? '' : '这条消息里没有识别出项目，为避免落错地方，需要你指定一下：');
@@ -707,7 +729,14 @@ const feishuMessageHandler = async (msg) => {
 
     const feishuProject = target.project;
     const feishuProjectId = feishuProject.id;
-    const projectDir = String(feishuProject.dir || '');
+    // 工作区（type='code'）：在真实代码目录里跑 pi——工作目录取本机存在的目录（跨设备路径以本机为准），
+    // 提示词走项目口径（项目身份 + 项目记忆 / 蒸馏档案 / 未完结工单），与桌面「项目对话」同一套
+    const feishuWs = feishuProject.type === 'code' ? workspace.resolveChatProject(feishuProjectId) : null;
+    if (feishuWs && (!feishuWs.ok || !feishuWs.cwd)) {
+      feishu.replyCard(msg, `❌ ${feishuWs.error || '本机没有这个项目的目录，无法派活'}`, '⚠️ 项目目录不可用');
+      return;
+    }
+    const projectDir = feishuWs && feishuWs.ok && feishuWs.cwd ? feishuWs.cwd : String(feishuProject.dir || '');
     clearAskedChoice(msg.chatId);   // 项目已确定，不再处于「等待选择」状态
 
     // 正文：命令里带了正文就用它；只给了「/项目 N」则执行上一条被挂起的消息（含随行图片）
@@ -736,12 +765,13 @@ const feishuMessageHandler = async (msg) => {
       logger.info('[Feishu] session bound: chatId=%s project=%s', msg.chatId, feishuProject.name);
     }
 
-    feishu.replyMessage(msg, `已接单（项目：${feishuProject.name}），执行中…`);
+    feishu.replyMessage(msg, buildFeishuAckText({ name: ackName }));
 
     // 会话化（2026-10-31）：飞书消息不再落 plan_tasks，直接落纯会话（source='feishu'），
     // 对话页合并展示并带「飞书」徽标；任务页从此只保留后台调度任务。
     const sessionId = 'feishu_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
-    db.chat.createSession(sessionId, feishuProjectId, bodyText.slice(0, 30), 'kb', 'pi', 'feishu', msg.chatId || '');
+    // 工作区派活记成 mode='project'：会话挂在工作区上，并入项目页时间线，在对话页 / 项目页都能续聊
+    db.chat.createSession(sessionId, feishuProjectId, bodyText.slice(0, 30), feishuWs ? 'project' : 'kb', 'pi', 'feishu', msg.chatId || '');
     db.chat.addMessage(sessionId, 'user', bodyText, 'general', turnImages.length ? turnImages : undefined);
     feishuRunningSessions.add(sessionId);
     activeSessionId = sessionId;
@@ -751,12 +781,19 @@ const feishuMessageHandler = async (msg) => {
       ? '\n\n【记录要求】用户要求"记录/登记/新建 工单/需求/BUG"时，必须调用 insert_dataset_record 工具写入"项目工单"数据集（字段：项目、端、详细、优先级；一条工单一条记录），不要只写入笔记文件。'
       : '';
     // 检索由 agent 自己跑：用 bash（rg/find/grep）搜、用 read 读，直接对着项目目录操作。
-    // 提示词骨架与「继续」/后台任务追问共用一份口径（task-runner.buildKbPrompt）。
-    const prompt = buildKbPrompt(feishuProject.name, projectDir, bodyText, undefined, askerNote) + recordHint;
+    // 笔记库项目走 buildKbPrompt；工作区走项目口径 buildProjectPrompt（与桌面项目对话同一份）。
+    const prompt = feishuWs && feishuWs.workspace
+      ? workspace.buildProjectPrompt(feishuWs.workspace, bodyText, projectDir, askerNote)
+      : buildKbPrompt(feishuProject.name, projectDir, bodyText, undefined, askerNote) + recordHint;
     const toolDefs: any[] = [];
     // 数据集工具按目标项目目录绑定、cwd 也用目标项目目录，两者必须与落库的 project_id 同源，
     // 否则会出现「会话记在项目 B、AI 却读写项目 A 目录」的跨项目错位。
     toolDefs.push(...(await buildDataToolDefs(projectDir)));
+    if (feishuWs) {
+      // 工作区派活补齐工单三件套（与桌面项目对话同一口径）
+      const { buildTicketToolDefs } = require('./services/tools');
+      toolDefs.push(...(await buildTicketToolDefs()));
+    }
     // 同步广播 chat:* 事件：对话页按 sessionId 消费这组事件，
     // 飞书轮次在软件内实时流式可见（列表 ⏳、气泡滚动），无需任何 UI 专项代码。
     emitChatEvent('chat:status', { sessionId, text: `已接单（项目：${feishuProject.name}）` });
@@ -815,16 +852,20 @@ function startFeishu(configData) {
 
 // --- Knowledge Base（单笔记库：唯一根目录 config.notesDir） ---
 
-/** 启动迁移（幂等）：旧版多笔记库只保留默认笔记库目录，写入 config.notesDir 作为唯一根目录 */
+/** 启动迁移（幂等）：
+ *  ① 旧版多笔记库只保留默认笔记库目录，写入 config.notesDir 作为唯一根目录；
+ *  ② 笔记库脱离 prj_projects：库身份落 config，删除旧 note 项目行（prj_projects 只留给工作区）。 */
 function ensureNotesLibraryMigration() {
-  if (appConfig.getNotesDir()) return;
-  try {
-    const legacy = (db.project.getDefault() || (db.project.list('note') as any[])[0]) as any;
-    if (legacy && legacy.dir && fs.existsSync(legacy.dir)) {
-      appConfig.setNotesDir(String(legacy.dir));
-      logger.info('[Kb] 单笔记库迁移：沿用原默认笔记库目录 %s', legacy.dir);
-    }
-  } catch (e: any) { logger.warn('[Kb] 单笔记库迁移失败: %s', e?.message || e); }
+  if (!appConfig.getNotesDir()) {
+    try {
+      const legacy = (db.project.getDefault() || (db.project.list('note') as any[])[0]) as any;
+      if (legacy && legacy.dir && fs.existsSync(legacy.dir)) {
+        appConfig.setNotesDir(String(legacy.dir));
+        logger.info('[Kb] 单笔记库迁移：沿用原默认笔记库目录 %s', legacy.dir);
+      }
+    } catch (e: any) { logger.warn('[Kb] 单笔记库迁移失败: %s', e?.message || e); }
+  }
+  try { migrateNoteLibraryFromProjects(); } catch (e: any) { logger.error('[Kb] 笔记库脱离 prj_projects 迁移失败: %s', e?.message || e); }
 }
 
 /** 切换单笔记库根目录：写入配置、铺布局、重建监听并回填 */
@@ -1353,7 +1394,7 @@ async function runChatTurn(
       // 项目对话：工作目录是真实代码目录，提示词带上项目身份与知识库里已有的记忆 / 档案 / 工单
       turnPrompt = workspace.buildProjectPrompt(wsChat.workspace, question, projectDir);
     } else if (sessionRow && sessionRow.mode === 'kb' && projectDir) {
-      const proj = Number.isFinite(Number(sessionRow.project_id)) ? db.project.get(Number(sessionRow.project_id)) : null;
+      const proj = Number.isFinite(Number(sessionRow.project_id)) ? projectOrNoteLib(sessionRow.project_id) : null;
       turnPrompt = buildKbPrompt((proj && proj.name) || '', projectDir, question);
     }
     // 输出到笔记库：要求直接输出可落盘的最终成果（系统负责写盘，模型不必再自己建文件）
@@ -1979,17 +2020,34 @@ ipcMain.handle('search:test', async () => {
 });
 
 // --- Projects ---
-ipcMain.handle('project:list', (_, { type } = {}) => db.project.list(type));
-ipcMain.handle('project:get', (_, { id }) => db.project.get(id));
+// 笔记库已脱离 prj_projects（单笔记库的唯一正身是 config.notesDir）；prj_projects 只登记工作区（type='code'）。
+// 旧前端按「项目 = 笔记库」取列表/详情时，返回合成的单笔记库对象以保持兼容。
+ipcMain.handle('project:list', (_, { type } = {}) => {
+  if (type) return db.project.list(type);
+  const lib = getNoteLibrary();
+  return lib ? [{ ...lib, is_default: 1, isDefault: true }] : [];
+});
+ipcMain.handle('project:get', (_, { id }) => {
+  const row = db.project.get(id);
+  if (row) return row;
+  const lib = getNoteLibrary();
+  return lib && Number(lib.id) === Number(id) ? { ...lib, is_default: 1 } : null;
+});
 ipcMain.handle('project:add', (_, { name, type, dir, description, defaultBranch }) => {
-  const result = db.project.add(name, type || 'note', dir, description, defaultBranch);
+  const t = type || 'note';
+  // 笔记库不再写入 prj_projects：单笔记库请在「设置 → 笔记库」更换目录
+  if (t !== 'code') return { ok: false, error: '笔记库请在设置页更换目录；项目表只登记项目工作区' };
+  const result = db.project.add(name, t, dir, description, defaultBranch);
   return result;
 });
 ipcMain.handle('project:update', (_, { id, data }) => {
   db.project.update(id, data);
 });
 ipcMain.handle('project:delete', (_, { id }) => {
-  db.project.remove(id);
+  // 只允许解除工作区登记（走 removeWorkspace 语义）；旧的 delete-all 会连会话和消息一起删，
+  // 若按合成笔记库 id 传入会误删历史笔记会话，这里直接拦住
+  const row = db.project.get(Number(id));
+  if (row && row.type === 'code') db.project.removeWorkspace(Number(id));
 });
 
 // --- 项目（工作区）：「项目」一级模块的登记簿与只读聚合（services/workspace.ts） ---
@@ -2275,6 +2333,14 @@ ipcMain.handle('feishu:bot:save', (_, { app_id, app_secret, model, owner_open_id
   return { ok: true };
 });
 // 最近发过消息 / 点过卡片按钮的飞书用户：设置页选「我的 open_id」用
+// 设置页「用户身份」：保存我的飞书 open_id 与称呼（不依赖 Bot 凭据，单独保存立即生效）
+ipcMain.handle('feishu:identity:save', (_, { open_id, name }) => {
+  const openId = String(open_id || '').trim();
+  const displayName = String(name || '').trim();
+  appConfig.saveConfig({ feishuOwnerOpenId: openId, feishuOwnerName: displayName });
+  logger.info('[Feishu] 用户身份已保存：open_id=%s 称呼=%s', openId || '(空)', displayName || '(空)');
+  return { ok: true };
+});
 ipcMain.handle('feishu:recentSenders', () => feishu.listRecentSenders());
 ipcMain.handle('feishu:connection', () => feishu.getConnectionInfo());
 // 接收权限自检：连接通不代表私聊 / 群 @ 消息都能收到，缺权限在这里直接说明
@@ -2316,6 +2382,7 @@ ipcMain.handle('config:get', () => {
     feishuAppSecret: appConfig.getConfig('feishuAppSecret') || '',
     feishuModel: appConfig.getConfig('feishuModel') || '',
     feishuOwnerOpenId: appConfig.getConfig('feishuOwnerOpenId') || '',
+    feishuOwnerName: appConfig.getConfig('feishuOwnerName') || '',
     agentRadarEnabled: appConfig.getConfig('agentRadarEnabled') || '0',
     agentRadarIntervalMs: appConfig.getConfig('agentRadarIntervalMs') || '60000',
     agentRadarMonitorMs: appConfig.getConfig('agentRadarMonitorMs') || '3000',

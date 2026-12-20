@@ -266,6 +266,7 @@ interface ElectronAPI {
     send: (message: string) => Promise<{ ok: boolean; error?: string }>;
     saveBot: (appId: string, appSecret: string, model?: string, ownerOpenId?: string) => Promise<{ ok: boolean }>;
     testBot: (appId: string, appSecret: string) => Promise<{ ok: boolean; botName?: string; error?: string }>;
+    saveIdentity: (openId: string, name?: string) => Promise<{ ok: boolean }>;
     recentSenders: () => Promise<FeishuSender[]>;
     connection: () => Promise<FeishuConnInfo>;
     scopeCheck: () => Promise<FeishuScopeCheck>;

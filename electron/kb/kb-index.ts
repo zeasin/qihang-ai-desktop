@@ -400,36 +400,39 @@ export interface NoteHit { absPath: string; project: string; rel: string; title:
  * 笔记全文检索。
  * ≥3 字符走 FTS5 trigram MATCH + bm25 排序 + snippet 摘录；过短降级为标题 LIKE（mtime 排序）。
  */
+/** 当前笔记库名称（单笔记库：结果里的 project 字段统一给库名，不再 JOIN prj_projects） */
+function noteLibName(): string {
+  try { return getNoteLibrary()?.name || ''; } catch { return ''; }
+}
+
 export function searchNotes(query: string, limit = 10): { hits: NoteHit[]; mode: 'fts' | 'title-like' } {
   const queryStr = String(query || '').trim();
   if (!queryStr) return { hits: [], mode: 'fts' };
+  const libName = noteLibName();
   const terms = buildMatchTerms(queryStr);
   const sql = `
     SELECT d.abs_path AS absPath, d.rel_path AS rel, d.title AS title, d.mtime_ms AS mtimeMs,
-           COALESCE(p.name, '') AS project,
            snippet(kb_note_fts, 0, '『', '』', '…', 14) AS snippet,
            bm25(kb_note_fts) AS score
       FROM kb_note_fts
       JOIN kb_note_docs d ON d.abs_path = kb_note_fts.abs_path
-      LEFT JOIN prj_projects p ON p.id = d.project_id
      WHERE kb_note_fts MATCH ?
      ORDER BY score
      LIMIT ?`;
   if (terms.length) {
     const rows = db.q(sql, terms.join(' OR '), limit) as any[];
-    return { hits: rows.map((r) => ({ absPath: r.absPath, project: r.project, rel: r.rel, title: r.title, snippet: r.snippet || '', mtimeMs: Number(r.mtimeMs) || 0, score: Number(r.score) || 0 })), mode: 'fts' };
+    return { hits: rows.map((r) => ({ absPath: r.absPath, project: libName, rel: r.rel, title: r.title, snippet: r.snippet || '', mtimeMs: Number(r.mtimeMs) || 0, score: Number(r.score) || 0 })), mode: 'fts' };
   }
   // 短词（如单字）降级：只匹配标题，正文不搜
   const esc = queryStr.replace(/[\\%_]/g, (c) => '\\' + c);
   const rows = db.q(`
     SELECT d.abs_path AS absPath, d.rel_path AS rel, d.title AS title, d.mtime_ms AS mtimeMs,
-           COALESCE(p.name, '') AS project, '' AS snippet, 0 AS score
+           '' AS snippet, 0 AS score
       FROM kb_note_docs d
-      LEFT JOIN prj_projects p ON p.id = d.project_id
      WHERE d.title LIKE ? ESCAPE '\\'
      ORDER BY d.mtime_ms DESC
      LIMIT ?`, `%${esc}%`, limit) as any[];
-  return { hits: rows.map((r) => ({ absPath: r.absPath, project: r.project, rel: r.rel, title: r.title, snippet: r.snippet || '', mtimeMs: Number(r.mtimeMs) || 0, score: Number(r.score) || 0 })), mode: 'title-like' };
+  return { hits: rows.map((r) => ({ absPath: r.absPath, project: libName, rel: r.rel, title: r.title, snippet: r.snippet || '', mtimeMs: Number(r.mtimeMs) || 0, score: Number(r.score) || 0 })), mode: 'title-like' };
 }
 
 /** 笔记库列表（单笔记库：返回唯一库及已索引篇数） */
@@ -488,7 +491,8 @@ export function searchNotesScoped(opts: { keywords?: string[]; scope?: NoteSearc
   const tailSql = tail.length ? 'AND ' + tail.join(' AND ') : '';
   const tailParams = excludes.map((p) => escLike(p) + '%');
   const out = new Map<string, NoteHit & { hits: number }>();
-  const cols = `d.abs_path AS absPath, d.rel_path AS rel, d.title AS title, d.mtime_ms AS mtimeMs, COALESCE(p.name, '') AS project`;
+  const libName = noteLibName();
+  const cols = `d.abs_path AS absPath, d.rel_path AS rel, d.title AS title, d.mtime_ms AS mtimeMs`;
   const hasKw = (text: string) => kws.some((k) => text.toLowerCase().includes(k.toLowerCase()));
   // ① FTS5 trigram：≥3 字的关键词 / 项目名，一条查询（关键词之间 OR，与项目之间 AND）。
   //    关键词模式下必须有长词才走 FTS：只拿项目名查会把「提到项目但不含关键词」的笔记混进结果
@@ -507,7 +511,6 @@ export function searchNotesScoped(opts: { keywords?: string[]; scope?: NoteSearc
         SELECT ${cols}, ${snippetCol}, bm25(kb_note_fts) AS score
         FROM kb_note_fts
         JOIN kb_note_docs d ON d.abs_path = kb_note_fts.abs_path
-        LEFT JOIN prj_projects p ON p.id = d.project_id
         WHERE kb_note_fts MATCH ? ${tailSql}
         ORDER BY score LIMIT ?`, expr, ...tailParams, lim * 2) as any[];
       for (const r of rows) {
@@ -522,7 +525,7 @@ export function searchNotesScoped(opts: { keywords?: string[]; scope?: NoteSearc
           snippet = snippetAround(String(r.body || ''), [], 0, 220);
         }
         out.set(r.absPath, {
-          absPath: r.absPath, project: r.project, rel: r.rel, title: r.title, snippet,
+          absPath: r.absPath, project: libName, rel: r.rel, title: r.title, snippet,
           mtimeMs: Number(r.mtimeMs) || 0, score: Number(r.score) || 0,
           hits: kws.filter((k) => `${r.title}\n${snippet}`.toLowerCase().includes(k.toLowerCase())).length,
         });
@@ -543,14 +546,13 @@ export function searchNotesScoped(opts: { keywords?: string[]; scope?: NoteSearc
         SELECT ${cols}, kb_note_fts.content AS body
         FROM kb_note_fts
         JOIN kb_note_docs d ON d.abs_path = kb_note_fts.abs_path
-        LEFT JOIN prj_projects p ON p.id = d.project_id
         WHERE (${kwLikes.join(' OR ')})${prjLikes.length ? ' AND (' + prjLikes.join(' OR ') + ')' : ''} ${tailSql}
         ORDER BY ${NOTE_TIME_SQL} DESC LIMIT ?`, ...params, ...tailParams, lim * 2) as any[];
       for (const r of rows) {
         if (out.has(r.absPath)) continue;
         const body = String(r.body || '');
         out.set(r.absPath, {
-          absPath: r.absPath, project: r.project, rel: r.rel, title: r.title, snippet: snippetAround(body, kws),
+          absPath: r.absPath, project: libName, rel: r.rel, title: r.title, snippet: snippetAround(body, kws),
           mtimeMs: Number(r.mtimeMs) || 0, score: 0,
           hits: kws.filter((k) => body.toLowerCase().includes(k.toLowerCase())).length,
         });

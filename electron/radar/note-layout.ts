@@ -65,7 +65,10 @@ export function getDefaultNoteRoot(): string | null {
 
 /**
  * 单笔记库的「库」信息（兼容旧接口形状：id/name/dir/isDefault）。
- * 不依赖多库列表：根目录取 config.notesDir；旧项目 id 仅用于历史索引行 project_id 关联，找不到则 0。
+ * 2026-12-20 起笔记库彻底脱离 prj_projects：身份（id / 名称 / ignore 规则）落在 config.json
+ * （notesLibraryId / notesLibraryName / notesLibraryIgnoreDirs / notesLibraryIgnoreFiles），
+ * 旧版安装里仍存在的 note 项目行只作为迁移前的兜底读取；都没有时 id 为 0、名称取目录名。
+ * id 仅作历史索引行 / 会话行的 project_id 关联用（单库恒定不变）。
  */
 export function getNoteLibrary(): { id: number; name: string; dir: string; isDefault: boolean; type: string; ignore_dirs: string; ignore_files: string } | null {
   const root = getDefaultNoteRoot();
@@ -74,15 +77,60 @@ export function getNoteLibrary(): { id: number; name: string; dir: string; isDef
   try {
     legacy = (db.project.list('note') as any[]).find((p) => p && p.dir && path.resolve(String(p.dir)) === root) || null;
   } catch { /* 忽略 */ }
+  const cfgId = Math.trunc(Number(appConfig.getConfig('notesLibraryId')) || 0);
+  const cfgName = appConfig.getConfig('notesLibraryName');
   return {
-    id: legacy ? Number(legacy.id) || 0 : 0,
-    name: legacy?.name ? String(legacy.name) : (path.basename(root) || '笔记库'),
+    id: cfgId > 0 ? cfgId : (legacy ? Number(legacy.id) || 0 : 0),
+    name: cfgName || (legacy?.name ? String(legacy.name) : (path.basename(root) || '笔记库')),
     dir: root,
     isDefault: true,
     type: 'note',
-    ignore_dirs: legacy?.ignore_dirs || '',
-    ignore_files: legacy?.ignore_files || '',
+    ignore_dirs: appConfig.getConfig('notesLibraryIgnoreDirs') || legacy?.ignore_dirs || '',
+    ignore_files: appConfig.getConfig('notesLibraryIgnoreFiles') || legacy?.ignore_files || '',
   };
+}
+
+/**
+ * 笔记库脱离 prj_projects（2026-12-20，幂等）：
+ *   - 旧版把「笔记库」当成 prj_projects 里 type='note' 的一行；单笔记库改造后它的正身是 config.notesDir，
+ *     这里把那一行的身份（id / 名称 / ignore 规则）落到 config，再把全部 note 行从 prj_projects 删除；
+ *     历史会话 / 任务的 project_id 仍指向这个 id，所以 id 要写进 notesLibraryId 保留下来。
+ *   - kb_note_docs 的 project_id 统一指向当前库 id（单笔记库只有一份文档索引）。
+ * 没有旧 note 行时什么都不删，返回 removed=0。
+ */
+export function migrateNoteLibraryFromProjects(): { removed: number; id: number; name: string } {
+  let rows: any[] = [];
+  try {
+    rows = db.q("SELECT * FROM prj_projects WHERE IFNULL(type, 'note') <> 'code' ORDER BY is_default DESC, id ASC") as any[];
+  } catch { rows = []; }
+  if (!rows.length) {
+    const lib = getNoteLibrary();
+    return { removed: 0, id: Number(lib?.id) || 0, name: lib?.name || '' };
+  }
+  const notesDir = appConfig.getNotesDir();
+  const byDir = notesDir ? rows.find((r) => r.dir && path.resolve(String(r.dir)) === path.resolve(notesDir)) : null;
+  const pick = byDir || rows.find((r) => r.is_default) || rows[0];
+  const patch: Record<string, unknown> = {};
+  if (!appConfig.getConfig('notesLibraryId') && pick && pick.id) patch.notesLibraryId = String(pick.id);
+  if (!appConfig.getConfig('notesLibraryName')) {
+    const nm = String(pick?.name || '').trim() || (notesDir ? path.basename(notesDir) : '');
+    if (nm) patch.notesLibraryName = nm;
+  }
+  if (!appConfig.getConfig('notesLibraryIgnoreDirs') && pick?.ignore_dirs) patch.notesLibraryIgnoreDirs = String(pick.ignore_dirs);
+  if (!appConfig.getConfig('notesLibraryIgnoreFiles') && pick?.ignore_files) patch.notesLibraryIgnoreFiles = String(pick.ignore_files);
+  if (!notesDir && pick?.dir) patch.notesDir = String(pick.dir);
+  if (Object.keys(patch).length) appConfig.saveConfig(patch);
+  const libId = Math.trunc(Number(appConfig.getConfig('notesLibraryId')) || 0);
+  if (libId > 0) {
+    try { db.run('UPDATE kb_note_docs SET project_id = ? WHERE project_id <> ?', libId, libId); } catch { /* 索引表可能尚未建 */ }
+  }
+  try {
+    db.run("DELETE FROM prj_projects WHERE IFNULL(type, 'note') <> 'code'");
+    logger.info('[NoteLayout] 笔记库已脱离 prj_projects：移除 %d 行旧项目，库 id=%s name=%s', rows.length, libId, appConfig.getConfig('notesLibraryName'));
+  } catch (e: any) {
+    logger.warn('[NoteLayout] 清理旧笔记库项目行失败: %s', e?.message || e);
+  }
+  return { removed: rows.length, id: libId, name: appConfig.getConfig('notesLibraryName') };
 }
 
 /** 布局相对路径 → 笔记库内绝对路径（带越界保护；无笔记库返回 null） */

@@ -232,7 +232,8 @@ function conversationsOf(ws: Workspace): SessionRow[] {
     frozen: 0,
     summary: String(r.last_assistant || ''),
     firstUser: String(r.first_user || ''),
-    origin: 'chat',
+    // 时间线据此显示来源：飞书派活的项目对话带「飞书」标签，桌面项目对话是 'chat'
+    origin: String(r.source || '') === 'feishu' ? 'feishu' : 'chat',
   }) as any);
 }
 
@@ -320,7 +321,7 @@ export function resolveChatProject(projectId: unknown): ProjectChatTarget | null
  * 项目对话的提示词骨架：工作目录、项目身份、知识库里已有的沉淀（项目记忆 / 蒸馏档案 / 未完结工单），
  * 再附用户请求。项目对话的 cwd 是真实代码目录，与笔记库会话的提示词（buildKbPrompt）不是一份口径。
  */
-export function buildProjectPrompt(ws: Workspace, question: string, cwd?: string): string {
+export function buildProjectPrompt(ws: Workspace, question: string, cwd?: string, extraNote?: string): string {
   const workDir = cwd || ws.localDirs[0] || ws.dirs[0] || '';
   const kn = knowledgeOf(ws, memories());
   const root = noteRoot();
@@ -342,9 +343,9 @@ export function buildProjectPrompt(ws: Workspace, question: string, cwd?: string
   lines.push(
     '',
     '完成工作后，在回复末尾用简短中文小结：做了什么 / 改了哪些文件 / 还有什么遗留。',
-    '',
-    `用户请求：${question}`,
   );
+  if (extraNote && String(extraNote).trim()) lines.push('', String(extraNote).trim());
+  lines.push('', `用户请求：${question}`);
   return lines.join('\n');
 }
 

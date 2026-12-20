@@ -192,7 +192,7 @@ function clearAll() {
 }
 
 function openNote(n: any) {
-  if (!n.libId) return;
+  if (n.libId == null) return;
   router.push({ path: '/knowledge/notes', query: { lib: String(n.libId), file: n.rel } });
 }
 function openSession(tool: string, sessionId: string) {

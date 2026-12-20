@@ -354,6 +354,43 @@
         <h2>📱 移动端</h2>
         <div class="text-muted mb-2">手机指挥桌面端：<b>飞书</b>在飞书里 @助手 下发任务、收日报、审批与对话。</div>
 
+        <h3>👤 用户身份（我的飞书账号）</h3>
+        <div class="text-muted mb-2">配置你自己的飞书 open_id 与称呼：机器人据此认出「工作台主人本人」，回复时按称呼问好，涉及「我」的问题按你本人的记录回答。</div>
+        <div class="form-row" style="gap:8px;flex-wrap:wrap;align-items:end;">
+          <div class="form-group" style="flex:1;min-width:200px;">
+            <label style="font-size:12px;">我的称呼（可选）</label>
+            <input v-model="feishuOwnerName" type="text" class="form-control" placeholder="例如：张三；留空用飞书昵称或「用户」">
+          </div>
+          <div class="form-group" style="flex:1;min-width:300px;">
+            <label style="font-size:12px;">我的飞书 open_id（机器人据此认出你）</label>
+            <input v-model="feishuOwnerOpenId" type="text" class="form-control" placeholder="ou_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx">
+          </div>
+          <button class="btn btn-secondary" style="margin-bottom:12px;" @click="loadRecentSenders" :disabled="senderLoading">
+            {{ senderLoading ? '查询中…' : '从最近发消息的人里选' }}
+          </button>
+        </div>
+        <div v-if="feishuSenders.length" style="margin-bottom:6px;">
+          <div v-for="s in feishuSenders" :key="'id-' + s.openId"
+               style="font-size:13px;padding:4px 8px;cursor:pointer;border-radius:6px;display:inline-block;margin:2px 6px 2px 0;border:1px solid var(--border);"
+               :style="feishuOwnerOpenId.trim() === s.openId ? { borderColor: 'var(--primary)', color: 'var(--primary)' } : {}"
+               @click="pickSender(s)">
+            {{ s.name || s.openId }}<span v-if="s.name" class="text-muted"> · {{ s.openId }}</span>
+            <span class="text-muted"> · {{ s.chatType === 'p2p' ? '私聊' : (s.chatType === 'group' ? '群聊' : '点过卡片') }}</span>
+          </div>
+          <div class="text-muted" style="font-size:12px;">点名字即可填入 open_id 与称呼，再点「保存身份」生效。</div>
+        </div>
+        <div class="text-muted" style="font-size:12px;margin-top:4px;">
+          填上后，你的私聊和群里 @ 它的消息都会以「工作台主人本人」的身份交给 AI，「我今天做了什么」这类问题按你本人的记录回答；
+          其他人发来的消息则按对方本人的视角回答，不会把你的个人记录说成是对方的。
+        </div>
+        <div class="flex" style="gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px;">
+          <button class="btn btn-primary" @click="saveFeishuIdentity">保存身份</button>
+          <span class="text-muted" style="font-size:12px;">当前身份：{{ feishuIdentityText }}</span>
+          <span v-if="identityStatus" class="text-muted" :style="{ color: identityStatus.startsWith('✅') ? 'var(--success)' : 'var(--danger)' }">{{ identityStatus }}</span>
+        </div>
+
+        <hr class="mobile-divider">
+
         <h3>🔗 飞书 Webhook（群通知推送）</h3>
         <div class="text-muted mb-2">用于发送通知消息到飞书群（如日报、提醒等）。仅支持发送。</div>
         <div class="form-row" style="gap:8px;flex-wrap:wrap;align-items:end;">
@@ -388,29 +425,6 @@
           </div>
         </div>
         <div class="text-muted" style="font-size:12px;margin-top:4px;">飞书 Bot 的首轮对话与「接着问」都使用这里选择的模型；不选择时跟随 pi 默认模型。</div>
-        <div class="form-row" style="gap:8px;flex-wrap:wrap;align-items:end;margin-top:10px;">
-          <div class="form-group" style="flex:1;min-width:300px;">
-            <label style="font-size:12px;">我的飞书 open_id（机器人据此认出你）</label>
-            <input v-model="feishuOwnerOpenId" type="text" class="form-control" placeholder="ou_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx">
-          </div>
-          <button class="btn btn-secondary" style="margin-bottom:12px;" @click="loadRecentSenders" :disabled="senderLoading">
-            {{ senderLoading ? '查询中…' : '从最近发消息的人里选' }}
-          </button>
-        </div>
-        <div v-if="feishuSenders.length" style="margin-bottom:6px;">
-          <div v-for="s in feishuSenders" :key="s.openId"
-               style="font-size:13px;padding:4px 8px;cursor:pointer;border-radius:6px;display:inline-block;margin:2px 6px 2px 0;border:1px solid var(--border);"
-               :style="feishuOwnerOpenId.trim() === s.openId ? { borderColor: 'var(--primary)', color: 'var(--primary)' } : {}"
-               @click="feishuOwnerOpenId = s.openId">
-            {{ s.name || s.openId }}<span v-if="s.name" class="text-muted"> · {{ s.openId }}</span>
-            <span class="text-muted"> · {{ s.chatType === 'p2p' ? '私聊' : (s.chatType === 'group' ? '群聊' : '点过卡片') }}</span>
-          </div>
-          <div class="text-muted" style="font-size:12px;">点名字即可填入，再点「保存」生效。</div>
-        </div>
-        <div class="text-muted" style="font-size:12px;margin-top:4px;">
-          填上后，你的私聊和群里 @ 它的消息都会以「工作台主人本人」的身份交给 AI，「我今天做了什么」这类问题按你本人的记录回答；
-          其他人发来的消息则按对方本人的视角回答，不会把你的个人记录说成是对方的。
-        </div>
         <div class="flex" style="gap:8px;margin-top:8px;">
           <button class="btn btn-primary" @click="saveFeishuBot">保存</button>
           <button class="btn btn-primary" @click="startFeishuBot">{{ feishuRunning ? '重启 Bot' : '启动 Bot' }}</button>
@@ -932,6 +946,13 @@ const feishuStatus = ref('');
 
 // 「我的飞书 open_id」：机器人据此认出主人本人。open_id 在飞书客户端里无处可查，从最近发送人里点选最省事
 const feishuOwnerOpenId = ref('');
+const feishuOwnerName = ref('');
+const identityStatus = ref('');
+const feishuIdentityText = computed(() => {
+  const id = feishuOwnerOpenId.value.trim();
+  if (!id) return '未配置（机器人认不出你）';
+  return `${feishuOwnerName.value.trim() || '用户'}（${id}）`;
+});
 const feishuSenders = ref<FeishuSender[]>([]);
 const senderLoading = ref(false);
 // 长连接状态：Bot「运行中」不代表连接通着，断开 / 重连要能看出来
@@ -953,6 +974,19 @@ const feishuConnText = computed(() => {
 
 async function loadFeishuConn() {
   try { feishuConn.value = await API.feishu.connection(); } catch { /* ignore */ }
+}
+
+function pickSender(s: FeishuSender) {
+  feishuOwnerOpenId.value = s.openId;
+  if (s.name) feishuOwnerName.value = s.name;
+}
+
+async function saveFeishuIdentity() {
+  try {
+    await API.feishu.saveIdentity(feishuOwnerOpenId.value.trim(), feishuOwnerName.value.trim());
+    identityStatus.value = '✅ 用户身份已保存';
+    setTimeout(() => { if (identityStatus.value.startsWith('✅')) identityStatus.value = ''; }, 3000);
+  } catch (e: any) { identityStatus.value = '❌ ' + (e.message || '保存失败'); }
 }
 
 async function loadRecentSenders() {
@@ -1657,6 +1691,7 @@ async function loadConfig() {
     feishuAppSecret.value = cfg.feishuAppSecret || '';
     feishuModel.value = cfg.feishuModel || '';
     feishuOwnerOpenId.value = cfg.feishuOwnerOpenId || '';
+    feishuOwnerName.value = cfg.feishuOwnerName || '';
     feishuChatId.value = cfg.feishuChatId || '';
     approverEnabled.value = cfg.approverEnabled === '1';
     approverPort.value = cfg.approverPort || '8790';

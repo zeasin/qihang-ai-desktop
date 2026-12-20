@@ -19,6 +19,7 @@ import { getBrief } from '../radar/radar-brief';
 import { agentRadar } from '../services/agent-radar';
 import { checkDigestTodo } from '../services/note-digest';
 import * as pageData from '../services/page-data';
+import { getNoteLibrary } from '../radar/note-layout';
 import logger from '../services/logger';
 
 const BIND_HOST = '127.0.0.1';
@@ -256,9 +257,9 @@ function resolveProjectDir(dirParam: string): string | null {
   const raw = String(dirParam || '').trim();
   if (!raw) return null;
   const resolved = path.resolve(raw);
-  const registered = db.project.list()
-    .map((p: any) => (String(p.dir || '').trim() ? path.resolve(String(p.dir)) : ''))
-    .filter((d: string) => d.length > 0);
+  // 笔记库已脱离 prj_projects：唯一允许的根是 config.notesDir（getNoteLibrary）
+  const lib = getNoteLibrary();
+  const registered = lib && lib.dir ? [path.resolve(lib.dir)] : [];
   if (!registered.length) return null;
   if (registered.includes(resolved)) return resolved;
   // 非项目根：realpath 兜住盘符大小写和链接差异后，必须落在某个项目根内才放行
@@ -473,7 +474,11 @@ async function handleSendMessage(
   runningSessions.add(sid);
   const projectId = row.project_id === null || row.project_id === undefined ? null : Number(row.project_id);
   const project: any = projectId === null || !Number.isFinite(projectId) ? null : db.project.get(projectId);
-  const projectDir = project && project.dir ? String(project.dir) : '';
+  // 工作区会话（type='code'）用项目目录；笔记库会话 / 旧笔记库 id（已不在 prj_projects）回落单笔记库目录
+  let projectDir = project && project.dir ? String(project.dir) : '';
+  if (!projectDir) {
+    try { const lib = getNoteLibrary(); projectDir = (lib && lib.dir) || ''; } catch { projectDir = ''; }
+  }
 
   try {
     deps?.notifyDesktop?.(sid, row.title || '新对话', text);
@@ -620,12 +625,12 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
   }
 
   if (req.method === 'GET' && pathname === '/api/projects') {
-    const projects = db.project.list().map((p: any) => ({
-      id: Number(p.id),
-      name: p.name,
-      dir: p.dir || '',
-      isDefault: !!p.is_default,
-    }));
+    // 单笔记库（config.notesDir）：保持旧接口形状，让移动端仍有可选的默认项目
+    let projects: any[] = [];
+    try {
+      const lib = getNoteLibrary();
+      if (lib) projects = [{ id: Number(lib.id) || 0, name: lib.name || '', dir: lib.dir || '', isDefault: true }];
+    } catch { projects = []; }
     return sendJson(res, 200, { ok: true, projects });
   }
   if (req.method === 'GET' && pathname === '/api/models') {

@@ -2,7 +2,7 @@ import * as cron from 'node-cron';
 import * as path from 'path';
 import * as db from './database';
 import * as appConfig from './app-config';
-import { getDefaultNoteRoot } from '../radar/note-layout';
+import { getDefaultNoteRoot, getNoteLibrary } from '../radar/note-layout';
 import { saveResultToNote } from './note-output';
 import logger from './logger';
 import { Notification } from 'electron';
@@ -334,10 +334,11 @@ function triggerTypeLabel(task: any): string {
 async function runTask(task: any, triggerType: string, overrideModel?: string) {
   const start = nowString();
   const project: any = task.project_id ? db.project.get(task.project_id) : null;
-  // 项目口径：单笔记库为唯一落盘根目录；无笔记库时回退旧项目目录
-  const noteProj: any = (project && project.dir ? project : null)
-    || db.qOne("SELECT * FROM prj_projects ORDER BY is_default DESC, id ASC LIMIT 1");
-  const notesDir = getDefaultNoteRoot() || (noteProj && noteProj.dir) || (project && project.dir) || '';
+  // 项目口径：单笔记库（config.notesDir / getNoteLibrary）是唯一落盘根；prj_projects 只登记工作区，
+  // 历史任务里的 project_id 指向旧笔记库 id 时 db.project.get 返回 null，这里直接回落到笔记库
+  const noteLib = getNoteLibrary();
+  const notesDir = getDefaultNoteRoot() || (noteLib && noteLib.dir) || (project && project.dir) || '';
+  const contextProject: any = noteLib || (project && project.dir ? project : null);
 
   // ===== 项目前置检查：AI 功能门禁 =====
   // 一个项目都没有时任务不执行（无笔记工具、结果无处保存），记录失败并给出明确提示
@@ -382,7 +383,7 @@ async function runTask(task: any, triggerType: string, overrideModel?: string) {
       const hasMsgs = (db.chat.messages(sessionId) || []).length > 0;
       if (!hasMsgs) db.chat.addMessage(sessionId, 'user', task.prompt || task.title, 'general');
     } catch {}
-    const contextLine = noteProj ? `\n所属项目：${noteProj.name}（${noteProj.dir}）` : '';
+    const contextLine = contextProject ? `\n所属项目：${contextProject.name}（${contextProject.dir}）` : '';
     const prompt = `你正在执行一个 AI 任务「${task.title}」。${contextLine}\n\n${task.prompt || '请根据任务标题自主完成并直接输出结果。'}\n\n执行要求：\n1. 先用可用工具查询所需数据（任务、对话记录、文档、数据集、笔记、外网资料等），再完成任务\n2. 若任务涉及修改文件，直接在目标目录中完成\n3. 直接输出最终成果（Markdown 格式），不要输出过程说明、思考过程或"数据来源"等前缀`;
     // 模型口径：本次指定（重跑时选择）> 任务上保存的模型（创建/编辑时选择）> pi 默认模型
     const result = (await piAgent.generateTaskResult(sessionId, prompt, {

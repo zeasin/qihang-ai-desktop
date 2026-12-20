@@ -17,6 +17,8 @@ import { runPi } from './pi-agent';
 import logger from './logger';
 import * as appConfig from './app-config';
 import { projectDirOf } from './feishu-router';
+import * as workspace from './workspace';
+import { getDefaultNoteRoot, getNoteLibrary } from '../radar/note-layout';
 
 // ========== 提示词骨架 ==========
 
@@ -66,8 +68,22 @@ export async function runFollowupTurn(db: any, sessionId: string, question: stri
   const session = db.chat.getSession(sessionId);
   const project: any = session && session.project_id && Number.isFinite(Number(session.project_id))
     ? db.project.get(Number(session.project_id)) : null;
-  const noteProj: any = project || db.qOne("SELECT * FROM prj_projects ORDER BY is_default DESC, id ASC LIMIT 1");
-  const notesDir = projectDirOf(project) || (noteProj && noteProj.dir) || appConfig.getConfig('notesDir') || '';
+  // 项目对话（会话挂在 type='code' 的工作区上）：续聊仍在工作区代码目录里跑，
+  // 提示词走项目口径（项目提示词 + 项目记忆/档案/工单），与首轮飞书派活 / 桌面项目对话一致
+  const wsChat = project && project.type === 'code' ? workspace.resolveChatProject(project.id) : null;
+  if (wsChat && (!wsChat.ok || !wsChat.cwd || !wsChat.workspace)) {
+    const msg = `❌ ${wsChat.error || '本机没有这个项目的目录，无法继续项目对话'}`;
+    db.chat.addMessage(sessionId, 'assistant', msg, 'general');
+    try { opts.onError && opts.onError(msg); } catch (e: any) { logger.warn('[Followup] onError callback failed: %s', e?.message); }
+    return;
+  }
+  // 笔记库会话：单笔记库口径（config.notesDir / getNoteLibrary），不再从 prj_projects 随手取第一行
+  // （那可能是登记的工作区，目录和提示词都会错位）
+  const noteProj: any = project && project.type !== 'code' ? project : null;
+  const noteLib = getNoteLibrary();
+  const notesDir = projectDirOf(noteProj) || getDefaultNoteRoot() || (noteLib && noteLib.dir) || appConfig.getConfig('notesDir') || '';
+  const kbName = (noteProj && noteProj.name) || (noteLib && noteLib.name) || '';
+  const workDir = wsChat && wsChat.ok && wsChat.cwd ? wsChat.cwd : notesDir;
 
   db.chat.addMessage(sessionId, 'user', question, 'general', opts.images);
 
@@ -89,15 +105,24 @@ export async function runFollowupTurn(db: any, sessionId: string, question: stri
     try { opts.onError && opts.onError(String(err)); } catch (e: any) { logger.warn('[Followup] onError callback failed: %s', e?.message); }
   };
 
-  const { buildReportToolDefs, buildDataToolDefs } = require('./tools');
+  const { buildReportToolDefs, buildDataToolDefs, buildTicketToolDefs } = require('./tools');
   const customTools: any[] = [];
-  customTools.push(...(await buildReportToolDefs(undefined)));
-  if (notesDir) customTools.push(...(await buildDataToolDefs(notesDir)));
+  let prompt: string;
+  if (wsChat && wsChat.ok && wsChat.workspace && wsChat.cwd) {
+    const extra = [opts.originLabel ? `原始任务：${opts.originLabel}` : '', opts.askerNote || ''].filter(Boolean).join('\n\n');
+    prompt = workspace.buildProjectPrompt(wsChat.workspace, question, wsChat.cwd, extra);
+    customTools.push(...(await buildDataToolDefs(wsChat.cwd)));
+    customTools.push(...(await buildTicketToolDefs()));
+  } else {
+    customTools.push(...(await buildReportToolDefs(undefined)));
+    if (notesDir) customTools.push(...(await buildDataToolDefs(notesDir)));
+    prompt = buildKbPrompt(kbName || '', notesDir, question, opts.originLabel, opts.askerNote);
+  }
 
   await runPi({
-    prompt: buildKbPrompt((noteProj && noteProj.name) || '', notesDir, question, opts.originLabel, opts.askerNote),
+    prompt,
     sessionId,
-    cwd: notesDir || undefined,
+    cwd: workDir || undefined,
     modelPattern: opts.model || undefined,
     customTools,
     images: opts.images,

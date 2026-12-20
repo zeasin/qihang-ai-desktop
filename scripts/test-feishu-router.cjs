@@ -222,10 +222,10 @@ console.log('\n[12] 每条消息都先问项目（needsProjectChoice）');
 const npc = (text, chatId, projectCount) => router.needsProjectChoice(
   router.resolveFeishuTarget({ text, chatId, chatType: 'group', db }), projectCount
 );
-// 无线索 + 有绑定 → 也要问（绑定只是默认选项，不再静默执行）
+// 绑定只是默认上下文：无 clue 时直接沿用绑定项目，不再弹确认卡片
 db.feishuContext.set('cbind', 'group', 1);
-check('无线索 + 有绑定 → 仍需确认', npc('帮我查库存', 'cbind', 3), true);
-check('无线索 + 无绑定 → 需确认', npc('帮我查库存', 'cnone', 3), true);
+check('无线索 + 有绑定 → 直接沿用绑定项目，不弹卡片', npc('帮我查库存', 'cbind', 3), false);
+check('无线索 + 无绑定 → 无默认目标时仍需确认', npc('帮我查库存', 'cnone', 3), true);
 // 消息本身已明确指定项目 → 不问
 check('/项目 指定 → 不问', npc('/项目 门店运营 帮我查库存', 'cnone', 3), false);
 check('行内标记 → 不问', npc('[笔记库：门店运营] 帮我查库存', 'cnone', 3), false);
@@ -279,6 +279,61 @@ check('缺失项带现象说明', feishu.missingReceiveAbilities(GRANTED_TODAY)[
 check('补上 p2p_msg:readonly → 不缺', feishu.missingReceiveAbilities([...GRANTED_TODAY, 'im:message.p2p_msg:readonly']), []);
 check('历史版 im:message.p2p_msg 也算开通', feishu.missingReceiveAbilities(['im:message.p2p_msg', 'im:message.group_at_msg:readonly']), []);
 check('什么权限都没开 → 两类都缺', feishu.missingReceiveAbilities([]).map(m => m.scope), ['im:message.p2p_msg:readonly', 'im:message.group_at_msg:readonly']);
+
+console.log('\n[15] 飞书路由到工作区（type=code）');
+const WORKSPACES = [
+  { id: 101, name: 'qihang-erp-pro', type: 'code', dir: '/d/erp', aliases: '["ERP","启航ERP"]', dirs: '["/d/erp"]' },
+];
+const mixedDb = {
+  project: {
+    list: (type) => (type === 'code' ? WORKSPACES.slice() : PROJECTS.slice()),
+    get: (id) => [...PROJECTS, ...WORKSPACES].find(p => p.id === id) || null,
+  },
+  feishuContext: db.feishuContext,
+};
+const rmix = (text, chatId, extra = {}) => router.resolveFeishuTarget({ text, chatId, chatType: 'group', db: mixedDb, ...extra });
+check('候选列表含笔记库与工作区（按 id 去重）', router.listRoutingProjects(mixedDb).map(p => p.id), [1, 2, 3, 101]);
+check('stub 忽略 type 时也不会重复', router.listRoutingProjects(db).map(p => p.id), [1, 2, 3]);
+check('按名称路由到工作区', [rmix('/项目 qihang-erp-pro 修登录', 'w1').projectId, rmix('/项目 qihang-erp-pro 修登录', 'w1').cleanText], [101, '修登录']);
+check('按别名路由到工作区', rmix('/项目 ERP 修登录', 'w1').projectId, 101);
+check('开头项目名路由到工作区', rmix('qihang-erp-pro 修登录', 'w1').projectId, 101);
+check('返回完整工作区行（含 type）', rmix('/项目 启航ERP 修登录', 'w1').project.type, 'code');
+check('内部 id 指令可派到工作区', rmix('/项目#101', 'w1').projectId, 101);
+check('卡片文案标注工作区', router.buildProjectChoiceText([...PROJECTS, WORKSPACES[0]]).includes('4. qihang-erp-pro（项目）'), true);
+check('按钮文案标注工作区', router.buildProjectButtons([WORKSPACES[0]])[0].text, '1. qihang-erp-pro（项目）');
+check('笔记库按钮文案不带标注', router.buildProjectButtons([PROJECTS[0]])[0].text, '1. 金箔雲项目');
+router.bindChatToProject(mixedDb, 'w2', 'group', 101);
+check('绑定工作区后默认落它', rmix('帮我看下登录报错', 'w2').projectId, 101);
+check('绑定工作区后无 clue 不再弹确认卡片', router.needsProjectChoice(rmix('帮我看下登录报错', 'w2'), 4), false);
+check('工作区序号可直接选择', rmix('4', 'w3', { awaitingChoice: true }).projectId, 101);
+
+console.log('\n[16] 未指定项目 → 默认笔记库 / 知识库问答');
+const NOTES = { id: 8, name: '笔记库', dir: '/d/notes', type: 'note', is_default: 1 };
+const rdef = (text, chatId, extra = {}) => router.resolveFeishuTarget({ text, chatId, chatType: 'group', db: mixedDb, defaultProject: NOTES, ...extra });
+{
+  const t = rdef('今天需要处理什么事务', 'd1');
+  check('普通提问默认落笔记库', [t.projectId, t.project.name], [8, '笔记库']);
+  check('默认目标标记 viaDefault、不询问、正文保留', [t.viaDefault, t.needChoice, t.cleanText], [true, false, '今天需要处理什么事务']);
+  check('默认目标不弹项目选择卡片', router.needsProjectChoice(t, 4), false);
+  check('「继续」以外的普通提问都一样', rdef('昨天做了什么', 'd1').projectId, 8);
+  check('显式指令指定工作区仍优先', rdef('/项目 ERP 修登录', 'd1').projectId, 101);
+  check('开头工作区名仍路由到工作区', rdef('qihang-erp-pro 修登录', 'd1').projectId, 101);
+  check('行内标记指定工作区仍优先', rdef('[项目：ERP] 修登录', 'd1').projectId, 101);
+  check('显式指定笔记库', rdef('/项目 笔记库 今天做了什么', 'd1').projectId, 8);
+  check('只写 /项目 不给名字 → 仍走选择卡片', rdef('/项目', 'd1').needChoice, true);
+  check('「/项目 不存在」认不出来 → 仍走选择卡片', rdef('/项目 不存在 帮我查', 'd1').needChoice, true);
+  // 绑定优先于默认（绑定来自之前明确选过的项目）
+  const wb = { project: mixedDb.project, feishuContext: db.feishuContext };
+  router.bindChatToProject(wb, 'd2', 'group', 101);
+  const tb = rdef('帮我看下登录报错', 'd2');
+  check('绑定了工作区的会话仍落到工作区', [tb.projectId, tb.viaBinding], [101, true]);
+  check('绑定工作区的会话不弹卡片', router.needsProjectChoice(tb, 4), false);
+  router.unbindChat(wb, 'd2');
+  check('解绑后回到默认笔记库', rdef('帮我看下登录报错', 'd2').projectId, 8);
+  // 没有配置笔记库（无 defaultProject）→ 退回旧行为：多项目先问
+  const noDef = router.resolveFeishuTarget({ text: '今天需要处理什么事务', chatId: 'd3', chatType: 'group', db: mixedDb });
+  check('没有笔记库默认目标时仍走选择卡片', router.needsProjectChoice(noDef, 4), true);
+}
 
 console.log('\n————————————————');
 console.log('通过 ' + pass + ' / 失败 ' + fail);

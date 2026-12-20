@@ -6,7 +6,7 @@ import * as pageData from './page-data';
 import * as tickets from './tickets';
 import * as prefDrafts from './pref-drafts';
 import { agentRadar } from './agent-radar';
-import { getDefaultNoteRoot } from '../radar/note-layout';
+import { getDefaultNoteRoot, getNoteLibrary } from '../radar/note-layout';
 import logger from './logger';
 
 // typebox 是 ESM-only 包，而本文件编译为 CJS，用 Function 构造器保留运行时真正的动态 import()
@@ -238,7 +238,9 @@ async function queryRadarSessionsTool({ date_from, date_to, limit }) {
 }
 
 async function getTodayInfoTool({}, kbId) {
-  const projectName = kbId ? (db.qOne("SELECT name FROM prj_projects WHERE id = ?", kbId) || {}).name || '项目' : '项目';
+  // 单笔记库口径：库名从 getNoteLibrary 取（已不再依赖 prj_projects 里的笔记库行）
+  const lib = getNoteLibrary();
+  const projectName = (lib && lib.name) || (kbId ? (db.qOne("SELECT name FROM prj_projects WHERE id = ?", kbId) || {}).name : '') || '项目';
   // 笔记统计改为实时扫盘（原先来自已下线的索引表 kb_documents / query_documents 工具）
   let notes: any = null;
   try {
@@ -257,7 +259,9 @@ async function getTodayInfoTool({}, kbId) {
 // ========== AI 任务工具 ==========
 
 function resolveProjectId(project_name?: string): { id: number | null; type: string; name: string } | string {
-  const projects = db.project.list();
+  // 单笔记库：可选「项目」只有笔记库一个（prj_projects 里已没有笔记库行）
+  const lib = getNoteLibrary();
+  const projects = lib ? [{ id: Number(lib.id) || 0, name: lib.name || '笔记库', type: 'note' }] : [];
   if (!project_name) return { id: null, type: '', name: '' };
   const match = projects.find((p: any) => p.name && (p.name.includes(project_name) || project_name.includes(p.name)));
   if (!match) return `未找到项目"${project_name}"，可用项目：${projects.map((p: any) => p.name).join('、') || '（无）'}`;
@@ -300,7 +304,7 @@ async function createTaskTool({ title, prompt, project_name, trigger_type, sched
     if ((trigger_type || 'now') === 'now' && scheduler.executeTaskNow) scheduler.executeTaskNow(r.id);
   } catch (e) { logger.warn('[Tools] create_task reload failed: ' + e.message); }
   logger.info('[Tools] create_task: %s → id %s', title, r.id);
-  const where = proj.id ? `项目「${proj.name}」` : '（未指定项目，仅记录）';
+  const where = proj.name ? `项目「${proj.name}」` : '（未指定项目，仅记录）';
   const trigger = (trigger_type || 'now') === 'now' ? '已开始执行。' : '到点将自动执行。';
   return '已创建任务 "' + title + '" (id: ' + r.id + ', 归属: ' + where + ', 触发: ' + (trigger_type || 'now')
     + (scheduled_start ? ' @ ' + scheduled_start : '') + ')。' + trigger;

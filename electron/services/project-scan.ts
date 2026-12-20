@@ -30,6 +30,14 @@ export interface ScanFile {
   mtime: number;     // 修改时间（ms）
 }
 
+/** 未显式传入项目时的默认扫描范围：单笔记库（config.notesDir）；prj_projects 只登记工作区，不含笔记库 */
+function defaultScanProjects(): any[] {
+  try {
+    const lib = (require('../radar/note-layout') as typeof import('../radar/note-layout')).getNoteLibrary();
+    return lib ? [lib] : [];
+  } catch { return []; }
+}
+
 /** 把「a,b、c;d」这类配置串拆成数组 */
 export function splitIgnore(s: string): string[] {
   return String(s || '').split(/[,;、\n]/).map(x => x.trim()).filter(Boolean);
@@ -89,7 +97,7 @@ export function scanProject(proj: any): ScanFile[] {
 /** 扫所有项目；projects 由调用方传入时可作为纯文件扫描在 worker 中复用 */
 export function scanAllProjects(projects?: any[]): ScanFile[] {
   const out: ScanFile[] = [];
-  for (const proj of (projects || db.project.list() as any[])) out.push(...scanProject(proj));
+  for (const proj of (projects || defaultScanProjects())) out.push(...scanProject(proj));
   return out;
 }
 
@@ -111,7 +119,7 @@ export function collectStats(projects?: any[], files?: ScanFile[]): { fileCount:
 
 /** 按项目分组的文件统计 */
 export function collectPerProject(projects?: any[], files?: ScanFile[]): Array<{ projectId: number; name: string; isDefault: boolean; docCount: number; todayModified: number }> {
-  const projectList = projects || db.project.list() as any[];
+  const projectList = projects || defaultScanProjects();
   const defaultId = projectList.find((p: any) => p.is_default)?.id;
   const all = files || scanAllProjects(projectList);
   const t0 = startOfToday();
@@ -130,7 +138,7 @@ export function collectPerProject(projects?: any[], files?: ScanFile[]): Array<{
 /** 最近更新的笔记文件：与笔记提炼同口径（跳过代码仓库），先按时间范围过滤再取前 N 条；limit=null 不限量；full 为绝对路径，供内容摘录读取 */
 export function collectRecentFiles(limit: number | null = 6, range?: { start: number; end: number }, projects?: any[], files?: ScanFile[]): Array<{ projectId: number; projectName: string; rel: string; full: string; mtime: number }> {
   const out: Array<{ projectId: number; projectName: string; rel: string; full: string; mtime: number }> = [];
-  const projectList = projects || db.project.list() as any[];
+  const projectList = projects || defaultScanProjects();
   const noteProjects = new Set(projectList.filter((p: any) => p.type !== 'code' && p.dir).map((p: any) => Number(p.id)));
   for (const f of (files || scanAllProjects(projectList))) {
     if (!noteProjects.has(Number(f.projectId))) continue;

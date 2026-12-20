@@ -20,7 +20,7 @@
       </button>
     </div>
 
-    <div v-if="!libId && loaded" class="pm-empty">
+    <div v-if="libId == null && loaded" class="pm-empty">
       <AppIcon name="archive" :size="30" />
       <p>没有可用的笔记库，记忆无处落盘</p>
       <p class="text-muted">先在设置中添加至少一个笔记库</p>
@@ -198,7 +198,7 @@ async function load() {
 }
 
 function openFile(f: any) {
-  if (!libId.value) return;
+  if (libId.value == null) return;
   router.push({ path: '/knowledge/notes', query: { lib: String(libId.value), file: f.rel } });
 }
 

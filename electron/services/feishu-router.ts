@@ -35,6 +35,8 @@ export interface FeishuTarget {
   explicit: boolean;
   /** 是否来自会话绑定（而非本条消息的显式指定） */
   viaBinding: boolean;
+  /** 是否落到默认目标（未指定项目时默认是笔记库 / 知识库问答） */
+  viaDefault?: boolean;
   /** 多项目且无法判定 → 必须先问用户 */
   needChoice: boolean;
   /** 本条消息整体只是一个路由指令 */
@@ -50,6 +52,43 @@ const CMD_EN = /^\s*[/#]\s*(?:project|proj|p)(?=\s|[:：])\s*[:：]?\s*([\s\S]*)
 
 function normName(s: any): string {
   return String(s == null ? '' : s).trim().toLowerCase().replace(/\s+/g, '');
+}
+
+/** 项目可被飞书指派的全部名字：名称 + 别名（工作区的 aliases 是 JSON 数组字符串） */
+function projectNames(p: any): string[] {
+  const aliases: string[] = [];
+  if (p && p.aliases !== undefined && p.aliases !== null && p.aliases !== '') {
+    let arr: any = p.aliases;
+    if (typeof arr === 'string') {
+      try { arr = JSON.parse(arr); } catch { arr = []; }
+    }
+    if (Array.isArray(arr)) {
+      for (const a of arr) {
+        const v = String(a == null ? '' : a).trim();
+        if (v) aliases.push(v);
+      }
+    }
+  }
+  return [p && p.name, ...aliases].map(v => String(v == null ? '' : v).trim()).filter(Boolean);
+}
+
+/**
+ * 飞书派活的候选项目 = 笔记库类项目 + 已登记的工作区（prj_projects.type='code'，真实代码目录）。
+ * db.project.list() 默认不含工作区（存量调用方都按「项目 = 笔记库」写），这里显式合并并按 id 去重。
+ */
+export function listRoutingProjects(db: any): any[] {
+  const notes: any[] = db && db.project && db.project.list ? (db.project.list() || []) : [];
+  let workspaces: any[] = [];
+  try {
+    if (db && db.project && db.project.list) workspaces = db.project.list('code') || [];
+  } catch { workspaces = []; }
+  const seen = new Set(notes.map((p: any) => p && p.id));
+  return [...notes, ...workspaces.filter((p: any) => p && !seen.has(p.id))];
+}
+
+/** 飞书卡片/文案上的项目名：工作区标注「（项目）」以便与笔记库区分 */
+function labelOf(p: any): string {
+  return `${p && p.name}${p && p.type === 'code' ? '（项目）' : ''}`;
 }
 
 /**
@@ -70,11 +109,14 @@ function findProject(projects: any[], keyRaw: string): any | null {
   }
   const exact = projects.find(p => normName(p.name) === key);
   if (exact) return exact;
-  // 名称包含关键字（关键字至少 2 个字符，避免单字误命中）
-  const inc = projects.find(p => normName(p.name).includes(key) && key.length >= 2);
+  // 工作区别名（如 ERP → qihang-erp-pro）：精确优先，再退到包含匹配
+  const exactAlias = projects.find(p => projectNames(p).some(n => normName(n) === key));
+  if (exactAlias) return exactAlias;
+  // 名称 / 别名包含关键字（关键字至少 2 个字符，避免单字误命中）
+  const inc = projects.find(p => projectNames(p).some(n => normName(n).includes(key)) && key.length >= 2);
   if (inc) return inc;
-  // 关键字包含名称
-  const rev = projects.find(p => key.includes(normName(p.name)) && normName(p.name).length >= 2);
+  // 关键字包含名称 / 别名
+  const rev = projects.find(p => projectNames(p).some(n => key.includes(normName(n)) && normName(n).length >= 2));
   if (rev) return rev;
   return null;
 }
@@ -91,10 +133,17 @@ export function resolveFeishuTarget(opts: {
   chatType?: string;
   db: any;
   awaitingChoice?: boolean;
+  /** 未指定项目时的默认目标（单笔记库 / 知识库问答）；不传则退回旧行为：多项目时先问用户 */
+  defaultProject?: any;
 }): FeishuTarget {
   const raw = String(opts.text || '');
   const db = opts.db;
-  const projects: any[] = db && db.project && db.project.list ? db.project.list() : [];
+  const baseProjects: any[] = listRoutingProjects(db);
+  const def = opts.defaultProject;
+  // 默认笔记库即使不在 prj_projects 里，也允许被显式点名（如「/项目 笔记库」从工作区切回来）
+  const projects: any[] = def && def.name && !baseProjects.some((p: any) => p.id === def.id && p.name === def.name)
+    ? [...baseProjects, def]
+    : baseProjects;
 
   let cleanText = raw;
   let explicit = false;
@@ -125,16 +174,30 @@ export function resolveFeishuTarget(opts: {
     const argRaw = String(cmd[1] || '').trim();
     isCommand = true;
     // 项目名先按整段匹配，匹配不上再退到首个空白前（「/项目 2 帮我查库存」→ 名称 2 + 正文）
+    // 顺序：整段精确 → 首个词精确 → 整段模糊 → 首个词模糊。
+    // 关键词包含名称的模糊匹配（rev）会把「/项目 名称 正文」整段吃成项目名、正文丢失，
+    // 所以精确匹配（名称 / 别名）必须先试，且首个词优先于整段的模糊匹配。
     let keyLen = 0;
     if (argRaw) {
-      matched = findProject(projects, argRaw);
-      if (matched) keyLen = argRaw.length;
-      else {
-        const sp = argRaw.search(/\s/);
-        if (sp > 0) {
-          const head = argRaw.slice(0, sp);
-          const byHead = findProject(projects, head);
-          if (byHead) { matched = byHead; keyLen = head.length; }
+      const sp = argRaw.search(/\s/);
+      const head = sp > 0 ? argRaw.slice(0, sp) : '';
+      const exactFind = (key: string) => projects.find((p: any) => projectNames(p).some(n => normName(n) === normName(key))) || null;
+      let exact = exactFind(argRaw);
+      if (exact) { matched = exact; keyLen = argRaw.length; }
+      if (!matched && head) {
+        exact = exactFind(head);
+        if (exact) { matched = exact; keyLen = head.length; }
+      }
+      if (!matched && !head) {
+        matched = findProject(projects, argRaw);
+        if (matched) keyLen = argRaw.length;
+      }
+      if (!matched && head) {
+        matched = findProject(projects, head);
+        if (matched) keyLen = head.length;
+        else {
+          matched = findProject(projects, argRaw);
+          if (matched) keyLen = argRaw.length;
         }
       }
     }
@@ -244,6 +307,17 @@ export function resolveFeishuTarget(opts: {
     }
   }
 
+  // —— 5.5 未指定项目 → 默认落到笔记库 / 知识库问答 ——
+  //    普通提问（「今天需要处理什么事务」）不再弹项目选择卡片；
+  //    只有明确点名项目（指令 / 行内标记 / 开头项目名 / 会话绑定）才去工作区干活。
+  if (def && (def.dir || def.name)) {
+    return {
+      projectId: def.id ?? null, project: def, cleanText,
+      explicit: false, viaBinding: false, viaDefault: true, needChoice: false,
+      isCommand: false, matchedName: def.name || null,
+    };
+  }
+
   // —— 5. 只有一个项目 → 无歧义 ——
   if (projects.length === 1) {
     const p = projects[0];
@@ -300,8 +374,10 @@ export function needsProjectChoice(target: FeishuTarget, projectCount: number): 
   if (!target || !target.project) return true;   // 认不出来 → 必须问
   if (target.needChoice) return true;
   if (target.explicit) return false;             // 消息已明确指定 → 不问
+  if (target.viaBinding) return false;           // 会话已绑定项目（之前明确选过）→ 直接用它
+  if (target.viaDefault) return false;           // 未指定 → 默认笔记库 / 知识库问答，不问
   if (projectCount <= 1) return false;           // 只有一个项目 → 没得选
-  return true;                                   // 其余（含会话绑定）→ 一律先问
+  return true;                                   // 其余（无法判定默认目标）→ 先问
 }
 
 /**
@@ -310,7 +386,7 @@ export function needsProjectChoice(target: FeishuTarget, projectCount: number): 
  * 另给出按名称指派的写法，两种都能落到同一个项目。
  */
 export function buildProjectChoiceText(projects: any[], hint = ''): string {
-  const lines = (projects || []).map((p, i) => `${i + 1}. ${p.name}`);
+  const lines = (projects || []).map((p, i) => `${i + 1}. ${labelOf(p)}`);
   return [
     `📂 这条消息要落到哪个项目？`,
     hint ? `\n${hint}` : '',
@@ -490,6 +566,24 @@ export function buildAskerNote(asker: FeishuAsker): string {
 }
 
 /**
+ * 飞书接单致意：回复用户「已收到，正在执行」时的固定开场。
+ * 例：张三，早上好，今天是2026年12月20日（星期日），启航AI正在为您执行，请稍后…
+ * 称呼取自设置页的「我的称呼」或飞书昵称，都没配置时回落为「用户」。
+ */
+export function buildFeishuAckText(opts: { name?: string; now?: Date } = {}): string {
+  const name = String(opts.name || '').trim() || '用户';
+  const now = opts.now || new Date();
+  const h = now.getHours();
+  const greeting = h >= 5 && h < 11 ? '早上好'
+    : h >= 11 && h < 13 ? '中午好'
+    : h >= 13 && h < 18 ? '下午好'
+    : '晚上好';
+  const weekdays = ['日', '一', '二', '三', '四', '五', '六'];
+  const date = `${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日（星期${weekdays[now.getDay()]}）`;
+  return `${name}，${greeting}，今天是${date}，启航AI正在为您执行，请稍后…`;
+}
+
+/**
  * 生成项目选择按钮组。按钮 value 携带动作类型与项目 id，
  * 点击后由 card.action.trigger 回调接管（需要飞书后台订阅卡片回调事件）。
  *
@@ -500,7 +594,7 @@ export function buildProjectButtons(
   opts: { keepLabel?: string; keepId?: number | null } = {},
 ): Array<{ text: string; value: any; type?: 'default' | 'primary' | 'danger' }> {
   const buttons: Array<{ text: string; value: any; type?: 'default' | 'primary' | 'danger' }> = (projects || []).map((p: any, i: number) => ({
-    text: `${i + 1}. ${p.name}`,
+    text: `${i + 1}. ${labelOf(p)}`,
     type: 'default',
     value: { act: 'pick_project', pid: p.id, seq: i + 1 },
   }));

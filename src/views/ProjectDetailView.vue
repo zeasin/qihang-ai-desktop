@@ -102,6 +102,7 @@
           <span v-if="s.category" class="pj-tag">{{ s.category }}</span>
           <span v-if="(s.valueScore || 0) >= 3" class="pj-tag star" title="高价值会话">★</span>
           <span v-if="s.origin === 'file'" class="pj-tag" title="来自笔记库里同步过来的会话摘要（另一台设备上的对话）">他机</span>
+          <span v-if="s.origin === 'feishu'" class="pj-tag" title="从飞书派活到本项目的项目对话">飞书</span>
           <span class="pj-count">{{ s.messageCount }} 消息</span>
         </span>
       </div>
@@ -224,7 +225,7 @@ async function startProjectChat() {
 
 /** 跳笔记视图打开（与知识库「记忆」页同一个入口） */
 function openNote(rel: string) {
-  if (!w.value?.libId) return;
+  if (w.value?.libId == null) return;
   router.push({ path: '/knowledge/notes', query: { lib: String(w.value.libId), file: rel } });
 }
 

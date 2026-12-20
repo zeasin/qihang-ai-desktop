@@ -297,6 +297,10 @@ chatRows = [
   const d = ws.workspaceDetail(21, { limit: 30 });
   check('项目对话并入时间线并按时间倒序', d.detail.sessionsRows.map(s => s.sessionId), ['c1', 'r1', 'c2', 'r2']);
   check('项目对话行 tool 固定 qihang、带首条用户消息与最后回复', [d.detail.sessionsRows[0].tool, d.detail.sessionsRows[0].firstUser, d.detail.sessionsRows[0].summary], ['qihang', '修一下登录', '已修复']);
+  check('桌面项目对话 origin=chat', d.detail.sessionsRows[0].origin, 'chat');
+  chatRows.push({ project_id: 21, session_id: 'c3', source: 'feishu', title: '飞书派活', msg_count: 2, first_user: '飞书问题', last_assistant: '飞书回复', created_at: dbTime(NOW - 2000), updated_at: dbTime(NOW - 2000) });
+  check('飞书派活的项目对话 origin=feishu', ws.workspaceDetail(21, { limit: 30 }).detail.sessionsRows.find(s => s.sessionId === 'c3').origin, 'feishu');
+  chatRows.pop();
   check('总数包含雷达会话与项目对话，别的项目的不算', [d.detail.sessions, d.detail.sessionsAll], [4, 4]);
   check('工具分布含项目对话', [d.detail.tools.find(t => t.tool === 'qihang'), d.detail.tools.length], [{ tool: 'qihang', count: 2 }, 2]);
   const onlyChat = ws.workspaceDetail(21, { tool: 'qihang' });
@@ -317,6 +321,8 @@ chatRows = [
   const prompt = ws.buildProjectPrompt(ok.workspace, '修一下登录', realDir);
   check('提示词带项目名、工作目录与用户请求', [prompt.includes('erp') && prompt.includes(realDir) && prompt.includes('修一下登录')], [true]);
   check('提示词带知识库里的项目记忆路径', prompt.includes('项目记忆') && prompt.includes('ERP.md'), true);
+  const feishuPrompt = ws.buildProjectPrompt(ok.workspace, '修一下登录', realDir, '【提问人】工作台主人本人');
+  check('附带说明放在用户请求之前', feishuPrompt.indexOf('【提问人】') > 0 && feishuPrompt.includes('用户请求：修一下登录') && feishuPrompt.indexOf('【提问人】') < feishuPrompt.indexOf('用户请求：'), true);
 }
 
 Module._load = origLoad;

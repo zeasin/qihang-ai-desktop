@@ -141,7 +141,7 @@ async function openNoteFile() {
   noteTip.value = '';
   try {
     const r = await API.radar.summaryNoteFile(tool.value, sessionId.value);
-    if (r?.ok && r.rel && r.libId) {
+    if (r?.ok && r.rel && r.libId != null) {
       router.push({ path: '/knowledge/notes', query: { lib: String(r.libId), file: r.rel } });
     } else {
       noteTipErr.value = true;

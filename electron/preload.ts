@@ -61,6 +61,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     send: (message: string) => ipcRenderer.invoke('feishu:send', { message }),
     saveBot: (app_id: string, app_secret: string, model?: string, owner_open_id?: string) => ipcRenderer.invoke('feishu:bot:save', { app_id, app_secret, model, owner_open_id }),
     testBot: (app_id: string, app_secret: string) => ipcRenderer.invoke('feishu:testBot', { app_id, app_secret }),
+    saveIdentity: (open_id: string, name?: string) => ipcRenderer.invoke('feishu:identity:save', { open_id, name }),
     recentSenders: () => ipcRenderer.invoke('feishu:recentSenders'),
     connection: () => ipcRenderer.invoke('feishu:connection'),
     scopeCheck: () => ipcRenderer.invoke('feishu:scopeCheck'),
