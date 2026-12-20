@@ -22,6 +22,7 @@
       :initial-prompt="pendingPrompt"
       @close="closeChat"
       @changed="onChatChanged"
+      @open-ref="openRef"
     />
     <template v-else>
     <div class="pj-detail-scroll">
@@ -216,9 +217,12 @@ function loadMore() {
 // ========== 项目内嵌对话：项目对话留在项目页里显示 / 续聊，不进知识库问答 ==========
 const activeChat = ref<{ mode: 'app' | 'radar'; sessionId: string; tool?: string; title: string; source?: string } | null>(null);
 const pendingPrompt = ref('');
+/** 在同一个面板里点开「历史记录」引用时，记住来路：返回键先退回上一条对话，退完再回时间线 */
+const chatStack = ref<Array<{ mode: 'app' | 'radar'; sessionId: string; tool?: string; title: string; source?: string }>>([]);
 
 function openSession(s: WorkspaceSession) {
   pendingPrompt.value = '';
+  chatStack.value = [];
   // 所有项目对话都在项目页同一个详情面板里打开：
   // 应用内 / 飞书产生的可继续聊；其他智能体采集的只读展示，不能继续对话
   if (s.tool === 'qihang') {
@@ -239,7 +243,43 @@ function openSession(s: WorkspaceSession) {
   };
 }
 
+/** 点击 AI 回答里的参考记录：在同一个面板里打开那条历史对话（应用内 / 飞书可继续聊，雷达采集只读） */
+function openRef(ref: any) {
+  if (!activeChat.value || !ref || !ref.sessionId) return;
+  if (ref.mode === 'app') {
+    if (ref.sessionId === activeChat.value.sessionId) return;
+    chatStack.value.push(activeChat.value);
+    pendingPrompt.value = '';
+    activeChat.value = {
+      mode: 'app',
+      sessionId: ref.sessionId,
+      title: ref.title || '项目对话',
+      source: ref.source === 'feishu' ? 'feishu' : 'ui',
+    };
+    return;
+  }
+  if (ref.mode === 'radar' && ref.tool) {
+    if (activeChat.value.mode === 'radar' && activeChat.value.sessionId === ref.sessionId && activeChat.value.tool === ref.tool) return;
+    chatStack.value.push(activeChat.value);
+    pendingPrompt.value = '';
+    activeChat.value = {
+      mode: 'radar',
+      tool: ref.tool,
+      sessionId: ref.sessionId,
+      title: ref.title || '会话记录',
+      source: ref.tool,
+    };
+  }
+}
+
 function closeChat() {
+  if (chatStack.value.length) {
+    activeChat.value = chatStack.value.pop() || null;
+    pendingPrompt.value = '';
+    fetchPage(0);
+    emit('changed');
+    return;
+  }
   activeChat.value = null;
   pendingPrompt.value = '';
   fetchPage(0);
@@ -247,6 +287,8 @@ function closeChat() {
 }
 
 function onChatChanged() {
+  // 对话完成 / 沉淀到项目记忆后，顺手刷新项目概要（记忆条数、时间线副标题）
+  fetchPage(0);
   emit('changed');
 }
 
@@ -287,6 +329,7 @@ async function startProjectChat() {
     chatInput.value = '';
     // 不跳转：直接在本项目页内嵌面板里打开并发送首条消息
     pendingPrompt.value = text;
+    chatStack.value = [];
     activeChat.value = { mode: 'app', sessionId: id, title, source: 'ui' };
   } catch (e: any) {
     alert('创建项目对话失败: ' + (e?.message || e));
@@ -348,6 +391,7 @@ watch(wsId, () => {
   activeSessions.value = {};
   activeChat.value = null;
   pendingPrompt.value = '';
+  chatStack.value = [];
   fetchPage(0);
 });
 </script>

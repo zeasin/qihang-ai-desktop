@@ -20,6 +20,12 @@ let radarSessions = [];
 let memoryList = { ok: true, libId: 8, libName: 'notes', memories: [], files: [] };
 let ticketRows = [];
 let chatRows = [];
+let projectMsgSearch = [];
+let radarMsgSearch = [];
+let radarSessionSearch = [];
+let chatMessages = [];
+let memorySections = [];
+let memoryCalls = [];
 
 const dbStub = {
   project: {
@@ -38,6 +44,10 @@ const dbStub = {
     projectConversations: (pid) => chatRows
       .filter((r) => r.project_id === pid)
       .sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at))),
+    searchProjectMessages: (pid, keywords, excludeSessionId) => projectMsgSearch
+      .filter((r) => r.project_id === pid && r.session_id !== excludeSessionId)
+      .filter((r) => keywords.some((k) => String(r.content || '').toLowerCase().includes(String(k).toLowerCase()))),
+    messages: (sid) => chatMessages.filter((m) => m.session_id === sid),
   },
 };
 
@@ -59,6 +69,13 @@ const radarStub = {
       tools,
     };
   },
+  /** 模拟多关键词消息检索（仅用于历史对话检索测试） */
+  searchMessagesAny: (keywords, opts = {}) => radarMsgSearch
+    .filter((r) => !opts.scope?.projectDirs || opts.scope.projectDirs.includes(r.projectDir))
+    .filter((r) => keywords.some((k) => String(r.content || '').toLowerCase().includes(String(k).toLowerCase()))),
+  searchSessionsByText: (keywords, limit, scope) => radarSessionSearch
+    .filter((r) => !scope?.projectDirs || scope.projectDirs.includes(r.projectDir))
+    .filter((r) => keywords.some((k) => `${r.title || ''} ${r.summary || ''}`.toLowerCase().includes(String(k).toLowerCase()))),
   /** 模拟 RadarDb.projectActivity 的口径：各 project_dir 下有内容的会话数与最近活动 */
   projectActivity: () => {
     const m = new Map();
@@ -79,7 +96,15 @@ Module._load = function (request, parent, isMain) {
   if (tail.endsWith('/agent-radar')) return { __esModule: true, agentRadar: radarStub };
   if (tail.endsWith('/knowledge-search')) return { listProjectMemories: () => memoryList };
   if (tail.endsWith('/tickets')) return { list: () => ticketRows.slice() };
-  if (tail.endsWith('/note-layout')) return { getDefaultNoteRoot: () => 'D:\\projects\\richie_learning_notes' };
+  if (tail.endsWith('/note-layout')) return { getDefaultNoteRoot: () => 'D:\\projects\\richie_learning_notes', MEMORY_DIR: 'qihang-work/项目记忆' };
+  if (tail.endsWith('/memory-store') || request === '../memory/memory-store') return {
+    projectMemorySections: () => memorySections.slice(),
+    addProjectEntryByName: (project, name, content, agent) => {
+      memoryCalls.push({ project, name, content, agent });
+      memorySections.push({ name, content, meta: '2026-12-20 10:00 [项目对话]' });
+      return '2026-12-20 10:00';
+    },
+  };
   return origLoad.apply(this, arguments);
 };
 
@@ -97,6 +122,12 @@ const reset = () => {
   memoryList = { ok: true, libId: 8, libName: 'notes', memories: [], files: [] };
   ticketRows = [];
   chatRows = [];
+  projectMsgSearch = [];
+  radarMsgSearch = [];
+  radarSessionSearch = [];
+  chatMessages = [];
+  memorySections = [];
+  memoryCalls = [];
 };
 
 console.log('\n[1] 目录归一化与「目录及子目录」覆盖');
@@ -323,6 +354,51 @@ chatRows = [
   check('提示词带知识库里的项目记忆路径', prompt.includes('项目记忆') && prompt.includes('ERP.md'), true);
   const feishuPrompt = ws.buildProjectPrompt(ok.workspace, '修一下登录', realDir, '【提问人】工作台主人本人');
   check('附带说明放在用户请求之前', feishuPrompt.indexOf('【提问人】') > 0 && feishuPrompt.includes('用户请求：修一下登录') && feishuPrompt.indexOf('【提问人】') < feishuPrompt.indexOf('用户请求：'), true);
+}
+
+console.log('\n[10] 项目历史检索与参考记录');
+reset();
+{
+  const kws = ws.extractHistoryKeywords('查一下拼多多打单功能做好了没有');
+  check('提取中文关键词：去掉虚词并带 2 字切片', kws.includes('拼多多打单') && kws.includes('打单') && !kws.includes('查一下') && !kws.includes('功能') && !kws.includes('做好了没有'), true);
+  const kws2 = ws.extractHistoryKeywords('qihang-erp-pro 查一下拼多多打单', { projectName: 'qihang-erp-pro' });
+  check('去掉问题里的项目名本身', kws2.includes('qihang-erp-pro'), false);
+
+  const histDir = 'D:\\proj-hist';
+  projectRows = [{ id: 31, name: 'erp', type: 'code', dir: histDir, aliases: '["ERP"]', dirs: '', description: '', created_at: '', updated_at: '' }];
+  const histWs = { id: 31, name: 'erp', aliases: ['ERP'], dirs: [histDir], localDirs: [histDir], description: '', createdAt: '', updatedAt: '' };
+  radarIndex = [{ name: 'erp', dirs: [histDir, histDir + '\\sub'], sessions: 2, lastAt: NOW, junk: false }];
+  chatRows = [
+    { project_id: 31, session_id: 'c10', source: 'ui', title: '拼多多打单历史', first_user: '拼多多打单做了吗', last_assistant: '已完成', created_at: dbTime(NOW - 5000), updated_at: dbTime(NOW - 1000) },
+    { project_id: 31, session_id: 'c11', source: 'feishu', title: '订单同步', first_user: '订单同步', last_assistant: '正常', created_at: dbTime(NOW - 9000), updated_at: dbTime(NOW - 8000) },
+    { project_id: 31, session_id: 'cur', source: 'ui', title: '当前会话', first_user: '拼多多打单', last_assistant: '', created_at: dbTime(NOW - 100), updated_at: dbTime(NOW - 100) },
+  ];
+  projectMsgSearch = [
+    { project_id: 31, session_id: 'c10', role: 'assistant', content: '拼多多打单功能已经完成，电子面单入口在订单页', created_at: dbTime(NOW - 1000) },
+    { project_id: 31, session_id: 'c11', role: 'assistant', content: '订单同步正常', created_at: dbTime(NOW - 8000) },
+    { project_id: 31, session_id: 'cur', role: 'user', content: '拼多多打单', created_at: dbTime(NOW - 100) },
+  ];
+  radarMsgSearch = [{ tool: 'claude-code', sessionId: 'r10', title: '电子面单打单排查', projectDir: histDir + '\\sub', content: '拼多多打单接口需要传收件人信息', sourceUpdatedAt: NOW - 2000, _hits: 2 }];
+  radarSessionSearch = [{ tool: 'zcode', sessionId: 'r11', title: '拼多多打单经验', projectDir: histDir, summary: '拼多多打单常见坑', sourceUpdatedAt: NOW - 3000, _hits: 2 }];
+  const hist = ws.findProjectHistory(histWs, '拼多多打单功能做好了没有', { excludeSessionId: 'cur' });
+  check('检索到应用内与雷达历史并排除当前会话', hist.refs.some(r => r.mode === 'app' && r.sessionId === 'c10') && hist.refs.some(r => r.mode === 'radar' && r.sessionId === 'r10'), true);
+  check('当前会话不在参考记录里', hist.refs.some(r => r.sessionId === 'cur'), false);
+  check('历史记录带来源、时间与片段', !!hist.refs[0].sourceLabel && !!hist.refs[0].time && !!hist.refs[0].snippet, true);
+  const ctx = ws.buildProjectContext(histWs, '拼多多打单功能做好了没有', histDir, '', { excludeSessionId: 'cur' });
+  check('提示词注入相关历史对话段落', ctx.prompt.includes('与本问题相关的历史对话') && ctx.prompt.includes('[历史记录 1]') && ctx.prompt.includes('拼多多打单'), true);
+  check('上下文模型返回同样数量的参考记录', ctx.refs.length, hist.refs.length);
+  const recent = ws.findProjectHistory(histWs, '现在进展怎么样了', { excludeSessionId: 'cur' });
+  check('没有关键词命中时回落最近项目对话', recent.refs.length > 0 && recent.refs.some(r => r.sessionId === 'c10') && !recent.refs.some(r => r.sessionId === 'cur'), true);
+
+  chatMessages = [
+    { id: 101, session_id: 'c10', role: 'user', content: '拼多多打单做了吗', created_at: '2026-12-20 09:00:00' },
+    { id: 102, session_id: 'c10', role: 'assistant', content: '拼多多打单功能已经完成，入口在订单页。', created_at: '2026-12-20 09:01:00' },
+  ];
+  const saved = ws.saveProjectChatMemory(31, 'c10', 102);
+  check('沉淀回答到项目记忆：写入成功且带问题与结论', [saved.ok, memoryCalls.length, /问题：拼多多打单做了吗/.test(memoryCalls[0]?.content || ''), /结论：/.test(memoryCalls[0]?.content || ''), memoryCalls[0]?.agent], [true, 1, true, true, '项目对话']);
+  check('项目记忆文件名与 rel 指向项目名', [memoryCalls[0]?.project, saved.rel], ['erp', 'qihang-work/项目记忆/erp.md']);
+  const again = ws.saveProjectChatMemory(31, 'c10', 102);
+  check('重复沉淀同一条结论时幂等', [again.ok, again.already, memoryCalls.length], [true, true, 1]);
 }
 
 Module._load = origLoad;

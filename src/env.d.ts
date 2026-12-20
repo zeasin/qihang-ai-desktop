@@ -224,6 +224,20 @@ interface WorkspaceInput {
   description?: string;
 }
 
+/** 项目对话里 AI 参考过的一条历史记录（回答下方「参考了这些历史记录」可点击打开） */
+interface ProjectHistoryRef {
+  mode: 'app' | 'radar';
+  sessionId: string;
+  tool: string;
+  title: string;
+  source: string;
+  sourceLabel: string;
+  time: string;
+  timeMs: number;
+  snippet: string;
+  hits?: number;
+}
+
 interface ElectronAPI {
   platform: string;
   app: {
@@ -383,6 +397,9 @@ interface ElectronAPI {
     saveWorkspace: (data: WorkspaceInput) => Promise<{ ok: boolean; error?: string; workspace?: Workspace }>;
     /** 解除登记：只删登记行，对话 / 记忆 / 工单都不动 */
     unregisterWorkspace: (id: number) => Promise<{ ok: boolean; error?: string }>;
+    /** 把某条项目对话回答沉淀为一条项目记忆 */
+    saveMemory: (payload: { workspaceId: number; sessionId: string; messageId?: number }) =>
+      Promise<{ ok: boolean; error?: string; message?: string; rel?: string; already?: boolean }>;
   };
   agent: {
     status: () => Promise<{ pi: any; langchain?: any }>;

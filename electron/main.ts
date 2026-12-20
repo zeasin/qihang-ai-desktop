@@ -796,8 +796,14 @@ const feishuMessageHandler = async (msg) => {
       : '';
     // 检索由 agent 自己跑：用 bash（rg/find/grep）搜、用 read 读，直接对着项目目录操作。
     // 笔记库项目走 buildKbPrompt；工作区走项目口径 buildProjectPrompt（与桌面项目对话同一份）。
-    const prompt = feishuWs && feishuWs.workspace
-      ? workspace.buildProjectPrompt(feishuWs.workspace, bodyText, projectDir, askerNote)
+    // 工作区派活：与桌面项目对话共用 buildProjectContext——自动检索本项目相关历史对话片段注入提示词，
+    // 参考记录随回答一起落库，项目页点开这条回答时能看到并点开被参考的历史记录
+    const projectCtx = feishuWs && feishuWs.workspace
+      ? workspace.buildProjectContext(feishuWs.workspace, bodyText, projectDir, askerNote, { excludeSessionId: sessionId })
+      : null;
+    const projectRefs = projectCtx ? projectCtx.refs : [];
+    const prompt = projectCtx
+      ? projectCtx.prompt
       : buildKbPrompt(feishuProject.name, projectDir, bodyText, undefined, askerNote) + recordHint;
     const toolDefs: any[] = [];
     // 数据集工具按目标项目目录绑定、cwd 也用目标项目目录，两者必须与落库的 project_id 同源，
@@ -828,11 +834,11 @@ const feishuMessageHandler = async (msg) => {
         logger.info('[Feishu] Sending card reply: "%s"', (text || '').slice(0, 200));
         feishuRunningSessions.delete(sessionId);
         if (text) {
-          db.chat.addMessage(sessionId, 'assistant', text || '', 'general');
+          db.chat.addMessage(sessionId, 'assistant', text || '', 'general', undefined, undefined, undefined, projectRefs);
           // 底部标注归属项目 + 「💬 接着问」按钮：点后直接回复即可续聊这条对话，不再每条新开会话
           sendFeishuResultCard(msg, text || '', { incomplete: meta?.incomplete, sid: sessionId, projectName: feishuProject.name });
         }
-        emitChatEvent('chat:done', { sessionId });
+        emitChatEvent('chat:done', { sessionId, refs: projectRefs });
       },
       onError: (e) => {
         logger.error('[Feishu] Chat error: %s', e);
@@ -1376,6 +1382,7 @@ async function runChatTurn(
     emit('chat:status', { sessionId: sid, text: 'AI 正在分析问题...' });
     let reply = '';
     let thinking = '';
+    let turnRefs: any[] = [];
     const turnStart = Date.now();
 
     // 收尾落库：思考过程与正文一起入库并随 chat:done 通告，移动端历史/实时才都有；
@@ -1384,11 +1391,11 @@ async function runChatTurn(
     const settleReply = (savedRel = '') => {
       if (reply.trim()) {
         if (savedRel) reply += `\n\n> 📄 已输出到笔记库：\`${savedRel}\``;
-        db.chat.addMessage(sid, 'assistant', reply, activeAgent, undefined, thinking, Date.now() - turnStart);
+        db.chat.addMessage(sid, 'assistant', reply, activeAgent, undefined, thinking, Date.now() - turnStart, turnRefs);
         return;
       }
       reply = '⚠️ 模型这一轮没有输出正文（结论都留在了思考过程里）。请重试一次，或在输入框下方换一个模型。';
-      db.chat.addMessage(sid, 'assistant', reply, activeAgent, undefined, thinking, Date.now() - turnStart);
+      db.chat.addMessage(sid, 'assistant', reply, activeAgent, undefined, thinking, Date.now() - turnStart, turnRefs);
       emit('chat:delta', { sessionId: sid, text: reply });
     };
 
@@ -1411,8 +1418,11 @@ async function runChatTurn(
     // pi 会话文件每轮只带本轮 prompt，上一轮的项目路径/AGENTS.md 约束不会自动延续
     let turnPrompt = question;
     if (wsChat && wsChat.ok && wsChat.workspace) {
-      // 项目对话：工作目录是真实代码目录，提示词带上项目身份与知识库里已有的记忆 / 档案 / 工单
-      turnPrompt = workspace.buildProjectPrompt(wsChat.workspace, question, projectDir);
+      // 项目对话：工作目录是真实代码目录，提示词带上项目身份、项目记忆 / 档案 / 工单，
+      // 以及系统自动检索出的本项目相关历史对话片段（参考记录随回答落库并返回前端）
+      const ctx = workspace.buildProjectContext(wsChat.workspace, question, projectDir, undefined, { excludeSessionId: sid });
+      turnPrompt = ctx.prompt;
+      turnRefs = ctx.refs || [];
     } else if (sessionRow && sessionRow.mode === 'kb' && projectDir) {
       const proj = Number.isFinite(Number(sessionRow.project_id)) ? projectOrNoteLib(sessionRow.project_id) : null;
       turnPrompt = buildKbPrompt((proj && proj.name) || '', projectDir, question);
@@ -1466,7 +1476,7 @@ async function runChatTurn(
           });
         }
         settleReply(savedRel);
-        emit('chat:done', { sessionId: sid, durationMs: Date.now() - turnStart });
+        emit('chat:done', { sessionId: sid, durationMs: Date.now() - turnStart, refs: turnRefs });
         if (savedRel) emit('chat:note-saved', { sessionId: sid, relPath: savedRel });
         // 偏好自动沉淀：回合收口后后台判断是否值得沉淀偏好（fire-and-forget，fail-open 绝不阻塞）
         if (!scopedServer) {
@@ -2084,6 +2094,9 @@ ipcMain.handle('project:workspace:detail', (_, { id, tool, limit, offset }) =>
 ipcMain.handle('project:workspace:save', (_, { id, name, aliases, dirs, description }) =>
   workspace.saveWorkspace({ name, aliases, dirs, description }, id ? Number(id) : undefined));
 ipcMain.handle('project:workspace:unregister', (_, { id }) => workspace.unregisterWorkspace(Number(id)));
+// 项目对话回答 → 沉淀为一条项目记忆（qihang-work/项目记忆/<项目名>.md）
+ipcMain.handle('project:memory:save', (_, { workspaceId, sessionId, messageId }) =>
+  workspace.saveProjectChatMemory(workspaceId, sessionId, messageId));
 
 // --- Agent Status ---
 ipcMain.handle('agent:status', async () => {

@@ -88,6 +88,8 @@ export async function runFollowupTurn(db: any, sessionId: string, question: stri
   db.chat.addMessage(sessionId, 'user', question, 'general', opts.images);
 
   let reply = '';
+  /** 本轮项目对话参考过的历史记录（随回答一起落库，供项目页展示） */
+  let projectRefs: any[] = [];
   const onDelta = (delta: string) => {
     reply += delta;
     try { opts.onDelta && opts.onDelta(delta); } catch (e: any) { logger.warn('[Followup] onDelta callback failed: %s', e?.message); }
@@ -97,7 +99,7 @@ export async function runFollowupTurn(db: any, sessionId: string, question: stri
   };
   const onDone = (finalText: string, meta?: { incomplete?: boolean }) => {
     if (finalText) reply = finalText;
-    db.chat.addMessage(sessionId, 'assistant', reply, 'general');
+    db.chat.addMessage(sessionId, 'assistant', reply, 'general', undefined, undefined, undefined, projectRefs);
     try { opts.onDone && opts.onDone(reply, meta); } catch (e: any) { logger.warn('[Followup] onDone callback failed: %s', e?.message); }
   };
   const onError = (err: string) => {
@@ -110,7 +112,9 @@ export async function runFollowupTurn(db: any, sessionId: string, question: stri
   let prompt: string;
   if (wsChat && wsChat.ok && wsChat.workspace && wsChat.cwd) {
     const extra = [opts.originLabel ? `原始任务：${opts.originLabel}` : '', opts.askerNote || ''].filter(Boolean).join('\n\n');
-    prompt = workspace.buildProjectPrompt(wsChat.workspace, question, wsChat.cwd, extra);
+    const ctx = workspace.buildProjectContext(wsChat.workspace, question, wsChat.cwd, extra, { excludeSessionId: sessionId });
+    prompt = ctx.prompt;
+    projectRefs = ctx.refs || [];
     customTools.push(...(await buildDataToolDefs(wsChat.cwd)));
     customTools.push(...(await buildTicketToolDefs()));
   } else {

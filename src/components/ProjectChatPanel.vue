@@ -52,6 +52,29 @@
           </details>
           <div v-if="msg.content" class="pj-msg-body markdown-body"
                v-html="msg.role === 'user' ? formatUser(msg.content) : renderMd(msg.content)"></div>
+          <div v-if="msg.role !== 'user' && msg.refs && msg.refs.length" class="pj-msg-refs">
+            <div class="pj-msg-refs-title">参考了这些历史记录（{{ msg.refs.length }}）</div>
+            <button
+              v-for="(r, ri) in msg.refs"
+              :key="ri"
+              class="pj-ref"
+              :title="r.snippet || ''"
+              @click="$emit('open-ref', r)"
+            >
+              <span class="pj-ref-source" :class="r.mode">{{ r.sourceLabel }}</span>
+              <span class="pj-ref-title">{{ r.title }}</span>
+              <span v-if="r.time" class="pj-ref-time">{{ r.time }}</span>
+            </button>
+          </div>
+          <div v-if="msg.role !== 'user' && msg.id && String(msg.content || '').trim() && !msg.live" class="pj-msg-actions">
+            <button
+              class="pj-mem-btn"
+              :class="{ done: memoryState[msg.id] === 'done' }"
+              :disabled="memoryState[msg.id] === 'saving' || memoryState[msg.id] === 'done'"
+              @click="saveMemory(msg)"
+            >{{ memoryState[msg.id] === 'saving' ? '沉淀中…' : memoryState[msg.id] === 'done' ? '✓ 已沉淀到项目记忆' : '沉淀到项目记忆' }}</button>
+            <span v-if="memoryNote[msg.id]" class="pj-mem-note" :class="memoryState[msg.id]">{{ memoryNote[msg.id] }}</span>
+          </div>
         </div>
         <div v-if="!isRadar && running" class="pj-conv-status">
           <i class="pj-dot run"></i>{{ status || 'AI 正在处理，离开本页也不会中断…' }}
@@ -101,7 +124,7 @@ const props = defineProps<{
   source?: string;
   initialPrompt?: string;
 }>();
-const emit = defineEmits<{ (e: 'close'): void; (e: 'changed'): void }>();
+const emit = defineEmits<{ (e: 'close'): void; (e: 'changed'): void; (e: 'open-ref', ref: any): void }>();
 
 const API: any = window.electronAPI;
 const isRadar = computed(() => props.mode === 'radar');
@@ -190,11 +213,13 @@ async function loadMessages() {
     messages.value = (msgs || [])
       .filter((m: any) => m.role !== 'assistant' || String(m.content || '').trim())
       .map((m: any) => ({
+        id: m.id,
         role: m.role,
         content: m.content,
         thinking: m.thinking || '',
         time: fmtTime(m.created_at),
         tools: [],
+        refs: Array.isArray(m.refs) ? m.refs : [],
       }));
   } catch { messages.value = []; }
   loading.value = false;
@@ -269,6 +294,30 @@ function onEnter(e: KeyboardEvent) {
   if (e.isComposing) return;
   e.preventDefault();
   send();
+}
+
+// ========== 结论沉淀到项目记忆（写进笔记库 qihang-work/项目记忆/<项目名>.md，下次对话自动带上） ==========
+const memoryState = ref<Record<number, 'saving' | 'done' | 'error'>>({});
+const memoryNote = ref<Record<number, string>>({});
+async function saveMemory(msg: any) {
+  const id = Number(msg?.id);
+  if (!id || !props.projectId || isRadar.value) return;
+  memoryState.value = { ...memoryState.value, [id]: 'saving' };
+  memoryNote.value = { ...memoryNote.value, [id]: '' };
+  try {
+    const res = await API.project.saveMemory({ workspaceId: props.projectId, sessionId: props.sessionId, messageId: id });
+    if (res?.ok) {
+      memoryState.value = { ...memoryState.value, [id]: 'done' };
+      memoryNote.value = { ...memoryNote.value, [id]: res.already ? '这条结论已经在项目记忆里了' : '' };
+      emit('changed');
+    } else {
+      memoryState.value = { ...memoryState.value, [id]: 'error' };
+      memoryNote.value = { ...memoryNote.value, [id]: res?.error || '沉淀失败' };
+    }
+  } catch (e: any) {
+    memoryState.value = { ...memoryState.value, [id]: 'error' };
+    memoryNote.value = { ...memoryNote.value, [id]: e?.message || '沉淀失败' };
+  }
 }
 
 const offEvents: Array<() => void> = [];

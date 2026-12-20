@@ -194,6 +194,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     saveWorkspace: (data: { id?: number; name: string; aliases: string[]; dirs: string[]; description?: string }) =>
       ipcRenderer.invoke('project:workspace:save', data),
     unregisterWorkspace: (id: number) => ipcRenderer.invoke('project:workspace:unregister', { id }),
+    saveMemory: (payload: { workspaceId: number; sessionId: string; messageId?: number }) =>
+      ipcRenderer.invoke('project:memory:save', payload),
   },
 
   // Agent

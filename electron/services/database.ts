@@ -73,6 +73,7 @@ function initSchema() {
       images TEXT DEFAULT NULL,
       thinking TEXT DEFAULT '',
       duration_ms INTEGER DEFAULT 0,
+      refs TEXT DEFAULT '',
       created_at TEXT DEFAULT (datetime('now', '+8 hours'))
     );
 
@@ -682,6 +683,10 @@ function ensureMessageExtraColumns(): void {
     getDb().exec('ALTER TABLE prj_messages ADD COLUMN duration_ms INTEGER DEFAULT 0');
     logger.info('[DB] prj_messages 已补 duration_ms 列（回答耗时）');
   }
+  if (!has('refs')) {
+    getDb().exec("ALTER TABLE prj_messages ADD COLUMN refs TEXT DEFAULT ''");
+    logger.info('[DB] prj_messages 已补 refs 列（项目对话参考过的历史记录）');
+  }
 }
 
 /**
@@ -750,10 +755,11 @@ function migrateSessionKeyTable(): void {
           images TEXT DEFAULT NULL,
           thinking TEXT DEFAULT '',
           duration_ms INTEGER DEFAULT 0,
+          refs TEXT DEFAULT '',
           created_at TEXT DEFAULT (datetime('now', '+8 hours'))
         );
-        INSERT INTO prj_messages_new (id, session_id, source, role, content, mode, images, thinking, duration_ms, created_at)
-          SELECT id, session_id, source, role, content, mode, images, thinking, duration_ms, created_at FROM prj_messages;
+        INSERT INTO prj_messages_new (id, session_id, source, role, content, mode, images, thinking, duration_ms, refs, created_at)
+          SELECT id, session_id, source, role, content, mode, images, thinking, duration_ms, refs, created_at FROM prj_messages;
         DROP TABLE prj_messages;
         ALTER TABLE prj_messages_new RENAME TO prj_messages;
       `);
@@ -952,7 +958,28 @@ const chat = {
   },
   messages: (sessionId) => {
     const rows = q("SELECT * FROM prj_messages WHERE session_id = ? ORDER BY id", sessionId);
-    return rows.map(r => ({ ...r, images: r.images ? JSON.parse(r.images) : null }));
+    return rows.map(r => {
+      let refs: any[] = [];
+      if (r.refs) { try { const v = JSON.parse(r.refs); if (Array.isArray(v)) refs = v; } catch { /* 旧数据 / 脏数据按空处理 */ } }
+      return { ...r, images: r.images ? JSON.parse(r.images) : null, refs };
+    });
+  },
+  /** 项目对话历史检索：在某个工作区的全部应用内 / 飞书项目对话消息里按关键词找相关片段（排除当前会话） */
+  searchProjectMessages: (projectId, keywords, excludeSessionId, limit = 120) => {
+    try {
+      const pid = Math.trunc(Number(projectId));
+      const kws = (keywords || []).map(k => String(k || '').trim()).filter(k => k.length >= 2);
+      if (!Number.isFinite(pid) || pid <= 0 || !kws.length) return [];
+      const like = (k: string) => `%${k.replace(/[!%_]/g, (c) => '!' + c)}%`;
+      let sql = `SELECT m.id, m.session_id, m.role, m.content, m.created_at, s.title, s.source, s.updated_at
+        FROM prj_messages m JOIN prj_sessions s ON s.session_id = m.session_id
+        WHERE s.project_id = ? AND IFNULL(s.mode, '') = 'project' AND m.content <> ''`;
+      const params: any[] = [pid];
+      if (excludeSessionId) { sql += ' AND m.session_id <> ?'; params.push(String(excludeSessionId)); }
+      sql += ` AND (${kws.map(() => "m.content LIKE ? ESCAPE '!'").join(' OR ')}) ORDER BY m.id DESC LIMIT ?`;
+      params.push(...kws.map(like), Math.min(Math.max(Number(limit) || 120, 1), 300));
+      return q(sql, ...params);
+    } catch { return []; }
   },
   /** 「项目」一级模块的「项目对话」：挂在 type='code' 工作区（project_id）上、mode='project' 的会话。
    *  带回首条用户消息、最后一条助手回复（作时间线副标题）与消息数，供 workspace.ts 并进项目时间线 */
@@ -965,9 +992,11 @@ const chat = {
         FROM prj_sessions s WHERE s.project_id = ? AND s.mode = 'project' ORDER BY s.updated_at DESC`, Math.trunc(Number(projectId)));
     } catch { return []; }
   },
-  addMessage: (sessionId, role, content, mode?, images?, thinking?, durationMs?) => {
+  addMessage: (sessionId, role, content, mode?, images?, thinking?, durationMs?, refs?) => {
     const imagesJson = images?.length ? JSON.stringify(images) : null;
-    run("INSERT INTO prj_messages (session_id, role, content, mode, images, thinking, duration_ms) VALUES (?, ?, ?, ?, ?, ?, ?)", sessionId, role, content, mode || 'general', imagesJson, thinking || '', Math.max(0, Math.round(Number(durationMs) || 0)));
+    // refs：项目对话里本轮 AI 参考过的历史记录（数组），随助手消息一起入库，刷新页面后仍能点开
+    const refsJson = Array.isArray(refs) && refs.length ? JSON.stringify(refs) : '';
+    run("INSERT INTO prj_messages (session_id, role, content, mode, images, thinking, duration_ms, refs) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", sessionId, role, content, mode || 'general', imagesJson, thinking || '', Math.max(0, Math.round(Number(durationMs) || 0)), refsJson);
     run("UPDATE prj_sessions SET updated_at = datetime('now', '+8 hours') WHERE session_id = ?", sessionId);
   },
 };
