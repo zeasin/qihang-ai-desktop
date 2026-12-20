@@ -106,6 +106,22 @@
 
       <div v-if="actionError" class="as-error">❌ {{ actionError }}</div>
 
+      <!-- 继续追问：受管会话在当前进程内存里，一轮结束后可接着派活；重启前的历史会话只读 -->
+      <div v-if="current && current.resumable !== false" class="as-composer">
+        <textarea
+          v-model="followText"
+          class="as-composer-input"
+          rows="2"
+          :disabled="currentRunning || sending"
+          :placeholder="currentRunning ? '当前任务执行中，结束后可继续追问…' : '继续追问这个会话：Enter 发送，Shift+Enter 换行…'"
+          @keydown.enter.exact.prevent="sendFollow"
+        ></textarea>
+        <button class="btn btn-primary btn-sm" :disabled="currentRunning || sending || !followText.trim()" @click="sendFollow">
+          {{ sending ? '发送中…' : '继续追问' }}
+        </button>
+      </div>
+      <div v-else-if="current" class="as-history-note">历史会话（应用重启前的运行记录，仅可回看，不能继续追问）</div>
+
       <div class="as-foot">
         <span class="as-foot-hint">关闭窗口不会中止智能体，它会继续在后台执行；完成或失败后会发飞书结果卡片和桌面通知。</span>
         <button v-if="runs.currentRunning" class="btn btn-secondary btn-sm" :disabled="aborting" @click="stopTask">
@@ -139,6 +155,8 @@ const decidingId = ref('');
 const aborting = ref(false);
 const actionError = ref('');
 const now = ref(Date.now());
+const followText = ref('');
+const sending = ref(false);
 
 const current = computed(() => runs.current);
 const currentRunning = computed(() => runs.currentRunning);
@@ -242,7 +260,7 @@ watch(
   },
   () => scrollDown(),
 );
-watch(() => runs.openId, () => scrollDown(true));
+watch(() => runs.openId, () => { actionError.value = ''; scrollDown(true); });
 watch(() => runs.windowOpen, (open) => { if (open) scrollDown(true); });
 
 async function decide(id: string, decision: 'allow_once' | 'allow_session' | 'deny') {
@@ -268,6 +286,25 @@ async function stopTask() {
     if (!res?.ok) actionError.value = res?.error || '停止失败';
   } finally {
     aborting.value = false;
+  }
+}
+
+async function sendFollow() {
+  const s = current.value;
+  const text = followText.value.trim();
+  if (!s || !text || currentRunning.value || sending.value) return;
+  sending.value = true;
+  actionError.value = '';
+  try {
+    const res = await runs.sendPrompt(s.id, text);
+    if (res?.ok) {
+      followText.value = '';
+      scrollDown(true);
+    } else {
+      actionError.value = res?.error || '发送失败';
+    }
+  } finally {
+    sending.value = false;
   }
 }
 
@@ -402,6 +439,15 @@ onUnmounted(() => {
 .as-approval-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 
 .as-error { padding: 6px 16px 0; font-size: 12px; color: var(--danger); flex-shrink: 0; }
+.as-composer { display: flex; align-items: flex-end; gap: 8px; padding: 10px 16px 0; flex-shrink: 0; }
+.as-composer-input {
+  flex: 1; min-width: 0; resize: vertical; max-height: 140px;
+  border: 1px solid var(--border); border-radius: 7px; background: var(--bg-main); color: var(--text-primary);
+  font: inherit; font-size: 12.5px; line-height: 1.55; padding: 7px 10px; outline: none;
+}
+.as-composer-input:focus { border-color: var(--primary); }
+.as-composer-input:disabled { opacity: 0.6; cursor: not-allowed; }
+.as-history-note { padding: 10px 16px 0; font-size: 11.5px; color: var(--text-muted); flex-shrink: 0; }
 .as-foot {
   display: flex; align-items: center; justify-content: flex-end; gap: 8px;
   padding: 10px 16px 12px; flex-shrink: 0;

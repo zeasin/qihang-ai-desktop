@@ -55,7 +55,7 @@
     <!-- 概要条：这个项目有多少真实对话，以及知识库里已经提炼好的东西 -->
     <div class="pj-kv">
       <span>真实对话 <b>{{ w.sessionsAll }}</b></span>
-      <span v-if="w.running"><i class="pj-dot run"></i>进行中 <b>{{ w.running }}</b></span>
+      <span v-if="w.running || dispatchLiveCount"><i class="pj-dot run"></i>进行中 <b>{{ Math.max(w.running, dispatchLiveCount) }}</b></span>
       <span v-if="w.memory" class="pj-link" title="在笔记中打开" @click="openNote(w.memory.rel)">
         项目记忆 <b>{{ w.memory.entries }}</b> 条 ›
       </span>
@@ -68,58 +68,127 @@
       <span v-if="!w.memory && !w.archive && !w.tickets.length" class="pj-dim">知识库里还没有这个项目的记忆、档案或工单</span>
     </div>
 
-    <!-- 派发出去由 Claude Code / DSH 托管的运行会话：点开在全局运行窗口看实时输出、工具调用与审批 -->
-    <div v-if="projectRuns.length" class="pj-runs">
-      <span class="pj-runs-title"><AppIcon name="terminal" :size="12" /> 智能体运行</span>
-      <button
-        v-for="r in projectRuns"
-        :key="r.id"
-        class="pj-run"
-        :title="'打开智能体运行窗口：' + (r.title || '项目派发任务')"
-        @click="agentRuns.openSession(r.id)"
-      >
-        <i class="pj-dot" :class="{ run: isRunLive(r) }"></i>
-        <span class="pj-run-name">{{ r.title || '项目派发任务' }}</span>
-        <span class="pj-tag" :class="{ run: isRunLive(r) }">{{ runLabel(r) }}</span>
-        <span class="pj-run-agent">{{ r.agent === 'dsh' ? 'DSH' : 'Claude Code' }}</span>
+    <!-- 三个分区：派发任务 / 项目对话 / 其他智能体采集 —— 各看各的，不混在一条列表里 -->
+    <div class="pj-tabs" role="tablist">
+      <button class="pj-tab" :class="{ on: tab === 'dispatch' }" role="tab" @click="setTab('dispatch')">
+        <AppIcon name="rocket" :size="14" />
+        <span>派发任务</span>
+        <i>{{ dispatchCount }}</i>
+        <em v-if="dispatchLiveCount" class="pj-tab-live">{{ dispatchLiveCount }} 运行中</em>
+      </button>
+      <button class="pj-tab" :class="{ on: tab === 'chat' }" role="tab" @click="setTab('chat')">
+        <AppIcon name="message-square" :size="14" />
+        <span>项目对话</span>
+        <i>{{ chatCount }}</i>
+      </button>
+      <button class="pj-tab" :class="{ on: tab === 'radar' }" role="tab" @click="setTab('radar')">
+        <AppIcon name="radar" :size="14" />
+        <span>其他智能体采集</span>
+        <i>{{ radarCount }}</i>
       </button>
     </div>
 
-    <!-- 工具筛选（一条对话都没有就不显示） -->
-    <div v-if="w.sessionsAll" class="pj-chips">
-      <button class="pj-chip" :class="{ on: !tool }" @click="setTool('')">全部<i>{{ w.sessionsAll }}</i></button>
-      <button
-        v-for="t in w.tools"
-        :key="t.tool"
-        class="pj-chip"
-        :class="{ on: tool === t.tool }"
-        @click="setTool(t.tool)"
-      >{{ toolLabel(t.tool) }}<i>{{ t.count }}</i></button>
-    </div>
-
-    <!-- 真实对话时间线 -->
-    <div class="pj-tl">
-      <div v-for="s in rows" :key="s.tool + '/' + s.sessionId" class="pj-row" @click="openSession(s)">
-        <span class="pj-time">{{ fmtTime(s.sourceUpdatedAt) }}</span>
-        <span class="pj-tool"><i class="pj-dot" :class="{ run: s.state === 'running' || activeSessions[s.sessionId] }"></i>{{ toolLabel(s.tool) }}</span>
-        <span class="pj-row-title" :title="s.title || s.firstUser">{{ s.title || s.firstUser || '（无标题）' }}</span>
-        <span class="pj-row-sub" :title="rowSub(s)">{{ rowSub(s) }}</span>
-        <span class="pj-row-badges">
-          <span v-if="s.state === 'running' || activeSessions[s.sessionId]" class="pj-tag run">进行中</span>
-          <span v-else-if="s.frozen" class="pj-tag">冻结</span>
-          <span v-if="s.category" class="pj-tag">{{ s.category }}</span>
-          <span v-if="(s.valueScore || 0) >= 3" class="pj-tag star" title="高价值会话">★</span>
-          <span v-if="s.origin === 'file'" class="pj-tag" title="来自笔记库里同步过来的会话摘要（另一台设备上的对话）">他机</span>
-          <span v-if="s.origin === 'feishu'" class="pj-tag" title="从飞书派活到本项目的项目对话">飞书</span>
-          <span class="pj-count">{{ s.messageCount }} 消息</span>
-        </span>
+    <!-- 派发任务：派给 Claude Code / DSH 去干的任务（受管会话点开运行窗口，原生界面运行的点开采集记录） -->
+    <div v-if="tab === 'dispatch'" class="pj-pane">
+      <div class="pj-pane-hint">
+        从项目对话派发给 Claude Code / DSH 的任务。受管任务点开在「智能体运行窗口」看实时过程、工具调用与审批；在原生界面 / 终端里运行的任务点开看采集到的记录。
       </div>
-      <div v-if="!rows.length && !loading" class="pj-empty small">
-        <p class="pj-dim">{{ tool ? '这个工具下还没有对话' : '雷达里还没有这个项目的对话' }}</p>
+      <div v-if="dispatchItems.length" class="pj-tasks">
+        <template v-for="it in dispatchItems" :key="it.key">
+          <div v-if="it.run" class="pj-task managed" :class="{ live: it.live }" @click="agentRuns.openSession(it.run.id)">
+            <span class="pj-task-state" :class="runStateKey(it.run)">{{ runLabel(it.run) }}</span>
+            <span class="pj-task-agent">{{ it.run.agent === 'dsh' ? 'DSH' : 'Claude Code' }}</span>
+            <div class="pj-task-main">
+              <div class="pj-task-title" :title="it.run.title">{{ it.run.title || '项目派发任务' }}</div>
+              <div class="pj-task-sub">
+                <span>受管会话 · {{ fmtRunTime(it.run.createdAt) }}</span>
+                <span v-if="it.run.lastError" class="pj-task-err">错误：{{ it.run.lastError }}</span>
+                <span v-else-if="it.run.resumable === false" class="pj-dim">应用重启前的历史记录，可回看</span>
+                <span v-else class="pj-dim">可打开运行窗口看过程 / 审批 / 追问</span>
+              </div>
+            </div>
+            <span class="pj-task-go">打开运行窗口 ›</span>
+          </div>
+          <div v-else-if="it.row" class="pj-task" :class="{ live: it.live }" @click="openSession(it.row)">
+            <span class="pj-task-state" :class="it.live ? 'run' : 'ok'">{{ it.live ? '进行中' : '已记录' }}</span>
+            <span class="pj-task-agent">{{ toolLabel(it.row.tool) }}</span>
+            <div class="pj-task-main">
+              <div class="pj-task-title" :title="it.row.title || it.row.firstUser">{{ dispatchTitle(it.row) }}</div>
+              <div class="pj-task-sub" :title="rowSub(it.row)">{{ rowSub(it.row) }}</div>
+            </div>
+            <span class="pj-task-meta">{{ fmtTime(it.row.sourceUpdatedAt) }} · {{ it.row.messageCount }} 消息</span>
+          </div>
+        </template>
       </div>
-      <button v-if="rows.length < w.sessions" class="pj-more" :disabled="loading" @click="loadMore">
+      <div v-else-if="!loading" class="pj-empty small">
+        <p class="pj-dim">还没有派发给智能体的任务。在「项目对话」里得到回答后，点回答下方的「派发给其他智能体」即可派活。</p>
+      </div>
+      <button v-if="rows.length < (w.sessions || 0)" class="pj-more" :disabled="loading" @click="loadMore">
         {{ loading ? '加载中…' : `加载更多（还有 ${w.sessions - rows.length} 个）` }}
       </button>
+    </div>
+
+    <!-- 项目对话：应用内 / 飞书的项目对话，点开可继续聊 -->
+    <div v-else-if="tab === 'chat'" class="pj-pane">
+      <div class="pj-pane-hint">应用内 / 飞书的项目对话（只读查历史、理线索，不改代码）。点开可继续对话；底部输入框可发起新的项目查询。</div>
+      <div v-if="rows.length" class="pj-chats">
+        <div v-for="s in rows" :key="s.tool + '/' + s.sessionId" class="pj-chat-item" @click="openSession(s)">
+          <span class="pj-chat-ic"><AppIcon name="message-square" :size="14" /></span>
+          <div class="pj-chat-item-main">
+            <div class="pj-chat-item-title" :title="s.title || s.firstUser">{{ s.title || s.firstUser || '项目对话' }}</div>
+            <div class="pj-chat-item-sub" :title="rowSub(s)">{{ rowSub(s) }}</div>
+          </div>
+          <span class="pj-row-badges">
+            <span v-if="activeSessions[s.sessionId]" class="pj-tag run">进行中</span>
+            <span v-if="s.origin === 'feishu'" class="pj-tag" title="从飞书派活到本项目的项目对话">飞书</span>
+            <span class="pj-chat-item-time">{{ fmtTime(s.sourceUpdatedAt) }}</span>
+            <span class="pj-count">{{ s.messageCount }} 消息</span>
+          </span>
+        </div>
+      </div>
+      <div v-else-if="!loading" class="pj-empty small">
+        <p class="pj-dim">还没有项目对话，在底部输入框提问开始第一次项目查询。</p>
+      </div>
+      <button v-if="rows.length < (w.sessions || 0)" class="pj-more" :disabled="loading" @click="loadMore">
+        {{ loading ? '加载中…' : `加载更多（还有 ${w.sessions - rows.length} 个）` }}
+      </button>
+    </div>
+
+    <!-- 其他智能体采集：雷达从本机各 AI 编码工具采集的真实会话（只读） -->
+    <div v-else class="pj-pane">
+      <div class="pj-pane-hint">雷达从本机其他 AI 编码工具（Claude Code / DSH / Codex / OpenCode / Pi 等）采集的真实会话，只读查看。</div>
+      <div v-if="(w.tools?.length || 0) > 0 || radarCount > 0" class="pj-chips">
+        <button class="pj-chip" :class="{ on: !tool }" @click="setTool('')">全部<i>{{ radarCount }}</i></button>
+        <button
+          v-for="t in w.tools"
+          :key="t.tool"
+          class="pj-chip"
+          :class="{ on: tool === t.tool }"
+          @click="setTool(t.tool)"
+        >{{ toolLabel(t.tool) }}<i>{{ t.count }}</i></button>
+      </div>
+      <div class="pj-tl">
+        <div v-for="s in rows" :key="s.tool + '/' + s.sessionId" class="pj-row" @click="openSession(s)">
+          <span class="pj-time">{{ fmtTime(s.sourceUpdatedAt) }}</span>
+          <span class="pj-tool"><i class="pj-dot" :class="{ run: s.state === 'running' || activeSessions[s.sessionId] }"></i>{{ toolLabel(s.tool) }}</span>
+          <span class="pj-row-title" :title="s.title || s.firstUser">{{ s.title || s.firstUser || '（无标题）' }}</span>
+          <span class="pj-row-sub" :title="rowSub(s)">{{ rowSub(s) }}</span>
+          <span class="pj-row-badges">
+            <span v-if="s.state === 'running' || activeSessions[s.sessionId]" class="pj-tag run">进行中</span>
+            <span v-else-if="s.frozen" class="pj-tag">冻结</span>
+            <span v-if="s.category" class="pj-tag">{{ s.category }}</span>
+            <span v-if="(s.valueScore || 0) >= 3" class="pj-tag star" title="高价值会话">★</span>
+            <span v-if="s.origin === 'file'" class="pj-tag" title="来自笔记库里同步过来的会话摘要（另一台设备上的对话）">他机</span>
+            <span class="pj-count">{{ s.messageCount }} 消息</span>
+          </span>
+        </div>
+        <div v-if="!rows.length && !loading" class="pj-empty small">
+          <p class="pj-dim">{{ tool ? '这个工具下还没有采集到对话' : '雷达里还没有这个项目其他智能体的对话' }}</p>
+        </div>
+        <button v-if="rows.length < (w.sessions || 0)" class="pj-more" :disabled="loading" @click="loadMore">
+          {{ loading ? '加载中…' : `加载更多（还有 ${w.sessions - rows.length} 个）` }}
+        </button>
+      </div>
     </div>
 
     </div>
@@ -192,19 +261,29 @@ const router = useRouter();
 const PAGE = 30;
 const w = ref<WorkspaceDetail | null>(null);
 const rows = ref<WorkspaceSession[]>([]);
+type ProjectTab = 'dispatch' | 'chat' | 'radar';
+/** 当前分区：派发任务 / 项目对话 / 其他智能体采集 */
+const tab = ref<ProjectTab>('dispatch');
 const tool = ref('');
 const loading = ref(false);
 const error = ref('');
 const busy = ref(false);
 const dialogVisible = ref(false);
 const wsId = computed(() => Number(props.workspaceId ?? route.params.id) || 0);
+/** 首次进入项目时若「派发任务」为空，自动切到有内容的分区（每换一个项目重置） */
+const autoPick = ref(true);
 
 /** 取一页对话；offset > 0 为续拉。请求期间切了项目（wsId 变了）就丢弃这次结果 */
 async function fetchPage(offset: number) {
   const id = wsId.value;
   loading.value = true;
   try {
-    const res = await API.project.workspaceDetail(id, { tool: tool.value || undefined, limit: PAGE, offset });
+    const res = await API.project.workspaceDetail(id, {
+      tool: tab.value === 'radar' && tool.value ? tool.value : undefined,
+      scope: tab.value,
+      limit: PAGE,
+      offset,
+    });
     if (id !== wsId.value) return;
     if (!res?.ok || !res.detail) {
       error.value = res?.error || '读取失败';
@@ -214,6 +293,19 @@ async function fetchPage(offset: number) {
     error.value = '';
     w.value = res.detail;
     rows.value = offset ? [...rows.value, ...res.detail.sessionsRows] : res.detail.sessionsRows;
+    if (!offset && autoPick.value) {
+      autoPick.value = false;
+      const sc = res.detail.scopes;
+      if (tab.value === 'dispatch' && sc && sc.dispatch === 0 && projectRuns.value.length === 0) {
+        if (sc.chat > 0) {
+          tab.value = 'chat';
+          window.setTimeout(() => fetchPage(0), 0);
+        } else if (sc.radar > 0) {
+          tab.value = 'radar';
+          window.setTimeout(() => fetchPage(0), 0);
+        }
+      }
+    }
   } catch (e: any) {
     if (id !== wsId.value) return;
     error.value = '读取失败：' + (e?.message || e);
@@ -221,6 +313,14 @@ async function fetchPage(offset: number) {
   } finally {
     loading.value = false;
   }
+}
+
+function setTab(t: ProjectTab) {
+  if (tab.value === t) return;
+  tab.value = t;
+  tool.value = '';
+  rows.value = [];
+  fetchPage(0);
 }
 
 function setTool(t: string) {
@@ -357,6 +457,61 @@ function runLabel(r: AgentRunSession): string {
   return ({ starting: '启动中', running: '执行中', idle: '已完成', failed: '失败', aborted: '已中止' } as Record<string, string>)[r.status] || r.status;
 }
 
+function runStateKey(r: AgentRunSession): string {
+  if ((agentRuns.approvals[r.id]?.length || 0) > 0 && isLiveAgentStatus(r.status)) return 'wait';
+  return ({ starting: 'run', running: 'run', idle: 'ok', failed: 'err', aborted: 'warn' } as Record<string, string>)[r.status] || 'run';
+}
+
+function fmtRunTime(iso?: string): string {
+  const ms = Date.parse(String(iso || ''));
+  return Number.isFinite(ms) ? fmtTime(ms) : '';
+}
+
+/** 派发任务的展示标题：去掉「请先完整阅读文件 …task-N.md」这类指令壳，只留可读的任务名 */
+function dispatchTitle(s: WorkspaceSession): string {
+  const raw = String(s.title || s.firstUser || '');
+  const m = raw.match(/dispatch[\\/](task-\d+)\.md/i);
+  if (m && /(?:请先完整阅读文件|完整阅读文件)/.test(raw)) return `派发任务 · ${m[1]}`;
+  const cleaned = raw.replace(/^#+\s*/, '').trim();
+  return cleaned || '派发任务';
+}
+
+interface DispatchItem {
+  key: string;
+  live: boolean;
+  time: number;
+  run?: AgentRunSession;
+  row?: WorkspaceSession;
+}
+
+/** 「派发任务」分区：本机受管会话（可开运行窗口）+ 雷达采集到的派发任务（原生界面 / 终端运行） */
+const dispatchItems = computed<DispatchItem[]>(() => {
+  const items: DispatchItem[] = [];
+  for (const r of projectRuns.value) {
+    const t = Date.parse(String(r.createdAt || ''));
+    items.push({ key: 'run:' + r.id, live: isRunLive(r), time: Number.isFinite(t) ? t : 0, run: r });
+  }
+  for (const s of rows.value) {
+    if (s.tool === 'qihang') continue;
+    items.push({
+      key: 'row:' + s.tool + '/' + s.sessionId,
+      live: s.state === 'running' || !!activeSessions.value[s.sessionId],
+      time: Number(s.sourceUpdatedAt) || 0,
+      row: s,
+    });
+  }
+  return items.sort((a, b) => Number(b.live) - Number(a.live) || b.time - a.time);
+});
+
+const dispatchLiveCount = computed(() => dispatchItems.value.filter((i) => i.live).length);
+const dispatchCount = computed(() => {
+  const scoped = w.value?.scopes?.dispatch;
+  const n = scoped != null ? scoped : 0;
+  return Math.max(n, projectRuns.value.length);
+});
+const chatCount = computed(() => w.value?.scopes?.chat ?? 0);
+const radarCount = computed(() => w.value?.scopes?.radar ?? 0);
+
 const chatInput = ref('');
 const chatSending = ref(false);
 const canChat = computed(() => !!w.value && w.value.localDirs.length > 0);
@@ -430,6 +585,8 @@ onUnmounted(() => {
 });
 watch(wsId, () => {
   tool.value = '';
+  tab.value = 'dispatch';
+  autoPick.value = true;
   rows.value = [];
   w.value = null;
   error.value = '';

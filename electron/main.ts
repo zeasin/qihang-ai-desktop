@@ -2103,8 +2103,8 @@ ipcMain.handle('project:candidates', () => {
   try { return { ok: true, candidates: workspace.listCandidates() }; }
   catch (e: any) { return { ok: false, error: e && e.message ? e.message : String(e), candidates: [] }; }
 });
-ipcMain.handle('project:workspace:detail', (_, { id, tool, limit, offset }) =>
-  workspace.workspaceDetail(Number(id), { tool, limit, offset }));
+ipcMain.handle('project:workspace:detail', (_, { id, tool, limit, offset, scope }) =>
+  workspace.workspaceDetail(Number(id), { tool, limit, offset, scope }));
 ipcMain.handle('project:workspace:save', (_, { id, name, aliases, dirs, description }) =>
   workspace.saveWorkspace({ name, aliases, dirs, description }, id ? Number(id) : undefined));
 ipcMain.handle('project:workspace:unregister', (_, { id }) => workspace.unregisterWorkspace(Number(id)));

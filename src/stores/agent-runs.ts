@@ -22,6 +22,8 @@ export interface AgentRunSession {
   externalId?: string;
   model?: string;
   lastError?: string;
+  /** 当前进程内存里的受管会话才能继续追问；重启前的 DB 历史会话为 false（仅可回看） */
+  resumable?: boolean;
 }
 
 export interface AgentRunTool {
@@ -103,10 +105,13 @@ export const useAgentRunsStore = defineStore('agent-runs', () => {
       externalId: raw.externalId ?? prev?.externalId,
       model: raw.model ?? prev?.model,
       lastError: raw.lastError ?? prev?.lastError,
+      // 实时事件不带 resumable（新会话默认可追问）；历史会话（DB 补单）显式带 false
+      resumable: raw.resumable !== undefined ? !!raw.resumable : (prev ? prev.resumable !== false : true),
     };
     sessions.value[raw.id] = next;
     if (TERMINAL_STATUSES.includes(next.status)) {
-      if (!endedAt.value[next.id]) endedAt.value[next.id] = Date.now();
+      const ended = Number(raw.endedAt) || endedAt.value[next.id] || Date.now();
+      endedAt.value[next.id] = ended;
     } else {
       delete endedAt.value[next.id];
     }
@@ -214,6 +219,14 @@ export const useAgentRunsStore = defineStore('agent-runs', () => {
         }
         break;
       }
+      case 'open-session': {
+        // 点击桌面完成通知：直接打开运行窗口并聚焦到该会话（历史会话也能从 DB 补单后打开）
+        const sid = String(e.sessionId || '');
+        if (!sid) break;
+        if (sessions.value[sid]) openSession(sid);
+        else void hydrate().then(() => { if (sessions.value[sid]) openSession(sid); });
+        break;
+      }
       default:
         break;
     }
@@ -313,6 +326,24 @@ export const useAgentRunsStore = defineStore('agent-runs', () => {
     }
   }
 
+  /** 在受管会话里继续追问（仅当前进程内存里的会话可追问） */
+  async function sendPrompt(sessionId: string, text: string): Promise<{ ok: boolean; error?: string }> {
+    const API: any = (window as any).electronAPI;
+    const body = String(text || '').trim();
+    if (!sessionId || !body) return { ok: false, error: '追问内容为空' };
+    try {
+      const res = await API.approver.prompt(sessionId, body);
+      if (res?.ok) {
+        // 乐观切到执行中，避免输入框在首个事件回来前还能重复发送；随后 session.updated 校正真实状态
+        const s = sessions.value[sessionId];
+        if (s && !isLiveAgentStatus(s.status)) upsertSession({ ...s, status: 'running' });
+      }
+      return res || { ok: false, error: '发送失败' };
+    } catch (e: any) {
+      return { ok: false, error: e?.message || '发送失败' };
+    }
+  }
+
   async function decide(approvalId: string, decision: 'allow_once' | 'allow_session' | 'deny'): Promise<{ ok: boolean; error?: string }> {
     const API: any = (window as any).electronAPI;
     try {
@@ -331,6 +362,6 @@ export const useAgentRunsStore = defineStore('agent-runs', () => {
   return {
     sessions, transcripts, approvals, endedAt, openId, windowOpen, hydrated,
     list, runningIds, runningCount, current, currentEntries, currentApprovals, currentRunning,
-    bind, hydrate, loadTranscript, openSession, openLatestRunning, closeWindow, abort, decide, endedAtOf,
+    bind, hydrate, loadTranscript, openSession, openLatestRunning, closeWindow, abort, decide, sendPrompt, endedAtOf,
   };
 });

@@ -189,7 +189,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     // 「项目」一级模块（工作区 = 真实项目的代码目录）：登记簿 + 按项目聚合的只读视图
     workspaces: () => ipcRenderer.invoke('project:workspaces'),
     candidates: () => ipcRenderer.invoke('project:candidates'),
-    workspaceDetail: (id: number, opts?: { tool?: string; limit?: number; offset?: number }) =>
+    workspaceDetail: (id: number, opts?: { tool?: string; limit?: number; offset?: number; scope?: string }) =>
       ipcRenderer.invoke('project:workspace:detail', { id, ...(opts || {}) }),
     saveWorkspace: (data: { id?: number; name: string; aliases: string[]; dirs: string[]; description?: string }) =>
       ipcRenderer.invoke('project:workspace:save', data),

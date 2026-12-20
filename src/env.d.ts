@@ -203,6 +203,8 @@ interface WorkspaceDetail extends WorkspaceOverview {
   /** 不带工具筛选的对话总数（按了工具筛选时，继承来的 sessions 只是该工具的数） */
   sessionsAll: number;
   tools: Array<{ tool: string; count: number }>;
+  /** 按用途分区的总数（传 scope 时返回）：派发任务 / 项目对话 / 其他智能体采集 */
+  scopes?: { dispatch: number; chat: number; radar: number };
   tickets: Array<{ id: number; title: string; type: string; status: string }>;
 }
 
@@ -391,7 +393,7 @@ interface ElectronAPI {
     workspaces: () => Promise<{ ok: boolean; error?: string; workspaces: WorkspaceOverview[] }>;
     /** 雷达里发现、尚未登记的项目（一键认领的候选） */
     candidates: () => Promise<{ ok: boolean; error?: string; candidates: WorkspaceCandidate[] }>;
-    workspaceDetail: (id: number, opts?: { tool?: string; limit?: number; offset?: number }) =>
+    workspaceDetail: (id: number, opts?: { tool?: string; limit?: number; offset?: number; scope?: string }) =>
       Promise<{ ok: boolean; error?: string; detail?: WorkspaceDetail }>;
     /** 登记（不带 id）/ 修改（带 id）工作区 */
     saveWorkspace: (data: WorkspaceInput) => Promise<{ ok: boolean; error?: string; workspace?: Workspace }>;
