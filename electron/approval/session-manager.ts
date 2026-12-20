@@ -35,12 +35,46 @@ export class SessionManager {
     return this.transcripts.get(id) || [];
   }
 
+  /**
+   * 追加一条转录并向总线广播。
+   * - delta=true（同 id 的流式文本/思考片段）：存储侧合并进同一条，避免刷爆环形缓冲；
+   *   广播的仍是增量片段，渲染层自行拼接；
+   * - 非 delta 且带 id 的条目（工具调用 started → completed/failed）：同 id 已有条目原地更新，
+   *   广播 replace=true 让渲染层整体替换该条。
+   */
   addTranscript(sessionId: string, entry: TranscriptEntry): void {
     let list = this.transcripts.get(sessionId);
     if (!list) {
       list = [];
       this.transcripts.set(sessionId, list);
     }
+
+    if (entry.delta && entry.id) {
+      const last = list[list.length - 1];
+      if (last && last.id === entry.id && last.kind === entry.kind) {
+        last.text += entry.text;
+      } else {
+        list.push({ ts: entry.ts, kind: entry.kind, text: entry.text, id: entry.id });
+        if (list.length > TRANSCRIPT_CAP) list.splice(0, list.length - TRANSCRIPT_CAP);
+      }
+      this.bus.emit({ type: 'output.delta', sessionId, entry: { ...entry, delta: true } });
+      return;
+    }
+
+    if (entry.id) {
+      for (let i = list.length - 1; i >= 0; i--) {
+        if (list[i].id !== entry.id || list[i].kind !== entry.kind) continue;
+        const merged: TranscriptEntry = {
+          ...list[i],
+          ...entry,
+          tool: entry.tool ? { ...(list[i].tool || ({} as any)), ...entry.tool } : list[i].tool,
+        };
+        list[i] = merged;
+        this.bus.emit({ type: 'output.delta', sessionId, entry: { ...merged, replace: true } });
+        return;
+      }
+    }
+
     list.push(entry);
     if (list.length > TRANSCRIPT_CAP) list.splice(0, list.length - TRANSCRIPT_CAP);
     this.bus.emit({ type: 'output.delta', sessionId, entry });
@@ -60,11 +94,11 @@ export class SessionManager {
     return session;
   }
 
-  async prompt(id: string, text: string): Promise<void> {
+  async prompt(id: string, text: string, prefix = '任务'): Promise<void> {
     const session = this.sessions.get(id);
     if (!session) throw new Error(`会话不存在: ${id}`);
     if (!text.trim()) throw new Error('任务内容为空');
-    this.addTranscript(id, { ts: new Date().toISOString(), kind: 'system', text: `任务：${text}` });
+    this.addTranscript(id, { ts: new Date().toISOString(), kind: 'system', text: `${prefix}：${text}` });
     // 本轮起点：之后新增的 text 转录就是这轮的 AI 回复正文
     const turnStart = this.transcripts.get(id)?.length ?? 0;
     const startedAt = Date.now();

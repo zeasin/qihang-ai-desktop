@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import type { AgentAdapter, AgentDeps } from "./base";
-import type { AgentKind, AgentSession, Decision } from "../types";
+import type { AgentKind, AgentSession, Decision, TranscriptEntry } from "../types";
 import logger from "../../services/logger";
 
 /**
@@ -97,6 +97,37 @@ export class ClaudeAdapter implements AgentAdapter {
   private transcribe(cs: ClaudeSession, kind: "text" | "thinking" | "tool" | "system", text: string): void {
     if (!text) return;
     this.deps.onTranscript(cs.s.id, { ts: new Date().toISOString(), kind, text });
+  }
+
+  /** 流式增量片段（同 id 由 SessionManager / 渲染层合并） */
+  private transcribeDelta(cs: ClaudeSession, kind: "text" | "thinking", id: string, text: string): void {
+    if (!text || !id) return;
+    this.deps.onTranscript(cs.s.id, { ts: new Date().toISOString(), kind, text, id, delta: true });
+  }
+
+  /** 结构化工具转录：同 id 再次调用即原地更新（running → done/error，补参数与结果） */
+  private transcribeTool(
+    cs: ClaudeSession,
+    info: { id: string; name: string; args?: string; result?: string; status: "running" | "done" | "error" },
+  ): void {
+    if (!info.id) return;
+    const args = String(info.args || "").slice(0, 2000);
+    const result = String(info.result || "").slice(0, 4000);
+    const icon = info.status === "running" ? "▶" : info.status === "error" ? "✖" : "✔";
+    const entry: TranscriptEntry = {
+      ts: new Date().toISOString(),
+      kind: "tool",
+      id: info.id,
+      text: `${icon} ${info.name}${args ? " " + args.slice(0, 300) : ""}`,
+      tool: {
+        id: info.id,
+        name: info.name,
+        args: args || undefined,
+        result: result || undefined,
+        status: info.status,
+      },
+    };
+    this.deps.onTranscript(cs.s.id, entry);
   }
 
   /** disableAllHooks settings 文件（与 approver.ts 的 approvalDataDir 同目录） */
@@ -196,9 +227,19 @@ export class ClaudeAdapter implements AgentAdapter {
       let finished = false;
       let sawStreamEvent = false;
       let seenEndTurn = false;
-      let toolAccu: { name: string; args: string } | null = null;
+      /** 当前正在流的 tool_use 块（参数经 input_json_delta 分片到达，块结束时汇总） */
+      let toolAccu: { id: string; name: string; argsRaw: string; args: string } | null = null;
       let textAccu = "";
       let thinkAccu = "";
+      /** 当前文本/思考块的稳定 id：同一块的流式增量合并成一条转录 */
+      let textEntryId = "";
+      let thinkEntryId = "";
+      /** 本轮出现过的工具调用（id → 名称/参数）：tool_result 回来时据此原地更新为完成/失败 */
+      const toolCalls = new Map<string, { name: string; args?: string }>();
+      const resolvedTools = new Set<string>();
+      const turnTag = Date.now().toString(36);
+      /** 内容块递增序号：每轮内块 index 会随消息重置，用它保证流式 id 不撞 */
+      let blockSeq = 0;
 
       const handleLine = async (line: string): Promise<void> => {
         let msg: any;
@@ -246,27 +287,53 @@ export class ClaudeAdapter implements AgentAdapter {
                 break;
               case "content_block_start": {
                 const block = ev.content_block || ev.contentBlock || {};
-                if (block.type === "text") textAccu = "";
-                else if (block.type === "thinking") thinkAccu = block.thinking || "";
+                const seq = blockSeq++;
+                if (block.type === "text") {
+                  textAccu = "";
+                  textEntryId = `claude-text-${turnTag}-${seq}`;
+                  if (block.text) {
+                    textAccu += String(block.text);
+                    this.transcribeDelta(cs, "text", textEntryId, String(block.text));
+                  }
+                } else if (block.type === "thinking") {
+                  thinkAccu = block.thinking || "";
+                  thinkEntryId = `claude-think-${turnTag}-${seq}`;
+                  if (thinkAccu) this.transcribeDelta(cs, "thinking", thinkEntryId, thinkAccu);
+                }
                 if (block.type === "tool_use") {
-                  toolAccu = { name: block.name || "", args: JSON.stringify(block.input ?? {}) };
-                  this.transcribe(cs, "tool", `▶ ${block.name} ${JSON.stringify(block.input ?? {}).slice(0, 300)}`);
+                  const id = String(block.id || `claude-tool-${turnTag}-${seq}`);
+                  const args = JSON.stringify(block.input ?? {});
+                  toolAccu = { id, name: block.name || "", argsRaw: "", args };
+                  toolCalls.set(id, { name: block.name || "tool", args });
+                  this.transcribeTool(cs, { id, name: block.name || "tool", args, status: "running" });
                 }
                 break;
               }
               case "content_block_delta": {
                 const delta = ev.delta || {};
-                if (delta.type === "text_delta" && delta.text) textAccu += delta.text;
-                else if (delta.type === "thinking_delta" && delta.thinking) thinkAccu += delta.thinking;
-                else if (delta.type === "input_json_delta" && toolAccu && delta.partial_json) {
-                  try { toolAccu.args = JSON.stringify(JSON.parse(delta.partial_json)); } catch { /* 分片 JSON 不完整 */ }
+                if (delta.type === "text_delta" && delta.text) {
+                  textAccu += delta.text;
+                  this.transcribeDelta(cs, "text", textEntryId, delta.text);
+                } else if (delta.type === "thinking_delta" && delta.thinking) {
+                  thinkAccu += delta.thinking;
+                  this.transcribeDelta(cs, "thinking", thinkEntryId, delta.thinking);
+                } else if (delta.type === "input_json_delta" && toolAccu && delta.partial_json) {
+                  toolAccu.argsRaw += delta.partial_json;
                 }
                 break;
               }
               case "content_block_stop":
-                if (textAccu) { this.transcribe(cs, "text", textAccu); textAccu = ""; }
-                if (thinkAccu) { this.transcribe(cs, "thinking", thinkAccu); thinkAccu = ""; }
-                if (toolAccu) { this.transcribe(cs, "tool", `✔ ${toolAccu.name}`); toolAccu = null; }
+                if (textAccu) textAccu = "";
+                if (thinkAccu) thinkAccu = "";
+                if (toolAccu) {
+                  // 分片 JSON 拼完再解析；解析不了（不完整）就保留起始入参
+                  if (toolAccu.argsRaw) {
+                    try { toolAccu.args = JSON.stringify(JSON.parse(toolAccu.argsRaw)); } catch { /* 保留原始入参 */ }
+                  }
+                  toolCalls.set(toolAccu.id, { name: toolAccu.name, args: toolAccu.args });
+                  this.transcribeTool(cs, { id: toolAccu.id, name: toolAccu.name, args: toolAccu.args, status: "running" });
+                  toolAccu = null;
+                }
                 break;
               case "message_stop":
                 if (seenEndTurn) { turnComplete = true; seenEndTurn = false; }
@@ -283,7 +350,12 @@ export class ClaudeAdapter implements AgentAdapter {
               for (const block of blocks) {
                 if (block.type === "text" && block.text) this.transcribe(cs, "text", block.text);
                 else if (block.type === "thinking" && block.thinking) this.transcribe(cs, "thinking", block.thinking);
-                else if (block.type === "tool_use") this.transcribe(cs, "tool", `▶ ${block.name} ${JSON.stringify(block.input ?? {}).slice(0, 300)}`);
+                else if (block.type === "tool_use") {
+                  const id = String(block.id || `claude-tool-${turnTag}-${toolCalls.size}`);
+                  const args = JSON.stringify(block.input ?? {});
+                  toolCalls.set(id, { name: block.name || "tool", args });
+                  this.transcribeTool(cs, { id, name: block.name || "tool", args, status: "running" });
+                }
               }
             }
             break;
@@ -294,8 +366,31 @@ export class ClaudeAdapter implements AgentAdapter {
             turnComplete = true;
             break;
 
-          case "user":
+          case "user": {
+            // 工具结果（tool_result）回来：按 tool_use_id 把对应工具条目原地更新为完成/失败
+            const content: any = msg.message?.content;
+            const blocks = Array.isArray(content) ? content : [];
+            for (const block of blocks) {
+              if (block?.type !== "tool_result") continue;
+              const id = String(block.tool_use_id || "");
+              if (!id) continue;
+              const info = toolCalls.get(id) || { name: "tool" };
+              const raw = typeof block.content === "string"
+                ? block.content
+                : Array.isArray(block.content)
+                  ? block.content.map((c: any) => (c?.type === "text" ? c.text : "")).filter(Boolean).join("\n")
+                  : JSON.stringify(block.content ?? "");
+              resolvedTools.add(id);
+              this.transcribeTool(cs, {
+                id,
+                name: info.name,
+                args: info.args,
+                result: String(raw || ""),
+                status: block.is_error ? "error" : "done",
+              });
+            }
             break;
+          }
         }
       };
 
@@ -337,6 +432,18 @@ export class ClaudeAdapter implements AgentAdapter {
       });
 
       await done;
+
+      // 回合结束时仍未等到 tool_result 的工具（中止/进程退出）统一收口，避免渲染层一直转圈
+      for (const [id, info] of toolCalls) {
+        if (resolvedTools.has(id)) continue;
+        this.transcribeTool(cs, {
+          id,
+          name: info.name,
+          args: info.args,
+          result: cs.aborted ? "已中止" : "未返回结果（回合结束）",
+          status: cs.aborted || !turnComplete ? "error" : "done",
+        });
+      }
 
       if (idleTimedOut) {
         cs.s.status = "failed";

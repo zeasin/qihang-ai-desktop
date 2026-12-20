@@ -423,6 +423,34 @@ function initSchema() {
       SELECT new.rowid, new.content WHERE new.content <> '';
     END;
 
+    -- 智能体派发运行记录（Claude Code / DSH 托管会话）：内存中的 SessionManager 重启即失，
+    -- 这里持久化会话状态与转录快照，供运行窗口回看历史、项目页继续列出派发记录
+    CREATE TABLE IF NOT EXISTS agent_run_sessions (
+      id TEXT PRIMARY KEY,
+      agent TEXT DEFAULT '',
+      cwd TEXT DEFAULT '',
+      title TEXT DEFAULT '',
+      status TEXT DEFAULT 'idle',
+      created_at TEXT DEFAULT '',
+      updated_at TEXT DEFAULT '',
+      ended_at INTEGER DEFAULT 0,
+      external_id TEXT DEFAULT '',
+      model TEXT DEFAULT '',
+      last_error TEXT DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS idx_agent_run_sessions_cwd ON agent_run_sessions(cwd);
+    CREATE TABLE IF NOT EXISTS agent_run_entries (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      session_id TEXT NOT NULL,
+      seq INTEGER DEFAULT 0,
+      entry_key TEXT DEFAULT '',
+      ts TEXT DEFAULT '',
+      kind TEXT DEFAULT '',
+      text TEXT DEFAULT '',
+      tool_json TEXT DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS idx_agent_run_entries_session ON agent_run_entries(session_id, seq);
+
   `);
   // ai_analysis 表已废弃（2026-12-18）：写入方全部下线（综合日报 2026-11-24 下线、模块分析下线、
   // 周报改走 radar-weekly 落盘笔记库 qihang-work/周报/），死代码一并清除，存量表直接 DROP。

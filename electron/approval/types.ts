@@ -46,10 +46,29 @@ export interface AgentSession {
   lastError?: string;
 }
 
+export interface ToolTranscriptInfo {
+  /** 工具调用 id（claude tool_use_id / dsh toolCallId），同 id 的状态更新靠它合并 */
+  id?: string;
+  name: string;
+  /** 入参（已格式化为字符串，截断到合理长度） */
+  args?: string;
+  /** 执行结果（截断到合理长度） */
+  result?: string;
+  status: 'running' | 'done' | 'error';
+}
+
 export interface TranscriptEntry {
   ts: string;
   kind: 'text' | 'thinking' | 'tool' | 'system';
   text: string;
+  /** 稳定标识：同 id 的条目属于同一段输出（流式文本增量 / 工具状态更新） */
+  id?: string;
+  /** 结构化工具信息（kind=tool 时由适配器填充；渲染层据此画工具卡片） */
+  tool?: ToolTranscriptInfo;
+  /** 流式增量：text 是追加片段，渲染层拼到同 id 已有条目末尾 */
+  delta?: boolean;
+  /** 整体替换：同 id 的已有条目用本条覆盖（工具 running → done/error） */
+  replace?: boolean;
 }
 
 export type BusEvent =

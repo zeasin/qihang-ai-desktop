@@ -46,6 +46,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import AppIcon from './AppIcon.vue';
 import { toggleTheme, useTheme } from '../composables/theme';
+import { useAgentRunsStore } from '../stores/agent-runs';
 
 const API = window.electronAPI;
 const isBrowser = !API;
@@ -53,6 +54,7 @@ const isMac = API?.platform === 'darwin';
 const route = useRoute();
 const router = useRouter();
 const isDark = useTheme();
+const agentRuns = useAgentRunsStore();
 
 // 快捷新建对话：独立新建页（Ctrl+N 同样直达）
 function quickNewChat() {
@@ -66,7 +68,8 @@ const topMenu = computed(() => [
   { path: '/overview', label: '今天', icon: 'calendar', badge: 0, badgeClass: '' },
   { path: '/chat', label: '任务', icon: 'workflow', badge: 0, badgeClass: '' },
   // 项目（工作区 = 真实项目的代码目录）：雷达采集的真实对话按项目归拢。知识库负责「记得」，项目负责「动手」
-  { path: '/project', label: '项目', icon: 'folder', badge: 0, badgeClass: '' },
+  // 徽标 = 派发出去由 Claude Code / DSH 托管的、正在执行（或等审批）的智能体会话数
+  { path: '/project', label: '项目', icon: 'folder', badge: agentRuns.runningCount, badgeClass: 'run' },
   // 知识库（概览/统一检索/笔记/AI 会话/记忆）是雷达大本营，运行中的 AI 会话数徽标挂在这里
   { path: '/knowledge', label: '知识库', icon: 'library', badge: radarRunning.value, badgeClass: 'run' },
   { path: '/items', label: '事项', icon: 'list-checks', badge: todoOpen.value, badgeClass: '', beta: false },

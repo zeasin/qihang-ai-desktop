@@ -2,10 +2,10 @@
   DispatchAgentModal —— 把项目对话里整理好的「任务上下文摘要」派发给其他智能体执行
   - 打开时后端根据当前回答 + 问题 + 参考历史记录 + 项目沉淀生成 Markdown 摘要，可在这里编辑
   - 两种执行方式（Claude Code / DSH 均支持）：
-    终端窗口——新开终端执行，看智能体原生界面（claude 交互式；dsh headless 跑一个任务打印结果退出）；
-    托管执行——后台托管会话，弹窗内实时看转录，工具权限走审批通道
-  - 终端模式：启动后不轮询转录，完成/失败通知与审批复用外部会话 hooks 链路（飞书卡 / 桌面通知）
-  - 托管模式：轮询托管会话状态与转录，实时显示输出；工具权限仍走审批通道（飞书审批卡 / 桌面通知）
+    托管执行——后台托管会话，启动后直接打开「智能体运行窗口」实时看转录、工具调用与审批，可中止；
+    原生界面——Claude Code 新开终端窗口交互式运行；DSH 打开自己的原生界面（桌面端 / Web UI），
+      任务摘要自动复制到剪贴板，粘贴即执行
+  - 完成/失败通知与工具审批复用审批通道（飞书审批卡 / 桌面通知）；原生界面模式不产生受管会话
 -->
 <template>
   <div class="dp-mask" @click.self="close">
@@ -22,8 +22,8 @@
       <div v-else-if="prepareError" class="dp-error">❌ {{ prepareError }}</div>
 
       <template v-else>
-        <!-- 第一步：预览 / 编辑上下文摘要，选择智能体 -->
-        <template v-if="!startedId && !startedTerminal">
+        <!-- 第一步：预览 / 编辑上下文摘要，选择智能体与执行方式 -->
+        <template v-if="!startedTerminal">
           <div class="dp-label">
             任务上下文摘要
             <span class="dp-hint">已根据当前回答、问题{{ refsCount ? '、' + refsCount + ' 条参考历史记录' : '' }}与项目沉淀生成；可直接修改后再派发</span>
@@ -56,25 +56,25 @@
 
           <div class="dp-label">执行方式</div>
           <div class="dp-agents">
-            <label class="dp-agent" :class="{ on: mode === 'terminal' }">
-              <input v-model="mode" type="radio" value="terminal">
-              <div>
-                <b>终端窗口</b>
-                <span>新开终端窗口：Claude Code 交互式运行看原生界面；DSH 跑 headless 任务、结果打印在窗口里。完成/失败后发飞书卡片和桌面通知</span>
-              </div>
-            </label>
             <label class="dp-agent" :class="{ on: mode === 'managed' }">
               <input v-model="mode" type="radio" value="managed">
               <div>
-                <b>托管执行</b>
-                <span>后台静默执行，在本弹窗里实时看输出；工具权限走审批通道</span>
+                <b>托管执行 · 运行窗口实时查看</b>
+                <span>后台执行，启动后打开智能体运行窗口：实时看输出、工具调用与耗时，审批可在窗口里直接处理，随时可中止</span>
+              </div>
+            </label>
+            <label class="dp-agent" :class="{ on: mode === 'terminal' }">
+              <input v-model="mode" type="radio" value="terminal">
+              <div>
+                <b>原生界面</b>
+                <span>Claude Code 新开终端窗口交互式运行看原生界面；DSH 打开自己的原生界面（桌面端 / Web UI）。任务摘要自动复制到剪贴板，粘贴即执行</span>
               </div>
             </label>
           </div>
 
           <div class="dp-note">
-            <template v-if="mode === 'terminal'">启动后会弹出一个新的终端窗口执行任务；执行中请求权限时会在飞书 / 桌面通知里征求你的同意。</template>
-            <template v-else>启动后由审批通道托管：智能体请求执行命令或修改文件时，会在这里 / 飞书审批卡 / 「知识库 → 概览」的通知里等待允许或拒绝。
+            <template v-if="mode === 'terminal'">Claude Code 会弹出新的终端窗口；DSH 会打开它自己的原生界面（DSH 桌面端，未安装时起 DSH Web UI），任务摘要同时复制到剪贴板。执行中请求权限时会在飞书 / 桌面通知里征求你的同意。</template>
+            <template v-else>启动后由审批通道托管并打开运行窗口：智能体请求执行命令或修改文件时，可在运行窗口 / 飞书审批卡 / 桌面通知里允许或拒绝。
             需要先在「设置 → 移动端」配置好对应的可执行文件路径（claude 留空自动找 PATH）。</template>
           </div>
           <div v-if="dispatchError" class="dp-error">❌ {{ dispatchError }}</div>
@@ -89,61 +89,28 @@
           </div>
         </template>
 
-        <!-- 第二步：已启动，终端模式给提示页；托管模式显示状态与实时输出 -->
+        <!-- 终端 / 原生界面模式：已启动 -->
         <template v-else>
-          <template v-if="startedTerminal">
-            <div class="dp-terminal-ok">
-              <b>✅ 已在新终端窗口启动 {{ agent === 'dsh' ? 'DSH' : 'Claude Code' }}</b>
+          <div class="dp-terminal-ok">
+            <template v-if="agent === 'dsh'">
+              <b>✅ {{ startedNative === 'dsh-web' ? '已在终端窗口启动 DSH Web 界面' : '已打开 DSH 原生界面' }}</b>
+              <span v-if="startedNative === 'dsh-web'">DSH Web UI 已在本机启动并自动在浏览器打开（终端窗口保留运行日志，关闭窗口即停止服务）。任务摘要已复制到剪贴板：在 DSH 里选择工作目录、新建对话，粘贴（Ctrl+V）发送即可开始执行。</span>
+              <span v-else>已启动 DSH 桌面端（若已在运行则切换到它的窗口）。任务摘要已复制到剪贴板：在 DSH 里打开工作目录、新建对话，粘贴（Ctrl+V）发送即可开始执行。</span>
+              <span class="dp-dim">工作目录：<code>{{ cwd }}</code></span>
+              <span v-if="taskFile" class="dp-dim">任务文件：<code>{{ taskFile }}</code>（也可以让 DSH 先阅读该文件再执行）</span>
+              <span class="dp-dim">执行中的权限请求与完成/失败通知走审批通道（飞书审批卡 / 桌面通知）。</span>
+            </template>
+            <template v-else>
+              <b>✅ 已在新终端窗口启动 Claude Code</b>
               <span>请切换到弹出的终端窗口查看运行过程。任务完成或失败后会发飞书结果卡片和桌面通知；执行中请求权限时会在飞书 / 桌面通知里征求你的同意。</span>
               <span class="dp-dim">工作目录：<code>{{ cwd }}</code></span>
-            </div>
-            <div class="dp-foot">
-              <button class="btn btn-primary btn-sm" @click="close">关闭</button>
-            </div>
-          </template>
-          <template v-else>
-          <div class="dp-run-head">
-            <span class="dp-status" :class="statusKey">{{ statusText }}</span>
-            <b>{{ title || '项目派发任务' }}</b>
-            <span class="dp-agent-tag">{{ agent === 'dsh' ? 'DSH · ACP' : 'Claude Code' }}</span>
-            <span class="dp-dim">会话 {{ startedId }}</span>
+            </template>
           </div>
-          <div v-if="statusInfo?.lastError" class="dp-error">错误：{{ statusInfo.lastError }}</div>
-          <div v-if="pendingApprovals.length" class="dp-approvals">
-            <div v-for="a in pendingApprovals" :key="a.id" class="dp-approval">
-              <div class="dp-approval-head">
-                <b>等待审批：{{ a.tool }}</b>
-                <span class="dp-dim">{{ a.inputSummary }}</span>
-              </div>
-              <pre v-if="a.detail">{{ a.detail }}</pre>
-              <div class="dp-approval-actions">
-                <button class="btn btn-primary btn-sm" :disabled="decidingId === a.id" @click="decideApproval(a.id, 'allow_once')">允许一次</button>
-                <button class="btn btn-secondary btn-sm" :disabled="decidingId === a.id" @click="decideApproval(a.id, 'allow_session')">本会话放行该工具</button>
-                <button class="btn btn-secondary btn-sm" :disabled="decidingId === a.id" @click="decideApproval(a.id, 'deny')">拒绝</button>
-              </div>
-            </div>
-          </div>
-          <div ref="transcriptEl" class="dp-transcript">
-            <div v-if="!transcript.length" class="dp-dim">等待智能体输出…</div>
-            <div v-for="(e, i) in transcript" :key="i" class="dp-tr" :class="e.kind">
-              <span class="dp-tr-kind">{{ kindLabel(e.kind) }}</span>
-              <details v-if="e.kind === 'system' && String(e.text || '').length > 200">
-                <summary>{{ String(e.text || '').slice(0, 120) }}…（点击展开）</summary>
-                <pre>{{ e.text }}</pre>
-              </details>
-              <pre v-else>{{ e.text }}</pre>
-            </div>
-          </div>
-          <div class="dp-note">
-            关闭弹窗不会中止智能体，它会在后台继续执行；完成或失败后会发飞书结果卡片和桌面通知。
-          </div>
-          <div v-if="dispatchError" class="dp-error">❌ {{ dispatchError }}</div>
           <div class="dp-foot">
-            <span class="dp-dim dp-foot-hint">{{ running ? '任务执行中…' : '任务已结束' }}</span>
-            <button v-if="running" class="btn btn-secondary btn-sm" :disabled="aborting" @click="abortTask">{{ aborting ? '停止中…' : '停止任务' }}</button>
+            <span v-if="copyTip" class="dp-tip">{{ copyTip }}</span>
+            <button v-if="agent === 'dsh'" class="btn btn-secondary btn-sm" @click="copySummary">再次复制任务摘要</button>
             <button class="btn btn-primary btn-sm" @click="close">关闭</button>
           </div>
-          </template>
         </template>
       </template>
     </div>
@@ -151,8 +118,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
+import { onMounted, ref } from 'vue';
 import AppIcon from '@/components/AppIcon.vue';
+import { useAgentRunsStore } from '@/stores/agent-runs';
 
 const API: any = window.electronAPI;
 const props = defineProps<{
@@ -161,6 +129,7 @@ const props = defineProps<{
   messageId: number;
 }>();
 const emit = defineEmits<{ (e: 'close'): void; (e: 'started', sessionId: string): void }>();
+const runs = useAgentRunsStore();
 
 const loading = ref(true);
 const prepareError = ref('');
@@ -169,39 +138,13 @@ const title = ref('');
 const cwd = ref('');
 const refsCount = ref(0);
 const agent = ref<'claude' | 'dsh'>('claude');
-const mode = ref<'managed' | 'terminal'>('terminal');
+const mode = ref<'managed' | 'terminal'>('managed');
 const copyTip = ref('');
 const starting = ref(false);
 const dispatchError = ref('');
-
-const startedId = ref('');
 const startedTerminal = ref(false);
-const statusInfo = ref<any>(null);
-const transcript = ref<any[]>([]);
-const pendingApprovals = ref<any[]>([]);
-const decidingId = ref('');
-const transcriptEl = ref<HTMLElement | null>(null);
-const aborting = ref(false);
-let pollTimer: number | undefined;
-let polling = false;
-
-const running = computed(() => {
-  const st = String(statusInfo.value?.status || '');
-  return !!startedId.value && (st === 'running' || st === 'starting' || !st);
-});
-const statusKey = computed(() => {
-  const st = String(statusInfo.value?.status || 'starting');
-  return st === 'idle' ? 'ok' : st === 'failed' ? 'err' : st === 'aborted' ? 'warn' : 'run';
-});
-const statusText = computed(() => {
-  const st = String(statusInfo.value?.status || 'starting');
-  const map: Record<string, string> = { starting: '启动中', running: '执行中', idle: '已完成', failed: '失败', aborted: '已中止' };
-  return map[st] || st;
-});
-
-function kindLabel(kind: string): string {
-  return ({ text: '输出', thinking: '思考', tool: '工具', system: '系统' } as Record<string, string>)[kind] || kind;
-}
+const startedNative = ref<'dsh-app' | 'dsh-web' | ''>('');
+const taskFile = ref('');
 
 onMounted(async () => {
   try {
@@ -224,11 +167,6 @@ onMounted(async () => {
     loading.value = false;
   }
 });
-onUnmounted(() => { stopPolling(); });
-
-function stopPolling() {
-  if (pollTimer) { clearInterval(pollTimer); pollTimer = undefined; }
-}
 
 async function copySummary() {
   try {
@@ -253,16 +191,17 @@ async function startDispatch() {
       summary: summary.value,
     });
     if (res?.ok && res.terminal) {
-      // 终端窗口模式：不产生受管会话，弹窗只给启动提示，运行过程看终端原生界面
+      // 原生界面模式：不产生受管会话——claude 看新终端窗口；DSH 打开自己的原生界面（摘要已复制到剪贴板）
       startedTerminal.value = true;
+      startedNative.value = res.native === 'dsh-web' ? 'dsh-web' : res.native === 'dsh-app' ? 'dsh-app' : '';
+      taskFile.value = String(res.taskFile || '');
       dispatchError.value = '';
     } else if (res?.ok && res.sessionId) {
-      startedId.value = res.sessionId;
-      statusInfo.value = { ...(res.session || {}), status: 'starting' };
-      transcript.value = [];
-      pendingApprovals.value = [];
+      // 托管模式：登记到全局运行状态并直接打开智能体运行窗口，实时看输出 / 工具调用 / 审批
+      // （start 返回的 session 还是启动前的 idle 快照，先按执行中登记，随后 session.updated 会校正真实状态）
+      runs.openSession(res.sessionId, res.session ? { ...res.session, status: 'running' } : undefined);
       emit('started', res.sessionId);
-      startPolling();
+      emit('close');
     } else {
       dispatchError.value = res?.error || '启动失败';
     }
@@ -273,68 +212,7 @@ async function startDispatch() {
   }
 }
 
-function startPolling() {
-  stopPolling();
-  void poll();
-  pollTimer = window.setInterval(() => { void poll(); }, 1500);
-}
-
-async function poll() {
-  if (!startedId.value || polling) return;
-  polling = true;
-  try {
-    const res = await API.project.dispatchStatus(startedId.value);
-    if (res?.ok) {
-      statusInfo.value = res.session || statusInfo.value;
-      transcript.value = Array.isArray(res.transcript) ? res.transcript : [];
-      await nextTick();
-      if (transcriptEl.value) transcriptEl.value.scrollTop = transcriptEl.value.scrollHeight;
-      const st = String(res.session?.status || '');
-      if (st && st !== 'running' && st !== 'starting') stopPolling();
-    }
-    // 同步该会话挂起的审批：没有飞书 / 不在知识库概览页时，也能在本弹窗里直接决策
-    try {
-      const list = await API.approver.pending();
-      pendingApprovals.value = (Array.isArray(list) ? list : []).filter((p: any) =>
-        String(p?.sessionId || '') === startedId.value && String(p?.status || 'pending') === 'pending');
-    } catch { /* 忽略 */ }
-  } catch { /* 轮询失败下次再试 */ } finally {
-    polling = false;
-  }
-}
-
-async function decideApproval(id: string, decision: 'allow_once' | 'allow_session' | 'deny') {
-  if (!id || decidingId.value) return;
-  decidingId.value = id;
-  dispatchError.value = '';
-  try {
-    const res = await API.approver.decide(id, decision);
-    if (!res?.ok) dispatchError.value = res?.error || '审批操作失败';
-    else await poll();
-  } catch (e: any) {
-    dispatchError.value = e?.message || '审批操作失败';
-  } finally {
-    decidingId.value = '';
-  }
-}
-
-async function abortTask() {
-  if (!startedId.value || aborting.value) return;
-  aborting.value = true;
-  dispatchError.value = '';
-  try {
-    const res = await API.project.dispatchAbort(startedId.value);
-    if (!res?.ok) dispatchError.value = res?.error || '停止失败';
-    else void poll();
-  } catch (e: any) {
-    dispatchError.value = e?.message || '停止失败';
-  } finally {
-    aborting.value = false;
-  }
-}
-
 function close() {
-  stopPolling();
   emit('close');
 }
 </script>
@@ -385,44 +263,10 @@ function close() {
 .dp-error { font-size: 12px; color: var(--danger); }
 .dp-tip { font-size: 12px; color: var(--success, #1a7f37); margin-right: auto; }
 .dp-foot { display: flex; align-items: center; gap: 8px; justify-content: flex-end; margin-top: 2px; }
-.dp-foot-hint { margin-right: auto; font-size: 11.5px; }
 .dp-dim { color: var(--text-muted); font-size: 12px; }
-.dp-run-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; }
 .dp-terminal-ok { display: flex; flex-direction: column; gap: 6px; padding: 6px 2px; font-size: 12.5px; }
 .dp-terminal-ok b { font-size: 13px; }
 .dp-terminal-ok span { font-size: 12px; color: var(--text-secondary); line-height: 1.6; }
-.dp-run-head b { font-size: 13px; }
-.dp-agent-tag { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--bg-main); border: 1px solid var(--border); color: var(--text-secondary); }
-.dp-status { font-size: 11px; padding: 2px 7px; border-radius: 999px; font-weight: 600; }
-.dp-status.run { color: var(--primary); background: var(--primary-soft); }
-.dp-status.ok { color: var(--success, #1a7f37); background: rgba(26, 127, 55, 0.1); }
-.dp-status.err { color: var(--danger); background: rgba(220, 38, 38, 0.1); }
-.dp-status.warn { color: #b45309; background: rgba(180, 83, 9, 0.12); }
-.dp-approvals { display: flex; flex-direction: column; gap: 8px; }
-.dp-approval {
-  border: 1px solid #f0b429; border-radius: 9px; background: rgba(240, 180, 41, 0.08);
-  padding: 8px 10px; display: flex; flex-direction: column; gap: 6px;
-}
-.dp-approval-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; min-width: 0; }
-.dp-approval-head .dp-dim { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
-.dp-approval pre {
-  margin: 0; white-space: pre-wrap; word-break: break-word; max-height: 140px; overflow: auto;
-  background: var(--bg-main); border-radius: 6px; padding: 6px 8px;
-  font-family: var(--font-mono); font-size: 11px; line-height: 1.5;
-}
-.dp-approval-actions { display: flex; gap: 6px; flex-wrap: wrap; }
-.dp-transcript {
-  border: 1px solid var(--border); border-radius: 9px; background: var(--bg-main);
-  padding: 8px 10px; min-height: 140px; max-height: 300px; overflow-y: auto;
-  display: flex; flex-direction: column; gap: 6px;
-}
-.dp-tr { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
-.dp-tr-kind { font-size: 10.5px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.03em; }
-.dp-tr.tool .dp-tr-kind { color: var(--primary); }
-.dp-tr.system .dp-tr-kind { color: #b45309; }
-.dp-tr pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: var(--font-mono); font-size: 11.5px; line-height: 1.55; color: var(--text-primary); }
-.dp-tr details summary { cursor: pointer; font-size: 11.5px; color: var(--text-secondary); }
-.dp-tr details pre { margin-top: 4px; }
 @media (max-width: 700px) {
   .dp-agents { grid-template-columns: 1fr; }
 }

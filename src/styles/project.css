@@ -86,6 +86,19 @@
 .pj-link { cursor: pointer; }
 .pj-link:hover { color: var(--primary); }
 
+/* ===== 详情页：派发出去的智能体运行列表 ===== */
+.pj-runs { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex-shrink: 0; font-size: 12px; }
+.pj-runs-title { display: inline-flex; align-items: center; gap: 5px; color: var(--text-secondary); font-weight: 600; }
+.pj-run {
+  display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; max-width: 340px;
+  border: 1px solid var(--border); border-radius: 999px; background: var(--surface);
+  color: var(--text-primary); cursor: pointer; font: inherit; font-size: 12px;
+}
+.pj-run:hover { border-color: var(--primary); background: var(--primary-soft); }
+.pj-run .pj-dot { margin-right: 0; }
+.pj-run-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pj-run-agent { font-size: 10.5px; color: var(--text-muted); flex-shrink: 0; }
+
 /* ===== 详情页：项目对话输入框 ===== */
 .pj-chat {
   display: flex; flex-direction: column; gap: 8px; padding: 10px 12px;

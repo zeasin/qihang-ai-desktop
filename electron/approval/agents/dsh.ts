@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as readline from 'node:readline';
 import type { AgentAdapter, AgentDeps } from './base';
-import type { AgentKind, AgentSession, Decision } from '../types';
+import type { AgentKind, AgentSession, Decision, TranscriptEntry } from '../types';
 import logger from '../../services/logger';
 
 /** 账号路由模型：--patch 改默认模型在运行时不生效，用 session/set_config_option 显式切换 */
@@ -28,6 +28,11 @@ interface DshSession {
   activePrompt: boolean;
   shuttingDown: boolean;
   abortDeadline: NodeJS.Timeout | null;
+  /** 本轮转录状态：文本/思考流 id（同 id 增量合并）、本轮工具调用登记（同 id 状态更新） */
+  textEntryId?: string;
+  thinkEntryId?: string;
+  tools: Map<string, { name: string; args?: string }>;
+  resolvedTools: Set<string>;
 }
 
 export interface DshConfig {
@@ -62,6 +67,8 @@ export class DshAdapter implements AgentAdapter {
       activePrompt: false,
       shuttingDown: false,
       abortDeadline: null,
+      tools: new Map(),
+      resolvedTools: new Set(),
     };
     this.sessions.set(s.id, ds);
     try {
@@ -88,6 +95,49 @@ export class DshAdapter implements AgentAdapter {
   private transcribe(ds: DshSession, kind: 'text' | 'thinking' | 'tool' | 'system', text: string): void {
     if (!text) return;
     this.deps.onTranscript(ds.s.id, { ts: new Date().toISOString(), kind, text });
+  }
+
+  /** 流式增量片段（同 id 由 SessionManager / 渲染层合并） */
+  private transcribeDelta(ds: DshSession, kind: 'text' | 'thinking', id: string | undefined, text: string): void {
+    if (!text || !id) return;
+    this.deps.onTranscript(ds.s.id, { ts: new Date().toISOString(), kind, text, id, delta: true });
+  }
+
+  /** 结构化工具转录：同 id 再次调用即原地更新（running → done/error，补参数与结果） */
+  private transcribeTool(
+    ds: DshSession,
+    info: { id: string; name: string; args?: string; result?: string; status: 'running' | 'done' | 'error' },
+  ): void {
+    if (!info.id) return;
+    const args = String(info.args || '').slice(0, 2000);
+    const result = String(info.result || '').slice(0, 4000);
+    const icon = info.status === 'running' ? '▶' : info.status === 'error' ? '✖' : '✔';
+    const entry: TranscriptEntry = {
+      ts: new Date().toISOString(),
+      kind: 'tool',
+      id: info.id,
+      text: `${icon} ${info.name}${args ? ' ' + args.slice(0, 300) : ''}`,
+      tool: { id: info.id, name: info.name, args: args || undefined, result: result || undefined, status: info.status },
+    };
+    this.deps.onTranscript(ds.s.id, entry);
+  }
+
+  /** 从 ACP tool_call_update 里提取可读的结果文本 */
+  private toolResultText(update: any): string {
+    const parts: string[] = [];
+    if (Array.isArray(update.content)) {
+      for (const c of update.content) {
+        if (c?.content?.type === 'text' && c.content.text) parts.push(String(c.content.text));
+        else if (typeof c?.text === 'string' && c.text) parts.push(c.text);
+        else if (c?.type === 'diff') parts.push(`diff ${c.path || ''} ${c.oldText || ''} → ${c.newText || ''}`.slice(0, 500));
+      }
+    }
+    if (update.rawOutput !== undefined) {
+      try {
+        parts.push(typeof update.rawOutput === 'string' ? update.rawOutput : JSON.stringify(update.rawOutput));
+      } catch { /* ignore */ }
+    }
+    return parts.join('\n');
   }
 
   /** Windows .cmd 垫片必须 shell:true 才能起；路径含空格交给 shell 时要整体引起来 */
@@ -236,24 +286,46 @@ export class DshAdapter implements AgentAdapter {
     if (method !== 'session/update') return;
     const update = p.update || {};
     switch (update.sessionUpdate) {
-      case 'tool_call':
-        this.transcribe(ds, 'tool', `▶ ${update.name || update.title || 'tool'} ${JSON.stringify(update.rawInput ?? {}).slice(0, 300)}`);
+      case 'tool_call': {
+        // 新一轮工具调用：文本/思考流换段，后续文本另起气泡
+        ds.textEntryId = undefined;
+        ds.thinkEntryId = undefined;
+        const name = String(update.name || update.title || update.kind || 'tool');
+        const id = String(update.toolCallId || update.id || `dsh-tool-${Date.now().toString(36)}-${ds.tools.size}`);
+        const args = update.rawInput !== undefined ? JSON.stringify(update.rawInput ?? {}) : undefined;
+        ds.tools.set(id, { name, args });
+        this.transcribeTool(ds, { id, name, args, status: 'running' });
         break;
+      }
       case 'tool_call_update': {
         const status = String(update.status || '');
-        if (status === 'completed' || status === 'failed') {
-          this.transcribe(ds, 'tool', `✔ ${update.name || 'tool'}${status === 'failed' ? ' (失败)' : ''}`);
-        }
+        if (status !== 'completed' && status !== 'failed') break;
+        // 工具收口后文本/思考另起一段，别把工具前后的输出并进同一个气泡
+        ds.textEntryId = undefined;
+        ds.thinkEntryId = undefined;
+        const id = String(update.toolCallId || update.id || '');
+        if (!id) break;
+        const info = ds.tools.get(id) || { name: String(update.name || update.title || 'tool') };
+        ds.resolvedTools.add(id);
+        this.transcribeTool(ds, {
+          id,
+          name: info.name,
+          args: info.args,
+          result: this.toolResultText(update),
+          status: status === 'failed' ? 'error' : 'done',
+        });
         break;
       }
       case 'agent_message_chunk': {
         const text = update.content?.type === 'text' ? String(update.content.text || '') : '';
-        this.transcribe(ds, 'text', text);
+        if (!ds.textEntryId) ds.textEntryId = `dsh-text-${Date.now().toString(36)}-${ds.nextId++}`;
+        this.transcribeDelta(ds, 'text', ds.textEntryId, text);
         break;
       }
       case 'agent_thought_chunk': {
         const text = update.content?.type === 'text' ? String(update.content.text || '') : '';
-        this.transcribe(ds, 'thinking', text);
+        if (!ds.thinkEntryId) ds.thinkEntryId = `dsh-think-${Date.now().toString(36)}-${ds.nextId++}`;
+        this.transcribeDelta(ds, 'thinking', ds.thinkEntryId, text);
         break;
       }
       case 'config_option_update': {
@@ -359,6 +431,10 @@ export class DshAdapter implements AgentAdapter {
     ds.activePrompt = true;
     ds.s.status = 'running';
     ds.s.lastError = undefined;
+    ds.textEntryId = undefined;
+    ds.thinkEntryId = undefined;
+    ds.tools.clear();
+    ds.resolvedTools.clear();
     this.deps.onSessionUpdate(ds.s);
 
     try {
@@ -376,6 +452,18 @@ export class DshAdapter implements AgentAdapter {
       ds.s.lastError = String(e?.message || e).slice(0, 500);
       this.transcribe(ds, 'system', `出错: ${ds.s.lastError}`);
     } finally {
+      // 仍未收到 completed/failed 的工具统一收口，避免渲染层一直转圈
+      for (const [id, info] of ds.tools) {
+        if (ds.resolvedTools.has(id)) continue;
+        const failed = ds.s.status !== 'idle';
+        this.transcribeTool(ds, {
+          id,
+          name: info.name,
+          args: info.args,
+          result: ds.s.status === 'aborted' ? '已中止' : failed ? '未返回结果（回合失败）' : '未返回结果（回合结束）',
+          status: failed ? 'error' : 'done',
+        });
+      }
       ds.activePrompt = false;
       if (ds.abortDeadline) { clearTimeout(ds.abortDeadline); ds.abortDeadline = null; }
       this.deps.onSessionUpdate(ds.s);

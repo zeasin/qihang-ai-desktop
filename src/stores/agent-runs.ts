@@ -1,0 +1,336 @@
+/**
+ * 智能体运行会话 store —— 派发出去由审批通道托管的智能体会话（Claude Code / DSH）
+ * 在主进程里跑，事件经 approver:event 实时推来，这里汇成前端可见的会话表：
+ *   - sessions：会话状态（启动中 / 执行中 / 已完成 / 失败 / 已中止）
+ *   - transcripts：转录（文本流、思考、结构化工具调用、系统消息）
+ *   - approvals：该会话挂起的审批（飞书 / 桌面通知之外，运行窗口里也能直接决策）
+ * 运行窗口（AgentSessionWindow）与侧栏徽标、项目页运行列表都读这一份状态；
+ * 窗口关掉不影响会话继续执行，事件照常累积，再打开即可看到完整过程。
+ */
+import { defineStore } from 'pinia';
+import { computed, ref } from 'vue';
+
+export type AgentRunStatus = 'starting' | 'running' | 'idle' | 'failed' | 'aborted';
+
+export interface AgentRunSession {
+  id: string;
+  agent: string;
+  cwd: string;
+  title: string;
+  status: AgentRunStatus;
+  createdAt: string;
+  externalId?: string;
+  model?: string;
+  lastError?: string;
+}
+
+export interface AgentRunTool {
+  id?: string;
+  name: string;
+  args?: string;
+  result?: string;
+  status: 'running' | 'done' | 'error';
+}
+
+export interface AgentRunEntry {
+  ts: string;
+  kind: 'text' | 'thinking' | 'tool' | 'system';
+  text: string;
+  id?: string;
+  tool?: AgentRunTool;
+}
+
+export interface AgentRunApproval {
+  id: string;
+  agent: string;
+  sessionId: string;
+  cwd: string;
+  tool: string;
+  inputSummary: string;
+  detail: string;
+  createdAt: string;
+  status?: string;
+}
+
+const TERMINAL_STATUSES: AgentRunStatus[] = ['idle', 'failed', 'aborted'];
+const TRANSCRIPT_MEMORY_CAP = 1200;
+
+export function isLiveAgentStatus(status?: string): boolean {
+  return status === 'starting' || status === 'running';
+}
+
+export const useAgentRunsStore = defineStore('agent-runs', () => {
+  const sessions = ref<Record<string, AgentRunSession>>({});
+  const transcripts = ref<Record<string, AgentRunEntry[]>>({});
+  const approvals = ref<Record<string, AgentRunApproval[]>>({});
+  /** 会话进入终态的时刻：用于在窗口里定格显示耗时 */
+  const endedAt = ref<Record<string, number>>({});
+  /** 运行窗口当前打开的会话 */
+  const openId = ref('');
+  const windowOpen = ref(false);
+  const hydrated = ref(false);
+
+  let bound = false;
+
+  const list = computed(() =>
+    Object.values(sessions.value).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))),
+  );
+
+  /** 正在跑（或等审批）的会话：侧栏徽标、项目页运行列表用 */
+  const runningIds = computed(() =>
+    Object.keys(sessions.value).filter((id) => {
+      const s = sessions.value[id];
+      return isLiveAgentStatus(s?.status) || (approvals.value[id]?.length || 0) > 0;
+    }),
+  );
+  const runningCount = computed(() => runningIds.value.length);
+
+  const current = computed(() => (openId.value ? sessions.value[openId.value] || null : null));
+  const currentEntries = computed(() => (openId.value ? transcripts.value[openId.value] || [] : []));
+  const currentApprovals = computed(() => (openId.value ? approvals.value[openId.value] || [] : []));
+  const currentRunning = computed(() => isLiveAgentStatus(current.value?.status));
+
+  function upsertSession(raw: any): void {
+    if (!raw?.id) return;
+    const prev = sessions.value[raw.id];
+    const next: AgentRunSession = {
+      id: String(raw.id),
+      agent: String(raw.agent || prev?.agent || 'claude'),
+      cwd: String(raw.cwd || prev?.cwd || ''),
+      title: String(raw.title || prev?.title || '项目派发任务'),
+      status: (raw.status || prev?.status || 'starting') as AgentRunStatus,
+      createdAt: String(raw.createdAt || prev?.createdAt || new Date().toISOString()),
+      externalId: raw.externalId ?? prev?.externalId,
+      model: raw.model ?? prev?.model,
+      lastError: raw.lastError ?? prev?.lastError,
+    };
+    sessions.value[raw.id] = next;
+    if (TERMINAL_STATUSES.includes(next.status)) {
+      if (!endedAt.value[next.id]) endedAt.value[next.id] = Date.now();
+    } else {
+      delete endedAt.value[next.id];
+    }
+  }
+
+  function applyEntry(sessionId: string, entry: any): void {
+    if (!sessionId || !entry) return;
+    let arr = transcripts.value[sessionId];
+    if (!arr) arr = transcripts.value[sessionId] = [];
+
+    const kind = String(entry.kind || 'text');
+    const id = entry.id ? String(entry.id) : '';
+
+    // 流式增量：拼到同 id 的文本/思考条目末尾
+    if (entry.delta && id) {
+      for (let i = arr.length - 1; i >= 0; i--) {
+        if (arr[i].id === id && arr[i].kind === kind) {
+          arr[i] = { ...arr[i], text: arr[i].text + String(entry.text || '') };
+          return;
+        }
+      }
+      arr.push({ ts: String(entry.ts || new Date().toISOString()), kind: kind as AgentRunEntry['kind'], text: String(entry.text || ''), id });
+      trim(arr);
+      return;
+    }
+
+    // 同 id 整体替换或合并（工具 running → done/error，补参数与结果）
+    if (id) {
+      for (let i = arr.length - 1; i >= 0; i--) {
+        if (arr[i].id !== id || arr[i].kind !== kind) continue;
+        arr[i] = {
+          ...arr[i],
+          ...entry,
+          text: String(entry.text ?? arr[i].text ?? ''),
+          tool: entry.tool ? { ...(arr[i].tool || ({} as any)), ...entry.tool } : arr[i].tool,
+        };
+        return;
+      }
+    }
+
+    arr.push({
+      ts: String(entry.ts || new Date().toISOString()),
+      kind: kind as AgentRunEntry['kind'],
+      text: String(entry.text || ''),
+      id: id || undefined,
+      tool: entry.tool,
+    });
+    trim(arr);
+  }
+
+  function trim(arr: AgentRunEntry[]): void {
+    if (arr.length > TRANSCRIPT_MEMORY_CAP) arr.splice(0, arr.length - TRANSCRIPT_MEMORY_CAP);
+  }
+
+  function addApproval(req: any): void {
+    const sid = String(req?.sessionId || '');
+    if (!req?.id || !sid) return;
+    const listArr = approvals.value[sid] || (approvals.value[sid] = []);
+    if (listArr.some((a) => a.id === req.id)) return;
+    listArr.push({
+      id: String(req.id),
+      agent: String(req.agent || ''),
+      sessionId: sid,
+      cwd: String(req.cwd || ''),
+      tool: String(req.tool || ''),
+      inputSummary: String(req.inputSummary || ''),
+      detail: String(req.detail || ''),
+      createdAt: String(req.createdAt || ''),
+      status: req.status,
+    });
+  }
+
+  function removeApproval(approvalId: string): void {
+    if (!approvalId) return;
+    for (const sid of Object.keys(approvals.value)) {
+      const listArr = approvals.value[sid];
+      const idx = listArr.findIndex((a) => a.id === approvalId);
+      if (idx >= 0) listArr.splice(idx, 1);
+    }
+  }
+
+  function handleEvent(e: any): void {
+    if (!e || !e.type) return;
+    switch (e.type) {
+      case 'session.started':
+      case 'session.updated':
+        upsertSession(e.session);
+        break;
+      case 'output.delta':
+        applyEntry(String(e.sessionId || ''), e.entry);
+        break;
+      case 'approval.required':
+        addApproval(e.request);
+        break;
+      case 'approval.decided':
+        removeApproval(String(e.request?.id || ''));
+        break;
+      case 'task-done': {
+        // 兜底：适配器收尾的 session.updated 偶尔可能晚于/早于 task-done，这里按上报结果落终态
+        const r = e.report;
+        const sid = String(r?.sessionId || '');
+        const s = sid ? sessions.value[sid] : undefined;
+        if (s && isLiveAgentStatus(s.status)) {
+          upsertSession({ ...s, status: r.ok === false ? 'failed' : 'idle', lastError: r.ok === false ? (r.error || '任务失败') : s.lastError });
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  /** 绑定主进程事件（应用启动时调一次）并补拉已有会话 */
+  function bind(): void {
+    if (bound) return;
+    bound = true;
+    const API: any = (window as any).electronAPI;
+    if (!API?.on) return;
+    API.on('approver:event', handleEvent);
+    void hydrate();
+  }
+
+  /** 补单：应用启动/刷新后把主进程里已存在的托管会话与挂起审批拉进来 */
+  async function hydrate(): Promise<void> {
+    const API: any = (window as any).electronAPI;
+    if (!API?.approver?.sessions) { hydrated.value = true; return; }
+    try {
+      const [sRes, pRes] = await Promise.all([
+        API.approver.sessions(),
+        API.approver.pending ? API.approver.pending() : Promise.resolve([]),
+      ]);
+      for (const s of sRes?.sessions || []) upsertSession(s);
+      for (const a of Array.isArray(pRes) ? pRes : []) {
+        if (String(a?.status || 'pending') === 'pending') addApproval(a);
+      }
+    } catch { /* 忽略：下次事件到达仍会补上 */ }
+    hydrated.value = true;
+  }
+
+  /** 拉一次该会话的完整转录（打开窗口/切会话时用；实时事件已在本地累积的不覆盖） */
+  async function loadTranscript(sessionId: string): Promise<void> {
+    const API: any = (window as any).electronAPI;
+    if (!sessionId || !API?.project?.dispatchStatus) return;
+    try {
+      const res = await API.project.dispatchStatus(sessionId);
+      if (!res?.ok) return;
+      if (res.session) upsertSession(res.session);
+      const live = isLiveAgentStatus(res.session?.status);
+      const local = transcripts.value[sessionId];
+      if (Array.isArray(res.transcript) && (!local?.length || !live)) {
+        transcripts.value[sessionId] = res.transcript.map((en: any) => ({
+          ts: String(en.ts || ''),
+          kind: String(en.kind || 'text') as AgentRunEntry['kind'],
+          text: String(en.text || ''),
+          id: en.id || undefined,
+          tool: en.tool,
+        }));
+      }
+    } catch { /* 忽略 */ }
+    try {
+      const pending = API.approver?.pending ? await API.approver.pending() : [];
+      const mine = (Array.isArray(pending) ? pending : []).filter(
+        (p: any) => String(p?.sessionId || '') === sessionId && String(p?.status || 'pending') === 'pending',
+      );
+      approvals.value[sessionId] = mine.map((r: any) => ({
+        id: String(r.id),
+        agent: String(r.agent || ''),
+        sessionId,
+        cwd: String(r.cwd || ''),
+        tool: String(r.tool || ''),
+        inputSummary: String(r.inputSummary || ''),
+        detail: String(r.detail || ''),
+        createdAt: String(r.createdAt || ''),
+      }));
+    } catch { /* 忽略 */ }
+  }
+
+  /** 打开运行窗口并聚焦到某条会话（派发成功后 / 项目页运行列表点入） */
+  function openSession(sessionId: string, session?: any): void {
+    if (!sessionId) return;
+    if (session) upsertSession(session);
+    openId.value = sessionId;
+    windowOpen.value = true;
+    void loadTranscript(sessionId);
+  }
+
+  /** 打开最近一条运行中（或等审批）的会话；没有运行中的就打开最近一条（全局悬浮入口用） */
+  function openLatestRunning(): void {
+    const target = list.value.find((s) => isLiveAgentStatus(s.status) || (approvals.value[s.id]?.length || 0) > 0) || list.value[0];
+    if (target) openSession(target.id);
+  }
+
+  function closeWindow(): void {
+    windowOpen.value = false;
+  }
+
+  async function abort(sessionId: string): Promise<{ ok: boolean; error?: string }> {
+    const API: any = (window as any).electronAPI;
+    try {
+      const res = await API.project.dispatchAbort(sessionId);
+      return res || { ok: false, error: '停止失败' };
+    } catch (e: any) {
+      return { ok: false, error: e?.message || '停止失败' };
+    }
+  }
+
+  async function decide(approvalId: string, decision: 'allow_once' | 'allow_session' | 'deny'): Promise<{ ok: boolean; error?: string }> {
+    const API: any = (window as any).electronAPI;
+    try {
+      const res = await API.approver.decide(approvalId, decision);
+      if (res?.ok) removeApproval(approvalId);
+      return res || { ok: false, error: '审批操作失败' };
+    } catch (e: any) {
+      return { ok: false, error: e?.message || '审批操作失败' };
+    }
+  }
+
+  function endedAtOf(sessionId: string): number {
+    return endedAt.value[sessionId] || 0;
+  }
+
+  return {
+    sessions, transcripts, approvals, endedAt, openId, windowOpen, hydrated,
+    list, runningIds, runningCount, current, currentEntries, currentApprovals, currentRunning,
+    bind, hydrate, loadTranscript, openSession, openLatestRunning, closeWindow, abort, decide, endedAtOf,
+  };
+});

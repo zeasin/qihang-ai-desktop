@@ -68,6 +68,23 @@
       <span v-if="!w.memory && !w.archive && !w.tickets.length" class="pj-dim">知识库里还没有这个项目的记忆、档案或工单</span>
     </div>
 
+    <!-- 派发出去由 Claude Code / DSH 托管的运行会话：点开在全局运行窗口看实时输出、工具调用与审批 -->
+    <div v-if="projectRuns.length" class="pj-runs">
+      <span class="pj-runs-title"><AppIcon name="terminal" :size="12" /> 智能体运行</span>
+      <button
+        v-for="r in projectRuns"
+        :key="r.id"
+        class="pj-run"
+        :title="'打开智能体运行窗口：' + (r.title || '项目派发任务')"
+        @click="agentRuns.openSession(r.id)"
+      >
+        <i class="pj-dot" :class="{ run: isRunLive(r) }"></i>
+        <span class="pj-run-name">{{ r.title || '项目派发任务' }}</span>
+        <span class="pj-tag" :class="{ run: isRunLive(r) }">{{ runLabel(r) }}</span>
+        <span class="pj-run-agent">{{ r.agent === 'dsh' ? 'DSH' : 'Claude Code' }}</span>
+      </button>
+    </div>
+
     <!-- 工具筛选（一条对话都没有就不显示） -->
     <div v-if="w.sessionsAll" class="pj-chips">
       <button class="pj-chip" :class="{ on: !tool }" @click="setTool('')">全部<i>{{ w.sessionsAll }}</i></button>
@@ -161,6 +178,8 @@ import AppIcon from '@/components/AppIcon.vue';
 import WorkspaceDialog from '@/components/WorkspaceDialog.vue';
 import ProjectChatPanel from '@/components/ProjectChatPanel.vue';
 import { toolLabel, shortPath, fmtTime, firstLine } from '@/utils/workspace';
+import { isLiveAgentStatus, useAgentRunsStore } from '@/stores/agent-runs';
+import type { AgentRunSession } from '@/stores/agent-runs';
 import '@/styles/project.css';
 
 const props = defineProps<{ workspaceId?: number; embedded?: boolean }>();
@@ -311,6 +330,32 @@ function rowSub(s: WorkspaceSession): string {
   return firstLine(s.summary || s.firstUser);
 }
 const offEvents: Array<() => void> = [];
+
+const agentRuns = useAgentRunsStore();
+function normPath(p: string): string {
+  return String(p || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+}
+/** 这个项目登记的目录（本机 + 仅档案）：派发出去的会话 cwd 落在目录内即归本项目 */
+const projectDirs = computed(() => {
+  const wv = w.value as any;
+  const dirs = [...(wv?.localDirs || []), ...(wv?.dirs || [])];
+  return [...new Set(dirs.map(normPath).filter(Boolean))];
+});
+const projectRuns = computed(() => {
+  const dirs = projectDirs.value;
+  if (!dirs.length) return [];
+  return agentRuns.list.filter((r) => {
+    const cwd = normPath(r.cwd);
+    return !!cwd && dirs.some((d) => cwd === d || cwd.startsWith(d + '/'));
+  });
+});
+function isRunLive(r: AgentRunSession): boolean {
+  return isLiveAgentStatus(r.status) || (agentRuns.approvals[r.id]?.length || 0) > 0;
+}
+function runLabel(r: AgentRunSession): string {
+  if ((agentRuns.approvals[r.id]?.length || 0) > 0 && isLiveAgentStatus(r.status)) return '等待审批';
+  return ({ starting: '启动中', running: '执行中', idle: '已完成', failed: '失败', aborted: '已中止' } as Record<string, string>)[r.status] || r.status;
+}
 
 const chatInput = ref('');
 const chatSending = ref(false);

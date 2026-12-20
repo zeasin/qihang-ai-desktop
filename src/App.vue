@@ -40,6 +40,8 @@
     </div>
     <WelcomeGuide v-if="showWelcome" @close="showWelcome = false" />
     <PromptDialog />
+    <!-- 智能体运行窗口：派发给 Claude Code / DSH 的托管会话实时运行情况（全局一份） -->
+    <AgentSessionWindow />
   </div>
 </template>
 
@@ -49,13 +51,16 @@ import AppSidebar from './components/AppSidebar.vue';
 import AppIcon from './components/AppIcon.vue';
 import WelcomeGuide from './components/WelcomeGuide.vue';
 import PromptDialog from './components/PromptDialog.vue';
+import AgentSessionWindow from './components/AgentSessionWindow.vue';
 import { initTheme } from './composables/theme';
 import { startBackgroundWarmup } from './composables/warmup';
+import { useAgentRunsStore } from './stores/agent-runs';
 
 const isMac = window.electronAPI ? window.electronAPI.platform === 'darwin' : false;
 const isElectron = !!window.electronAPI;
 const isMaximized = ref(false);
 const showWelcome = ref(false);
+const agentRuns = useAgentRunsStore();
 
 initTheme();
 
@@ -65,6 +70,8 @@ function closeWindow() { window.electronAPI?.win.close(); }
 function onTitlebarDblclick() { if (!isMac) toggleMaximize(); }
 
 onMounted(async () => {
+  // 智能体运行会话：订阅 approver:event 并补拉已有会话（窗口关着也持续累积，徽标/项目页可见）
+  try { agentRuns.bind(); } catch {}
   if (isElectron && !isMac) {
     try { isMaximized.value = await window.electronAPI.win.isMaximized(); } catch {}
     window.electronAPI.on('win:maximized', (v: boolean) => { isMaximized.value = !!v; });

@@ -14,10 +14,12 @@ import * as path from 'node:path';
 import * as fs from 'node:fs';
 import * as http from 'node:http';
 import { spawn } from 'node:child_process';
+import { clipboard } from 'electron';
 import { Bus } from './bus';
 import { History } from './history';
 import { ApprovalCenter } from './approval-center';
 import { SessionManager } from './session-manager';
+import * as runStore from './run-store';
 import { buildTaskBody, buildTaskNotify, normalizeTaskDone, stashFollowup, takeFollowup } from './task-notify';
 import type { TaskReport } from './task-notify';
 import type { AgentDeps } from './agents/base';
@@ -109,8 +111,8 @@ class ApproverService {
   private lastPiGateDeploy: PiGateDeployResult | null = null;
   /** 最近一次 qihang-gate（OpenCode 插件）部署结果 */
   private lastOpenCodeGateDeploy: OpenCodeGateDeployResult | null = null;
-  /** 渲染层事件订阅（桌面审批面板）：审批挂起/决策时扇出 */
-  private readonly approvalSubs = new Set<(e: any) => void>();
+  /** 渲染层事件订阅（桌面审批面板 / 智能体运行窗口）：审批挂起与决策、托管会话开始/状态更新、转录增量 */
+  private readonly eventSubs = new Set<(e: any) => void>();
   /**
    * opencode 权限镜像卡登记：key = `${sessionId}::${requestId}` → 工作台侧审批 id + 决策 promise。
    * opencode 终端先答复时据此找到卡片并作废（避免飞书上重复决策）。
@@ -157,26 +159,28 @@ class ApproverService {
   }
 
   /**
-   * 订阅审批事件（桌面面板用）：只转 approval.required / approval.decided，
-   * 会话输出类事件量大且面板用不着，不进这条通道。
+   * 订阅审批与服务事件（桌面审批面板 / 智能体运行窗口用）：审批请求与决策
+   * （approval.required / approval.decided）、托管会话状态（session.started / session.updated）、
+   * 转录增量（output.delta）；回合收口的 task-done 由 notifyTask 经同一批订阅者扇出。
    * @returns 取消订阅函数
    */
-  onApprovalEvent(fn: (e: any) => void): () => void {
-    this.approvalSubs.add(fn);
-    return () => { this.approvalSubs.delete(fn); };
+  onEvent(fn: (e: any) => void): () => void {
+    this.eventSubs.add(fn);
+    return () => { this.eventSubs.delete(fn); };
   }
 
   /**
    * 从项目页把「任务上下文摘要」派发给其他智能体执行（Claude Code / DSH ACP）。
    * mode=managed（默认）：复用审批通道的托管会话，弹窗里看转录，工具权限走飞书审批卡 / 桌面通知；
-   * mode=terminal：新开终端窗口执行——claude 交互式运行看原生界面；dsh 走 headless profile
-   *   跑一个任务打印结果退出。完成通知与审批复用外部会话链路（claude hooks / dsh-approver 插件），
+   * mode=terminal：原生界面执行——claude 新开终端窗口交互式运行看原生界面；dsh 打开自己的
+   *   原生界面（优先 DSH 桌面端，找不到就用 `dsh --profile web` 起 Web UI），任务摘要同步复制到
+   *   剪贴板，粘贴即可执行。完成通知与审批复用外部会话链路（claude hooks / dsh-approver 插件），
    *   dispatch 前先 ensureStarted 保证通知与审批服务已就绪。
    * 审批通道尚未启动时按需启动（即使设置里没开审批通道，也能派发并走通知审批）。
    */
   async dispatchTask(input: {
     agent?: string; cwd?: string; title?: string; prompt?: string; mode?: string;
-  }): Promise<{ ok: boolean; sessionId?: string; session?: AgentSession; terminal?: boolean; error?: string }> {
+  }): Promise<{ ok: boolean; sessionId?: string; session?: AgentSession; terminal?: boolean; native?: 'dsh-app' | 'dsh-web'; taskFile?: string; error?: string }> {
     try {
       const agent = input?.agent === 'dsh' ? 'dsh' : 'claude';
       const cwd = String(input?.cwd || '').trim();
@@ -187,7 +191,7 @@ class ApproverService {
       if (input?.mode === 'terminal') {
         await this.ensureStarted();
         const r = this.dispatchTerminalTask({ agent, cwd, title: input.title, prompt });
-        return r.ok ? { ok: true, terminal: true } : r;
+        return r.ok ? { ok: true, terminal: true, native: r.native, taskFile: r.taskFile } : { ok: false, error: r.error };
       }
       await this.ensureStarted();
       if (!this.manager) return { ok: false, error: '智能体会话运行时未就绪' };
@@ -209,17 +213,20 @@ class ApproverService {
   }
 
   /**
-   * 终端窗口派发（仅 Windows）：任务摘要落盘为 Markdown，生成临时启动脚本，
-   * `start` 新开一个终端窗口执行：
-   *   - claude：交互式运行 `claude "<短指令指向任务文件>"`，运行过程直接看 Claude Code 原生界面；
-   *     命令行只带短指令，绕开 Windows 命令行 8191 字符限制与引号转义。
-   *   - dsh：`dsh --profile headless - < 任务文件`，跑一个任务、结果打印在窗口里后退出；
-   *     任务全文经 stdin 重定向送入，不经命令行参数。
+   * 原生界面派发（仅 Windows）：任务摘要落盘为 Markdown 并复制到剪贴板，
+   *   - claude：生成启动脚本，`start` 新开终端窗口交互式运行 `claude "<短指令指向任务文件>"`，
+   *     运行过程直接看 Claude Code 原生界面；命令行只带短指令，绕开 Windows 命令行 8191 字符限制与引号转义。
+   *   - dsh：打开 DSH 自己的原生界面——优先直接拉起 DSH 桌面端（DeepSeek Harness.exe，已在运行则聚焦）；
+   *     找不到桌面端时退回新开终端窗口运行 `dsh --profile web`（DSH Web UI，自动打开默认浏览器）。
+   *     DSH 原生界面不支持从外部传入任务，任务摘要已复制到剪贴板：在 DSH 里打开项目工作目录、
+   *     新建对话粘贴发送即可开始执行；task-*.md 也保留可让智能体先阅读文件。
    * 完成/失败通知与工具审批复用外部会话链路（claude hooks / dsh-approver 插件），
-   * 本进程不托管这个会话——弹窗不轮询转录，也不产生受管会话记录。
+   * 本进程不托管这个会话——不产生受管会话记录。
    */
-  private dispatchTerminalTask(input: { agent: 'claude' | 'dsh'; cwd: string; title?: string; prompt: string }): { ok: boolean; error?: string } {
-    if (process.platform !== 'win32') return { ok: false, error: '终端窗口派发目前只支持 Windows' };
+  private dispatchTerminalTask(input: { agent: 'claude' | 'dsh'; cwd: string; title?: string; prompt: string }): {
+    ok: boolean; error?: string; native?: 'dsh-app' | 'dsh-web'; taskFile?: string;
+  } {
+    if (process.platform !== 'win32') return { ok: false, error: '原生界面派发目前只支持 Windows' };
     const agent = input.agent === 'dsh' ? 'dsh' : 'claude';
     const cwd = String(input.cwd || '').trim();
     const prompt = String(input.prompt || '').trim();
@@ -243,27 +250,77 @@ class ApproverService {
     const taskFile = path.join(dir, `task-${Date.now()}.md`);
     fs.writeFileSync(taskFile, `# ${title}\n\n${prompt}\n`, 'utf8');
 
-    let exeLine: string;
+    /** 复制任务摘要到剪贴板：原生界面里粘贴即发（失败不致命，弹窗里还有任务文件路径） */
+    const copyPrompt = (): void => {
+      try { clipboard.writeText(prompt); } catch (e: any) { logger.warn('[Approver] 复制任务摘要到剪贴板失败: %s', e?.message); }
+    };
+
     if (agent === 'dsh') {
       const dshCmd = String(appConfig.getConfig('dshPath') || '').trim() || DEFAULT_DSH_PATH;
-      if (!fs.existsSync(dshCmd)) return { ok: false, error: `dsh 不存在: ${dshCmd}（请在「设置 → 移动端」配置 dshPath）` };
-      // 任务全文经 stdin 重定向送入，不经命令行参数
-      exeLine = `${q(dshCmd)} --profile headless - < "${taskFile}"`;
-    } else {
-      const claudeCmd = String(appConfig.getConfig('claudePath') || '').trim() || 'claude';
-      exeLine = `${q(claudeCmd)} "请先完整阅读文件 ${taskFile} 的内容，然后严格按照其中的任务要求执行"`;
+      // DSH 桌面端可执行文件：配置 dshAppPath 优先，其次按默认安装位置 / dshPath 相对路径推导
+      const appCandidates = [
+        String(appConfig.getConfig('dshAppPath') || '').trim(),
+        process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Programs', 'DeepSeek Harness', 'DeepSeek Harness.exe') : '',
+        dshCmd ? path.resolve(path.dirname(dshCmd), '..', '..', '..', '..', 'DeepSeek Harness.exe') : '',
+      ].filter(Boolean);
+      const appExe = appCandidates.find((p) => { try { return fs.existsSync(p); } catch { return false; } });
+
+      if (appExe) {
+        // 直接拉起 DSH 桌面端（单实例：已在运行则前沿窗口）；cwd 设为项目目录
+        try {
+          const child = spawn(appExe, [], { cwd, detached: true, stdio: 'ignore' });
+          child.on('error', (e: any) => logger.warn('[Approver] DSH 桌面端启动异常: %s', e?.message || e));
+          child.unref?.();
+        } catch (e: any) {
+          return { ok: false, error: `启动 DSH 桌面端失败: ${e?.message || e}` };
+        }
+        copyPrompt();
+        logger.info('[Approver] 已打开 DSH 桌面端: exe=%s cwd=%s task=%s', appExe, cwd, taskFile);
+        return { ok: true, native: 'dsh-app', taskFile };
+      }
+
+      // 没装桌面端：退回 dsh Web UI（`dsh --profile web` 起本地服务并自动打开默认浏览器）
+      if (!fs.existsSync(dshCmd)) {
+        return { ok: false, error: `未找到 DSH 桌面端，也未找到 dsh 命令: ${dshCmd}（请在「设置 → 移动端」配置 dshPath，或配置 dshAppPath 指向 DSH 桌面端）` };
+      }
+      copyPrompt();
+      const batLines = [
+        '@echo off',
+        'chcp 65001 >nul',
+        'title ' + 'DSH Web - ' + title.replace(/[&|<>^"%!]/g, '').slice(0, 60),
+        `cd /d "${cwd}"`,
+        `${q(dshCmd)} --profile web`,
+        '',
+        'echo.',
+        'echo [qihang-ai] dsh web has exited. You can close this window.',
+        'pause',
+      ].join('\r\n');
+      const batFile = path.join(dir, `run-${Date.now()}.bat`);
+      fs.writeFileSync(batFile, batLines + '\r\n', 'utf8');
+      spawn('cmd.exe', ['/c', 'start', '', batFile], {
+        cwd,
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true,
+      }).unref?.();
+      logger.info('[Approver] 派发任务到 DSH Web 界面: cwd=%s task=%s bat=%s', cwd, taskFile, batFile);
+      return { ok: true, native: 'dsh-web', taskFile };
     }
+
+    // claude：新开终端窗口交互式运行，直接看 Claude Code 原生界面
+    const claudeCmd = String(appConfig.getConfig('claudePath') || '').trim() || 'claude';
+    const exeLine = `${q(claudeCmd)} "请先完整阅读文件 ${taskFile} 的内容，然后严格按照其中的任务要求执行"`;
 
     // UTF-8 无 BOM + chcp 65001：中文路径 / 提示词在 batch 里才能正确解析
     const batLines = [
       '@echo off',
       'chcp 65001 >nul',
-      'title ' + (agent === 'dsh' ? 'DSH' : 'Claude Code') + ' - ' + title.replace(/[&|<>^"%!]/g, '').slice(0, 60),
+      'title ' + 'Claude Code - ' + title.replace(/[&|<>^"%!]/g, '').slice(0, 60),
       `cd /d "${cwd}"`,
       exeLine,
       '',
       'echo.',
-      `echo [qihang-ai] ${agent === 'dsh' ? 'dsh' : 'claude'} has exited. You can close this window.`,
+      'echo [qihang-ai] claude has exited. You can close this window.',
       'pause',
     ].join('\r\n');
     const batFile = path.join(dir, `run-${Date.now()}.bat`);
@@ -277,7 +334,7 @@ class ApproverService {
       windowsHide: true,
     }).unref?.();
     logger.info('[Approver] 派发任务到终端窗口: agent=%s cwd=%s task=%s bat=%s', agent, cwd, taskFile, batFile);
-    return { ok: true };
+    return { ok: true, taskFile };
   }
 
   private async ensureStarted(): Promise<void> {
@@ -288,13 +345,51 @@ class ApproverService {
     await this.startPromise;
   }
 
-  /** 派发任务运行状态与实时转录（项目页派发弹窗轮询用） */
-  taskStatus(sessionId: string): { ok: boolean; session?: AgentSession; transcript?: TranscriptEntry[]; error?: string } {
+  /** 托管会话列表（智能体运行窗口的会话切换 / 启动补单用）：内存实时会话 + SQLite 历史会话 */
+  listSessions(): { ok: boolean; sessions: Array<AgentSession & { resumable?: boolean; endedAt?: number }> } {
+    const live = (this.manager ? this.manager.list() : []).map((s) => ({ ...s, resumable: true }));
+    const seen = new Set(live.map((s) => s.id));
+    let stored: any[] = [];
+    try { stored = runStore.listStoredSessions().filter((s) => !seen.has(s.id)); } catch { /* 忽略 */ }
+    const all = [...live, ...stored].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+    return { ok: true, sessions: all };
+  }
+
+  /**
+   * 在受管会话里继续追问（应用内运行窗口）：仅对当前进程内存里的托管会话可用；
+   * 执行中拒绝（等本轮结束），完成后复用同一会话上下文再跑一轮，完成通知照常发送。
+   */
+  async promptSession(sessionId: string, text: string): Promise<{ ok: boolean; error?: string }> {
+    try {
+      const id = String(sessionId || '').trim();
+      const body = String(text || '').trim();
+      if (!id) return { ok: false, error: '缺少会话 ID' };
+      if (!body) return { ok: false, error: '追问内容为空' };
+      if (!this.manager) return { ok: false, error: '智能体会话运行时未启动' };
+      const s = this.manager.get(id);
+      if (!s) return { ok: false, error: '该会话已不在当前运行中（应用重启前的历史会话只能回看，不能继续追问）' };
+      if (s.status === 'running' || s.status === 'starting') {
+        return { ok: false, error: '当前任务还在执行，请等它结束后再追问' };
+      }
+      logger.info('[Approver] 受管会话追问: session=%s %s字', id, body.length);
+      void this.manager.prompt(id, body, '追问').catch((e: any) => {
+        logger.error('[Approver] 追问执行失败: %s', e?.message || e);
+      });
+      return { ok: true };
+    } catch (e: any) {
+      return { ok: false, error: e?.message || String(e) };
+    }
+  }
+
+  /** 派发任务运行状态与实时转录（运行窗口打开/切换会话时拉完整转录；历史会话回落到 SQLite） */
+  taskStatus(sessionId: string): { ok: boolean; session?: any; transcript?: TranscriptEntry[]; error?: string } {
     const id = String(sessionId || '').trim();
     if (!id) return { ok: false, error: '缺少会话 ID' };
     const s = this.manager?.get(id);
-    if (!s) return { ok: false, error: '会话不存在或尚未启动' };
-    return { ok: true, session: { ...s }, transcript: this.manager?.transcript(id) || [] };
+    if (s) return { ok: true, session: { ...s, resumable: true }, transcript: this.manager?.transcript(id) || [] };
+    const stored = runStore.getStoredSession(id);
+    if (stored) return { ok: true, session: stored, transcript: runStore.getStoredTranscript(id) };
+    return { ok: false, error: '会话不存在或尚未启动' };
   }
 
   /** 中止派发的智能体任务 */
@@ -378,11 +473,10 @@ class ApproverService {
     const history = new History(path.join(dir, 'history.jsonl'));
     this.bus = bus;
 
-    // 审批事件转发给桌面面板订阅者（approval.required / approval.decided 两类）
+    // 审批事件 + 托管会话事件全部转发给渲染层订阅者（桌面审批面板只认审批类，运行窗口认全部）
     bus.subscribe((e) => {
-      if (e.type !== 'approval.required' && e.type !== 'approval.decided') return;
-      for (const fn of this.approvalSubs) {
-        try { fn({ type: e.type, request: e.request }); } catch { /* 订阅者异常不影响总线 */ }
+      for (const fn of this.eventSubs) {
+        try { fn(e); } catch { /* 订阅者异常不影响总线 */ }
       }
     });
 
@@ -418,16 +512,25 @@ class ApproverService {
       logger.info('[Approver] %s 回合收口（%s）：%s | 会话 %s',
         report.agent, report.ok ? '完成' : '失败', report.cwd, report.sessionId || '(无)');
       // 桌面面板推送：回合收口也扇出给渲染层（雷达页通知用），与审批事件共用 approver:event 通道
-      for (const fn of this.approvalSubs) {
+      for (const fn of this.eventSubs) {
         try { fn({ type: 'task-done', report }); } catch { /* 订阅者异常不影响总线 */ }
       }
       // 桌面系统通知：回合完成/失败本机也同步提醒（飞书之外的兜底，人在电脑前也能第一时间知道）
       const dir = (report.cwd || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() || report.cwd || '?';
       const brief = String(report.ok ? report.task : report.error || report.task || '')
         .replace(/\s+/g, ' ').trim().slice(0, 120);
+      // 受管会话（项目页派发）点击通知直达智能体运行窗口；外部终端会话没有可打开的运行窗口，不挂点击
+      const managedSid = report.sessionId && manager?.get(report.sessionId) ? report.sessionId : '';
       notify(
         `${report.ok ? '✅ 任务完成' : '❌ 任务失败'} · ${dir}`,
         brief || `${report.label || report.agent} 回合${report.ok ? '完成' : '失败'}`,
+        managedSid
+          ? () => {
+              for (const fn of this.eventSubs) {
+                try { fn({ type: 'open-session', sessionId: managedSid }); } catch { /* 订阅者异常不影响 */ }
+              }
+            }
+          : undefined,
       );
       if (!feishu.isRunning() || !chatId) {
         logger.warn('[Approver] 飞书未启用或未配 feishuChatId，通知未发送');
@@ -516,6 +619,36 @@ class ApproverService {
       });
     });
     this.manager = manager;
+
+    // 持久化：会话状态与转录快照落 SQLite（重启后运行窗口/项目页仍可回看历史派发记录）
+    const dirtyTranscripts = new Set<string>();
+    let transcriptFlushTimer: NodeJS.Timeout | null = null;
+    const flushTranscript = (sessionId: string): void => {
+      try { runStore.saveTranscript(sessionId, manager.transcript(sessionId)); } catch { /* runStore 内部已记日志 */ }
+    };
+    const markTranscriptDirty = (sessionId: string): void => {
+      dirtyTranscripts.add(sessionId);
+      if (transcriptFlushTimer) return;
+      transcriptFlushTimer = setTimeout(() => {
+        transcriptFlushTimer = null;
+        const ids = [...dirtyTranscripts];
+        dirtyTranscripts.clear();
+        ids.forEach(flushTranscript);
+      }, 1500);
+      transcriptFlushTimer.unref?.();
+    };
+    bus.subscribe((e) => {
+      if (e.type === 'session.started' || e.type === 'session.updated') {
+        runStore.upsertSession(e.session);
+        const terminal = e.session.status === 'idle' || e.session.status === 'failed' || e.session.status === 'aborted';
+        if (terminal) {
+          dirtyTranscripts.delete(e.session.id);
+          flushTranscript(e.session.id);
+        }
+      } else if (e.type === 'output.delta') {
+        markTranscriptDirty(e.sessionId);
+      }
+    });
 
     const port = Number(appConfig.getConfig('approverPort')) || 8790;
     // 自动部署 pi-approver-gate 扩展到 ~/.pi/agent/extensions/：外部 pi 终端的回合上报/接着问依赖它。

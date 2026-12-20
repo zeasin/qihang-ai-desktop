@@ -241,6 +241,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     chats: () => ipcRenderer.invoke('approver:chats'),
     apply: () => ipcRenderer.invoke('approver:apply'),
     pending: () => ipcRenderer.invoke('approver:pending'),
+    sessions: () => ipcRenderer.invoke('approver:sessions'),
+    prompt: (sessionId: string, text: string) => ipcRenderer.invoke('approver:session:prompt', { sessionId, text }),
     history: (limit?: number) => ipcRenderer.invoke('approver:history', limit ?? 20),
     decide: (id: string, decision: string) => ipcRenderer.invoke('approver:decide', id, decision),
     deployGate: () => ipcRenderer.invoke('approver:deployGate'),

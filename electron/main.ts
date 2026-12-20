@@ -71,6 +71,7 @@ import { runNoteImport, ensureSessionWatch, startNoteImport, findSummaryNoteFile
 import { hasSummaryNotesDir, summariesFromNotes, summaryDateCountsFromNotes, findSummaryNote } from './radar/note-summaries';
 import { upgradeLegacySummaryNotes } from './radar/note-upgrade';
 import { approver } from './approval/approver';
+import * as runStore from './approval/run-store';
 import { stashFollowup } from './approval/task-notify';
 import { startMobileGateway, stopMobileGateway, mobileGatewayStatus, requestMobilePairCode, broadcastMobileEvent } from './mobile/gateway';
 import { startFrpc, stopFrpc, restartFrpc, frpcStatus, resolveFrpcPaths } from './mobile/frpc';
@@ -1887,8 +1888,13 @@ ipcMain.handle('approver:apply', async () => {
   }
 });
 
-// 桌面端兜底决策面（审批页）：飞书不可用时也能点按钮决策
+// 审批与托管会话事件：审批挂起/决策、会话状态、转录增量实时推给桌面（运行窗口 / 审批面板）；
+// 手机端只收审批与回合收口通知，转录增量不广播（避免高频刷 SSE）
 ipcMain.handle('approver:pending', () => approver.listPending());
+ipcMain.handle('approver:sessions', () => approver.listSessions());
+ipcMain.handle('approver:session:prompt', (_, { sessionId, text }: { sessionId?: string; text?: string }) =>
+  approver.promptSession(String(sessionId || ''), String(text || '')),
+);
 ipcMain.handle('approver:history', (_, limit: number) => approver.history(Number(limit) || 20));
 ipcMain.handle('approver:decide', (_, id: string, decision: string) =>
   approver.decide(String(id || ''), String(decision || '')),
@@ -2726,6 +2732,9 @@ app.whenReady().then(async () => {
   // 注：嵌入模型配置（embeddingModel / embeddingBaseUrl / embeddingApiKey）原先只服务于向量索引，
   // 索引路线已整体下线，这些配置项不再被读取，留在 config.json 里也不生效。
 
+  // 托管会话持久化恢复：上次退出时仍在 running/starting 的派发会话不可能复活，收口为失败
+  try { runStore.recoverInterruptedRuns(); } catch { /* 落库是增强，失败不影响启动 */ }
+
   createWindow();
   startupElapsed('window created');
 
@@ -2799,10 +2808,18 @@ app.whenReady().then(async () => {
   if (agentRadar.isEnabled()) {
     agentRadar.start().catch((e) => logger.error('[Radar] auto start failed: %s', e?.message || e));
   }
-  // 审批事件（桌面待审批面板）：审批挂起/决策时实时刷新列表；同步广播给在线手机（H5 顶部横幅）
-  approver.onApprovalEvent((e) => {
+  // 审批与托管会话事件：桌面待审批面板 / 智能体运行窗口实时刷新
+  approver.onEvent((e) => {
+    if (e?.type === 'open-session') {
+      // 点击桌面完成通知：唤醒主窗口并让运行窗口聚焦到该会话
+      sendToRenderer('approver:event', e);
+      try { showWindow(); } catch { /* ignore */ }
+      return;
+    }
     sendToRenderer('approver:event', e);
-    broadcastMobileEvent('approver:event', e);
+    if (e?.type === 'approval.required' || e?.type === 'approval.decided' || e?.type === 'task-done') {
+      broadcastMobileEvent('approver:event', e);
+    }
   });
   startupElapsed('services started');
 
