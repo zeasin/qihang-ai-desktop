@@ -13,6 +13,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import * as fs from 'node:fs';
 import * as http from 'node:http';
+import { spawn } from 'node:child_process';
 import { Bus } from './bus';
 import { History } from './history';
 import { ApprovalCenter } from './approval-center';
@@ -167,12 +168,15 @@ class ApproverService {
 
   /**
    * 从项目页把「任务上下文摘要」派发给其他智能体执行（Claude Code / DSH ACP）。
-   * 复用审批通道的托管会话：工具权限请求仍走飞书审批卡 / 桌面通知（不会静默放行）。
+   * mode=managed（默认）：复用审批通道的托管会话，弹窗里看转录，工具权限走飞书审批卡 / 桌面通知；
+   * mode=terminal：新开终端窗口执行——claude 交互式运行看原生界面；dsh 走 headless profile
+   *   跑一个任务打印结果退出。完成通知与审批复用外部会话链路（claude hooks / dsh-approver 插件），
+   *   dispatch 前先 ensureStarted 保证通知与审批服务已就绪。
    * 审批通道尚未启动时按需启动（即使设置里没开审批通道，也能派发并走通知审批）。
    */
   async dispatchTask(input: {
-    agent?: string; cwd?: string; title?: string; prompt?: string;
-  }): Promise<{ ok: boolean; sessionId?: string; session?: AgentSession; error?: string }> {
+    agent?: string; cwd?: string; title?: string; prompt?: string; mode?: string;
+  }): Promise<{ ok: boolean; sessionId?: string; session?: AgentSession; terminal?: boolean; error?: string }> {
     try {
       const agent = input?.agent === 'dsh' ? 'dsh' : 'claude';
       const cwd = String(input?.cwd || '').trim();
@@ -180,6 +184,11 @@ class ApproverService {
       if (!cwd) return { ok: false, error: '缺少项目工作目录' };
       if (!fs.existsSync(cwd)) return { ok: false, error: `项目目录不存在: ${cwd}` };
       if (!prompt) return { ok: false, error: '缺少任务上下文摘要' };
+      if (input?.mode === 'terminal') {
+        await this.ensureStarted();
+        const r = this.dispatchTerminalTask({ agent, cwd, title: input.title, prompt });
+        return r.ok ? { ok: true, terminal: true } : r;
+      }
       await this.ensureStarted();
       if (!this.manager) return { ok: false, error: '智能体会话运行时未就绪' };
       const session = await this.manager.createSession(
@@ -197,6 +206,78 @@ class ApproverService {
       logger.error('[Approver] 派发任务失败: %s', e?.message || e);
       return { ok: false, error: e?.message || String(e) };
     }
+  }
+
+  /**
+   * 终端窗口派发（仅 Windows）：任务摘要落盘为 Markdown，生成临时启动脚本，
+   * `start` 新开一个终端窗口执行：
+   *   - claude：交互式运行 `claude "<短指令指向任务文件>"`，运行过程直接看 Claude Code 原生界面；
+   *     命令行只带短指令，绕开 Windows 命令行 8191 字符限制与引号转义。
+   *   - dsh：`dsh --profile headless - < 任务文件`，跑一个任务、结果打印在窗口里后退出；
+   *     任务全文经 stdin 重定向送入，不经命令行参数。
+   * 完成/失败通知与工具审批复用外部会话链路（claude hooks / dsh-approver 插件），
+   * 本进程不托管这个会话——弹窗不轮询转录，也不产生受管会话记录。
+   */
+  private dispatchTerminalTask(input: { agent: 'claude' | 'dsh'; cwd: string; title?: string; prompt: string }): { ok: boolean; error?: string } {
+    if (process.platform !== 'win32') return { ok: false, error: '终端窗口派发目前只支持 Windows' };
+    const agent = input.agent === 'dsh' ? 'dsh' : 'claude';
+    const cwd = String(input.cwd || '').trim();
+    const prompt = String(input.prompt || '').trim();
+    const title = String(input.title || '').trim() || '项目派发任务';
+
+    /** 命令含空格时整体引起来（batch 里双引号调用 .cmd 是安全的） */
+    const q = (c: string): string => (c.includes(' ') ? `"${c}"` : c);
+
+    const dir = path.join(os.homedir(), '.qihang-ai-desktop', 'dispatch');
+    fs.mkdirSync(dir, { recursive: true });
+    // 清掉 7 天前的旧任务文件与启动脚本，避免长期堆积
+    try {
+      const cutoff = Date.now() - 7 * 86_400_000;
+      for (const f of fs.readdirSync(dir)) {
+        if (!/^task-|^run-/.test(f)) continue;
+        const p = path.join(dir, f);
+        try { if (fs.statSync(p).mtimeMs < cutoff) fs.unlinkSync(p); } catch { /* ignore */ }
+      }
+    } catch { /* ignore */ }
+
+    const taskFile = path.join(dir, `task-${Date.now()}.md`);
+    fs.writeFileSync(taskFile, `# ${title}\n\n${prompt}\n`, 'utf8');
+
+    let exeLine: string;
+    if (agent === 'dsh') {
+      const dshCmd = String(appConfig.getConfig('dshPath') || '').trim() || DEFAULT_DSH_PATH;
+      if (!fs.existsSync(dshCmd)) return { ok: false, error: `dsh 不存在: ${dshCmd}（请在「设置 → 移动端」配置 dshPath）` };
+      // 任务全文经 stdin 重定向送入，不经命令行参数
+      exeLine = `${q(dshCmd)} --profile headless - < "${taskFile}"`;
+    } else {
+      const claudeCmd = String(appConfig.getConfig('claudePath') || '').trim() || 'claude';
+      exeLine = `${q(claudeCmd)} "请先完整阅读文件 ${taskFile} 的内容，然后严格按照其中的任务要求执行"`;
+    }
+
+    // UTF-8 无 BOM + chcp 65001：中文路径 / 提示词在 batch 里才能正确解析
+    const batLines = [
+      '@echo off',
+      'chcp 65001 >nul',
+      'title ' + (agent === 'dsh' ? 'DSH' : 'Claude Code') + ' - ' + title.replace(/[&|<>^"%!]/g, '').slice(0, 60),
+      `cd /d "${cwd}"`,
+      exeLine,
+      '',
+      'echo.',
+      `echo [qihang-ai] ${agent === 'dsh' ? 'dsh' : 'claude'} has exited. You can close this window.`,
+      'pause',
+    ].join('\r\n');
+    const batFile = path.join(dir, `run-${Date.now()}.bat`);
+    fs.writeFileSync(batFile, batLines + '\r\n', 'utf8');
+
+    // detached + stdio ignore：启动器 cmd 立即退出；windowsHide 隐藏启动器自身的黑框闪烁
+    spawn('cmd.exe', ['/c', 'start', '', batFile], {
+      cwd,
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+    }).unref?.();
+    logger.info('[Approver] 派发任务到终端窗口: agent=%s cwd=%s task=%s bat=%s', agent, cwd, taskFile, batFile);
+    return { ok: true };
   }
 
   private async ensureStarted(): Promise<void> {

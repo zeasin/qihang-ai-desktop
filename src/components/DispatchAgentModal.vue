@@ -1,8 +1,11 @@
 <!--
   DispatchAgentModal —— 把项目对话里整理好的「任务上下文摘要」派发给其他智能体执行
   - 打开时后端根据当前回答 + 问题 + 参考历史记录 + 项目沉淀生成 Markdown 摘要，可在这里编辑
-  - 选择 Claude Code（托管 CLI）或 DSH（ACP）启动，在项目工作目录里执行
-  - 启动后轮询托管会话状态与转录，实时显示输出；工具权限仍走审批通道（飞书审批卡 / 桌面通知）
+  - 两种执行方式（Claude Code / DSH 均支持）：
+    终端窗口——新开终端执行，看智能体原生界面（claude 交互式；dsh headless 跑一个任务打印结果退出）；
+    托管执行——后台托管会话，弹窗内实时看转录，工具权限走审批通道
+  - 终端模式：启动后不轮询转录，完成/失败通知与审批复用外部会话 hooks 链路（飞书卡 / 桌面通知）
+  - 托管模式：轮询托管会话状态与转录，实时显示输出；工具权限仍走审批通道（飞书审批卡 / 桌面通知）
 -->
 <template>
   <div class="dp-mask" @click.self="close">
@@ -20,7 +23,7 @@
 
       <template v-else>
         <!-- 第一步：预览 / 编辑上下文摘要，选择智能体 -->
-        <template v-if="!startedId">
+        <template v-if="!startedId && !startedTerminal">
           <div class="dp-label">
             任务上下文摘要
             <span class="dp-hint">已根据当前回答、问题{{ refsCount ? '、' + refsCount + ' 条参考历史记录' : '' }}与项目沉淀生成；可直接修改后再派发</span>
@@ -39,20 +42,40 @@
               <input v-model="agent" type="radio" value="claude">
               <div>
                 <b>Claude Code</b>
-                <span>启动本机 claude CLI 会话，在项目目录里执行；工具权限走审批通道</span>
+                <span>在项目目录里执行；工具权限走审批通道</span>
               </div>
             </label>
             <label class="dp-agent" :class="{ on: agent === 'dsh' }">
               <input v-model="agent" type="radio" value="dsh">
               <div>
                 <b>DSH（ACP 协议）</b>
-                <span>按 ACP 协议启动 dsh --profile acp，在项目目录里执行；工具权限走审批通道</span>
+                <span>在项目目录里执行；工具权限走审批通道</span>
               </div>
             </label>
           </div>
+
+          <div class="dp-label">执行方式</div>
+          <div class="dp-agents">
+            <label class="dp-agent" :class="{ on: mode === 'terminal' }">
+              <input v-model="mode" type="radio" value="terminal">
+              <div>
+                <b>终端窗口</b>
+                <span>新开终端窗口：Claude Code 交互式运行看原生界面；DSH 跑 headless 任务、结果打印在窗口里。完成/失败后发飞书卡片和桌面通知</span>
+              </div>
+            </label>
+            <label class="dp-agent" :class="{ on: mode === 'managed' }">
+              <input v-model="mode" type="radio" value="managed">
+              <div>
+                <b>托管执行</b>
+                <span>后台静默执行，在本弹窗里实时看输出；工具权限走审批通道</span>
+              </div>
+            </label>
+          </div>
+
           <div class="dp-note">
-            启动后由审批通道托管：智能体请求执行命令或修改文件时，会在这里 / 飞书审批卡 / 「知识库 → 概览」的通知里等待允许或拒绝。
-            需要先在「设置 → 移动端」配置好对应的可执行文件路径（claude 留空自动找 PATH）。
+            <template v-if="mode === 'terminal'">启动后会弹出一个新的终端窗口执行任务；执行中请求权限时会在飞书 / 桌面通知里征求你的同意。</template>
+            <template v-else>启动后由审批通道托管：智能体请求执行命令或修改文件时，会在这里 / 飞书审批卡 / 「知识库 → 概览」的通知里等待允许或拒绝。
+            需要先在「设置 → 移动端」配置好对应的可执行文件路径（claude 留空自动找 PATH）。</template>
           </div>
           <div v-if="dispatchError" class="dp-error">❌ {{ dispatchError }}</div>
 
@@ -66,8 +89,19 @@
           </div>
         </template>
 
-        <!-- 第二步：已启动，显示状态与实时输出 -->
+        <!-- 第二步：已启动，终端模式给提示页；托管模式显示状态与实时输出 -->
         <template v-else>
+          <template v-if="startedTerminal">
+            <div class="dp-terminal-ok">
+              <b>✅ 已在新终端窗口启动 {{ agent === 'dsh' ? 'DSH' : 'Claude Code' }}</b>
+              <span>请切换到弹出的终端窗口查看运行过程。任务完成或失败后会发飞书结果卡片和桌面通知；执行中请求权限时会在飞书 / 桌面通知里征求你的同意。</span>
+              <span class="dp-dim">工作目录：<code>{{ cwd }}</code></span>
+            </div>
+            <div class="dp-foot">
+              <button class="btn btn-primary btn-sm" @click="close">关闭</button>
+            </div>
+          </template>
+          <template v-else>
           <div class="dp-run-head">
             <span class="dp-status" :class="statusKey">{{ statusText }}</span>
             <b>{{ title || '项目派发任务' }}</b>
@@ -109,6 +143,7 @@
             <button v-if="running" class="btn btn-secondary btn-sm" :disabled="aborting" @click="abortTask">{{ aborting ? '停止中…' : '停止任务' }}</button>
             <button class="btn btn-primary btn-sm" @click="close">关闭</button>
           </div>
+          </template>
         </template>
       </template>
     </div>
@@ -134,11 +169,13 @@ const title = ref('');
 const cwd = ref('');
 const refsCount = ref(0);
 const agent = ref<'claude' | 'dsh'>('claude');
+const mode = ref<'managed' | 'terminal'>('terminal');
 const copyTip = ref('');
 const starting = ref(false);
 const dispatchError = ref('');
 
 const startedId = ref('');
+const startedTerminal = ref(false);
 const statusInfo = ref<any>(null);
 const transcript = ref<any[]>([]);
 const pendingApprovals = ref<any[]>([]);
@@ -211,10 +248,15 @@ async function startDispatch() {
     const res = await API.project.dispatchStart({
       workspaceId: props.projectId,
       agent: agent.value,
+      mode: mode.value,
       title: title.value.trim() || undefined,
       summary: summary.value,
     });
-    if (res?.ok && res.sessionId) {
+    if (res?.ok && res.terminal) {
+      // 终端窗口模式：不产生受管会话，弹窗只给启动提示，运行过程看终端原生界面
+      startedTerminal.value = true;
+      dispatchError.value = '';
+    } else if (res?.ok && res.sessionId) {
       startedId.value = res.sessionId;
       statusInfo.value = { ...(res.session || {}), status: 'starting' };
       transcript.value = [];
@@ -346,6 +388,9 @@ function close() {
 .dp-foot-hint { margin-right: auto; font-size: 11.5px; }
 .dp-dim { color: var(--text-muted); font-size: 12px; }
 .dp-run-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; }
+.dp-terminal-ok { display: flex; flex-direction: column; gap: 6px; padding: 6px 2px; font-size: 12.5px; }
+.dp-terminal-ok b { font-size: 13px; }
+.dp-terminal-ok span { font-size: 12px; color: var(--text-secondary); line-height: 1.6; }
 .dp-run-head b { font-size: 13px; }
 .dp-agent-tag { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--bg-main); border: 1px solid var(--border); color: var(--text-secondary); }
 .dp-status { font-size: 11px; padding: 2px 7px; border-radius: 999px; font-weight: 600; }

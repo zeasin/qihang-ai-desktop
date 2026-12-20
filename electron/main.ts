@@ -2108,7 +2108,7 @@ ipcMain.handle('project:memory:save', (_, { workspaceId, sessionId, messageId })
 // 项目对话回答 → 整理任务上下文摘要 → 派发给其他智能体（Claude Code / DSH ACP）执行
 ipcMain.handle('project:dispatch:prepare', (_, { workspaceId, sessionId, messageId }) =>
   workspace.buildDispatchSummary(workspaceId, sessionId, messageId));
-ipcMain.handle('project:dispatch:start', async (_, { workspaceId, agent, title, summary }) => {
+ipcMain.handle('project:dispatch:start', async (_, { workspaceId, agent, title, summary, mode }) => {
   const target = workspace.resolveChatProject(workspaceId);
   if (!target || !target.ok || !target.cwd || !target.workspace) {
     return { ok: false, error: (target && target.error) || '本机没有这个项目的目录，无法派发任务' };
@@ -2120,6 +2120,7 @@ ipcMain.handle('project:dispatch:start', async (_, { workspaceId, agent, title, 
     cwd: target.cwd,
     title: String(title || '').trim() || `项目派发：${target.workspace.name}`,
     prompt: text,
+    mode,
   });
 });
 ipcMain.handle('project:dispatch:status', (_, { sessionId }) => approver.taskStatus(sessionId));

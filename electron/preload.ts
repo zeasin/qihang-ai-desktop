@@ -198,7 +198,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('project:memory:save', payload),
     dispatchPrepare: (payload: { workspaceId: number; sessionId: string; messageId?: number }) =>
       ipcRenderer.invoke('project:dispatch:prepare', payload),
-    dispatchStart: (payload: { workspaceId: number; agent: 'claude' | 'dsh'; title?: string; summary: string }) =>
+    dispatchStart: (payload: { workspaceId: number; agent: 'claude' | 'dsh'; title?: string; summary: string; mode?: 'managed' | 'terminal' }) =>
       ipcRenderer.invoke('project:dispatch:start', payload),
     dispatchStatus: (sessionId: string) => ipcRenderer.invoke('project:dispatch:status', { sessionId }),
     dispatchAbort: (sessionId: string) => ipcRenderer.invoke('project:dispatch:abort', { sessionId }),
