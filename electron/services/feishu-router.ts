@@ -535,6 +535,14 @@ export function resolveFeishuAsker(
   };
 }
 
+/**
+ * 访问闸门：设置页没有配置工作台主人的 open_id 时，机器人认不出任何人，
+ * 一律拒绝在飞书里执行查询 / 派活，避免把知识库与项目信息泄露给任意发消息的人。
+ */
+export function isFeishuAccessAllowed(asker: FeishuAsker): boolean {
+  return asker.ownerConfigured;
+}
+
 /** 日志用的一行描述 */
 export function describeFeishuAsker(asker: FeishuAsker): string {
   const role = asker.isOwner

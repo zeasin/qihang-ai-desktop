@@ -50,7 +50,7 @@ import { getSearchConfig, saveSearchConfig, webSearch } from './services/search'
 import * as backup from './services/backup';
 import * as feishu from './services/feishu';
 import * as workspace from './services/workspace';
-import { resolveFeishuTarget, listRoutingProjects, bindChatToProject, buildProjectChoiceText, stashPendingBody, takePendingBody, markAskedChoice, isAwaitingChoice, clearAskedChoice, buildProjectButtons, boundProjectId, needsProjectChoice, stashPendingFollowup, peekPendingFollowup, clearPendingFollowup, resolveFeishuAsker, buildAskerNote, describeFeishuAsker, buildFeishuAckText } from './services/feishu-router';
+import { resolveFeishuTarget, listRoutingProjects, bindChatToProject, buildProjectChoiceText, stashPendingBody, takePendingBody, markAskedChoice, isAwaitingChoice, clearAskedChoice, buildProjectButtons, boundProjectId, needsProjectChoice, stashPendingFollowup, peekPendingFollowup, clearPendingFollowup, resolveFeishuAsker, buildAskerNote, describeFeishuAsker, buildFeishuAckText, isFeishuAccessAllowed } from './services/feishu-router';
 import * as scheduler from './services/scheduler';
 import { registerTicketLink } from './services/ticket-link';
 import * as tracker from './services/ticket-tracker';
@@ -532,6 +532,17 @@ const feishuMessageHandler = async (msg) => {
     mainWindow.flashFrame(true);
     const preview = String(msg.text || '').trim();
     notify('飞书新消息', preview ? preview.slice(0, 50) + (preview.length > 50 ? '…' : '') : '收到一条消息', () => showWindow());
+  }
+
+  // 未配置主人 open_id → 谁都无法被认出，拒绝一切查询 / 派活，避免泄露知识库与项目信息
+  if (!isFeishuAccessAllowed(asker)) {
+    logger.warn('[Feishu] 未配置主人 open_id，已拒绝消息（避免泄露知识库 / 项目信息）');
+    feishu.replyCard(
+      msg,
+      '🔒 工作台还没有配置主人身份，暂时不能通过飞书查询知识库、笔记或项目信息。\n\n请先在电脑端「设置 → 移动端 → 用户身份」填写你的飞书 open_id 并保存，然后再发消息。',
+      '🔒 请先配置用户身份'
+    );
+    return;
   }
 
   // ===== 工作流指令：继续追问 =====

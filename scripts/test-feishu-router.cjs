@@ -268,6 +268,8 @@ const noteUnknown = router.buildAskerNote(asker('ou_other', 'p2p', ''));
 check('未配置提示词：不冒认本人', noteUnknown.includes('无法判断提问人是否为工作台主人本人'), true);
 check('日志描述：本人', router.describeFeishuAsker(asker(OWNER, 'p2p', OWNER, '老齐')), '老齐｜私聊｜工作台主人本人');
 check('日志描述：他人无姓名时回退 open_id', router.describeFeishuAsker(asker('ou_other', 'group', OWNER)), 'ou_other｜群聊｜其他飞书用户');
+check('未配置主人 open_id → 拒绝访问（防止泄露知识库 / 项目）', router.isFeishuAccessAllowed(asker(OWNER, 'p2p', '')), false);
+check('已配置主人 open_id → 允许访问', router.isFeishuAccessAllowed(asker(OWNER, 'p2p', OWNER)), true);
 
 console.log('\n[14] 接收权限自检（飞书按具体权限决定推不推消息，老的 im:message 不算数）');
 const GRANTED_TODAY = [
@@ -333,6 +335,18 @@ const rdef = (text, chatId, extra = {}) => router.resolveFeishuTarget({ text, ch
   // 没有配置笔记库（无 defaultProject）→ 退回旧行为：多项目先问
   const noDef = router.resolveFeishuTarget({ text: '今天需要处理什么事务', chatId: 'd3', chatType: 'group', db: mixedDb });
   check('没有笔记库默认目标时仍走选择卡片', router.needsProjectChoice(noDef, 4), true);
+}
+
+console.log('\n[17] 接单致意（称呼 + 时段问候 + 日期星期）');
+{
+  const at = (h) => new Date(2026, 11, 20, h, 0, 0);
+  const wd = ['日', '一', '二', '三', '四', '五', '六'][new Date(2026, 11, 20).getDay()];
+  check('早上带上称呼与日期星期', router.buildFeishuAckText({ name: '张三', now: at(8) }),
+    `张三，早上好，今天是2026年12月20日（星期${wd}），启航AI正在为您执行，请稍后…`);
+  check('中午好', router.buildFeishuAckText({ name: '张三', now: at(12) }).includes('中午好'), true);
+  check('下午好', router.buildFeishuAckText({ name: '张三', now: at(15) }).includes('下午好'), true);
+  check('晚上好', router.buildFeishuAckText({ name: '张三', now: at(21) }).includes('晚上好'), true);
+  check('没配置称呼回落为「用户」', router.buildFeishuAckText({ now: at(8) }).startsWith('用户，早上好，'), true);
 }
 
 console.log('\n————————————————');
