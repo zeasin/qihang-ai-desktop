@@ -19,7 +19,7 @@
               class="chat-source-badge"
               title="来自飞书 · 在软件内回复不会推送到飞书"
             >飞书</span>
-            <span v-if="notesLib" class="chat-project-badge" :title="notesDir">📚 {{ notesLib.name || '笔记库' }}</span>
+            <span v-if="notesLib && !currentProject" class="chat-project-badge" :title="notesDir">📚 {{ notesLib.name || '笔记库' }}</span>
             <span
               v-if="currentProject"
               class="chat-project-badge"
@@ -114,7 +114,7 @@
             <textarea
               v-model="inputText"
               class="chat-input"
-              :placeholder="notesDir ? '输入问题，Enter 发送... (笔记库：' + notesDir + ')' : '输入问题，Enter 发送...'"
+              :placeholder="currentProject ? '输入问题，Enter 发送... (项目：' + (currentProject.dir || currentProject.name) + ')' : (notesDir ? '输入问题，Enter 发送... (笔记库：' + notesDir + ')' : '输入问题，Enter 发送...')"
               @keydown.enter.exact.prevent="sendMessage"
               @paste="handlePaste"
               @compositionstart="composing = true"

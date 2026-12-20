@@ -1,92 +1,98 @@
 <!--
-  ProjectListView —— 「项目」一级模块 · 列表页
-  工作区 = 真实项目的代码目录（登记在 prj_projects，type='code'）。上半部分是已登记的项目卡片，
-  下半部分是雷达里发现、尚未登记的候选项（点「认领」起个名字即可登记）。
-  卡片上的数字是按项目聚合的只读视图：雷达采集的真实对话、笔记库里的项目记忆 / 蒸馏档案、未完结工单。
+  ProjectListView —— 「项目」一级模块 · 工作台（左侧项目列表 + 右侧项目对话/时间线）
+  工作区 = 真实项目的代码目录（登记在 prj_projects，type='code'）。
+  左侧切换已登记项目（雷达发现的候选项折叠在底部，需要时展开认领）；
+  右侧嵌入项目详情：项目记忆/档案/工单概要与真实对话时间线，底部固定「随时对话」输入框，
+  不离开项目页就能直接发起项目对话（在真实代码目录里跑 pi）。
 -->
 <template>
-  <div class="page pj-view">
-    <div class="pj-head">
-      <div>
-        <h2 class="pj-title">项目</h2>
-        <div class="pj-sub">登记真实项目的代码目录。雷达采集到的 AI 对话、笔记库里的记忆与档案、工单，都按项目归拢到这里。</div>
-      </div>
-      <button class="btn btn-primary btn-sm" @click="openCreate"><AppIcon name="plus" :size="13" />登记项目</button>
-    </div>
-
-    <span v-if="tip" class="pj-tip" :class="{ ok: tipOk }">{{ tip }}</span>
-    <span v-else-if="error" class="pj-tip">{{ error }}</span>
-
-    <!-- 已登记的项目 -->
-    <div v-if="workspaces.length" class="pj-list">
-      <div v-for="w in workspaces" :key="w.id" class="pj-card" @click="openDetail(w)">
-        <div class="pj-icon"><AppIcon name="folder" :size="17" /></div>
-        <div class="pj-info">
-          <div class="pj-name-line">
-            <b class="pj-name">{{ w.name }}</b>
-            <span v-for="a in w.aliases" :key="a" class="pj-alias">{{ a }}</span>
-          </div>
-          <div class="pj-dir" :title="w.dirs.join('\n')">
-            <AppIcon :name="w.localDirs.length ? 'folder' : 'circle-alert'" :size="12" />
-            <span>{{ shortPath(w.dirs[0]) }}</span>
-            <span v-if="w.dirs.length > 1">· 共 {{ w.dirs.length }} 个目录</span>
-            <span v-if="!w.localDirs.length" class="pj-warn">这台电脑上没有这个目录</span>
-          </div>
-          <div class="pj-meta">
-            <span>对话 <b>{{ w.sessions }}</b></span>
-            <span v-if="w.running"><i class="pj-dot run"></i>进行中 {{ w.running }}</span>
-            <span v-if="w.memory">记忆 <b>{{ w.memory.entries }}</b> 条</span>
-            <span v-if="w.archive">档案 <b>{{ w.archive.rounds }}</b> 轮</span>
-            <span v-if="w.openTickets">未完结工单 <b>{{ w.openTickets }}</b></span>
-          </div>
-          <div v-if="w.lastAt" class="pj-last" :title="w.lastTitle">
-            最近 {{ fmtRel(w.lastAt) }} · {{ toolLabel(w.lastTool) }} {{ w.lastTitle }}
-          </div>
-          <div v-else class="pj-last pj-dim">雷达里还没有这个项目的对话</div>
+  <div class="page pj-view pj-shell-page">
+    <aside class="pj-side">
+      <div class="pj-side-head">
+        <div>
+          <h2 class="pj-title">项目</h2>
+          <div class="pj-sub">选一个项目，随时对话</div>
         </div>
-        <AppIcon name="chevron-right" :size="14" class="pj-arrow" />
+        <button class="btn btn-primary btn-sm" @click="openCreate"><AppIcon name="plus" :size="13" />登记</button>
       </div>
-    </div>
-    <div v-else-if="loaded && !error" class="pj-empty">
-      <AppIcon name="folder" :size="30" />
-      <p>还没有登记项目</p>
-      <p class="pj-dim">从下面雷达发现的候选项里认领，或者手动登记一个代码目录</p>
-    </div>
 
-    <!-- 雷达里发现、尚未登记 -->
-    <div class="pj-section-head">
-      <h3 class="pj-sec-title">
-        雷达里发现、尚未登记的项目<span class="pj-dim pj-sec-sub">（{{ candidates.length }}）</span>
-      </h3>
-    </div>
-    <div v-if="candidates.length" class="pj-cands">
-      <div v-for="c in shownCandidates" :key="c.name + '|' + c.dirs[0]" class="pj-cand">
-        <div class="pj-cand-info">
-          <b>{{ c.name }}</b>
-          <span class="pj-dir" :title="c.dirs.join('\n')">
-            <span>{{ shortPath(c.dirs[0]) }}</span>
-            <span v-if="c.dirs.length > 1">· {{ c.dirs.length }} 个路径</span>
-            <span v-if="!c.localDirs.length" class="pj-warn">这台电脑上没有这个目录</span>
-          </span>
+      <span v-if="tip" class="pj-tip" :class="{ ok: tipOk }">{{ tip }}</span>
+      <span v-else-if="error" class="pj-tip">{{ error }}</span>
+
+      <div class="pj-side-scroll">
+        <!-- 已登记项目 -->
+        <div v-if="workspaces.length" class="pj-side-list">
+          <button
+            v-for="w in workspaces"
+            :key="w.id"
+            class="pj-side-item"
+            :class="{ active: w.id === selectedId, missing: !w.localDirs.length }"
+            @click="select(w.id)"
+          >
+            <div class="pj-side-item-top">
+              <span class="pj-side-icon"><AppIcon name="folder" :size="14" /></span>
+              <b class="pj-side-name">{{ w.name }}</b>
+              <i v-if="w.running" class="pj-dot run" title="有对话进行中"></i>
+            </div>
+            <div class="pj-side-meta">
+              <span>{{ w.sessions }} 对话</span>
+              <span v-if="w.openTickets">工单 {{ w.openTickets }}</span>
+              <span v-if="!w.localDirs.length" class="pj-warn">本机无目录</span>
+            </div>
+            <div v-if="w.lastTitle" class="pj-side-last" :title="w.lastTitle">{{ w.lastTitle }}</div>
+            <div v-else class="pj-side-last pj-dim">还没有对话</div>
+          </button>
         </div>
-        <span class="pj-meta">
-          <span><b>{{ c.sessions }}</b> 个对话</span>
-          <span v-if="c.lastAt">最近 {{ fmtRel(c.lastAt) }}</span>
-        </span>
-        <button
-          class="btn btn-secondary btn-sm"
-          :disabled="!c.localDirs.length"
-          :title="c.localDirs.length ? '' : '这台电脑上没有这个目录，暂时不能登记'"
-          @click="openClaim(c)"
-        >认领</button>
+        <div v-else-if="loaded && !error" class="pj-side-empty">
+          <p>还没有登记项目</p>
+          <p class="pj-dim">从下方雷达发现里认领，或点右上角「登记」</p>
+        </div>
+
+        <!-- 雷达里发现、尚未登记：默认折叠，避免喧宾夺主 -->
+        <div class="pj-side-cands">
+          <button class="pj-side-cand-head" @click="candOpen = !candOpen">
+            <span>雷达发现、尚未登记 <i>{{ candidates.length }}</i></span>
+            <AppIcon name="chevron-right" :size="12" :style="{ transform: candOpen ? 'rotate(90deg)' : '' }" />
+          </button>
+          <div v-if="candOpen" class="pj-side-cand-body">
+            <div v-for="c in shownCandidates" :key="c.name + '|' + c.dirs[0]" class="pj-side-cand">
+              <div class="pj-side-cand-info">
+                <b>{{ c.name }}</b>
+                <span class="pj-dim">{{ c.sessions }} 对话<template v-if="c.lastAt"> · {{ fmtRel(c.lastAt) }}</template></span>
+                <span v-if="!c.localDirs.length" class="pj-warn">本机无目录</span>
+              </div>
+              <button
+                class="btn btn-secondary btn-sm"
+                :disabled="!c.localDirs.length"
+                :title="c.localDirs.length ? '' : '这台电脑上没有这个目录，暂时不能登记'"
+                @click="openClaim(c)"
+              >认领</button>
+            </div>
+            <button v-if="candidates.length > shownCandidates.length" class="pj-more" @click="showAll = true">
+              还有 {{ candidates.length - shownCandidates.length }} 个，展开全部
+            </button>
+            <p v-if="!candidates.length" class="pj-dim" style="font-size:12px;margin:4px 0;">雷达暂时没有发现新的项目目录</p>
+          </div>
+        </div>
       </div>
-      <button v-if="candidates.length > shownCandidates.length" class="pj-more" @click="showAll = true">
-        还有 {{ candidates.length - shownCandidates.length }} 个，展开全部
-      </button>
-    </div>
-    <div v-else-if="loaded && !error" class="pj-empty small">
-      <p class="pj-dim">雷达暂时没有发现新的项目目录</p>
-    </div>
+    </aside>
+
+    <section class="pj-main">
+      <ProjectDetailView
+        v-if="selectedId"
+        :key="selectedId"
+        :workspace-id="selectedId"
+        embedded
+        @changed="load(false)"
+        @unregistered="onUnregistered"
+      />
+      <div v-else class="pj-main-empty">
+        <AppIcon name="message-square" :size="30" />
+        <p>选择左侧项目，随时开始对话</p>
+        <p class="pj-dim">AI 会在项目的真实代码目录里干活，对话并入项目时间线</p>
+        <button v-if="loaded && !workspaces.length" class="btn btn-primary btn-sm" @click="openCreate">登记第一个项目</button>
+      </div>
+    </section>
 
     <WorkspaceDialog
       :visible="dialogVisible"
@@ -99,15 +105,17 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
-import { useRouter } from 'vue-router';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import AppIcon from '@/components/AppIcon.vue';
 import WorkspaceDialog from '@/components/WorkspaceDialog.vue';
-import { toolLabel, shortPath, fmtRel } from '@/utils/workspace';
+import ProjectDetailView from '@/views/ProjectDetailView.vue';
+import { shortPath, fmtRel } from '@/utils/workspace';
 import '@/styles/project.css';
 
 const API = window.electronAPI;
 const router = useRouter();
+const route = useRoute();
 
 const workspaces = ref<WorkspaceOverview[]>([]);
 const candidates = ref<WorkspaceCandidate[]>([]);
@@ -115,8 +123,11 @@ const loaded = ref(false);
 const error = ref('');
 const tip = ref('');
 const tipOk = ref(false);
-// 候选项可能很多（在任何目录里开过 AI 都会算）：默认只列最近的 8 个
+const selectedId = ref(Number(route.query.id) || 0);
+
+// 候选项可能很多（在任何目录里开过 AI 都会算）：折叠 + 默认只列最近 8 个
 const CANDIDATE_PREVIEW = 8;
+const candOpen = ref(false);
 const showAll = ref(false);
 const shownCandidates = computed(() => (showAll.value ? candidates.value : candidates.value.slice(0, CANDIDATE_PREVIEW)));
 
@@ -125,12 +136,16 @@ const dialogVisible = ref(false);
 const editing = ref<Workspace | null>(null);
 const preset = ref<{ name?: string; dirs?: string[] } | null>(null);
 
-async function load() {
+async function load(syncSelection = true) {
   try {
     const [w, c] = await Promise.all([API.project.workspaces(), API.project.candidates()]);
     workspaces.value = w?.workspaces || [];
     candidates.value = c?.candidates || [];
     error.value = w?.error || c?.error || '';
+    if (syncSelection) {
+      const exists = workspaces.value.some(x => x.id === selectedId.value);
+      if (!exists) selectedId.value = workspaces.value[0]?.id || 0;
+    }
   } catch (e: any) {
     workspaces.value = [];
     candidates.value = [];
@@ -138,6 +153,25 @@ async function load() {
   } finally {
     loaded.value = true;
   }
+}
+
+function select(id: number) {
+  if (selectedId.value === id) return;
+  selectedId.value = id;
+  router.replace({ path: '/project', query: { id: String(id) } }).catch(() => {});
+}
+
+// 侧栏计数实时刷新：飞书 / 桌面新开或完成对话时自动更新
+let listRefreshTimer: number | undefined;
+function scheduleReload() {
+  if (listRefreshTimer) return;
+  listRefreshTimer = window.setTimeout(() => { listRefreshTimer = undefined; load(false); }, 500);
+}
+const offEvents: Array<() => void> = [];
+
+function onUnregistered() {
+  selectedId.value = 0;
+  load();
 }
 
 function flash(text: string, ok = true) {
@@ -160,15 +194,21 @@ function openClaim(c: WorkspaceCandidate) {
   dialogVisible.value = true;
 }
 
-function openDetail(w: WorkspaceOverview) {
-  router.push(`/project/${w.id}`);
-}
-
 async function onSaved(ws: Workspace) {
   dialogVisible.value = false;
-  await load();
-  flash(`已登记「${ws.name}」`);
+  await load(false);
+  if (ws?.id) select(ws.id);
+  flash(`已登记「${ws?.name || ''}」`);
 }
 
-onMounted(load);
+onMounted(() => {
+  load();
+  for (const ch of ['feishu:message', 'chat:created', 'chat:status', 'chat:done', 'chat:error']) {
+    offEvents.push(API.on(ch, () => scheduleReload()));
+  }
+});
+onUnmounted(() => {
+  offEvents.forEach(fn => fn());
+  if (listRefreshTimer) clearTimeout(listRefreshTimer);
+});
 </script>

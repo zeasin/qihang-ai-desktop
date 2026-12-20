@@ -7,10 +7,27 @@
   「项目对话」（在工作区目录里跑 pi）在后续阶段接入，届时并入同一条时间线。
 -->
 <template>
-  <div v-if="w" class="page pj-view">
+  <div v-if="w" class="page pj-view pj-detail" :class="{ 'pj-embedded': embedded }">
+    <!-- 项目对话：内嵌在本项目页里展示与续聊，不跳转到知识库 / 通用对话页 -->
+    <ProjectChatPanel
+      v-if="activeChat"
+      :key="activeChat.mode + ':' + activeChat.tool + ':' + activeChat.sessionId"
+      :mode="activeChat.mode"
+      :session-id="activeChat.sessionId"
+      :tool="activeChat.tool"
+      :project-id="w.id"
+      :project-dir="w.localDirs[0] || ''"
+      :title="activeChat.title"
+      :source="activeChat.source"
+      :initial-prompt="pendingPrompt"
+      @close="closeChat"
+      @changed="onChatChanged"
+    />
+    <template v-else>
+    <div class="pj-detail-scroll">
     <div class="pj-head">
       <div class="pj-head-left">
-        <button class="btn btn-secondary btn-sm" title="返回项目列表" @click="router.push('/project')">
+        <button v-if="!embedded" class="btn btn-secondary btn-sm" title="返回项目列表" @click="router.push('/project')">
           <AppIcon name="chevron-right" :size="13" style="transform: rotate(180deg);" />
         </button>
         <div>
@@ -50,33 +67,6 @@
       <span v-if="!w.memory && !w.archive && !w.tickets.length" class="pj-dim">知识库里还没有这个项目的记忆、档案或工单</span>
     </div>
 
-    <!-- 项目对话：在工作区的真实代码目录里跑 pi，对话会并入下方时间线，也可在对话页续聊 -->
-    <div class="pj-chat">
-      <div class="pj-chat-head">
-        <AppIcon name="message-square" :size="13" />
-        <b>项目对话</b>
-        <span v-if="w.localDirs.length" class="pj-dim pj-chat-dir" :title="w.localDirs[0]">
-          AI 的工作目录：<code>{{ w.localDirs[0] }}</code>，可直接读写代码、查知识库
-        </span>
-        <span v-else class="pj-warn">这台电脑上没有该项目的目录，无法发起项目对话</span>
-      </div>
-      <div class="pj-chat-bar">
-        <textarea
-          v-model="chatInput"
-          class="pj-chat-input"
-          rows="2"
-          :disabled="!canChat"
-          :placeholder="canChat ? '描述要在「' + w.name + '」里做的事，Enter 开始…' : '无法发起项目对话'"
-          @keydown.enter.exact.prevent="startProjectChat"
-        ></textarea>
-        <button
-          class="btn btn-primary btn-sm pj-chat-send"
-          :disabled="!canChat || !chatInput.trim() || chatSending"
-          @click="startProjectChat"
-        >{{ chatSending ? '创建中…' : '开始对话' }}</button>
-      </div>
-    </div>
-
     <!-- 工具筛选（一条对话都没有就不显示） -->
     <div v-if="w.sessionsAll" class="pj-chips">
       <button class="pj-chip" :class="{ on: !tool }" @click="setTool('')">全部<i>{{ w.sessionsAll }}</i></button>
@@ -93,11 +83,11 @@
     <div class="pj-tl">
       <div v-for="s in rows" :key="s.tool + '/' + s.sessionId" class="pj-row" @click="openSession(s)">
         <span class="pj-time">{{ fmtTime(s.sourceUpdatedAt) }}</span>
-        <span class="pj-tool"><i class="pj-dot" :class="{ run: s.state === 'running' }"></i>{{ toolLabel(s.tool) }}</span>
+        <span class="pj-tool"><i class="pj-dot" :class="{ run: s.state === 'running' || activeSessions[s.sessionId] }"></i>{{ toolLabel(s.tool) }}</span>
         <span class="pj-row-title" :title="s.title || s.firstUser">{{ s.title || s.firstUser || '（无标题）' }}</span>
-        <span class="pj-row-sub" :title="s.summary || s.firstUser">{{ firstLine(s.summary || s.firstUser) }}</span>
+        <span class="pj-row-sub" :title="rowSub(s)">{{ rowSub(s) }}</span>
         <span class="pj-row-badges">
-          <span v-if="s.state === 'running'" class="pj-tag run">活跃</span>
+          <span v-if="s.state === 'running' || activeSessions[s.sessionId]" class="pj-tag run">进行中</span>
           <span v-else-if="s.frozen" class="pj-tag">冻结</span>
           <span v-if="s.category" class="pj-tag">{{ s.category }}</span>
           <span v-if="(s.valueScore || 0) >= 3" class="pj-tag star" title="高价值会话">★</span>
@@ -113,6 +103,39 @@
         {{ loading ? '加载中…' : `加载更多（还有 ${w.sessions - rows.length} 个）` }}
       </button>
     </div>
+
+    </div>
+
+    <!-- 随时对话：输入框固定在右侧底部，切换/浏览时间线时始终可用 -->
+    <div class="pj-chat-dock">
+      <div class="pj-chat">
+        <div class="pj-chat-head">
+          <AppIcon name="message-square" :size="13" />
+          <b>随时对话</b>
+          <span v-if="w.localDirs.length" class="pj-dim pj-chat-dir" :title="w.localDirs[0]">
+            工作目录：<code>{{ w.localDirs[0] }}</code> · AI 可直接读写代码、查知识库
+          </span>
+          <span v-else class="pj-warn">这台电脑上没有该项目的目录，无法发起项目对话</span>
+        </div>
+        <div class="pj-chat-bar">
+          <textarea
+            v-model="chatInput"
+            class="pj-chat-input"
+            rows="2"
+            :disabled="!canChat"
+            :placeholder="canChat ? '在「' + w.name + '」里要做什么？Enter 开始对话…' : '无法发起项目对话'"
+            @keydown.enter.exact.prevent="startProjectChat"
+          ></textarea>
+          <button
+            class="btn btn-primary btn-sm pj-chat-send"
+            :disabled="!canChat || !chatInput.trim() || chatSending"
+            @click="startProjectChat"
+          >{{ chatSending ? '创建中…' : '开始对话' }}</button>
+        </div>
+      </div>
+    </div>
+
+    </template>
 
     <WorkspaceDialog :visible="dialogVisible" :workspace="w" @close="dialogVisible = false" @saved="onSaved" />
   </div>
@@ -131,12 +154,16 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import AppIcon from '@/components/AppIcon.vue';
 import WorkspaceDialog from '@/components/WorkspaceDialog.vue';
+import ProjectChatPanel from '@/components/ProjectChatPanel.vue';
 import { toolLabel, shortPath, fmtTime, firstLine } from '@/utils/workspace';
 import '@/styles/project.css';
+
+const props = defineProps<{ workspaceId?: number; embedded?: boolean }>();
+const emit = defineEmits<{ (e: 'changed'): void; (e: 'unregistered'): void }>();
 
 const API = window.electronAPI;
 const route = useRoute();
@@ -150,7 +177,7 @@ const loading = ref(false);
 const error = ref('');
 const busy = ref(false);
 const dialogVisible = ref(false);
-const wsId = computed(() => Number(route.params.id) || 0);
+const wsId = computed(() => Number(props.workspaceId ?? route.params.id) || 0);
 
 /** 取一页对话；offset > 0 为续拉。请求期间切了项目（wsId 变了）就丢弃这次结果 */
 async function fetchPage(offset: number) {
@@ -186,20 +213,66 @@ function loadMore() {
   if (w.value) fetchPage(w.value.loaded);
 }
 
+// ========== 项目内嵌对话：项目对话留在项目页里显示 / 续聊，不进知识库问答 ==========
+const activeChat = ref<{ mode: 'app' | 'radar'; sessionId: string; tool?: string; title: string; source?: string } | null>(null);
+const pendingPrompt = ref('');
+
 function openSession(s: WorkspaceSession) {
-  // 应用内「项目对话」在对话页续聊；雷达采集的外部工具会话进会话档案页
+  pendingPrompt.value = '';
+  // 所有项目对话都在项目页同一个详情面板里打开：
+  // 应用内 / 飞书产生的可继续聊；其他智能体采集的只读展示，不能继续对话
   if (s.tool === 'qihang') {
-    router.push({ path: '/chat', query: { session: s.sessionId } });
+    activeChat.value = {
+      mode: 'app',
+      sessionId: s.sessionId,
+      title: s.title || s.firstUser || '项目对话',
+      source: s.origin === 'feishu' ? 'feishu' : 'ui',
+    };
     return;
   }
-  router.push({ path: `/radar/session/${encodeURIComponent(s.tool)}/${encodeURIComponent(s.sessionId)}` });
+  activeChat.value = {
+    mode: 'radar',
+    tool: s.tool,
+    sessionId: s.sessionId,
+    title: s.title || s.firstUser || '会话记录',
+    source: s.tool,
+  };
+}
+
+function closeChat() {
+  activeChat.value = null;
+  pendingPrompt.value = '';
+  fetchPage(0);
+  emit('changed');
+}
+
+function onChatChanged() {
+  emit('changed');
 }
 
 // ========== 项目对话：新建会话并把首条消息交接给对话页发送（与新建对话页同一套交接） ==========
+// ========== 实时刷新：飞书 / 桌面发起或完成项目对话时，时间线自动更新 ==========
+const activeSessions = ref<Record<string, boolean>>({});
+let refreshTimer: number | undefined;
+function scheduleRefresh() {
+  if (refreshTimer) return;
+  refreshTimer = window.setTimeout(() => { refreshTimer = undefined; fetchPage(0); }, 400);
+}
+function markActive(sessionId: string, on: boolean) {
+  if (!sessionId) return;
+  const next = { ...activeSessions.value };
+  if (on) next[sessionId] = true; else delete next[sessionId];
+  activeSessions.value = next;
+}
+function rowSub(s: WorkspaceSession): string {
+  if (s.tool === 'qihang' && !s.summary) return activeSessions.value[s.sessionId] ? 'AI 正在处理…' : '等待 AI 回复…';
+  return firstLine(s.summary || s.firstUser);
+}
+const offEvents: Array<() => void> = [];
+
 const chatInput = ref('');
 const chatSending = ref(false);
 const canChat = computed(() => !!w.value && w.value.localDirs.length > 0);
-const CHAT_HANDOFF_KEY = 'new_chat_handoff';
 
 async function startProjectChat() {
   const text = chatInput.value.trim();
@@ -211,11 +284,10 @@ async function startProjectChat() {
   try {
     // project_id = 工作区 id，mode='project'：主进程按它解析代码目录并走项目提示词
     await API.chat.createSession(id, wsId, title, 'project', 'pi', 'ui');
-    try {
-      sessionStorage.setItem(CHAT_HANDOFF_KEY, JSON.stringify({ sessionId: id, text, images: [], outputMode: 'chat' }));
-    } catch {}
     chatInput.value = '';
-    await router.push({ path: '/chat', query: { session: id } });
+    // 不跳转：直接在本项目页内嵌面板里打开并发送首条消息
+    pendingPrompt.value = text;
+    activeChat.value = { mode: 'app', sessionId: id, title, source: 'ui' };
   } catch (e: any) {
     alert('创建项目对话失败: ' + (e?.message || e));
   } finally {
@@ -236,8 +308,10 @@ async function unregister() {
   busy.value = true;
   try {
     const res = await API.project.unregisterWorkspace(wsId.value);
-    if (res?.ok) router.push('/project');
-    else alert('❌ 解除登记失败：' + (res?.error || '未知错误'));
+    if (res?.ok) {
+      if (props.embedded) emit('unregistered');
+      else router.push('/project');
+    } else alert('❌ 解除登记失败：' + (res?.error || '未知错误'));
   } catch (e: any) {
     alert('❌ 解除登记失败：' + (e?.message || e));
   } finally {
@@ -248,14 +322,32 @@ async function unregister() {
 async function onSaved() {
   dialogVisible.value = false;
   await fetchPage(0);
+  emit('changed');
 }
 
-onMounted(() => fetchPage(0));
+onMounted(() => {
+  fetchPage(0);
+  for (const ch of ['feishu:message', 'chat:created', 'chat:remote', 'chat:status', 'chat:done', 'chat:error']) {
+    offEvents.push(API.on(ch, (ev: any) => {
+      const sid = String(ev?.sessionId || '');
+      if (sid && ch === 'chat:status') markActive(sid, true);
+      if (sid && (ch === 'chat:done' || ch === 'chat:error')) markActive(sid, false);
+      scheduleRefresh();
+    }));
+  }
+});
+onUnmounted(() => {
+  offEvents.forEach(fn => fn());
+  if (refreshTimer) clearTimeout(refreshTimer);
+});
 watch(wsId, () => {
   tool.value = '';
   rows.value = [];
   w.value = null;
   error.value = '';
+  activeSessions.value = {};
+  activeChat.value = null;
+  pendingPrompt.value = '';
   fetchPage(0);
 });
 </script>

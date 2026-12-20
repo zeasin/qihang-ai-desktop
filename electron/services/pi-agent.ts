@@ -163,7 +163,10 @@ async function getSession(opts: {
   }
 
   const bundle = await getRuntime();
-  const sm = sdk.SessionManager.open(sessionFilePath(sessionId));
+  // 新建会话文件时 SessionManager.open 默认把 process.cwd()（应用启动目录）写进会话头，
+  // 且内置 bash 工具取的是 sessionManager.getCwd()——必须显式传 cwdOverride，
+  // 否则项目对话 / 飞书派活虽然提示词里写了工作目录，bash 默认仍在应用目录里执行。
+  const sm = sdk.SessionManager.open(sessionFilePath(sessionId), undefined, cwd || process.cwd());
   let model: any;
   let modelFallbackMessage: string | undefined;
   if (modelPattern) {

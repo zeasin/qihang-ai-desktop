@@ -133,3 +133,131 @@
 .pj-tag.run { background: var(--primary-soft); color: var(--primary); }
 .pj-tag.star { background: var(--warning-soft); color: var(--warning); }
 .pj-count { font-size: 11px; color: var(--text-muted); font-family: var(--font-mono); min-width: 60px; text-align: right; }
+
+/* ===== 项目工作台：左列表 + 右对话/时间线 ===== */
+.pj-shell-page {
+  flex-direction: row; gap: 0; padding: 0; overflow: hidden; min-height: 0;
+}
+.pj-side {
+  width: 300px; flex-shrink: 0; min-height: 0; display: flex; flex-direction: column;
+  border-right: 1px solid var(--border); background: var(--surface);
+}
+.pj-side-head {
+  padding: 16px 14px 10px; display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; flex-shrink: 0;
+}
+.pj-side .pj-tip { padding: 0 14px 6px; flex-shrink: 0; }
+.pj-side-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 8px 14px; display: flex; flex-direction: column; gap: 10px; }
+.pj-side-list { display: flex; flex-direction: column; gap: 4px; }
+.pj-side-item {
+  text-align: left; font: inherit; color: inherit; cursor: pointer;
+  display: flex; flex-direction: column; gap: 4px; padding: 9px 10px;
+  border: 1px solid transparent; border-radius: 8px; background: none;
+  transition: background 0.15s, border-color 0.15s;
+}
+.pj-side-item:hover { background: var(--hover); }
+.pj-side-item.active { background: var(--primary-soft); border-color: var(--primary); }
+.pj-side-item.missing .pj-side-name { color: var(--text-muted); }
+.pj-side-item-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.pj-side-icon { display: flex; color: var(--primary); flex-shrink: 0; }
+.pj-side-name { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pj-side-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-left: 20px; font-size: 11px; color: var(--text-muted); }
+.pj-side-last {
+  padding-left: 20px; font-size: 11.5px; color: var(--text-secondary);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.pj-side-empty { padding: 18px 10px; font-size: 12.5px; color: var(--text-primary); }
+.pj-side-empty p { margin: 0 0 4px; }
+.pj-side-cands { margin-top: auto; border-top: 1px solid var(--border); padding-top: 8px; }
+.pj-side-cand-head {
+  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  border: none; background: none; font: inherit; font-size: 12px; color: var(--text-secondary);
+  padding: 5px 6px; border-radius: 6px; cursor: pointer;
+}
+.pj-side-cand-head:hover { background: var(--hover); }
+.pj-side-cand-head i { font-style: normal; color: var(--text-muted); margin-left: 2px; }
+.pj-side-cand-body { padding-top: 4px; }
+.pj-side-cand { display: flex; align-items: center; gap: 6px; padding: 5px 6px; border-radius: 6px; }
+.pj-side-cand:hover { background: var(--hover); }
+.pj-side-cand-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.pj-side-cand-info b { font-size: 12px; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pj-side-cand-info span { font-size: 11px; }
+
+.pj-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--bg-main); }
+.pj-main-empty {
+  flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 8px; padding: 30px; color: var(--text-primary); font-size: 13px; text-align: center;
+}
+.pj-main-empty p { margin: 0; }
+
+/* 详情（独立页 / 内嵌右栏共用）：内容滚动，底部对话输入框固定可见 */
+.pj-detail {
+  padding: 0; overflow: hidden; min-height: 0; height: 100%;
+  display: flex; flex-direction: column; gap: 0;
+}
+.pj-detail-scroll {
+  flex: 1; min-height: 0; overflow-y: auto; padding: 18px 22px;
+  display: flex; flex-direction: column; gap: 14px;
+}
+.pj-chat-dock {
+  flex-shrink: 0; padding: 10px 22px 14px;
+  border-top: 1px solid var(--border); background: var(--bg-main);
+}
+
+@media (max-width: 900px) {
+  .pj-side { width: 230px; }
+}
+
+/* ===== 项目页内嵌对话面板（ProjectChatPanel） ===== */
+.pj-conv { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.pj-conv-head {
+  flex-shrink: 0; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 10px 20px; border-bottom: 1px solid var(--border); background: var(--surface);
+}
+.pj-conv-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.pj-conv-title b { font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 380px; }
+.pj-conv-dir { font-size: 11.5px; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 45%; }
+.pj-conv-dir code { font-family: var(--font-mono); font-size: 11px; }
+.pj-conv-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 22px; display: flex; flex-direction: column; gap: 14px; }
+.pj-conv-empty { padding: 24px 0; text-align: center; font-size: 12.5px; }
+.pj-msg { display: flex; flex-direction: column; gap: 4px; max-width: 86%; min-width: 0; }
+.pj-msg.user { align-self: flex-end; align-items: flex-end; }
+.pj-msg-head { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--text-muted); }
+.pj-msg-head b { font-size: 12px; color: var(--text-secondary); }
+.pj-msg-body {
+  font-size: 13px; line-height: 1.7; padding: 9px 12px; border-radius: 10px;
+  border: 1px solid var(--border); background: var(--surface); color: var(--text-primary);
+  word-break: break-word; overflow-wrap: anywhere; max-width: 100%;
+}
+.pj-msg.user .pj-msg-body { background: var(--primary-soft); border-color: transparent; }
+.pj-msg-thinking {
+  font-size: 12px; color: var(--text-muted); background: var(--surface);
+  border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; max-width: 100%;
+}
+.pj-msg-thinking summary { cursor: pointer; }
+.pj-msg-thinking pre { white-space: pre-wrap; margin: 6px 0 0; font: inherit; max-height: 200px; overflow: auto; }
+.pj-conv-status { display: flex; align-items: center; font-size: 12px; color: var(--text-secondary); padding: 2px 0; }
+.pj-conv-error { font-size: 12.5px; color: var(--danger); }
+.pj-conv-dock { flex-shrink: 0; padding: 10px 22px 14px; border-top: 1px solid var(--border); background: var(--bg-main); }
+
+/* 统一对话面板：只读/摘要/工具调用 */
+.pj-conv-summary {
+  border: 1px solid var(--border); border-radius: 9px; background: var(--surface);
+  padding: 10px 12px; font-size: 12.5px; line-height: 1.7;
+}
+.pj-conv-summary-title { font-weight: 600; font-size: 12.5px; color: var(--text-secondary); margin-bottom: 6px; }
+.pj-tool-call { margin-top: 8px; border-top: 1px dashed var(--border); padding-top: 6px; }
+.pj-tool-call-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11.5px; }
+.pj-tool-name { font-family: var(--font-mono); color: var(--text-secondary); }
+.pj-tool-status { font-size: 11px; color: var(--text-muted); }
+.pj-tool-status.error { color: var(--danger); }
+.pj-tool-status.running { color: var(--primary); }
+.pj-tool-block {
+  white-space: pre-wrap; word-break: break-word; margin: 4px 0 0; padding: 6px 8px;
+  border-radius: 6px; background: var(--bg-main); font-family: var(--font-mono);
+  font-size: 11px; line-height: 1.5; max-height: 180px; overflow: auto;
+}
+.pj-conv-readonly {
+  flex-shrink: 0; display: flex; align-items: center; gap: 6px; padding: 10px 22px 14px;
+  border-top: 1px solid var(--border); background: var(--bg-main);
+  font-size: 12px; color: var(--text-muted);
+}
