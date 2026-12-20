@@ -133,11 +133,20 @@ async function getSession(opts: {
   modelPattern?: string;
   customTools?: any[];
   excludeTools?: string[];
+  /** 只读模式（项目查询 / 线索梳理）：只启用 read / grep / find / ls 与只读自定义工具，禁用 bash / edit / write */
+  readOnly?: boolean;
   /** 受限 MCP 作用域：只注入这些 MCP 服务（MCP 页面专属对话用） */
   mcpServerIds?: string[];
 }): Promise<SessionHandle> {
   const sdk = await loadSdk();
-  const { sessionId, cwd, modelPattern, customTools = [], excludeTools = [], mcpServerIds } = opts;
+  const { sessionId, cwd, modelPattern, customTools = [], excludeTools = [], readOnly = false, mcpServerIds } = opts;
+  let allowedTools: string[] | undefined;
+  if (readOnly) {
+    const names = new Set<string>(['read', 'grep', 'find', 'ls']);
+    for (const t of customTools) if (t && t.name) names.add(String(t.name));
+    allowedTools = [...names];
+  }
+  const finalExcludeTools = [...new Set([...excludeTools, ...(readOnly ? ['bash', 'edit', 'write', 'powershell'] : [])])];
   let handle = sessions.get(sessionId);
   if (handle) {
     // 会话已缓存：工具集在创建时固定，后续调用若请求不同工具集，沿用已注册的并告警
@@ -213,8 +222,10 @@ async function getSession(opts: {
     customTools,
     settingsManager,
     resourceLoader,
+    // 只读模式给显式白名单：未列出的内置工具（bash/edit/write）一律不启用
+    ...(allowedTools ? { tools: allowedTools } : {}),
     // 排除某些内置工具（精确匹配工具名，不影响自定义工具）
-    excludeTools: excludeTools.length ? excludeTools : undefined,
+    excludeTools: finalExcludeTools.length ? finalExcludeTools : undefined,
   });
   if (modelFallbackMessage) logger.warn('[PiAgent] %s', modelFallbackMessage);
 
@@ -379,6 +390,8 @@ export interface RunPiOptions extends RunPiCallbacks {
   customTools?: any[];
   /** 排除内置工具（精确匹配工具名，不影响自定义工具） */
   excludeTools?: string[];
+  /** 只读模式：只启用 read / grep / find / ls 与只读自定义工具（项目查询、线索梳理用） */
+  readOnly?: boolean;
   /** 受限 MCP 作用域：只允许这些 MCP 服务的工具（MCP 页面专属对话用） */
   mcpServerIds?: string[];
   /**
@@ -421,13 +434,14 @@ export async function runPi(opts: RunPiOptions): Promise<void> {
     onError = () => {},
     customTools,
     excludeTools,
+    readOnly,
     mcpServerIds,
     releaseAfterRun = false,
   } = opts;
 
   let handle: SessionHandle;
   try {
-    handle = await getSession({ sessionId, cwd, modelPattern, customTools, excludeTools, mcpServerIds });
+    handle = await getSession({ sessionId, cwd, modelPattern, customTools, excludeTools, readOnly, mcpServerIds });
   } catch (e: any) {
     onError(`会话初始化失败：${friendlyPiError(e.message)}`);
     return;

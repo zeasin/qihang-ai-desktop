@@ -461,7 +461,7 @@ function searchAppHistory(ws: Workspace, keywords: string[], excludeSessionId?: 
     if (typeof chat.projectConversations === 'function') metaRows = chat.projectConversations(ws.id) || [];
     const meta = new Map<string, any>(metaRows.map(r => [String(r.session_id || ''), r]));
     const rows: any[] = (typeof chat.searchProjectMessages === 'function' && keywords.length)
-      ? (chat.searchProjectMessages(ws.id, keywords, excludeSessionId, 160) || [])
+      ? (chat.searchProjectMessages(ws.id, keywords, excludeSessionId, Math.min(300, Math.max(160, limit * 20))) || [])
       : [];
     const bySession = new Map<string, { row: any; hits: number; snippet: string }>();
     for (const r of rows) {
@@ -524,9 +524,9 @@ function searchRadarHistory(ws: Workspace, keywords: string[], limit = 4): Proje
     if (!dirs.length) return [];
     const scope = { projectDirs: dirs };
     const msgHits: any[] = typeof r.searchMessagesAny === 'function'
-      ? (r.searchMessagesAny(keywords, { limit: 120, scope }) || []) : [];
+      ? (r.searchMessagesAny(keywords, { limit: Math.min(600, Math.max(120, limit * 20)), scope }) || []) : [];
     const sessionHits: any[] = typeof r.searchSessionsByText === 'function'
-      ? (r.searchSessionsByText(keywords, 8, scope) || []) : [];
+      ? (r.searchSessionsByText(keywords, Math.min(30, Math.max(8, limit * 2)), scope) || []) : [];
     const byKey = new Map<string, ProjectHistoryRef>();
     const makeRef = (row: any, snippet: string, hits: number, extraMs?: number): ProjectHistoryRef => {
       const tool = String(row.tool || '');
@@ -573,16 +573,19 @@ function searchRadarHistory(ws: Workspace, keywords: string[], limit = 4): Proje
   }
 }
 
-/** 问题里没有可用关键词（或关键词没命中）时，退回最近几条项目对话，保证上下文不断档；仍只取很少的几条 */
+/** 问题里没有可用关键词（或关键词没命中）时，退回最近几条项目对话，保证上下文不断档；仍只取少量 */
 function recentProjectHistory(ws: Workspace, excludeSessionId?: string, limit = 3): ProjectHistoryRef[] {
   const out: ProjectHistoryRef[] = [];
+  const appCap = Math.min(4, limit);
+  const radarCap = Math.min(4, limit);
   try {
     const chat: any = (db as any)?.chat;
     const rows: any[] = chat && typeof chat.projectConversations === 'function' ? (chat.projectConversations(ws.id) || []) : [];
+    let appAdded = 0;
     for (const m of rows) {
       const sid = String(m.session_id || '');
       if (!sid || (excludeSessionId && sid === excludeSessionId)) continue;
-      if (out.length >= 2) break;
+      if (appAdded >= appCap) break;
       const source = String(m.source || 'ui');
       const timeMs = parseDbTime(m.updated_at || m.created_at);
       const title = String(m.title || '').trim() || cleanHistoryText(m.first_user || '').slice(0, 60) || '项目对话';
@@ -593,16 +596,17 @@ function recentProjectHistory(ws: Workspace, excludeSessionId?: string, limit = 
         sourceLabel: source === 'feishu' ? '飞书' : '应用内',
         time: fmtHistoryTime(timeMs), timeMs, snippet, hits: 0,
       });
+      appAdded++;
     }
   } catch { /* 忽略 */ }
   try {
     const r: any = radar();
     const dirs = radarScopeDirs(ws);
     if (r && typeof r.projectSessions === 'function' && dirs.length) {
-      const res = r.projectSessions(dirs, { limit: 6, offset: 0 }) || { rows: [] };
+      const res = r.projectSessions(dirs, { limit: Math.min(20, Math.max(6, radarCap * 2)), offset: 0 }) || { rows: [] };
       let added = 0;
       for (const row of (res.rows || [])) {
-        if (added >= 2) break;
+        if (added >= radarCap) break;
         const sid = String(row.sessionId || '');
         const tool = String(row.tool || '');
         if (!sid || !tool || tool === PROJECT_CHAT_TOOL) continue;
@@ -628,7 +632,7 @@ export function findProjectHistory(
   ws: Workspace, question: string,
   opts: { excludeSessionId?: string; limit?: number } = {},
 ): { refs: ProjectHistoryRef[]; keywords: string[] } {
-  const limit = Math.min(Math.max(Number(opts.limit) || 4, 1), 8);
+  const limit = Math.min(Math.max(Number(opts.limit) || 4, 1), 20);
   const keywords = extractHistoryKeywords(question, { projectName: ws.name, aliases: ws.aliases });
   let refs: ProjectHistoryRef[] = [];
   if (keywords.length) {
@@ -636,7 +640,7 @@ export function findProjectHistory(
     const rad = searchRadarHistory(ws, keywords, limit);
     refs = [...app, ...rad].sort((a, b) => (b.hits || 0) - (a.hits || 0) || b.timeMs - a.timeMs);
   }
-  if (!refs.length) refs = recentProjectHistory(ws, opts.excludeSessionId, Math.min(limit, 3));
+  if (!refs.length) refs = recentProjectHistory(ws, opts.excludeSessionId, Math.min(limit, 8));
   const seen = new Set<string>();
   const picked: ProjectHistoryRef[] = [];
   for (const r of refs) {
@@ -651,12 +655,15 @@ export function findProjectHistory(
 
 /**
  * 项目对话的完整上下文：提示词 + 本轮参考过的历史记录（给前端展示与入库）。
- * 除了项目身份、项目记忆 / 档案 / 工单，还会自动检索本项目里与当前问题相关的历史对话片段（只取少量、截断）。
+ * 默认是「查询 / 线索梳理」模式（只读，不写代码）：除了项目身份、项目记忆 / 档案 / 工单，
+ * 还会把本项目里与当前问题相关的历史对话尽量找全、截断后注入，供 AI 串成完整线索。
+ * mode='exec' 才保留旧的项目内动手改代码口径（默认不用，动手交给派发给其他智能体）。
  */
 export function buildProjectContext(
   ws: Workspace, question: string, cwd?: string, extraNote?: string,
-  opts: { excludeSessionId?: string; historyLimit?: number } = {},
+  opts: { excludeSessionId?: string; historyLimit?: number; mode?: 'query' | 'exec' } = {},
 ): ProjectPromptContext {
+  const mode = opts.mode || 'query';
   const workDir = cwd || ws.localDirs[0] || ws.dirs[0] || '';
   const kn = knowledgeOf(ws, memories());
   const root = noteRoot();
@@ -665,50 +672,160 @@ export function buildProjectContext(
   let refs: ProjectHistoryRef[] = [];
   let keywords: string[] = [];
   try {
-    const hist = findProjectHistory(ws, question, { excludeSessionId: opts.excludeSessionId, limit: opts.historyLimit });
+    const hist = findProjectHistory(ws, question, {
+      excludeSessionId: opts.excludeSessionId,
+      limit: opts.historyLimit ?? (mode === 'query' ? 12 : 4),
+    });
     refs = hist.refs;
     keywords = hist.keywords;
   } catch (e: any) {
     logger.warn('[Workspace] 检索项目历史失败（忽略，继续对话）: %s', e?.message || e);
   }
-  const lines = [
-    `你现在在「项目对话」中：项目「${ws.name}」的工作目录是 ${workDir}（也是本次会话的当前工作目录）。`,
-    '请直接在这个代码目录里工作：用 read / bash 查看代码与运行命令，需要改动时用 edit / write；遵守仓库里的 AGENTS.md / CLAUDE.md / README 等约定。',
-  ];
+  const lines = mode === 'query'
+    ? [
+        `你现在在「项目查询」中：项目「${ws.name}」的工作目录是 ${workDir}（本次会话的当前工作目录）。`,
+        '你的任务不是改代码或执行操作，而是查项目历史、把零散记录串成完整线索并回答用户。',
+        '只读要求：禁止修改、创建、删除任何文件，禁止运行会改变项目或系统状态的命令；只能只读查看（read / grep / find / ls / read_project_file，以及项目记忆 / 档案 / 工单 / 知识库）。',
+        '输出要求：用中文按时间线或主题把相关历史串成一条完整线索——背景与目标、关键进展与结论、当前未闭环 / 风险 / 分歧、建议的下一步；引用历史时标明来源（如 [历史记录 3] / 项目记忆 / 工单 #12 / 代码路径）。找不到或不确定的地方明确说明，不要编造。',
+      ]
+    : [
+        `你现在在「项目对话」中：项目「${ws.name}」的工作目录是 ${workDir}（也是本次会话的当前工作目录）。`,
+        '请直接在这个代码目录里工作：用 read / bash 查看代码与运行命令，需要改动时用 edit / write；遵守仓库里的 AGENTS.md / CLAUDE.md / README 等约定。',
+      ];
   if (ws.description) lines.push(`项目说明：${ws.description}`);
   if (ws.aliases.length) lines.push(`项目别名：${ws.aliases.join('、')}`);
   const kbLines: string[] = [];
   if (kn.memory) kbLines.push(`- 项目记忆（${kn.memory.entries} 条）：${abs(kn.memory.rel)}`);
   if (kn.archive) kbLines.push(`- 项目蒸馏档案（${kn.archive.rounds} 轮）：${abs(kn.archive.rel)}`);
-  if (kbLines.length) lines.push('', '知识库里这个项目已有的沉淀（动手前可按需先读，了解历史与既有约定）：', ...kbLines);
+  if (kbLines.length) {
+    lines.push('', mode === 'query'
+      ? '知识库里这个项目已有的沉淀（可按需用只读方式查阅，补全线索）：'
+      : '知识库里这个项目已有的沉淀（动手前可按需先读，了解历史与既有约定）：', ...kbLines);
+  }
   if (openTickets.length) {
     lines.push('', `未完结工单（${openTickets.length} 条）：` + openTickets.slice(0, 8).map(t => `#${t.id} [${t.type || '工单'}/${t.status}] ${t.title}`).join('；'));
   }
   if (refs.length) {
     lines.push(
       '',
-      '与本问题相关的历史对话（系统根据本次问题，从本项目的应用内 / 飞书对话与其他 AI 工具采集的对话里自动检索出的片段，仅作参考；可能不完整或已过时，涉及代码现状请以工作目录里的实际代码为准）：',
+      mode === 'query'
+        ? `与本问题相关的历史对话（系统根据本次问题，从本项目的应用内 / 飞书对话与其他 AI 工具采集的对话里检索出的 ${refs.length} 条记录及片段；按相关度排序，可能不全或已过时，请结合它们整理线索，涉及代码现状可只读核对）：`
+        : '与本问题相关的历史对话（系统根据本次问题，从本项目的应用内 / 飞书对话与其他 AI 工具采集的对话里自动检索出的片段，仅作参考；可能不完整或已过时，涉及代码现状请以工作目录里的实际代码为准）：',
     );
     refs.forEach((r, i) => {
       lines.push(`[历史记录 ${i + 1}] 来源：${r.sourceLabel}${r.time ? ' · ' + r.time : ''}${r.title ? ' · 标题：' + r.title : ''}`);
       lines.push(`片段：${r.snippet || '（无摘要）'}`);
     });
   }
-  lines.push(
-    '',
-    '完成工作后，在回复末尾用简短中文小结：做了什么 / 改了哪些文件 / 还有什么遗留。',
-  );
+  if (mode === 'query') {
+    lines.push(
+      '',
+      '请基于以上信息给出完整线索。如果相关历史记录较多，优先按时间线归纳阶段结论，并指出还缺哪些信息才能闭环；不要修改项目文件。',
+    );
+  } else {
+    lines.push(
+      '',
+      '完成工作后，在回复末尾用简短中文小结：做了什么 / 改了哪些文件 / 还有什么遗留。',
+    );
+  }
   if (extraNote && String(extraNote).trim()) lines.push('', String(extraNote).trim());
   lines.push('', `用户请求：${question}`);
   return { prompt: lines.join('\n'), refs, keywords };
 }
 
-/** 兼容旧调用：只要提示词字符串（历史检索仍生效，参考记录由 buildProjectContext 返回） */
+/** 兼容旧调用：只要提示词字符串（默认查询模式；历史检索仍生效，参考记录由 buildProjectContext 返回） */
 export function buildProjectPrompt(
   ws: Workspace, question: string, cwd?: string, extraNote?: string,
-  opts: { excludeSessionId?: string; historyLimit?: number } = {},
+  opts: { excludeSessionId?: string; historyLimit?: number; mode?: 'query' | 'exec' } = {},
 ): string {
   return buildProjectContext(ws, question, cwd, extraNote, opts).prompt;
+}
+
+/** 整理「派发给其他智能体执行」用的任务上下文摘要（Markdown，可在派发弹窗里再编辑） */
+export function buildDispatchSummary(
+  workspaceId: unknown, sessionId: unknown, messageId?: unknown,
+): {
+  ok: boolean; error?: string; title?: string; summary?: string;
+  projectName?: string; cwd?: string; refs?: number;
+} {
+  try {
+    const row = db.project.get(Number(workspaceId));
+    if (!row || row.type !== 'code') return { ok: false, error: '找不到这个项目' };
+    const ws = toWorkspace(row);
+    const target = resolveChatProject(ws.id);
+    if (!target || !target.ok || !target.cwd) return { ok: false, error: target?.error || '本机没有这个项目的目录' };
+    const sid = String(sessionId || '').trim();
+    if (!sid) return { ok: false, error: '缺少会话 ID' };
+    const chat: any = (db as any).chat;
+    const msgs: any[] = chat && typeof chat.messages === 'function' ? (chat.messages(sid) || []) : [];
+    let idx = -1;
+    const mid = Number(messageId);
+    if (Number.isFinite(mid) && mid > 0) idx = msgs.findIndex(m => Number(m.id) === mid);
+    if (idx < 0 || msgs[idx]?.role !== 'assistant') {
+      for (let i = msgs.length - 1; i >= 0; i--) {
+        if (msgs[i].role === 'assistant' && String(msgs[i].content || '').trim()) { idx = i; break; }
+      }
+    }
+    if (idx < 0) return { ok: false, error: '找不到可派发的回答' };
+    const answer = cleanHistoryAnswer(msgs[idx].content);
+    if (!answer) return { ok: false, error: '这条回答是空的，无法整理上下文' };
+    let question = '';
+    for (let i = idx - 1; i >= 0; i--) {
+      if (msgs[i].role === 'user' && String(msgs[i].content || '').trim()) { question = cleanHistoryText(msgs[i].content); break; }
+    }
+    if (!question) question = String(msgs[idx].content || '').slice(0, 200);
+    let refs: ProjectHistoryRef[] = Array.isArray(msgs[idx].refs) ? msgs[idx].refs : [];
+    if (!refs.length) {
+      try { refs = findProjectHistory(ws, question, { excludeSessionId: sid, limit: 8 }).refs; } catch { refs = []; }
+    }
+    const kn = knowledgeOf(ws, memories());
+    const root = noteRoot();
+    const abs = (rel: string) => (root ? path.join(root, rel) : rel);
+    const openTickets = ticketsOf(ws, allTickets()).filter(t => isOpenTicket(t.status));
+    const shortQ = question.length > 40 ? question.slice(0, 40) + '…' : question;
+    const title = `项目派发：${shortQ || ws.name}`;
+    const lines: string[] = [
+      `# 任务上下文摘要 · ${ws.name}`,
+      '',
+      '> 由启航AI工作台「项目对话」根据项目历史与沉淀整理；请先核对项目当前代码与状态，再开始执行。',
+      '',
+      '## 项目与工作目录',
+      `- 项目：${ws.name}${ws.aliases.length ? '（别名：' + ws.aliases.join('、') + '）' : ''}`,
+      `- 工作目录：${target.cwd}`,
+    ];
+    if (ws.description) lines.push(`- 项目说明：${ws.description}`);
+    lines.push(
+      '',
+      '## 要处理的问题',
+      question || '（未找到明确的用户问题，请结合下方线索判断）',
+      '',
+      '## 已整理的线索 / 结论',
+      answer.slice(0, 6000),
+    );
+    if (refs.length) {
+      lines.push('', `## 相关历史记录（${refs.length} 条）`);
+      refs.forEach((r, i) => {
+        lines.push(`${i + 1}. [${r.sourceLabel}${r.time ? ' · ' + r.time : ''}] ${r.title || '（无标题）'}`);
+        if (r.snippet) lines.push(`   > ${r.snippet.slice(0, 240)}`);
+      });
+    }
+    const kb: string[] = [];
+    if (kn.memory) kb.push(`- 项目记忆：${abs(kn.memory.rel)}（${kn.memory.entries} 条，需要时可查阅）`);
+    if (kn.archive) kb.push(`- 项目蒸馏档案：${abs(kn.archive.rel)}（${kn.archive.rounds} 轮）`);
+    if (openTickets.length) {
+      kb.push(`- 未完结工单：${openTickets.slice(0, 8).map(t => `#${t.id} [${t.type || '工单'}/${t.status}] ${t.title}`).join('；')}`);
+    }
+    if (kb.length) lines.push('', '## 项目沉淀', ...kb);
+    lines.push(
+      '',
+      '## 执行要求',
+      '- 在项目工作目录中处理上述问题；先读相关代码与仓库约定（AGENTS.md / CLAUDE.md / README）。',
+      '- 需要修改时直接落地改动并做必要验证；完成后用简短中文说明：做了什么 / 改了哪些文件 / 验证结果 / 遗留问题。',
+    );
+    return { ok: true, title, summary: lines.join('\n'), projectName: ws.name, cwd: target.cwd, refs: refs.length };
+  } catch (e: any) {
+    return { ok: false, error: e?.message || String(e) };
+  }
 }
 
 /** 把某条项目对话的回答沉淀为项目记忆（笔记库 qihang-work/项目记忆/<项目名>.md 的一条分节） */

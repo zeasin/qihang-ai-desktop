@@ -400,6 +400,15 @@ interface ElectronAPI {
     /** 把某条项目对话回答沉淀为一条项目记忆 */
     saveMemory: (payload: { workspaceId: number; sessionId: string; messageId?: number }) =>
       Promise<{ ok: boolean; error?: string; message?: string; rel?: string; already?: boolean }>;
+    /** 整理派发给其他智能体的任务上下文摘要 */
+    dispatchPrepare: (payload: { workspaceId: number; sessionId: string; messageId?: number }) =>
+      Promise<{ ok: boolean; error?: string; title?: string; summary?: string; projectName?: string; cwd?: string; refs?: number }>;
+    /** 把摘要派发给 Claude Code / DSH(ACP) 在项目目录里执行 */
+    dispatchStart: (payload: { workspaceId: number; agent: 'claude' | 'dsh'; title?: string; summary: string }) =>
+      Promise<{ ok: boolean; error?: string; sessionId?: string; session?: any }>;
+    dispatchStatus: (sessionId: string) =>
+      Promise<{ ok: boolean; error?: string; session?: any; transcript?: Array<{ ts: string; kind: string; text: string }> }>;
+    dispatchAbort: (sessionId: string) => Promise<{ ok: boolean; error?: string }>;
   };
   agent: {
     status: () => Promise<{ pi: any; langchain?: any }>;

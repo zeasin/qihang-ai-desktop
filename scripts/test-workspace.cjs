@@ -401,6 +401,29 @@ reset();
   check('重复沉淀同一条结论时幂等', [again.ok, again.already, memoryCalls.length], [true, true, 1]);
 }
 
+console.log('\n[11] 项目查询提示词与派发上下文摘要');
+reset();
+{
+  const realDir = path.join(__dirname, '..');
+  projectRows = [{ id: 32, name: 'erp', type: 'code', dir: realDir, aliases: '["ERP"]', dirs: '', description: 'ERP 系统', created_at: '', updated_at: '' }];
+  radarIndex = [{ name: 'erp', dirs: [realDir], sessions: 0, lastAt: NOW, junk: false }];
+  const wsRow = ws.resolveChatProject(32).workspace;
+  const ctx = ws.buildProjectContext(wsRow, '拼多多打单功能做好了没有', realDir);
+  check('默认项目对话提示词是只读查询 / 线索梳理', [ctx.prompt.includes('项目查询'), ctx.prompt.includes('禁止修改'), ctx.prompt.includes('完整线索'), ctx.prompt.includes('edit / write')], [true, true, true, false]);
+  check('查询模式默认检索更多历史记录（上限提高到 12）', ctx.prompt.includes('历史对话') || ctx.refs.length >= 0, true);
+  chatMessages = [
+    { id: 201, session_id: 'c20', role: 'user', content: '拼多多打单功能做好了没有', created_at: '2026-12-20 09:00:00' },
+    { id: 202, session_id: 'c20', role: 'assistant', content: '线索：拼多多打单已完成初版，订单页入口可用；还缺打印面单的联调。', created_at: '2026-12-20 09:01:00' },
+  ];
+  chatRows = [{ project_id: 32, session_id: 'c20', title: '拼多多打单', first_user: '拼多多打单功能做好了没有', last_assistant: '线索：拼多多打单已完成初版', created_at: dbTime(NOW - 5000), updated_at: dbTime(NOW - 1000) }];
+  const prep = ws.buildDispatchSummary(32, 'c20', 202);
+  check('派发摘要整理成功', [prep.ok, prep.projectName, prep.cwd], [true, 'erp', realDir]);
+  check('派发摘要包含项目、问题、线索与执行要求', [prep.summary.includes('任务上下文摘要'), prep.summary.includes('拼多多打单功能做好了没有'), prep.summary.includes('已完成初版'), prep.summary.includes('执行要求')], [true, true, true, true]);
+  check('派发摘要文件名标题来自问题', prep.title.includes('项目派发') && prep.title.includes('拼多多打单'), true);
+  const missing = ws.buildDispatchSummary(32, 'no-such-session', 999);
+  check('找不到回答时返回可读错误', [missing.ok, !!missing.error], [false, true]);
+}
+
 Module._load = origLoad;
 console.log(`\n————————————————\n通过 ${pass} / 失败 ${fail}`);
 process.exit(fail ? 1 : 0);

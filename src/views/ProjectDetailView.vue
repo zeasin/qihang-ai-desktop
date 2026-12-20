@@ -112,9 +112,9 @@
       <div class="pj-chat">
         <div class="pj-chat-head">
           <AppIcon name="message-square" :size="13" />
-          <b>随时对话</b>
+          <b>项目查询</b>
           <span v-if="w.localDirs.length" class="pj-dim pj-chat-dir" :title="w.localDirs[0]">
-            工作目录：<code>{{ w.localDirs[0] }}</code> · AI 可直接读写代码、查知识库
+            工作目录：<code>{{ w.localDirs[0] }}</code> · 只读查历史、理线索，不改代码；动手改代码可把回答「派发给其他智能体」
           </span>
           <span v-else class="pj-warn">这台电脑上没有该项目的目录，无法发起项目对话</span>
         </div>
@@ -124,14 +124,14 @@
             class="pj-chat-input"
             rows="2"
             :disabled="!canChat"
-            :placeholder="canChat ? '在「' + w.name + '」里要做什么？Enter 开始对话…' : '无法发起项目对话'"
+            :placeholder="canChat ? '查什么项目历史 / 要梳理什么问题？Enter 开始查询…' : '无法发起项目查询'"
             @keydown.enter.exact.prevent="startProjectChat"
           ></textarea>
           <button
             class="btn btn-primary btn-sm pj-chat-send"
             :disabled="!canChat || !chatInput.trim() || chatSending"
             @click="startProjectChat"
-          >{{ chatSending ? '创建中…' : '开始对话' }}</button>
+          >{{ chatSending ? '创建中…' : '开始查询' }}</button>
         </div>
       </div>
     </div>

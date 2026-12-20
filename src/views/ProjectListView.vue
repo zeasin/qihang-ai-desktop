@@ -11,7 +11,7 @@
       <div class="pj-side-head">
         <div>
           <h2 class="pj-title">项目</h2>
-          <div class="pj-sub">选一个项目，随时对话</div>
+          <div class="pj-sub">查项目历史、理线索，可派发给智能体执行</div>
         </div>
         <button class="btn btn-primary btn-sm" @click="openCreate"><AppIcon name="plus" :size="13" />登记</button>
       </div>

@@ -11,6 +11,7 @@
  */
 import * as os from 'node:os';
 import * as path from 'node:path';
+import * as fs from 'node:fs';
 import * as http from 'node:http';
 import { Bus } from './bus';
 import { History } from './history';
@@ -26,7 +27,7 @@ import type { TaskFollowupRef } from './card';
 import { startApproverServer } from './server';
 import { scanLocalSessions, readLocalTranscript } from './local-sessions';
 import { DECISIONS } from './types';
-import type { Decision } from './types';
+import type { Decision, AgentSession, TranscriptEntry } from './types';
 import { deployPiGate, piGateTargetDir, PI_GATE_FILENAME } from './pi-gate-deploy';
 import type { PiGateDeployResult } from './pi-gate-deploy';
 import { deployOpenCodeGate, openCodeGateTargetDir, OPENCODE_GATE_FILENAME } from './opencode-gate-deploy';
@@ -121,6 +122,8 @@ class ApproverService {
   private readonly opencodeCancelled = new Set<string>();
   /** 最近一次 Claude Code hooks 自动部署结果 */
   private lastClaudeHookDeploy: ClaudeHookDeployResult | null = null;
+  /** 首启互斥：多处同时触发 start（飞书启动 / 项目派发）时避免重复起服务抢端口 */
+  private startPromise: Promise<void> | null = null;
   /**
    * 正挂在 /api/hooks/claude-stop 上等追问的外部 claude 会话 id。
    * 「接着问」据此分流：在册 → stash 交给终端原会话（快速通道）；
@@ -160,6 +163,68 @@ class ApproverService {
   onApprovalEvent(fn: (e: any) => void): () => void {
     this.approvalSubs.add(fn);
     return () => { this.approvalSubs.delete(fn); };
+  }
+
+  /**
+   * 从项目页把「任务上下文摘要」派发给其他智能体执行（Claude Code / DSH ACP）。
+   * 复用审批通道的托管会话：工具权限请求仍走飞书审批卡 / 桌面通知（不会静默放行）。
+   * 审批通道尚未启动时按需启动（即使设置里没开审批通道，也能派发并走通知审批）。
+   */
+  async dispatchTask(input: {
+    agent?: string; cwd?: string; title?: string; prompt?: string;
+  }): Promise<{ ok: boolean; sessionId?: string; session?: AgentSession; error?: string }> {
+    try {
+      const agent = input?.agent === 'dsh' ? 'dsh' : 'claude';
+      const cwd = String(input?.cwd || '').trim();
+      const prompt = String(input?.prompt || '').trim();
+      if (!cwd) return { ok: false, error: '缺少项目工作目录' };
+      if (!fs.existsSync(cwd)) return { ok: false, error: `项目目录不存在: ${cwd}` };
+      if (!prompt) return { ok: false, error: '缺少任务上下文摘要' };
+      await this.ensureStarted();
+      if (!this.manager) return { ok: false, error: '智能体会话运行时未就绪' };
+      const session = await this.manager.createSession(
+        agent,
+        cwd,
+        input.title ? String(input.title).slice(0, 80) : '项目派发任务',
+      );
+      logger.info('[Approver] 派发任务: agent=%s session=%s cwd=%s', agent, session.id, cwd);
+      // 异步执行，不阻塞 IPC；完成后由既有 task-done 通知链路回飞书卡 / 桌面通知
+      void this.manager.prompt(session.id, prompt).catch((e: any) => {
+        logger.error('[Approver] 派发任务执行失败: %s', e?.message || e);
+      });
+      return { ok: true, sessionId: session.id, session: { ...session } };
+    } catch (e: any) {
+      logger.error('[Approver] 派发任务失败: %s', e?.message || e);
+      return { ok: false, error: e?.message || String(e) };
+    }
+  }
+
+  private async ensureStarted(): Promise<void> {
+    if (this.runningFlag && this.manager) return;
+    if (!this.startPromise) {
+      this.startPromise = this.start().finally(() => { this.startPromise = null; });
+    }
+    await this.startPromise;
+  }
+
+  /** 派发任务运行状态与实时转录（项目页派发弹窗轮询用） */
+  taskStatus(sessionId: string): { ok: boolean; session?: AgentSession; transcript?: TranscriptEntry[]; error?: string } {
+    const id = String(sessionId || '').trim();
+    if (!id) return { ok: false, error: '缺少会话 ID' };
+    const s = this.manager?.get(id);
+    if (!s) return { ok: false, error: '会话不存在或尚未启动' };
+    return { ok: true, session: { ...s }, transcript: this.manager?.transcript(id) || [] };
+  }
+
+  /** 中止派发的智能体任务 */
+  async abortTask(sessionId: string): Promise<{ ok: boolean; error?: string }> {
+    try {
+      if (!this.manager) return { ok: false, error: '智能体会话运行时未启动' };
+      await this.manager.abort(String(sessionId || '').trim());
+      return { ok: true };
+    } catch (e: any) {
+      return { ok: false, error: e?.message || String(e) };
+    }
   }
 
   /** 当前挂起的审批（桌面面板列表；飞书不可用时的兜底决策口径） */

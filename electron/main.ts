@@ -810,9 +810,10 @@ const feishuMessageHandler = async (msg) => {
     // 否则会出现「会话记在项目 B、AI 却读写项目 A 目录」的跨项目错位。
     toolDefs.push(...(await buildDataToolDefs(projectDir)));
     if (feishuWs) {
-      // 工作区派活补齐工单三件套（与桌面项目对话同一口径）
+      // 工作区派活 = 项目查询（只读梳理线索），只补只读的工单查询工具；建/改工单等写操作不在这里做
       const { buildTicketToolDefs } = require('./services/tools');
-      toolDefs.push(...(await buildTicketToolDefs()));
+      const ticketDefs = await buildTicketToolDefs();
+      toolDefs.push(...ticketDefs.filter((d: any) => d.name === 'query_tickets'));
     }
     // 同步广播 chat:* 事件：对话页按 sessionId 消费这组事件，
     // 飞书轮次在软件内实时流式可见（列表 ⏳、气泡滚动），无需任何 UI 专项代码。
@@ -825,6 +826,8 @@ const feishuMessageHandler = async (msg) => {
       modelPattern: appConfig.getConfig('feishuModel') || undefined,
       customTools: toolDefs,
       images: turnImages.length ? turnImages : undefined,
+      // 工作区派活是项目查询（查历史 / 梳理线索），只读模式禁掉 bash / edit / write；动手改代码走 «派发给其他智能体»
+      readOnly: !!(feishuWs && feishuWs.workspace),
       // 不设超时（2026-10-31 用户决策）：300 秒硬超时会掐断活跃的长任务——
       // 曾把「查 4 个数据集 + 读笔记」任务干到一半的旁白当结果发出（[PiAgent] timeout 300000ms）。
       // 代价：模型限流(429)无限退避时会一直挂着，飞书端等不到回应；对话页列表会一直显示 ⏳。
@@ -1401,6 +1404,7 @@ async function runChatTurn(
 
     // pi agent 引擎
     // 注入本地工具：数据集查询/项目文件读取/外网搜索（按会话上下文）
+    const isProjectQuery = !!(wsChat && wsChat.ok && wsChat.workspace);
     const toolDefs: any[] = [];
     if (projectDir) {
       toolDefs.push(...(await buildDataToolDefs(projectDir)));
@@ -1409,7 +1413,9 @@ async function runChatTurn(
     // MCP 专属对话除外——那里只允许所选 MCP 服务暴露的工具。
     if (!scopedServer) {
       const { buildTicketToolDefs, buildReportToolDefs } = require('./services/tools');
-      toolDefs.push(...(await buildTicketToolDefs()));
+      const ticketDefs = await buildTicketToolDefs();
+      // 项目查询只允许查工单；建/改工单等写操作不下放
+      toolDefs.push(...(isProjectQuery ? ticketDefs.filter((d: any) => d.name === 'query_tickets') : ticketDefs));
       // 输出到笔记库模式补齐报告/任务类工具（与定时任务同一套口径）
       if (outputMode) toolDefs.push(...(await buildReportToolDefs(undefined)));
     }
@@ -1420,7 +1426,7 @@ async function runChatTurn(
     if (wsChat && wsChat.ok && wsChat.workspace) {
       // 项目对话：工作目录是真实代码目录，提示词带上项目身份、项目记忆 / 档案 / 工单，
       // 以及系统自动检索出的本项目相关历史对话片段（参考记录随回答落库并返回前端）
-      const ctx = workspace.buildProjectContext(wsChat.workspace, question, projectDir, undefined, { excludeSessionId: sid });
+      const ctx = workspace.buildProjectContext(wsChat.workspace, question, projectDir, undefined, { excludeSessionId: sid, mode: 'query' });
       turnPrompt = ctx.prompt;
       turnRefs = ctx.refs || [];
     } else if (sessionRow && sessionRow.mode === 'kb' && projectDir) {
@@ -1451,6 +1457,8 @@ async function runChatTurn(
       modelPattern,
       images,
       customTools: toolDefs,
+      // 项目对话 = 项目查询：只读梳理历史与线索，不直接改代码（动手改代码走派发给其他智能体）
+      readOnly: isProjectQuery,
       mcpServerIds: scopedServer ? [scopedServer.id] : undefined,
       onDelta: (delta) => {
         reply += delta;
@@ -2097,6 +2105,25 @@ ipcMain.handle('project:workspace:unregister', (_, { id }) => workspace.unregist
 // 项目对话回答 → 沉淀为一条项目记忆（qihang-work/项目记忆/<项目名>.md）
 ipcMain.handle('project:memory:save', (_, { workspaceId, sessionId, messageId }) =>
   workspace.saveProjectChatMemory(workspaceId, sessionId, messageId));
+// 项目对话回答 → 整理任务上下文摘要 → 派发给其他智能体（Claude Code / DSH ACP）执行
+ipcMain.handle('project:dispatch:prepare', (_, { workspaceId, sessionId, messageId }) =>
+  workspace.buildDispatchSummary(workspaceId, sessionId, messageId));
+ipcMain.handle('project:dispatch:start', async (_, { workspaceId, agent, title, summary }) => {
+  const target = workspace.resolveChatProject(workspaceId);
+  if (!target || !target.ok || !target.cwd || !target.workspace) {
+    return { ok: false, error: (target && target.error) || '本机没有这个项目的目录，无法派发任务' };
+  }
+  const text = String(summary || '').trim();
+  if (!text) return { ok: false, error: '任务上下文摘要不能为空' };
+  return approver.dispatchTask({
+    agent: agent === 'dsh' ? 'dsh' : 'claude',
+    cwd: target.cwd,
+    title: String(title || '').trim() || `项目派发：${target.workspace.name}`,
+    prompt: text,
+  });
+});
+ipcMain.handle('project:dispatch:status', (_, { sessionId }) => approver.taskStatus(sessionId));
+ipcMain.handle('project:dispatch:abort', (_, { sessionId }) => approver.abortTask(sessionId));
 
 // --- Agent Status ---
 ipcMain.handle('agent:status', async () => {

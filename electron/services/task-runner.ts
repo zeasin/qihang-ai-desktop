@@ -110,13 +110,16 @@ export async function runFollowupTurn(db: any, sessionId: string, question: stri
   const { buildReportToolDefs, buildDataToolDefs, buildTicketToolDefs } = require('./tools');
   const customTools: any[] = [];
   let prompt: string;
+  let isProjectQuery = false;
   if (wsChat && wsChat.ok && wsChat.workspace && wsChat.cwd) {
+    isProjectQuery = true;
     const extra = [opts.originLabel ? `原始任务：${opts.originLabel}` : '', opts.askerNote || ''].filter(Boolean).join('\n\n');
-    const ctx = workspace.buildProjectContext(wsChat.workspace, question, wsChat.cwd, extra, { excludeSessionId: sessionId });
+    const ctx = workspace.buildProjectContext(wsChat.workspace, question, wsChat.cwd, extra, { excludeSessionId: sessionId, mode: 'query' });
     prompt = ctx.prompt;
     projectRefs = ctx.refs || [];
     customTools.push(...(await buildDataToolDefs(wsChat.cwd)));
-    customTools.push(...(await buildTicketToolDefs()));
+    // 项目查询只下放只读的工单查询工具
+    customTools.push(...(await buildTicketToolDefs()).filter((d: any) => d.name === 'query_tickets'));
   } else {
     customTools.push(...(await buildReportToolDefs(undefined)));
     if (notesDir) customTools.push(...(await buildDataToolDefs(notesDir)));
@@ -130,6 +133,8 @@ export async function runFollowupTurn(db: any, sessionId: string, question: stri
     modelPattern: opts.model || undefined,
     customTools,
     images: opts.images,
+    // 项目对话 = 项目查询（只读），不改代码
+    readOnly: isProjectQuery,
     // 不设超时（2026-10-31 用户决策）：300 秒硬超时会掐断活跃的长任务——
     // 曾把「查 4 个数据集 + 读笔记」任务干到一半的旁白当结果发出。
     // 代价：模型限流(429)无限退避时会一直挂着，需用户在界面主动停止。

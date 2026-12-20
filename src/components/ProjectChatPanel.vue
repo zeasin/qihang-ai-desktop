@@ -10,8 +10,8 @@
         <AppIcon name="chevron-right" :size="12" style="transform: rotate(180deg);" /> 返回
       </button>
       <div class="pj-conv-title">
-        <b>{{ title || (isRadar ? '会话记录' : '项目对话') }}</b>
-        <span v-if="!isRadar" class="pj-tag run">项目对话</span>
+        <b>{{ title || (isRadar ? '会话记录' : '项目查询') }}</b>
+        <span v-if="!isRadar" class="pj-tag run">项目查询</span>
         <span v-else class="pj-tag">{{ toolLabel }}</span>
         <span v-if="isRadar" class="pj-tag" title="其他智能体采集的对话不支持继续回答">仅查看</span>
         <span v-if="source === 'feishu'" class="pj-tag">飞书</span>
@@ -73,6 +73,9 @@
               :disabled="memoryState[msg.id] === 'saving' || memoryState[msg.id] === 'done'"
               @click="saveMemory(msg)"
             >{{ memoryState[msg.id] === 'saving' ? '沉淀中…' : memoryState[msg.id] === 'done' ? '✓ 已沉淀到项目记忆' : '沉淀到项目记忆' }}</button>
+            <button class="pj-mem-btn" title="把这条线索整理成任务上下文摘要，派发给 Claude Code / DSH 等智能体执行" @click="dispatchMsg = msg">
+              <AppIcon name="send" :size="12" /> 派发给其他智能体
+            </button>
             <span v-if="memoryNote[msg.id]" class="pj-mem-note" :class="memoryState[msg.id]">{{ memoryNote[msg.id] }}</span>
           </div>
         </div>
@@ -91,7 +94,7 @@
           class="pj-chat-input"
           rows="2"
           :disabled="running"
-          placeholder="继续在这个项目里追问，Enter 发送，Shift+Enter 换行…"
+          placeholder="继续在这个项目里查历史 / 理线索（只读，不改代码），Enter 发送，Shift+Enter 换行…"
           @keydown.enter.exact="onEnter"
         ></textarea>
         <button class="btn btn-primary btn-sm pj-chat-send" :disabled="!input.trim() || running" @click="send()">发送</button>
@@ -102,6 +105,15 @@
       <AppIcon name="message-square" :size="13" />
       该对话由 {{ toolLabel }} 采集，仅支持查看，不能在这里继续对话
     </div>
+
+    <DispatchAgentModal
+      v-if="dispatchMsg && dispatchMsg.id"
+      :key="dispatchMsg.id"
+      :project-id="projectId"
+      :session-id="sessionId"
+      :message-id="dispatchMsg.id"
+      @close="dispatchMsg = null"
+    />
   </div>
 </template>
 
@@ -109,6 +121,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
 import { marked } from 'marked';
 import AppIcon from '@/components/AppIcon.vue';
+import DispatchAgentModal from '@/components/DispatchAgentModal.vue';
 import { cleanSummaryText } from '@/utils/summary-text';
 
 marked.setOptions({ breaks: true, gfm: true });
@@ -299,6 +312,8 @@ function onEnter(e: KeyboardEvent) {
 // ========== 结论沉淀到项目记忆（写进笔记库 qihang-work/项目记忆/<项目名>.md，下次对话自动带上） ==========
 const memoryState = ref<Record<number, 'saving' | 'done' | 'error'>>({});
 const memoryNote = ref<Record<number, string>>({});
+/** 派发给其他智能体的答案（打开上下文摘要 / 启动弹窗） */
+const dispatchMsg = ref<any>(null);
 async function saveMemory(msg: any) {
   const id = Number(msg?.id);
   if (!id || !props.projectId || isRadar.value) return;
