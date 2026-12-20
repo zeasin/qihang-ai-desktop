@@ -1,6 +1,6 @@
 # 启航AI工作台（Qihang AI Desktop）
 
-> 一个**本地优先、以笔记库为中心**的个人 AI 工作台。你和 Claude Code、ZCode、Codex 等 AI 编码智能体每天的工作过程会被自动采集、提炼成 Markdown 沉淀进你的笔记库；首页速查用一句话（项目 + 时间 + 关键词）把这些沉淀查出来，并给出带来源的 AI 总结；今天页、任务、事项把每天要做的事管住。**数据留本地，笔记库永远是正本。**
+> 一个**本地优先、以笔记库为中心**的个人 AI 工作台。你和 Claude Code、ZCode、Codex 等 AI 编码智能体每天的工作过程会被自动采集、提炼成 Markdown 沉淀进你的笔记库；首页速查用一句话（项目 + 时间 + 关键词）把这些沉淀查出来，并给出带来源的 AI 总结；「项目」页登记真实项目的代码目录，按项目归拢 AI 对话与记忆，可就地对话梳理线索，也能把整理好的活直接派发给 Claude Code / DSH 执行；今天页、任务、事项把每天要做的事管住。**数据留本地，笔记库永远是正本。**
 
 ![License](https://img.shields.io/badge/license-MIT-blue.svg)
 
@@ -174,7 +174,7 @@ Claude Code · ZCode · Codex · OpenCode · Qoder · Trae · DSH · pi · MiniM
 
 | 配置 | 默认 | 说明 |
 |---|---|---|
-| `notesDir` | 空 | 唯一笔记库目录 |
+| `notesDir` | 空 | 唯一笔记库目录；库身份（id / 名称 / 忽略规则 `notesLibraryId` `notesLibraryName` `notesLibraryIgnoreDirs` `notesLibraryIgnoreFiles`）在设置页维护，启动时从旧版项目表自动迁入 |
 | `kbMcpEnabled` `kbMcpPort` `kbMcpToken` | `"1"` `"8792"` 自动生成 | 本机知识库 MCP |
 | `agentRadarEnabled` | `"0"` | 雷达开关，默认关闭 |
 | `agentRadarTools` | 空 = 全部 | 只采集勾选的工具 |
