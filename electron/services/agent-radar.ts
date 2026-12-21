@@ -307,8 +307,11 @@ class AgentRadarService {
     return db ? db.findSessionByTag(tool, tag) : null;
   }
 
-  /** 笔记库会话文件回填（note-import 管道，转交 worker 写入端；异步执行，明细见 worker 日志） */
-  importSessionNotes(entries: NoteImportEntry[], seenKeys: string[]): boolean {
+  /**
+   * 笔记库会话文件回填（note-import 管道，转交 worker 写入端；异步执行，明细见 worker 日志）。
+   * 传 seenKeys = 全量扫描语义（顺带做影子缺失标记）；不传 = 增量语义（只 upsert 变更条目）。
+   */
+  importSessionNotes(entries: NoteImportEntry[], seenKeys?: string[]): boolean {
     if (!this.worker) return false;
     try {
       this.worker.postMessage({ type: 'import-session-notes', entries, seenKeys });

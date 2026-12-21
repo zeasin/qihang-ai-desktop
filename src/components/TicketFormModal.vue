@@ -231,6 +231,7 @@
         </div>
       </div>
       <div class="modal-footer">
+        <span class="draft-hint" v-if="draftSavedAt">草稿已自动保存 {{ draftSavedAt }} · 停止输入后约 1 秒落盘</span>
         <span class="note-file-hint" v-if="noteFilePath" :title="'笔记库内相对路径：' + noteFilePath">笔记库：{{ noteFilePath }}</span>
         <button class="btn btn-secondary" @click="close">取消</button>
         <button class="btn btn-primary" :disabled="!form.标题?.trim()" @click="save">保存</button>
@@ -271,6 +272,44 @@ const showFlow = ref(false);
 const flowResult = ref('');
 /** 打开表单时记下原状态，用于检测「本次编辑改了状态」 */
 const origStatus = ref('');
+
+// ========== 草稿自动保存（localStorage，防闪退/误关丢内容） ==========
+const DRAFT_PREFIX = 'ticket_draft_';
+const draftKey = computed(() => DRAFT_PREFIX + (props.editingId ?? 'new'));
+const draftSavedAt = ref('');
+let draftTimer: ReturnType<typeof setTimeout> | null = null;
+
+function fmtDraftTime(ts: number): string {
+  const d = new Date(ts);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+function saveDraft(): void {
+  try {
+    localStorage.setItem(draftKey.value, JSON.stringify({ form: { ...form.value }, savedAt: Date.now() }));
+    draftSavedAt.value = fmtDraftTime(Date.now());
+  } catch { /* localStorage 满了等场景静默跳过，不打断编辑 */ }
+}
+
+function loadDraft(): { form: Record<string, any>; savedAt: number } | null {
+  try {
+    const raw = localStorage.getItem(draftKey.value);
+    if (!raw) return null;
+    const d = JSON.parse(raw);
+    return d && d.form ? d : null;
+  } catch { return null; }
+}
+
+function clearDraft(): void {
+  try { localStorage.removeItem(draftKey.value); } catch {}
+  draftSavedAt.value = '';
+}
+
+watch(form, () => {
+  if (draftTimer) clearTimeout(draftTimer);
+  draftTimer = setTimeout(saveDraft, 600);   // 停止输入 600ms 后落盘
+}, { deep: true });
 
 // ========== 需求闭环（类型=需求的工单） ==========
 const API = window.electronAPI;
@@ -406,10 +445,25 @@ watch(() => props.show, async (v) => {
     for (const k of Object.keys(base)) base[k] = props.initial[k] != null ? String(props.initial[k]) : '';
   }
   form.value = base;
+  // 草稿恢复：上次编辑没保存（闪退/误关）→ 询问是否找回
+  draftSavedAt.value = '';
+  const draft = loadDraft();
+  if (draft && JSON.stringify(draft.form) !== JSON.stringify(base)) {
+    if (window.confirm(`检测到上次未保存的编辑内容（${fmtDraftTime(draft.savedAt)} 存的草稿），是否恢复？\n点「取消」则丢弃草稿，从当前内容开始。`)) {
+      for (const k of Object.keys(base)) {
+        if (draft.form[k] != null) base[k] = String(draft.form[k]);
+      }
+      form.value = { ...base };
+      draftSavedAt.value = fmtDraftTime(draft.savedAt);
+    } else {
+      clearDraft();
+    }
+  }
   newLogNote.value = '';
   newTodoTitle.value = '';
   flowResult.value = '';
-  origStatus.value = String(base['状态'] || '').trim();
+  // 原状态取工单真实状态（不能取草稿的，否则草稿改过状态时「处理结果」检测失真）
+  origStatus.value = String(props.initial?.['状态'] || '').trim();
   void loadHandlers();   // 处理人 datalist 需要
   reqOpen.value = false;
   reqState.value = null;
@@ -438,6 +492,7 @@ async function save(): Promise<void> {
     form.value.备注 = remark ? remark + '；结果：' + flowResult.value.trim() : '结果：' + flowResult.value.trim();
   }
   await saveTicket(form.value, props.editingId);
+  clearDraft();   // 保存成功才清草稿；失败/闪退时草稿还在
   close();
 }
 
@@ -531,6 +586,12 @@ async function toggleLinkedTodo(td: any): Promise<void> {
   white-space: nowrap;
   min-width: 0;
 }
+.draft-hint {
+  margin-right: auto;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.draft-hint + .note-file-hint { margin-right: 0; margin-left: 12px; }
 .modal-body .form-row { gap: 10px; }
 .modal-body .form-row .form-group { margin-bottom: 8px; }
 .modal-body .form-group { margin-bottom: 10px; }

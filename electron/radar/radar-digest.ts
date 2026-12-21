@@ -2,6 +2,7 @@
  * 雷达提炼层②：AI 会话摘要（主进程）。暂存稿 + 轮次闭合相结合。
  *  - 暂存稿（realtime）：会话收口（idle）触发，只要有新内容就「滚动修订」radar_session.summary——
  *    旧摘要 + 新增片段增量更新，单次成本 ∝ 新增量，摘要跟随会话最新状态（问雷达/检索随时可用）；
+ *    同一会话限频 30 分钟（冷却期内新增攒着，冷却结束兜底补一次），避免连续干活每回合一次 AI 调用；
  *    只写暂存稿不闭合轮次；暂存稿同步落盘（draft：只刷文件顶部摘要卡，不追加轮次时间线）；
  *  - 轮次闭合（finalize）：只有闭合才产生不可变定稿（radar_session_round 一行）并把定稿刷进笔记库文件。
  *    闭合事件三类：① 手动存档（冻结）立即；② 日界闭合——工作结束于今天之前的未闭合内容自动闭合；
@@ -26,6 +27,7 @@ const MIN_SCORE = 3;          // 价值分门槛（computeValueScore 0-5）
 const PROCESS_DELAY_MS = 20_000;  // 收口后延迟：给 ingest 一轮时间把末尾消息采完
 const BACKFILL_STARTUP_DELAY_MS = 90_000;  // 启动补摘延迟：等 worker 首轮采集写完最新会话
 const BACKFILL_INTERVAL_MS = 6 * 3_600_000;  // 兜底补摘间隔
+const REALTIME_MIN_INTERVAL_MS = 30 * 60_000; // 实时滚动摘要的会话级最小间隔（冷却期内新增攒着，下次一起刷）
 const DIGEST_FAILURE_LIMIT = 3;
 const DIGEST_FAILURE_COOLDOWN_MS = 30 * 60_000;
 const ROUND_WINDOW_MS = 7 * 86_400_000;      // 常规轮次回溯窗（非冻结会话）
@@ -124,6 +126,19 @@ function runBackfill(reason: string): void {
 function pump(): Promise<void> {
   chain = chain.then(processNext).catch(() => {});
   return chain;
+}
+
+/** 实时滚动被冷却拦截的会话 → 冷却到期后兜底补一次（同一会话只挂一个定时器，去重） */
+const realtimeRetryTimers = new Map<string, NodeJS.Timeout>();
+function scheduleRealtimeRetry(tool: string, sessionId: string, delayMs: number): void {
+  const key = `${tool}/${sessionId}`;
+  if (realtimeRetryTimers.has(key)) return;
+  const t = setTimeout(() => {
+    realtimeRetryTimers.delete(key);
+    if (!agentRadar.isEnabled()) return;
+    enqueue(tool, sessionId, true, 'realtime');
+  }, delayMs);
+  realtimeRetryTimers.set(key, t);
 }
 
 /** 入队（按模式去重 + 唤醒队列）；immediate=true 免 20s 延迟（补摘时数据早已采完，没必要等） */
@@ -337,6 +352,16 @@ export async function digestOne(tool: string, sessionId: string, mode: DigestMod
       if (frozen) return;
       // 实时摘要不限轮次：只要有新内容（delta>0）就滚动修订暂存稿；无新内容的收口不花一次调用
       if (delta <= 0) return;
+      // 实时滚动限频：同一会话两次滚动摘要至少间隔 REALTIME_MIN_INTERVAL_MS。
+      // 连续干活时回合几分钟收口一次，不限频就是每个回合一次 AI 调用（实测全天几十次）；
+      // 冷却期内的新增不丢——滚动更新覆盖 delta>0 的全部新增，攒到冷却结束后一次刷掉；
+      // 会话停下不再收口时由 scheduleRealtimeRetry 兜底补最后一次。
+      const lastAt = Number(info.summaryUpdatedAt) || 0;
+      const since = Date.now() - lastAt;
+      if (lastAt > 0 && since < REALTIME_MIN_INTERVAL_MS) {
+        scheduleRealtimeRetry(tool, sessionId, REALTIME_MIN_INTERVAL_MS - since);
+        return;
+      }
     } else {
       // 轮次闭合门槛：轮次游标之后还有未定稿内容（或存档缺终稿快照）才提炼。
       // 存档会话的游标至少推进到终稿位置（archive_msg_count），存档后无新内容不会重复摘。

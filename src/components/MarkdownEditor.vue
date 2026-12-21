@@ -46,7 +46,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { renderMarkdown } from '@/utils/md-render';
 
 const API = window.electronAPI;
@@ -92,8 +92,16 @@ const uploading = ref(false);
 const previewCache = ref<Record<string, string>>({});
 
 const merged = computed(() => ({ ...(props.assets || {}), ...previewCache.value }));
+// 预览防抖：每敲一个字全量渲染 Markdown 长文很卡，停手 300ms 再渲染
+const debouncedText = ref(String(props.modelValue || ''));
+let previewTimer: ReturnType<typeof setTimeout> | null = null;
+watch(() => props.modelValue, (v) => {
+  if (previewTimer) clearTimeout(previewTimer);
+  previewTimer = setTimeout(() => { debouncedText.value = String(v || ''); }, 300);
+});
+onBeforeUnmount(() => { if (previewTimer) clearTimeout(previewTimer); });
 const previewHtml = computed(() => {
-  const text = String(props.modelValue || '');
+  const text = debouncedText.value;
   if (!text) return '<div class="md-placeholder">预览区：输入 Markdown 或粘贴图片后自动显示</div>';
   return renderMarkdown(text, merged.value);
 });

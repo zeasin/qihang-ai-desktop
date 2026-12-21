@@ -12,9 +12,12 @@ import { Console } from 'console';
 });
 process.on('uncaughtException', (err: any) => {
   if (err && err.code === 'EPIPE') return;
+  // 非 EPIPE 异常必须留痕（曾出现进程静默消失、日志无任何异常记录的情况）
+  try { logger.error('[Main] uncaughtException: ' + (err && err.stack || err)); } catch {}
 });
 process.on('unhandledRejection', (err: any) => {
   if (err && err.code === 'EPIPE') return;
+  try { logger.error('[Main] unhandledRejection: ' + (err && err.stack || err)); } catch {}
 });
 // 流层面的 EPIPE 不会被 uncaughtException 捕获，需要直接绑定 error listener
 for (const s of [process.stdout, process.stderr]) {
@@ -2639,6 +2642,11 @@ ipcMain.handle('aitool:image:setConfig', (_, { baseUrl, apiKey, model }) => {
 app.whenReady().then(async () => {
   if (!gotSingleInstanceLock) return; // 双保险：极端时序下避免第二实例完成初始化
   startupElapsed('whenReady fired');
+  // 子进程崩溃留痕：GPU / utility 进程挂掉时主进程可能连带受影响，必须留下证据
+  app.on('child-process-gone', (_e, details) => {
+    logger.error('[Main] child-process-gone: type=%s reason=%s exitCode=%s serviceName=%s',
+      details.type, details.reason, details.exitCode, (details as any).serviceName || '');
+  });
   if (process.platform === 'darwin') {
     app.setName('启航AI工作台');
     try { app.dock?.setIcon(getWindowIcon()); } catch {}

@@ -6,8 +6,9 @@
  * 职责边界：
  *  - 本模块只做文件扫描与解析（复用 radar-note-save 的 parseFrontmatter/parseTimeline/summaryNoteMark，
  *    不新增解析逻辑），落库写操作统一走 worker 写入端（主进程只持只读连接的约定不破坏）；
- *  - 触发：启动延迟后台跑一遍 + fs.watch 会话目录防抖（本机编辑摘要/另一设备同步进来的文件都走这里）
- *    + 手动重建索引顺带执行；
+ *  - 触发：启动延迟后台全量跑一遍 + fs.watch 会话目录防抖（增量：只回填变更的文件，
+ *    会话目录的写入者是工作台自己——摘要落盘/暂存稿滚动更新，全量解析会形成自反馈空转）
+ *    + 手动重建索引顺带执行（全量）；
  *  - 缺失语义：本轮扫描没看到的影子行只打缺失标记、不删行（2026-12-19 用户决策：不设任何自动清理）；
  *  - 雷达未启用（worker 不存在）时跳过，只记日志。
  */
@@ -201,6 +202,31 @@ let watcher: fs.FSWatcher | null = null;
 let watchedDir: string | null = null;
 let debounceTimer: NodeJS.Timeout | null = null;
 let startupTimer: NodeJS.Timeout | null = null;
+/** watcher 防抖窗口内收集到的变更文件名（只回填这些，不做全量扫描） */
+const pendingFiles = new Set<string>();
+
+/**
+ * 增量回填：只解析防抖窗口内变更的文件并提交 worker（不传 seenKeys → 不做缺失标记）。
+ * 缺失标记（文件被删/同步盘清理）由启动/手动重建的全量扫描兜底。
+ */
+function runNoteImportIncremental(): void {
+  const files = Array.from(pendingFiles);
+  pendingFiles.clear();
+  if (!files.length) return;
+  try {
+    const dir = resolveNoteDir(SESSIONS_DIR);
+    if (!dir || !fs.existsSync(dir)) return;
+    const entries: NoteImportEntry[] = [];
+    for (const f of files) {
+      const e = parseSessionFile(path.join(dir, f));
+      if (e) entries.push(e);
+    }
+    if (!agentRadar.importSessionNotes(entries)) return;   // 雷达未运行，静默跳过
+    logger.info('[NoteImport] 会话文件增量回填（文件变更）: %d 个文件', entries.length);
+  } catch (e: any) {
+    logger.warn('[NoteImport] 会话文件增量回填失败: %s', e?.message || e);
+  }
+}
 
 /**
  * 对会话目录开 fs.watch（幂等；目录/笔记库变更时重建 watcher）。
@@ -216,8 +242,9 @@ export function ensureSessionWatch(): void {
     watchedDir = dir;
     watcher = fs.watch(dir, (_event, filename) => {
       if (filename && !String(filename).toLowerCase().endsWith('.md')) return;
+      if (filename) pendingFiles.add(String(filename));
       if (debounceTimer) clearTimeout(debounceTimer);
-      debounceTimer = setTimeout(() => { debounceTimer = null; runNoteImport('文件变更'); }, WATCH_DEBOUNCE_MS);
+      debounceTimer = setTimeout(() => { debounceTimer = null; runNoteImportIncremental(); }, WATCH_DEBOUNCE_MS);
     });
     watcher.on('error', (e: any) => {
       logger.warn('[NoteImport] fs.watch 失效，后续靠启动/手动触发兜底: %s', e?.message || e);
@@ -237,6 +264,7 @@ export function stopSessionWatch(): void {
   if (watcher) { try { watcher.close(); } catch { /* 已关闭 */ } }
   watcher = null;
   watchedDir = null;
+  pendingFiles.clear();
 }
 
 /** 启动后台首轮回填：先做存量旧格式结构升级，再建 watcher 并回填索引（延迟避开启动关键路径） */

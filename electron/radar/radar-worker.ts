@@ -33,7 +33,7 @@ type WorkerInMessage = StartPayload | { type: 'scan-now' } | { type: 'stop' }
   | { type: 'save-project-memory'; projectKey: string; projectDir: string; roundCount: number; maxClosedAt: number }
   | { type: 'save-title'; tool: string; sessionId: string; title: string }
   | { type: 'save-muted'; tool: string; sessionId: string; muted: boolean }
-  | { type: 'import-session-notes'; entries: NoteImportEntry[]; seenKeys: string[] };
+  | { type: 'import-session-notes'; entries: NoteImportEntry[]; seenKeys?: string[] };
 
 const post = (msg: any): void => {
   try { parentPort?.postMessage(msg); } catch { /* 主进程已退出等场景 */ }
@@ -185,9 +185,11 @@ if (parentPort) {
         const sessionId = String(msg.sessionId || '');
         if (db && tool && sessionId) db.setMuted(tool, sessionId, msg.muted === true);
       } else if (msg.type === 'import-session-notes') {
-        // 笔记库会话文件回填（note-import 管道）：影子行/本机行差量 upsert + 影子缺失标记（只标记，不删行）
+        // 笔记库会话文件回填（note-import 管道）：影子行/本机行差量 upsert；
+        // seenKeys 传了才做影子缺失标记（全量扫描语义）——增量回填不传，避免把没扫到的影子行误标缺失
         const entries = Array.isArray(msg.entries) ? msg.entries : [];
-        const seenKeys = Array.isArray(msg.seenKeys) ? msg.seenKeys.map(String) : [];
+        const hasSeenKeys = Array.isArray(msg.seenKeys);
+        const seenKeys = hasSeenKeys ? msg.seenKeys!.map(String) : [];
         if (db) {
           let inserted = 0;
           let updated = 0;
@@ -201,7 +203,7 @@ if (parentPort) {
             }
           }
           let missing = 0;
-          try { missing = db.markShadowSessions(seenKeys); } catch (err: any) { LOG('mark shadow sessions failed:', String(err?.message || err)); }
+          if (hasSeenKeys) { try { missing = db.markShadowSessions(seenKeys); } catch (err: any) { LOG('mark shadow sessions failed:', String(err?.message || err)); } }
           if (inserted || updated || missing) {
             LOG(`note import: scanned=${entries.length} inserted=${inserted} updated=${updated} missing-files=${missing}`);
           }
