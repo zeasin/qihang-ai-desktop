@@ -225,13 +225,18 @@ export interface ParsedTicketNote {
   isCurrentFormat: boolean;
 }
 
+/** 正本小节标记：只有这两个标题才是格式结构，工单内容里用户自己写的 ## 标题不算 */
+const SECTION_MARKERS = ['## 内容', '## 备注'];
+
 function mdSection(body: string, name: string): string | null {
   const lines = body.split('\n');
-  const start = lines.findIndex((l) => l.trim() === `## ${name}`);
+  const marker = `## ${name}`;
+  const start = lines.findIndex((l) => l.trim() === marker);
   if (start < 0) return null;
   let end = lines.length;
   for (let i = start + 1; i < lines.length; i++) {
-    if (/^##\s+/.test(lines[i])) { end = i; break; }
+    const t = lines[i].trim();
+    if (SECTION_MARKERS.includes(t)) { end = i; break; }
   }
   return lines.slice(start + 1, end).join('\n').trim();
 }

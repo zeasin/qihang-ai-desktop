@@ -306,7 +306,14 @@ function clearDraft(): void {
   draftSavedAt.value = '';
 }
 
+/** 打开弹窗时装入的表单快照：没动过（与快照一致）不落草稿，避免「打开即存」把有内容的旧草稿顶掉 */
+const loadedSnapshot = ref('');
+
 watch(form, () => {
+  // 两种情况不存草稿：① 与打开时装入的内容一致（打开赋值本身也会触发 watch）；② 内容为空
+  let unchanged = false;
+  try { unchanged = JSON.stringify(form.value) === loadedSnapshot.value; } catch {}
+  if (unchanged || !String(form.value.内容 || '').trim()) return;
   if (draftTimer) clearTimeout(draftTimer);
   draftTimer = setTimeout(saveDraft, 600);   // 停止输入 600ms 后落盘
 }, { deep: true });
@@ -459,6 +466,8 @@ watch(() => props.show, async (v) => {
       clearDraft();
     }
   }
+  // 记下装载快照（含恢复的草稿）：之后只有用户真正改动过才存草稿
+  try { loadedSnapshot.value = JSON.stringify(form.value); } catch { loadedSnapshot.value = ''; }
   newLogNote.value = '';
   newTodoTitle.value = '';
   flowResult.value = '';
