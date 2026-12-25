@@ -152,6 +152,49 @@
         <span v-if="bgModelStatus" class="text-muted" :style="{ color: bgModelStatus.startsWith('✅') ? 'var(--success)' : 'var(--danger)' }" style="display:block;margin-top:8px;">{{ bgModelStatus }}</span>
       </div>
 
+      <!-- 昨日简报 · 邮箱（IMAP） -->
+      <div class="card">
+        <h2>📬 昨日简报 · 邮箱（IMAP）</h2>
+        <div class="text-muted mb-2">读取昨日邮件摘要纳入昨日简报：只读连接、不改邮件已读状态；正文截断 300 字并自动脱敏密码/验证码等凭据。QQ/163 等邮箱请填写「授权码 / 应用专用密码」，并先在邮箱设置中开启 IMAP。</div>
+        <div class="form-row" style="gap:8px;flex-wrap:wrap;align-items:flex-end;">
+          <div class="form-group" style="flex:0 0 180px;">
+            <label style="font-size:12px;">IMAP 服务器</label>
+            <input v-model="emailImapHost" type="text" class="form-control" placeholder="imap.qq.com">
+          </div>
+          <div class="form-group" style="flex:0 0 100px;">
+            <label style="font-size:12px;">端口</label>
+            <input v-model.number="emailImapPort" type="number" class="form-control" placeholder="993">
+          </div>
+          <div class="form-group" style="flex:1;min-width:200px;">
+            <label style="font-size:12px;">邮箱账号</label>
+            <input v-model="emailImapUser" type="text" class="form-control" placeholder="name@example.com">
+          </div>
+          <div class="form-group" style="flex:1;min-width:200px;">
+            <label style="font-size:12px;">授权码 / 应用密码</label>
+            <input v-model="emailImapPass" type="password" class="form-control" placeholder="邮箱授权码">
+          </div>
+        </div>
+        <div class="form-row" style="gap:8px;flex-wrap:wrap;align-items:flex-end;">
+          <div class="form-group" style="flex:0 0 140px;">
+            <label style="font-size:12px;">文件夹</label>
+            <input v-model="emailImapFolder" type="text" class="form-control" placeholder="INBOX">
+          </div>
+          <div class="form-group" style="flex:0 0 130px;">
+            <label style="font-size:12px;">昨日最多读取</label>
+            <input v-model.number="emailImapMaxMessages" type="number" class="form-control" placeholder="20" min="1" max="100">
+          </div>
+          <label style="display:flex;align-items:center;gap:6px;margin-bottom:12px;font-size:13px;">
+            <input type="checkbox" v-model="emailImapSecure"> SSL/TLS
+          </label>
+          <label style="display:flex;align-items:center;gap:6px;margin-bottom:12px;font-size:13px;">
+            <input type="checkbox" v-model="emailImapEnabled"> 启用邮箱数据源
+          </label>
+          <button class="btn btn-primary" style="margin-bottom:12px;" :disabled="emailSaving" @click="saveEmailConfig">{{ emailSaving ? '保存中…' : '保存' }}</button>
+          <button class="btn btn-secondary" style="margin-bottom:12px;" :disabled="emailTesting" @click="testEmailConfig">{{ emailTesting ? '测试中…' : '测试连接' }}</button>
+        </div>
+        <span v-if="emailStatus" class="text-muted" :style="{ color: emailStatus.startsWith('✅') ? 'var(--success)' : 'var(--danger)' }">{{ emailStatus }}</span>
+      </div>
+
       <!-- Agent 偏好记忆 -->
       <div class="card">
         <h2>📝 Agent 偏好记忆</h2>
@@ -971,6 +1014,63 @@ const projects = ref<any[]>([]);
 const webhookUrl = ref('');
 const webhookStatus = ref('');
 
+// 昨日简报 · 邮箱（IMAP）
+const emailImapEnabled = ref(true);
+const emailImapHost = ref('');
+const emailImapPort = ref(993);
+const emailImapSecure = ref(true);
+const emailImapUser = ref('');
+const emailImapPass = ref('');
+const emailImapFolder = ref('INBOX');
+const emailImapMaxMessages = ref(20);
+const emailSaving = ref(false);
+const emailTesting = ref(false);
+const emailStatus = ref('');
+
+async function saveEmailConfig() {
+  emailSaving.value = true;
+  try {
+    await API.config.set({
+      emailImapEnabled: emailImapEnabled.value ? '1' : '0',
+      emailImapHost: emailImapHost.value.trim(),
+      emailImapPort: String(Number(emailImapPort.value) || (emailImapSecure.value ? 993 : 143)),
+      emailImapSecure: emailImapSecure.value ? '1' : '0',
+      emailImapUser: emailImapUser.value.trim(),
+      emailImapPass: emailImapPass.value.trim(),
+      emailImapFolder: emailImapFolder.value.trim() || 'INBOX',
+      emailImapMaxMessages: String(Math.min(100, Math.max(1, Number(emailImapMaxMessages.value) || 20))),
+    });
+    emailStatus.value = '✅ 已保存，下次生成昨日简报时生效';
+    setTimeout(() => { if (emailStatus.value.startsWith('✅')) emailStatus.value = ''; }, 4000);
+  } catch (e: any) {
+    emailStatus.value = '❌ ' + (e?.message || '保存失败');
+  } finally { emailSaving.value = false; }
+}
+
+async function testEmailConfig() {
+  if (!emailImapHost.value.trim() || !emailImapUser.value.trim() || !emailImapPass.value.trim()) {
+    emailStatus.value = '❌ 请先填写 IMAP 服务器、邮箱账号和授权码/密码';
+    return;
+  }
+  emailTesting.value = true;
+  emailStatus.value = '⏳ 正在连接…';
+  try {
+    const r = await API.email.test({
+      host: emailImapHost.value.trim(),
+      port: Number(emailImapPort.value) || (emailImapSecure.value ? 993 : 143),
+      secure: emailImapSecure.value,
+      user: emailImapUser.value.trim(),
+      pass: emailImapPass.value.trim(),
+      folder: emailImapFolder.value.trim() || 'INBOX',
+    });
+    emailStatus.value = r.ok
+      ? `✅ 连接成功（${r.mailbox || 'INBOX'} 共 ${r.total ?? 0} 封邮件）`
+      : '❌ ' + (r.error || '连接失败');
+  } catch (e: any) {
+    emailStatus.value = '❌ ' + (e?.message || '请求失败');
+  } finally { emailTesting.value = false; }
+}
+
 const feishuAppId = ref('');
 const feishuAppSecret = ref('');
 const feishuModel = ref('');
@@ -1778,6 +1878,14 @@ async function loadConfig() {
     openCodeEscalateActions.value = cfg.opencodeEscalateActions || '';
     briefModelCfg.value = cfg.briefModel || '';
     digestModelCfg.value = cfg.digestModel || '';
+    emailImapEnabled.value = cfg.emailImapEnabled !== '0';
+    emailImapHost.value = cfg.emailImapHost || '';
+    emailImapPort.value = Number(cfg.emailImapPort) || 993;
+    emailImapSecure.value = cfg.emailImapSecure !== '0';
+    emailImapUser.value = cfg.emailImapUser || '';
+    emailImapPass.value = cfg.emailImapPass || '';
+    emailImapFolder.value = cfg.emailImapFolder || 'INBOX';
+    emailImapMaxMessages.value = Number(cfg.emailImapMaxMessages) || 20;
   } catch { console.warn('加载配置失败'); }
 }
 

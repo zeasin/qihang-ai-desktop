@@ -52,6 +52,8 @@ import * as aitool from './services/ai-tools';
 import { getSearchConfig, saveSearchConfig, webSearch } from './services/search';
 import * as backup from './services/backup';
 import * as feishu from './services/feishu';
+import { recordInboxMessage } from './services/inbox-store';
+import * as emailImap from './services/email-imap';
 import * as workspace from './services/workspace';
 import * as userStore from './services/users';
 import { resolveFeishuTarget, listRoutingProjects, bindChatToProject, buildProjectChoiceText, stashPendingBody, takePendingBody, markAskedChoice, isAwaitingChoice, clearAskedChoice, buildProjectButtons, boundProjectId, needsProjectChoice, stashPendingFollowup, peekPendingFollowup, clearPendingFollowup, resolveFeishuAsker, buildAskerNote, describeFeishuAsker, buildFeishuAckText, isFeishuAccessAllowed } from './services/feishu-router';
@@ -517,6 +519,19 @@ const feishuMessageHandler = async (msg) => {
   const msgImages: any[] = Array.isArray(msg.images) && msg.images.length ? msg.images : [];
   if (msgImages.length) logger.info(' 图片: %s 张', msgImages.length);
   if (msg.chatId) feishuChatTypes.set(msg.chatId, msg.chatType || 'p2p');
+  // 外部消息收件箱：飞书 Bot 收到的每条入站消息都落库，昨日简报按昨日时间窗汇总工作沟通内容
+  try {
+    recordInboxMessage({
+      source: 'feishu',
+      msgId: String(msg.messageId || ''),
+      channelId: String(msg.chatId || ''),
+      channelType: String(msg.chatType || ''),
+      sender: String(msg.sender || ''),
+      senderName: feishu.getSenderName(msg.sender) || '',
+      text: String(msg.text || ''),
+      ts: Date.now(),
+    });
+  } catch { /* 收件箱写入失败不影响消息处理 */ }
 
   // ===== 提问人识别：统一用户表按飞书 open_id 匹配已登记且启用的用户，提示词据此区分「我」指谁 =====
   const memberRow = userStore.findEnabledByOpenId(msg.sender);
@@ -2460,6 +2475,15 @@ ipcMain.handle('config:get', () => {
     briefModel: appConfig.getConfig('briefModel') || '',
     backgroundModel: appConfig.getConfig('backgroundModel') || '',
     digestModel: appConfig.getConfig('digestModel') || '',
+    // 昨日简报 · 邮箱（IMAP）数据源
+    emailImapEnabled: appConfig.getConfig('emailImapEnabled') || '1',
+    emailImapHost: appConfig.getConfig('emailImapHost') || '',
+    emailImapPort: appConfig.getConfig('emailImapPort') || '993',
+    emailImapSecure: appConfig.getConfig('emailImapSecure') || '1',
+    emailImapUser: appConfig.getConfig('emailImapUser') || '',
+    emailImapPass: appConfig.getConfig('emailImapPass') || '',
+    emailImapFolder: appConfig.getConfig('emailImapFolder') || 'INBOX',
+    emailImapMaxMessages: appConfig.getConfig('emailImapMaxMessages') || '20',
 
     approverEnabled: appConfig.getConfig('approverEnabled') || '0',
     approverPort: appConfig.getConfig('approverPort') || '8790',
@@ -2471,6 +2495,15 @@ ipcMain.handle('config:get', () => {
 ipcMain.handle('config:set', (_, cfg) => {
   appConfig.saveConfig(cfg || {});
   return true;
+});
+
+// 昨日简报 · 邮箱（IMAP）连接测试（使用表单当前值，不要求先保存）
+ipcMain.handle('email:test', async (_, cfg) => {
+  try {
+    return await emailImap.testEmailImap(cfg || {});
+  } catch (e: any) {
+    return { ok: false, error: e?.message || String(e) };
+  }
 });
 
 // ========== AI 工具箱（aitool:*） ==========

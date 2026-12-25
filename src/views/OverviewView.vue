@@ -93,9 +93,9 @@
               </div>
             </div>
             <div class="card-body">
-              <div v-if="briefLoading && !briefMd" class="brief-body"><p>正在汇总昨日 AI 工具动态与笔记库，生成昨日简报…（首次约十几秒）</p></div>
+              <div v-if="briefLoading && !briefMd" class="brief-body"><p>正在汇总昨日 AI 工具动态（按项目）、用户笔记、官网数据与外部消息，生成昨日简报…（首次约十几秒）</p></div>
               <div v-else-if="briefMd" class="brief-body brief-md brief-scroll" v-html="briefHtml"></div>
-              <div v-else-if="briefEmpty" class="brief-body"><p>昨天没有 AI 会话与笔记更新。开始工作后，明天早上这里会生成昨日简报。</p></div>
+              <div v-else-if="briefEmpty" class="brief-body"><p>昨天没有 AI 会话、用户笔记更新、官网数据或外部消息。开始工作后，明天早上这里会生成昨日简报。</p></div>
               <div v-else class="brief-body">
                 <p v-for="(line, i) in briefLines" :key="i" v-html="line"></p>
               </div>

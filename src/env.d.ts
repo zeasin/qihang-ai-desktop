@@ -505,6 +505,10 @@ interface ElectronAPI {
     get: () => Promise<any>;
     set: (config: any) => Promise<boolean>;
   };
+  email: {
+    test: (cfg?: { host?: string; port?: number; secure?: boolean; user?: string; pass?: string; folder?: string }) =>
+      Promise<{ ok: boolean; error?: string; mailbox?: string; total?: number }>;
+  };
   kbmcp: {
     status: () => Promise<KbMcpStatus>;
     setEnabled: (enabled: boolean) => Promise<{ ok: boolean; error?: string; status: KbMcpStatus }>;

@@ -431,6 +431,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
     set: (cfg: unknown) => ipcRenderer.invoke('config:set', cfg),
   },
 
+  // 昨日简报 · 邮箱（IMAP）
+  email: {
+    test: (cfg?: any) => ipcRenderer.invoke('email:test', cfg || {}),
+  },
+
   // Event listeners (streaming)
   on: (channel: string, callback: (...args: any[]) => void) => {
     if (VALID_CHANNELS.includes(channel)) {

@@ -554,6 +554,29 @@ export async function fetchRecords(
   }
 }
 
+/**
+ * 通用工具调用（主进程直连，不经 AI）：按 serverId 调任意 MCP 工具，
+ * 返回已展开 payload 的结构化行与信封 meta。供简报读取 qihang-site 等数据源复用。
+ */
+export async function callServerTool(
+  serverId: string,
+  toolName: string,
+  args: Record<string, any> = {},
+  timeoutMs = 60_000,
+): Promise<{ ok: boolean; error?: string; rows: any[]; text: string; meta: any }> {
+  const conf = readServers().find(s => s.id === serverId);
+  if (!conf) return { ok: false, error: 'MCP 服务不存在', rows: [], text: '', meta: null };
+  try {
+    return await withClient(conf.url, conf.token, async (client) => {
+      const res = await client.callTool(toolName, args);
+      const { rows, text, meta } = parseToolResult(res);
+      return { ok: true, rows: rows.map(r => expandPayload(r)), text, meta };
+    }, timeoutMs);
+  } catch (e: any) {
+    return { ok: false, error: friendlyMcpError(e), rows: [], text: '', meta: null };
+  }
+}
+
 // ---------- AI 分类 ----------
 
 /** 记录稳定键：优先业务 id 字段，否则整条 JSON 的 sha1（内容变了视为新记录） */

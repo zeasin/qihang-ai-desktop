@@ -670,4 +670,71 @@ async function listChats(): Promise<Array<{ chatId: string; name: string }>> {
   }
 }
 
-export { sendViaWebhook, setWebhook, getWebhook, start, stop, isRunning, sendMessage, replyMessage, replyCard, setCardActionHandler, sendCardToChat, patchCard, sendTextToChat, listChats, getConnectionInfo, setConnectionListener, getSenderName, listRecentSenders, checkReceiveScopes };
+/**
+ * 拉取指定飞书会话在时间窗内的消息（im/v1/messages，只读）。
+ * 需要应用已开通 im:message:readonly / im:message.group_msg 等历史消息读取权限；
+ * 权限不足或 Bot 未启动时返回空数组并记录日志（不影响其它来源）。
+ */
+async function listChatMessages(
+  chatId: string,
+  startMs: number,
+  endMs: number,
+  limit = 80,
+): Promise<Array<{ chatId: string; messageId: string; sender: string; senderName: string; text: string; ts: number; chatType: string }>> {
+  if (!client || !chatId) return [];
+  const out: Array<{ chatId: string; messageId: string; sender: string; senderName: string; text: string; ts: number; chatType: string }> = [];
+  // 先用群成员名单补发送人姓名（失败不影响拉取）
+  try { await fillNamesFromChat(chatId); } catch { /* 尽力而为 */ }
+  try {
+    const res: any = await client.im.message.list({
+      params: {
+        container_id_type: 'chat',
+        container_id: chatId,
+        start_time: String(Math.floor(startMs / 1000)),
+        end_time: String(Math.floor(endMs / 1000)),
+        sort_type: 'ByCreateTimeAsc',
+        page_size: Math.min(50, Math.max(1, limit)),
+      },
+    });
+    for (const it of (res?.data?.items || [])) {
+      const msgType = String(it.msg_type || '');
+      if (msgType !== 'text' && msgType !== 'post') continue;
+      let text = '';
+      try {
+        const body = JSON.parse(String(it.body?.content || '{}'));
+        if (msgType === 'text') {
+          text = String(body.text || '');
+        } else {
+          // 富文本 post：{ title, content: [[{ tag:'text', text:'...' }, ...], ...] }
+          const segs: string[] = [];
+          if (body.title) segs.push(String(body.title));
+          for (const row of (Array.isArray(body.content) ? body.content : [])) {
+            for (const cell of (Array.isArray(row) ? row : [])) {
+              if (cell && typeof cell === 'object' && cell.text) segs.push(String(cell.text));
+            }
+          }
+          text = segs.join(' ');
+        }
+      } catch { text = ''; }
+      text = text.replace(/@_user_\d+/g, '').trim();
+      if (!text) continue;
+      const sender = String(it.sender?.id || '');
+      out.push({
+        chatId,
+        messageId: String(it.message_id || ''),
+        sender,
+        senderName: recentSenders.get(sender)?.name || '',
+        text,
+        ts: Number(it.create_time) || 0,
+        chatType: String(it.chat_type || 'group'),
+      });
+      if (out.length >= limit) break;
+    }
+    return out;
+  } catch (e: any) {
+    logger.warn('[Feishu] 拉取会话历史失败（chat=%s，需开通 im:message 读取权限）: %s', chatId, e?.message || e);
+    return out;
+  }
+}
+
+export { sendViaWebhook, setWebhook, getWebhook, start, stop, isRunning, sendMessage, replyMessage, replyCard, setCardActionHandler, sendCardToChat, patchCard, sendTextToChat, listChats, listChatMessages, getConnectionInfo, setConnectionListener, getSenderName, listRecentSenders, checkReceiveScopes };
