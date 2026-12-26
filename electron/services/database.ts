@@ -926,17 +926,18 @@ const chat = {
       const page = (limit !== undefined && Number(limit) > 0)
         ? ` LIMIT ${Math.trunc(Number(limit))} OFFSET ${Math.max(0, Math.trunc(Number(offset) || 0))}`
         : '';
-      // 任务栏目不展示项目对话（mode='project'）：项目对话归属项目页，由 projectConversations 单独查询
-      if (Number.isFinite(pid)) return q(`SELECT s.*, (SELECT content FROM prj_messages WHERE session_id = s.session_id ORDER BY id DESC LIMIT 1) as last_message FROM prj_sessions s WHERE s.project_id = ? AND IFNULL(s.mode, '') <> 'project' ORDER BY s.updated_at DESC${page}`, Math.trunc(pid));
-      return q(`SELECT s.*, (SELECT content FROM prj_messages WHERE session_id = s.session_id ORDER BY id DESC LIMIT 1) as last_message FROM prj_sessions s WHERE IFNULL(s.mode, '') <> 'project' ORDER BY s.updated_at DESC${page}`);
+      // 统一收件箱含项目对话（mode='project'）：新建对话选了项目 / 项目页发起的项目对话都在这里带「项目」徽标展示；
+      // 项目页时间线仍由 projectConversations 单独查询，两者指向同一批会话。
+      if (Number.isFinite(pid)) return q(`SELECT s.*, (SELECT content FROM prj_messages WHERE session_id = s.session_id ORDER BY id DESC LIMIT 1) as last_message FROM prj_sessions s WHERE s.project_id = ? ORDER BY s.updated_at DESC${page}`, Math.trunc(pid));
+      return q(`SELECT s.*, (SELECT content FROM prj_messages WHERE session_id = s.session_id ORDER BY id DESC LIMIT 1) as last_message FROM prj_sessions s ORDER BY s.updated_at DESC${page}`);
     } catch { return []; }
   },
   sessionsBySource: (source, projectId) => {
     try {
       const pid = (projectId !== null && projectId !== undefined && projectId !== '') ? Number(projectId) : NaN;
-      // 任务栏目不展示项目对话（mode='project'）：项目对话只在项目页展示与续聊
-      if (Number.isFinite(pid)) return q(`SELECT s.*, (SELECT COUNT(*) FROM prj_messages WHERE session_id = s.session_id) as msg_count, (SELECT content FROM prj_messages WHERE session_id = s.session_id ORDER BY id DESC LIMIT 1) as last_message FROM prj_sessions s WHERE s.source = ? AND s.project_id = ? AND IFNULL(s.mode, '') <> 'project' ORDER BY updated_at DESC`, source, Math.trunc(pid));
-      return q(`SELECT s.*, (SELECT COUNT(*) FROM prj_messages WHERE session_id = s.session_id) as msg_count, (SELECT content FROM prj_messages WHERE session_id = s.session_id ORDER BY id DESC LIMIT 1) as last_message FROM prj_sessions s WHERE s.source = ? AND IFNULL(s.mode, '') <> 'project' ORDER BY updated_at DESC`, source);
+      // 统一收件箱包含项目对话（mode='project'），见 sessions() 说明
+      if (Number.isFinite(pid)) return q(`SELECT s.*, (SELECT COUNT(*) FROM prj_messages WHERE session_id = s.session_id) as msg_count, (SELECT content FROM prj_messages WHERE session_id = s.session_id ORDER BY id DESC LIMIT 1) as last_message FROM prj_sessions s WHERE s.source = ? AND s.project_id = ? ORDER BY updated_at DESC`, source, Math.trunc(pid));
+      return q(`SELECT s.*, (SELECT COUNT(*) FROM prj_messages WHERE session_id = s.session_id) as msg_count, (SELECT content FROM prj_messages WHERE session_id = s.session_id ORDER BY id DESC LIMIT 1) as last_message FROM prj_sessions s WHERE s.source = ? ORDER BY updated_at DESC`, source);
     } catch { return []; }
   },
   createSession: (id, projectId, title, mode, agent, source, originChatId?) => {

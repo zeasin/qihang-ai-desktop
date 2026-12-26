@@ -20,6 +20,18 @@ import { agentRadar } from '../services/agent-radar';
 import { checkDigestTodo } from '../services/note-digest';
 import * as pageData from '../services/page-data';
 import { getNoteLibrary } from '../radar/note-layout';
+import * as ticketTracker from '../services/ticket-tracker';
+import * as ticketFlow from '../services/ticket-flow';
+import * as userStore from '../services/users';
+import * as scheduler from '../services/scheduler';
+import * as workspace from '../services/workspace';
+import { knowledgeSearch, sanitizeQueryOverride } from '../kb/knowledge-search';
+import * as kbIndex from '../kb/kb-index';
+import { resumeCards } from '../radar/radar-project-memory';
+import { approver } from '../approval/approver';
+import { progressViewOf } from '../approval/dev-cards';
+import { changeSummary } from '../approval/git-checkpoint';
+import { DECISIONS } from '../approval/types';
 import logger from '../services/logger';
 
 const BIND_HOST = '127.0.0.1';
@@ -39,6 +51,8 @@ export interface MobileChatTurnPayload {
   images?: any[];
   agent?: string;
   modelName?: string;
+  /** 输出到笔记库：传字符串（可为空串=自动路径）表示本轮结果落盘到笔记库 */
+  outputTarget?: string;
 }
 
 export interface MobileGatewayDeps {
@@ -155,6 +169,7 @@ function toSession(row: any) {
     sessionId: row.session_id,
     title: row.title || '新对话',
     source: row.source || 'ui',
+    mode: row.mode || 'general',
     projectId: row.project_id === null || row.project_id === undefined ? null : Number(row.project_id),
     agent: row.active_agent || 'pi',
     modelId: row.model_id || '',
@@ -171,6 +186,7 @@ function toMessage(row: any) {
     content: row.content,
     thinking: row.thinking || '',
     images: row.images || null,
+    refs: Array.isArray(row.refs) ? row.refs : [],
     durationMs: Number(row.duration_ms) || 0,
     createdAt: row.created_at || '',
   };
@@ -240,6 +256,313 @@ function normalizeImages(raw: any): any[] | undefined {
     }))
     .filter((img: { data: string; mimeType: string }) => img.data.length > 0 && /^image\//.test(img.mimeType));
   return list.length ? list : undefined;
+}
+
+// ========== 首页 / 事项 / 项目 / 远程开发（对齐桌面端与飞书）的数据整形 ==========
+
+/** 移动端 H5 发起的远程开发会话使用虚拟飞书 chatId（不往飞书发卡，交互改由 H5 直接回答） */
+const MOBILE_DEV_CHAT_ID = 'mobile';
+
+function authorizedDeviceName(req: http.IncomingMessage): string {
+  try {
+    const header = String(req.headers.authorization || '');
+    const m = header.match(/^Bearer\s+(.+)$/i);
+    if (!m) return '';
+    const hash = sha256(m[1].trim());
+    const hit = loadDevices().find((d) => safeEqual(hash, String(d.hash || '')));
+    return hit ? String(hit.name || '') : '';
+  } catch {
+    return '';
+  }
+}
+
+function toTicket(row: any) {
+  if (!row) return null;
+  const status = String(row['状态'] || '待处理');
+  return {
+    id: Number(row.id),
+    title: String(row['标题'] || '(无标题)'),
+    type: String(row['类型'] || ''),
+    source: String(row['来源'] || ''),
+    project: String(row['项目'] || ''),
+    creator: String(row['新建人'] || ''),
+    owner: String(row['处理人'] || ''),
+    content: String(row['内容'] || ''),
+    remark: String(row['备注'] || ''),
+    status,
+    promiseTime: String(row['承诺时间'] || ''),
+    handleTime: String(row['处理时间'] || ''),
+    closeTime: String(row['完结时间'] || ''),
+    createdAt: String(row.created_at || ''),
+    updatedAt: String(row.updated_at || ''),
+    closed: ticketStore.isClosed(status),
+  };
+}
+
+function ticketSettingsView() {
+  const s: any = ticketStore.getSettings() || {};
+  const handlers = (ticketFlow.listHandlers() || [])
+    .filter((h: any) => h && (h.enabled === undefined || h.enabled === 1 || h.enabled === true))
+    .map((h: any) => String(h.name || ''))
+    .filter(Boolean);
+  return {
+    typeOptions: Array.isArray(s.typeOptions) ? s.typeOptions : [],
+    statusOptions: Array.isArray(s.statusOptions) ? s.statusOptions : [],
+    sourceOptions: Array.isArray(s.sourceOptions) ? s.sourceOptions : [],
+    terminalStatuses: Array.isArray(s.terminalStatuses) ? s.terminalStatuses : [],
+    fields: Array.isArray(s.fields) ? s.fields : [],
+    handlers,
+  };
+}
+
+/** 下一次提醒触发时刻（与桌面今天页 nextReminderTime 同一口径） */
+function nextReminderTime(r: any, now: Date): number | null {
+  const [hh, mm] = String(r.time || '09:00').split(':').map((x: string) => Number(x) || 0);
+  const at = (y: number, m: number, d: number) => new Date(y, m, d, hh, mm, 0, 0).getTime();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const candidates: number[] = [];
+  const type = String(r.type || 'once');
+  if (type === 'daily') {
+    for (let k = 0; k <= 1; k++) {
+      const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() + k);
+      candidates.push(at(d.getFullYear(), d.getMonth(), d.getDate()));
+    }
+  } else if (type === 'weekly') {
+    const target = Number(r.day_of_week) || 1;
+    const jsTarget = target === 7 ? 0 : target;
+    let diff = jsTarget - now.getDay();
+    if (diff < 0) diff += 7;
+    for (let k = 0; k <= 7; k += 7) {
+      const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() + diff + k);
+      candidates.push(at(d.getFullYear(), d.getMonth(), d.getDate()));
+    }
+  } else if (type === 'monthly') {
+    const day = Math.max(1, Number(r.day_of_month) || 1);
+    for (let k = 0; k <= 2; k++) {
+      const first = new Date(today.getFullYear(), today.getMonth() + k, 1);
+      const lastDay = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+      candidates.push(at(first.getFullYear(), first.getMonth(), Math.min(day, lastDay)));
+    }
+  } else if (type === 'quarterly') {
+    const day = Math.max(1, Number(r.day_of_month) || 1);
+    for (const y of [today.getFullYear(), today.getFullYear() + 1]) {
+      for (const m of [0, 3, 6, 9]) {
+        const lastDay = new Date(y, m + 1, 0).getDate();
+        if (day <= lastDay) candidates.push(at(y, m, day));
+      }
+    }
+  } else if (type === 'yearly') {
+    const parts = String(r.month_day || '1-1').split('-').map((x: string) => Number(x) || 1);
+    const month = Math.min(12, Math.max(1, parts[0] || 1));
+    const day = Math.max(1, parts[1] || 1);
+    for (let k = 0; k <= 1; k++) {
+      const y = today.getFullYear() + k;
+      const lastDay = new Date(y, month, 0).getDate();
+      candidates.push(at(y, month - 1, Math.min(day, lastDay)));
+    }
+  } else if (type === 'once') {
+    const m = String(r.date || '').match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+    if (!m) return null;
+    candidates.push(at(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  }
+  const future = candidates.filter((ts) => ts >= now.getTime()).sort((a, b) => a - b);
+  return future.length ? future[0] : null;
+}
+
+function formatReminderWhen(ts: number, now: Date): string {
+  const d = new Date(ts);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const diff = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() - dayStart) / 86_400_000);
+  if (diff === 0) return `今天 ${hm}`;
+  if (diff === 1) return `明天 ${hm}`;
+  if (diff > 1 && diff < 7) return `周${'日一二三四五六'[d.getDay()]} ${hm}`;
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hm}`;
+}
+
+function reminderEnabled(r: any): boolean {
+  return !(r && (r.enabled === 0 || r.enabled === false || String(r.enabled) === '0'));
+}
+
+function toReminder(r: any) {
+  const now = new Date();
+  const ts = nextReminderTime(r, now);
+  return {
+    id: String(r.id || ''),
+    name: String(r.name || r.message || '提醒'),
+    message: String(r.message || ''),
+    type: String(r.type || 'once'),
+    time: String(r.time || '09:00'),
+    date: String(r.date || ''),
+    day_of_week: Number(r.day_of_week) || 0,
+    day_of_month: Number(r.day_of_month) || 1,
+    month_day: String(r.month_day || ''),
+    enabled: reminderEnabled(r),
+    notify_feishu: !!r.notify_feishu,
+    last_triggered: String(r.last_triggered || ''),
+    nextAt: ts,
+    when: ts ? formatReminderWhen(ts, now) : '',
+  };
+}
+
+const STAT_TOOL_ORDER = ['claude-code', 'codex', 'opencode', 'pi', 'dsh', 'trae', 'qoder', 'zcode'];
+/** 知识库统计（对齐桌面「知识库 → 概览」）：雷达状态 / 工具卡片 / 近14天活跃 / 断点续接 / 最近会话 / 笔记库统计 */
+function buildKnowledgeStats() {
+  let status: any = { enabled: false, running: false, stats: null, collectors: [], allTools: [] };
+  try { status = agentRadar.status(); } catch { /* ignore */ }
+  let dash: any = { cards: [], sessions: [], toolStates: [] };
+  try { dash = agentRadar.dashboard(); } catch { /* ignore */ }
+  let usage: any = { daily: [], tools: [], hours: new Array(24).fill(0) };
+  try { usage = agentRadar.usageStats(14); } catch { /* ignore */ }
+  let resume: any[] = [];
+  try { resume = resumeCards(8); } catch { resume = []; }
+  let notes: { total: number; projects: any[] } = { total: 0, projects: [] };
+  try { notes = { total: kbIndex.countNotes(), projects: kbIndex.listNoteProjects() }; } catch { /* ignore */ }
+  const dbCards: any[] = Array.isArray(dash?.cards) ? dash.cards : [];
+  const states: any[] = Array.isArray(dash?.toolStates) ? dash.toolStates : [];
+  const byTool = new Map(states.map((s: any) => [s.tool, s]));
+  const seen = new Set<string>();
+  const cards: any[] = [];
+  for (const c of dbCards) {
+    const st = byTool.get(c.tool);
+    cards.push(st ? { ...c, ...st } : c);
+    seen.add(c.tool);
+  }
+  for (const st of states) {
+    if (seen.has(st.tool) || (st.enabled && st.installed !== false)) continue;
+    cards.push({
+      tool: st.tool, sessions: 0, running: 0, lastActivity: 0,
+      lastSessionTitle: '', lastSessionProject: '', lastSessionState: 'idle',
+      ...st,
+    });
+  }
+  const rank = (c: any) => {
+    const i = STAT_TOOL_ORDER.indexOf(c.tool);
+    return (c.installed === false ? 1000 : 0) + (i === -1 ? 100 : i);
+  };
+  cards.sort((a, b) => rank(a) - rank(b));
+  return {
+    ok: true,
+    generatedAt: Date.now(),
+    status: {
+      enabled: !!status.enabled,
+      running: !!status.running,
+      stats: status.stats || null,
+      lastRound: status.lastRound || null,
+      collectors: status.collectors || [],
+      allTools: status.allTools || [],
+    },
+    cards,
+    sessions: Array.isArray(dash?.sessions) ? dash.sessions : [],
+    usage,
+    resume,
+    notes,
+  };
+}
+
+function approvalRow(req: any) {  return {
+    id: String(req.id || ''),
+    agent: String(req.agent || ''),
+    sessionId: String(req.sessionId || ''),
+    cwd: String(req.cwd || ''),
+    tool: String(req.tool || ''),
+    inputSummary: String(req.inputSummary || ''),
+    detail: String(req.detail || ''),
+    createdAt: String(req.createdAt || ''),
+    status: String(req.status || ''),
+    decision: req.decision ? String(req.decision) : '',
+    decidedAt: req.decidedAt ? String(req.decidedAt) : '',
+    decidedBy: req.decidedBy ? String(req.decidedBy) : '',
+  };
+}
+
+function devStateOf(rec: any): { status: string; running: boolean; waitingApproval: number; waitingAnswer: boolean } {
+  let live = '';
+  try {
+    const ts = approver.taskStatus(rec.id);
+    if (ts.ok && ts.session) live = String((ts.session as any).status || '');
+  } catch { /* 单条状态读取失败不影响列表 */ }
+  const pendingApprovals = approver.listPending().filter((a: any) => a.sessionId === rec.id);
+  const inter = approver.listDevInteractions(rec.id);
+  const waitingAnswer = inter.questions.length > 0 || inter.plans.length > 0;
+  const running = live === 'running' || live === 'starting' || (!live && (rec.status === 'running' || rec.status === 'starting'));
+  let status = 'idle';
+  if (running) status = 'running';
+  else if (rec.status === 'failed' || live === 'failed' || live === 'aborted') status = 'failed';
+  if (pendingApprovals.length) status = 'waiting_approval';
+  else if (waitingAnswer) status = 'waiting_answer';
+  return { status, running, waitingApproval: pendingApprovals.length, waitingAnswer };
+}
+
+function devSessionRow(rec: any) {
+  const st = devStateOf(rec);
+  return {
+    id: rec.id,
+    projectId: rec.projectId === null || rec.projectId === undefined ? null : Number(rec.projectId),
+    projectName: rec.projectName || '',
+    cwd: rec.cwd || '',
+    title: rec.title || '开发任务',
+    status: st.status,
+    running: st.running,
+    waitingApproval: st.waitingApproval,
+    waitingAnswer: st.waitingAnswer,
+    model: rec.model || '',
+    permissionMode: rec.permissionMode || '',
+    hasCheckpoint: !!(rec.checkpoint && rec.checkpoint.isGit),
+    createdAt: Number(rec.createdAt) || 0,
+    updatedAt: Number(rec.updatedAt) || 0,
+  };
+}
+
+function devDetailOf(id: string) {
+  const rec = approver.getDevSessionRecord(id);
+  if (!rec) return null;
+  const ts = approver.taskStatus(id);
+  const transcript: any[] = ts.ok && Array.isArray(ts.transcript) ? ts.transcript : [];
+  const interactions = approver.listDevInteractions(id);
+  const pendingApprovals = approver.listPending().filter((a: any) => a.sessionId === id).map(approvalRow);
+  const state = devStateOf(rec);
+  const startedAt = approver.devTurnStartedAt(id);
+  const elapsedMs = state.running && startedAt ? Math.max(0, Date.now() - startedAt) : 0;
+  const phase = pendingApprovals.length
+    ? 'waiting_approval'
+    : (interactions.questions.length || interactions.plans.length ? 'waiting_answer' : (state.running ? 'running' : 'stopping'));
+  const progress = progressViewOf(transcript, phase as any, id, elapsedMs);
+  let changes: any = null;
+  if (!state.running) {
+    try { changes = changeSummary(rec.cwd, rec.checkpoint); } catch { changes = null; }
+  }
+  return {
+    session: {
+      id: rec.id,
+      projectId: rec.projectId === null || rec.projectId === undefined ? null : Number(rec.projectId),
+      projectName: rec.projectName || '',
+      cwd: rec.cwd || '',
+      title: rec.title || '开发任务',
+      status: state.status,
+      running: state.running,
+      model: rec.model || '',
+      permissionMode: rec.permissionMode || '',
+      hasCheckpoint: !!(rec.checkpoint && rec.checkpoint.isGit),
+      checkpointHead: rec.checkpoint && rec.checkpoint.isGit ? String(rec.checkpoint.head || '').slice(0, 8) : '',
+      checkpointBranch: rec.checkpoint && rec.checkpoint.isGit ? String(rec.checkpoint.branch || '') : '',
+      createdAt: Number(rec.createdAt) || 0,
+      updatedAt: Number(rec.updatedAt) || 0,
+    },
+    liveStatus: ts.ok && ts.session ? String((ts.session as any).status || '') : '',
+    running: state.running,
+    status: state.status,
+    startedAt: startedAt || 0,
+    elapsedMs,
+    transcript,
+    progress,
+    interactions,
+    pendingApprovals,
+    changes,
+    canRollback: !state.running && !!(rec.checkpoint && rec.checkpoint.isGit),
+    lastError: ts.ok && ts.session ? String((ts.session as any).lastError || '') : '',
+  };
 }
 
 /**
@@ -448,10 +771,18 @@ async function handleCreateSession(req: http.IncomingMessage, res: http.ServerRe
   const title = String(body?.title || '').trim().slice(0, 60) || '新对话';
   // 移动端新建对话时选定项目与模型：项目决定 AI 的工作目录/可用工具，模型决定这一轮用哪个接入点
   const projectNum = Number(body?.projectId);
-  const projectId = Number.isFinite(projectNum) ? Math.trunc(projectNum) : null;
+  let projectId = Number.isFinite(projectNum) ? Math.trunc(projectNum) : null;
+  const lib = getNoteLibrary();
+  if (projectId !== null) {
+    const okProj = !!db.project.get(projectId) || (!!lib && Number(lib.id) === projectId);
+    if (!okProj) projectId = null;
+  }
+  // 项目对话（mode='project'）只允许挂在已登记的代码工作区上，与桌面项目页同口径
+  let mode = String(body?.mode || '') === 'project' ? 'project' : 'general';
+  if (mode === 'project' && (projectId === null || !workspace.resolveChatProject(projectId))) mode = 'general';
   const modelId = String(body?.modelId || '').trim();
   const sid = 'mobile_' + Date.now().toString(36) + crypto.randomBytes(3).toString('hex');
-  db.chat.createSession(sid, projectId, title, 'general', 'pi', 'mobile');
+  db.chat.createSession(sid, projectId, title, mode, 'pi', 'mobile');
   if (modelId) db.chat.updateSessionModel(sid, modelId);
   sendJson(res, 200, { ok: true, session: toSession(db.chat.getSession(sid)) });
 }
@@ -465,6 +796,7 @@ async function handleSendMessage(
   const body = await readBody(req);
   const text = String(body?.question ?? body?.text ?? '').trim();
   const images = normalizeImages(body?.images);
+  const outputTarget = typeof body?.outputTarget === 'string' ? body.outputTarget : undefined;
   if (!text && !images) return sendJson(res, 400, { ok: false, error: '消息内容为空' });
 
   const row: any = db.chat.getSession(sid);
@@ -497,6 +829,7 @@ async function handleSendMessage(
         images,
         agent: row.active_agent || 'pi',
         modelName: row.model_id || undefined,
+        outputTarget,
       });
     } catch (e: any) {
       broadcastMobileEvent('chat:error', { sessionId: sid, text: e?.message || String(e) });
@@ -611,6 +944,27 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
         sessions: (d2.sessions || []).slice(0, 8),
       };
     } catch { out.radar = { enabled: false, cards: [], sessions: [] }; }
+    // 未处理工单（非「待办」类型，与桌面今天页同一口径）
+    try {
+      out.tickets = ticketStore.list({ openOnly: true })
+        .filter((t: any) => String(t['类型'] || '') !== '待办')
+        .map(toTicket)
+        .filter(Boolean)
+        .slice(0, 8);
+    } catch { out.tickets = []; }
+    // 即将到来的提醒（启用中，按最近触发时间排序）
+    try {
+      out.reminders = db.reminder.list()
+        .map(toReminder)
+        .filter((r: any) => r.enabled && r.nextAt)
+        .sort((a: any, b: any) => Number(a.nextAt) - Number(b.nextAt))
+        .slice(0, 5);
+    } catch { out.reminders = []; }
+    // 远程开发会话（最近 5 条，运行/等待中的优先）
+    try {
+      out.devSessions = approver.listDevSessions(10).map(devSessionRow).slice(0, 5);
+    } catch { out.devSessions = []; }
+    try { out.approvalsPending = approver.listPending().length; } catch { out.approvalsPending = 0; }
     return sendJson(res, 200, out);
   }
 
@@ -646,7 +1000,11 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
   if (req.method === 'POST' && pathname === '/api/radar/ask') {
     const body = await readBody(req);
     try {
-      const result = await askRadar(String(body?.question || ''), typeof body?.model === 'string' ? body.model : undefined);
+      const result = await askRadar(
+        String(body?.question || ''),
+        typeof body?.model === 'string' && body.model ? body.model : undefined,
+        sanitizeQueryOverride(body?.opts),
+      );
       return sendJson(res, 200, { ok: true, ...result });
     } catch (e: any) {
       return sendJson(res, 200, { ok: false, error: e?.message || String(e), refs: [] });
@@ -673,6 +1031,330 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
     const result = searchNotes(dir, String(url.searchParams.get('q') || ''));
     if (!result.ok) return sendJson(res, 400, { ok: false, error: result.error });
     return sendJson(res, 200, { ok: true, results: result.results });
+  }
+  // ---------- 项目工作区（对齐桌面「项目」页：登记项目 / 对话时间线 / 派发 / 项目对话） ----------
+  if (req.method === 'GET' && pathname === '/api/workspaces') {
+    try {
+      return sendJson(res, 200, { ok: true, workspaces: workspace.workspaceOverview() });
+    } catch (e: any) {
+      return sendJson(res, 200, { ok: false, error: e?.message || String(e), workspaces: [] });
+    }
+  }
+  if (req.method === 'GET' && pathname === '/api/workspace/detail') {
+    const id = Number(url.searchParams.get('id'));
+    if (!Number.isFinite(id)) return sendJson(res, 400, { ok: false, error: '缺少项目 id' });
+    try {
+      const r = workspace.workspaceDetail(id, {
+        scope: String(url.searchParams.get('scope') || ''),
+        tool: String(url.searchParams.get('tool') || ''),
+        limit: Number(url.searchParams.get('limit')) || 30,
+        offset: Number(url.searchParams.get('offset')) || 0,
+      });
+      if (!r.ok || !r.detail) return sendJson(res, 200, r);
+      const dirs = new Set<string>((r.detail as any).dirs || []);
+      const devSessions = approver.listDevSessions(60)
+        .filter((d: any) => Number(d.projectId) === id || dirs.has(String(d.cwd || '')))
+        .map(devSessionRow);
+      return sendJson(res, 200, { ...r, devSessions });
+    } catch (e: any) {
+      return sendJson(res, 200, { ok: false, error: e?.message || String(e) });
+    }
+  }
+
+  // ---------- 审批中心（对齐桌面待审批 / 飞书审批卡：允许一次 / 本会话允许 / 拒绝） ----------
+  if (req.method === 'GET' && pathname === '/api/approvals') {
+    const includeHistory = url.searchParams.get('history') === '1';
+    return sendJson(res, 200, {
+      ok: true,
+      running: approver.isRunning(),
+      pending: approver.listPending().map(approvalRow),
+      history: includeHistory ? approver.history(30).map(approvalRow) : [],
+    });
+  }
+  if (req.method === 'POST' && pathname === '/api/approvals/decide') {
+    const body = await readBody(req);
+    const id = String(body?.id || '');
+    const decision = String(body?.decision || '');
+    if (!id || !DECISIONS.includes(decision as any)) {
+      return sendJson(res, 400, { ok: false, error: '无效的审批参数' });
+    }
+    const by = 'mobile:' + (authorizedDeviceName(req) || 'h5').slice(0, 20);
+    const r = approver.decide(id, decision, by);
+    return sendJson(res, 200, r.ok ? { ok: true } : { ok: false, error: r.error || '决策失败' });
+  }
+
+  // ---------- 远程开发（Claude Code，对齐飞书 /开发：派任务 / 看进度 / 审批 / 回答 / 续聊 / 回滚） ----------
+  if (req.method === 'GET' && pathname === '/api/dev/sessions') {
+    const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit')) || 30));
+    try {
+      return sendJson(res, 200, { ok: true, sessions: approver.listDevSessions(limit).map(devSessionRow) });
+    } catch (e: any) {
+      return sendJson(res, 200, { ok: false, error: e?.message || String(e), sessions: [] });
+    }
+  }
+  if (req.method === 'GET' && pathname === '/api/dev/session') {
+    try {
+      const detail = devDetailOf(String(url.searchParams.get('id') || ''));
+      if (!detail) return sendJson(res, 404, { ok: false, error: '开发会话不存在' });
+      return sendJson(res, 200, { ok: true, ...detail });
+    } catch (e: any) {
+      return sendJson(res, 200, { ok: false, error: e?.message || String(e) });
+    }
+  }
+  if (req.method === 'POST' && pathname === '/api/dev/start') {
+    const body = await readBody(req);
+    try {
+      const pid = Number(body?.projectId);
+      const prompt = String(body?.prompt || '').trim();
+      if (!Number.isFinite(pid)) return sendJson(res, 400, { ok: false, error: '请选择项目' });
+      if (!prompt) return sendJson(res, 400, { ok: false, error: '请填写任务内容' });
+      const target = workspace.resolveChatProject(pid);
+      if (!target || !target.ok || !target.cwd || !target.workspace) {
+        return sendJson(res, 200, { ok: false, error: (target && target.error) || '该项目没有本机可用的代码目录' });
+      }
+      const permRaw = String(body?.permissionMode || '').trim();
+      const permissionMode = ['acceptEdits', 'default', 'plan'].includes(permRaw) ? permRaw : undefined;
+      const model = String(body?.model || '').trim() || undefined;
+      const title = String(body?.title || '').trim().slice(0, 80) || prompt.replace(/\s+/g, ' ').slice(0, 40);
+      const r = await approver.startDevSession({
+        chatId: MOBILE_DEV_CHAT_ID,
+        chatType: 'mobile',
+        projectId: pid,
+        projectName: target.workspace.name,
+        cwd: target.cwd,
+        title,
+        prompt,
+        permissionMode,
+        model,
+      });
+      return sendJson(res, 200, r.ok ? { ok: true, sessionId: r.sessionId } : { ok: false, error: r.error || '启动失败' });
+    } catch (e: any) {
+      return sendJson(res, 200, { ok: false, error: e?.message || String(e) });
+    }
+  }
+  if (req.method === 'POST' && pathname === '/api/dev/continue') {
+    const body = await readBody(req);
+    const id = String(body?.id || '');
+    const text = String(body?.text || body?.prompt || '').trim();
+    if (!id || !text) return sendJson(res, 400, { ok: false, error: '缺少会话或内容' });
+    const r = await approver.continueDevSession(id, text.slice(0, 6000));
+    return sendJson(res, 200, r.ok ? { ok: true } : { ok: false, error: r.error || '续聊失败' });
+  }
+  if (req.method === 'POST' && pathname === '/api/dev/abort') {
+    const body = await readBody(req);
+    const id = String(body?.id || '');
+    if (!id) return sendJson(res, 400, { ok: false, error: '缺少会话 id' });
+    const r = await approver.abortDevSession(id);
+    return sendJson(res, 200, r.ok ? { ok: true } : { ok: false, error: r.error || '停止失败' });
+  }
+  if (req.method === 'POST' && pathname === '/api/dev/rollback') {
+    const body = await readBody(req);
+    const id = String(body?.id || '');
+    if (!id) return sendJson(res, 400, { ok: false, error: '缺少会话 id' });
+    const r = await approver.rollbackDevSession(id);
+    return sendJson(res, 200, { ok: r.ok, message: r.message || '', error: r.ok ? '' : (r.message || '回滚失败') });
+  }
+  if (req.method === 'GET' && pathname === '/api/dev/interactions') {
+    const sid = String(url.searchParams.get('sessionId') || '');
+    try {
+      const r = approver.listDevInteractions(sid || undefined);
+      return sendJson(res, 200, { ok: true, ...r });
+    } catch (e: any) {
+      return sendJson(res, 200, { ok: false, error: e?.message || String(e), questions: [], plans: [] });
+    }
+  }
+  if (req.method === 'POST' && pathname === '/api/dev/action') {
+    const body = await readBody(req);
+    const value = body?.value && typeof body.value === 'object' ? body.value : null;
+    const act = String(value?.act || '');
+    const allowed = ['dev_q_opt', 'dev_q_done', 'dev_q_skip', 'dev_q_cancel', 'dev_plan_ok', 'dev_plan_no'];
+    if (!value || !allowed.includes(act)) return sendJson(res, 400, { ok: false, error: '无效的操作' });
+    const r = approver.handleDevAction(value, '', 'mobile', 'mobile:h5');
+    const type = r?.toast?.type || 'info';
+    return sendJson(res, 200, { ok: type !== 'error', type, message: r?.toast?.content || '' });
+  }
+
+  // ---------- 工单 / 待办（对齐桌面「事项」页；待办 = 类型「待办」的工单） ----------
+  if (req.method === 'GET' && pathname === '/api/tickets') {
+    const type = String(url.searchParams.get('type') || '').trim();
+    const openOnly = url.searchParams.get('openOnly') === '1' || url.searchParams.get('openOnly') === 'true';
+    const q = String(url.searchParams.get('q') || '').trim().toLowerCase();
+    let rows: any[] = [];
+    try { rows = ticketStore.list({ type: type || undefined, openOnly }); } catch { rows = []; }
+    if (q) {
+      rows = rows.filter((t: any) => ['标题', '内容', '备注', '处理人', '项目', '类型', '来源', '状态']
+        .some((k) => String(t[k] || '').toLowerCase().includes(q)));
+    }
+    return sendJson(res, 200, { ok: true, tickets: rows.map(toTicket).filter(Boolean), meta: ticketSettingsView() });
+  }
+  if (req.method === 'GET' && pathname === '/api/ticket') {
+    const id = Number(url.searchParams.get('id'));
+    if (!Number.isFinite(id)) return sendJson(res, 400, { ok: false, error: '缺少工单 id' });
+    const row = ticketStore.get(id);
+    if (!row) return sendJson(res, 404, { ok: false, error: '工单不存在' });
+    return sendJson(res, 200, {
+      ok: true,
+      ticket: toTicket(row),
+      logs: ticketTracker.listLogs(id),
+      flowNodes: ticketFlow.listFlowNodes(id),
+      meta: ticketSettingsView(),
+    });
+  }
+  if (req.method === 'POST' && pathname === '/api/tickets/create') {
+    const body = await readBody(req);
+    const form = body?.form && typeof body.form === 'object' ? body.form : {};
+    const title = String(form['标题'] || '').trim().slice(0, 200);
+    if (!title) return sendJson(res, 400, { ok: false, error: '标题不能为空' });
+    const meta = ticketSettingsView();
+    const payload: any = {};
+    for (const k of ['标题', '类型', '来源', '项目', '新建人', '处理人', '内容', '备注', '状态', '承诺时间']) {
+      if (form[k] !== undefined && form[k] !== null) payload[k] = String(form[k]);
+    }
+    payload['标题'] = title;
+    if (!payload['类型']) payload['类型'] = meta.typeOptions.find((t: string) => t !== '待办') || meta.typeOptions[0] || '需求';
+    if (!payload['状态']) payload['状态'] = meta.statusOptions[0] || '待处理';
+    if (!payload['来源']) payload['来源'] = '手机端';
+    if (!payload['新建人']) payload['新建人'] = authorizedDeviceName(req) || '手机端';
+    try {
+      const id = ticketStore.create(payload);
+      if (payload['类型'] === '待办') {
+        try { require('../services/tools').appendTodoNote(null, title); } catch { /* 待办落笔记失败不影响建单 */ }
+      }
+      return sendJson(res, 200, { ok: true, id, ticket: toTicket(ticketStore.get(id)) });
+    } catch (e: any) {
+      return sendJson(res, 200, { ok: false, error: e?.message || String(e) });
+    }
+  }
+  if (req.method === 'POST' && pathname === '/api/tickets/update') {
+    const body = await readBody(req);
+    const id = Number(body?.id);
+    if (!Number.isFinite(id)) return sendJson(res, 400, { ok: false, error: '缺少工单 id' });
+    if (!ticketStore.get(id)) return sendJson(res, 404, { ok: false, error: '工单不存在' });
+    const form = body?.form && typeof body.form === 'object' ? body.form : {};
+    const allowed = new Set(['标题', '类型', '来源', '项目', '新建人', '处理人', '内容', '备注', '状态', '承诺时间']);
+    const patch: any = {};
+    for (const [k, v] of Object.entries(form)) {
+      if (allowed.has(k)) patch[k] = v === null || v === undefined ? '' : String(v);
+    }
+    if (patch['标题'] !== undefined) {
+      patch['标题'] = String(patch['标题']).trim().slice(0, 200);
+      if (!patch['标题']) return sendJson(res, 400, { ok: false, error: '标题不能为空' });
+    }
+    try {
+      const ok = ticketStore.update(id, patch);
+      return sendJson(res, 200, ok ? { ok: true, ticket: toTicket(ticketStore.get(id)) } : { ok: false, error: '更新失败' });
+    } catch (e: any) {
+      return sendJson(res, 200, { ok: false, error: e?.message || String(e) });
+    }
+  }
+  if (req.method === 'POST' && pathname === '/api/tickets/remove') {
+    const body = await readBody(req);
+    const id = Number(body?.id);
+    if (!Number.isFinite(id)) return sendJson(res, 400, { ok: false, error: '缺少工单 id' });
+    if (!ticketStore.get(id)) return sendJson(res, 404, { ok: false, error: '工单不存在' });
+    const ok = ticketStore.remove(id);
+    return sendJson(res, 200, ok ? { ok: true } : { ok: false, error: '删除失败' });
+  }
+  if (req.method === 'POST' && pathname === '/api/tickets/log') {
+    const body = await readBody(req);
+    const id = Number(body?.id ?? body?.recordId);
+    const note = String(body?.note || '').trim().slice(0, 2000);
+    if (!Number.isFinite(id) || !note) return sendJson(res, 400, { ok: false, error: '缺少工单或记录内容' });
+    if (!ticketStore.get(id)) return sendJson(res, 404, { ok: false, error: '工单不存在' });
+    const ok = ticketTracker.addManualLog(id, note);
+    return sendJson(res, 200, ok ? { ok: true } : { ok: false, error: '添加失败' });
+  }
+
+  // ---------- 提醒（对齐桌面「事项 → 提醒」） ----------
+  if (req.method === 'GET' && pathname === '/api/reminders') {
+    try { return sendJson(res, 200, { ok: true, reminders: db.reminder.list().map(toReminder) }); }
+    catch (e: any) { return sendJson(res, 200, { ok: false, error: e?.message || String(e), reminders: [] }); }
+  }
+  if (req.method === 'POST' && pathname === '/api/reminders/toggle') {
+    const body = await readBody(req);
+    const id = String(body?.id || '');
+    if (!id || !db.reminder.get(id)) return sendJson(res, 404, { ok: false, error: '提醒不存在' });
+    const enabled = !!body?.enabled;
+    db.reminder.setEnabled(id, enabled);
+    try { scheduler.reload(); } catch { /* 调度器未启动时忽略 */ }
+    return sendJson(res, 200, { ok: true, reminder: toReminder(db.reminder.get(id)) });
+  }
+  if (req.method === 'POST' && pathname === '/api/reminders/save') {
+    const body = await readBody(req);
+    const data = body?.reminder && typeof body.reminder === 'object' ? body.reminder : {};
+    const name = String(data.name || '').trim().slice(0, 100);
+    if (!name) return sendJson(res, 400, { ok: false, error: '请填写提醒名称' });
+    const typeRaw = String(data.type || 'once');
+    const type = ['once', 'daily', 'weekly', 'monthly', 'quarterly', 'yearly'].includes(typeRaw) ? typeRaw : 'once';
+    const timeRaw = String(data.time || '09:00');
+    const payload: any = {
+      name,
+      message: String(data.message || '').slice(0, 500),
+      type,
+      time: /^\d{2}:\d{2}$/.test(timeRaw) ? timeRaw : '09:00',
+      date: String(data.date || ''),
+      day_of_week: Math.min(7, Math.max(1, Number(data.day_of_week) || 1)),
+      day_of_month: Math.min(31, Math.max(1, Number(data.day_of_month) || 1)),
+      month_day: String(data.month_day || '1-1'),
+      notify_feishu: data.notify_feishu === undefined ? false : !!data.notify_feishu,
+      enabled: data.enabled === undefined ? true : !!data.enabled,
+    };
+    const id = data.id ? String(data.id) : '';
+    try {
+      if (id) {
+        if (!db.reminder.get(id)) return sendJson(res, 404, { ok: false, error: '提醒不存在' });
+        db.reminder.update(id, payload);
+        try { scheduler.reload(); } catch { /* ignore */ }
+        return sendJson(res, 200, { ok: true, reminder: toReminder(db.reminder.get(id)) });
+      }
+      const r = db.reminder.add(payload);
+      const rem = db.reminder.get(r.id);
+      try { if (rem && rem.enabled) scheduler.addReminder(rem); } catch { /* ignore */ }
+      return sendJson(res, 200, { ok: true, reminder: toReminder(rem) });
+    } catch (e: any) {
+      return sendJson(res, 200, { ok: false, error: e?.message || String(e) });
+    }
+  }
+  if (req.method === 'POST' && pathname === '/api/reminders/remove') {
+    const body = await readBody(req);
+    const id = String(body?.id || '');
+    if (!id) return sendJson(res, 400, { ok: false, error: '缺少提醒 id' });
+    db.reminder.remove(id);
+    try { scheduler.removeReminder(id); } catch { /* ignore */ }
+    return sendJson(res, 200, { ok: true });
+  }
+
+  // ---------- 知识库统计（对齐桌面「知识库 → 概览」：雷达仪表盘 + 近14天活跃 + 断点续接 + 笔记库用量） ----------
+  if (req.method === 'GET' && pathname === '/api/knowledge/stats') {
+    try {
+      return sendJson(res, 200, buildKnowledgeStats());
+    } catch (e: any) {
+      return sendJson(res, 200, { ok: false, error: e?.message || String(e) });
+    }
+  }
+
+  // ---------- 速查（对齐桌面首页速查：意图解析 → 范围检索 → 本地结果 + AI 总结） ----------
+  if ((req.method === 'GET' || req.method === 'POST') && pathname === '/api/knowledge/search') {
+    const body = req.method === 'POST' ? await readBody(req) : {};
+    const q = req.method === 'GET' ? String(url.searchParams.get('q') || '') : String(body?.q || '');
+    let opts: any = body?.opts;
+    if (req.method === 'GET' && url.searchParams.get('opts')) {
+      try { opts = JSON.parse(String(url.searchParams.get('opts'))); } catch { opts = undefined; }
+    }
+    try {
+      const r = knowledgeSearch(q, sanitizeQueryOverride(opts));
+      return sendJson(res, 200, {
+        ...r,
+        sessions: (r.sessions || []).slice(0, 40),
+        rounds: (r.rounds || []).slice(0, 40),
+        projects: (r.projects || []).slice(0, 60),
+      });
+    } catch (e: any) {
+      return sendJson(res, 200, {
+        ok: false, error: e?.message || String(e), intent: null, projects: [],
+        total: { sessions: 0, withSummary: 0, rounds: 0 }, notes: [], sessions: [], rounds: [],
+      });
+    }
   }
   if (req.method === 'GET' && pathname === '/api/sessions') {
     // 移动端分页：?limit=&offset=；多取一条判断 hasMore，不带 limit 时保持旧行为返回全部

@@ -82,6 +82,14 @@ function quickWindowSec(): number {
 /** DSH 桌面端默认安装路径（可被 config.dshPath 覆盖） */
 const DEFAULT_DSH_PATH = 'C:/Users/ASUS/AppData/Local/Programs/DeepSeek Harness/resources/runtime/cli/bin/dsh.cmd';
 
+/**
+ * 移动端 H5 发起的远程开发会话使用虚拟 chatId（mobile / mobile:*），不是真实飞书聊天：
+ * 不往飞书发进度卡/结果卡，提问与计划审批改由手机端 H5 直接回答。
+ */
+function isMobileChannel(chatId: string): boolean {
+  return /^mobile(?:[:#_-]|$)/i.test(String(chatId || '').trim());
+}
+
 function approvalDataDir(): string {
   return path.join(os.homedir(), '.qihang-ai-desktop', 'approval');
 }
@@ -172,6 +180,7 @@ class ApproverService {
     sessionId: string;
     chatId: string;
     cardId: string;
+    plan: string;
     resolve: (d: Decision) => void;
   }>();
   private powerBlockId: number | null = null;
@@ -1034,6 +1043,40 @@ class ApproverService {
     return devStore.listDevSessions(limit);
   }
 
+  getDevSessionRecord(sessionId: string): DevSessionRecord | null {
+    return devStore.getDevSession(String(sessionId || ''));
+  }
+
+  /** 当前回合开始时间（毫秒）；不在执行中返回 null（手机端显示已用时间用） */
+  devTurnStartedAt(sessionId: string): number | null {
+    return this.devTurnStart.get(String(sessionId || '')) || null;
+  }
+
+  /** 待用户回答的交互（AskUserQuestion 选项 / ExitPlanMode 计划审批）：手机端 H5 直接渲染 */
+  listDevInteractions(sessionId?: string): {
+    questions: Array<{ qid: string; sessionId: string; questions: DevQuestionItem[]; selected: Record<number, string[]> }>;
+    plans: Array<{ pid: string; sessionId: string; plan: string }>;
+  } {
+    const sid = String(sessionId || '');
+    const questions: Array<{ qid: string; sessionId: string; questions: DevQuestionItem[]; selected: Record<number, string[]> }> = [];
+    for (const [qid, st] of this.devQuestions) {
+      if (sid && st.sessionId !== sid) continue;
+      questions.push({ qid, sessionId: st.sessionId, questions: st.questions, selected: st.selected });
+    }
+    const plans: Array<{ pid: string; sessionId: string; plan: string }> = [];
+    for (const [pid, st] of this.devPlans) {
+      if (sid && st.sessionId !== sid) continue;
+      plans.push({ pid, sessionId: st.sessionId, plan: st.plan || '' });
+    }
+    return { questions, plans };
+  }
+
+  private emitEvent(e: any): void {
+    for (const fn of this.eventSubs) {
+      try { fn(e); } catch { /* 单个订阅者失败不影响其它订阅者 */ }
+    }
+  }
+
   clearDevActive(chatId: string): void {
     devStore.clearActiveDevSession(String(chatId || ''));
   }
@@ -1149,10 +1192,13 @@ class ApproverService {
       this.devPhase.set(rec.id, 'running');
       this.armPowerBlocker();
       try {
-        const msgId = await feishu.sendCardToChat(chatId, buildDevProgressCard(rec, progressViewOf([], 'running', rec.id, 0)));
-        if (msgId) {
-          rec.progressCardId = msgId;
-          devStore.updateDevSession(rec.id, { progressCardId: msgId });
+        // 手机端 H5 会话没有飞书聊天：进度由手机端轮询/事件查看，不发飞书进度卡
+        if (!isMobileChannel(chatId) && feishu.isRunning()) {
+          const msgId = await feishu.sendCardToChat(chatId, buildDevProgressCard(rec, progressViewOf([], 'running', rec.id, 0)));
+          if (msgId) {
+            rec.progressCardId = msgId;
+            devStore.updateDevSession(rec.id, { progressCardId: msgId });
+          }
         }
       } catch (e: any) {
         logger.warn('[Approver] 发送开发进度卡失败: %s', e?.message || e);
@@ -1196,7 +1242,7 @@ class ApproverService {
       this.devTurnStart.set(id, Date.now());
       this.devPhase.set(id, 'running');
       this.armPowerBlocker();
-      if (rec.progressCardId) {
+      if (rec.progressCardId && !isMobileChannel(chatId)) {
         // 同一张进度卡从结果态切回进行中
         void feishu.patchCard(rec.progressCardId, buildDevProgressCard(rec, progressViewOf(this.manager.transcript(id), 'running', id, 0))).catch(() => {});
       }
@@ -1241,6 +1287,8 @@ class ApproverService {
       hasCheckpoint: !!cur.checkpoint && cur.checkpoint.isGit,
       followup: task.startsWith('追问'),
     });
+    // 手机端 H5 会话没有飞书聊天：结果由手机端会话详情页展示
+    if (!isMobileChannel(cur.chatId)) {
     try {
       // 结果一律作为新消息发到聊天底部：进度卡后面往往堆了多张审批卡，
       // 原位 patch 进度卡用户翻不到，也不会产生新消息提醒。
@@ -1260,6 +1308,7 @@ class ApproverService {
       }
     } catch (e: any) {
       logger.warn('[Approver] 发送开发结果卡失败: %s', e?.message || e);
+    }
     }
     const dirName = (cur.cwd || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() || cur.cwd || '?';
     notify(`${ok ? '✅ 开发任务完成' : '❌ 开发任务失败'} · ${dirName}`, cur.title || 'Claude Code 开发任务');
@@ -1306,7 +1355,9 @@ class ApproverService {
         description: String(o?.description || ''),
       })),
     })).filter((q) => q.question && q.options.length);
-    if (!questions.length || !chatId || !feishu.isRunning()) return null;
+    // 手机端 H5 会话（chatId = mobile）没有飞书聊天：照样挂起交互，由手机端直接回答
+    const useFeishu = !!chatId && !isMobileChannel(chatId) && feishu.isRunning();
+    if (!questions.length || !chatId || (!useFeishu && !isMobileChannel(chatId))) return null;
     const qid = `dq-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     let resolveFn!: (answers: Record<string, string> | null) => void;
     const promise = new Promise<Record<string, string> | null>((resolve) => { resolveFn = resolve; });
@@ -1320,10 +1371,13 @@ class ApproverService {
     };
     this.devQuestions.set(qid, state);
     this.setDevPhase(input.sessionId, 'waiting_answer');
-    try {
-      state.cardId = (await feishu.sendCardToChat(chatId, buildDevQuestionCard(qid, questions, {}))) || '';
-    } catch (e: any) {
-      logger.warn('[Approver] 发送提问卡失败: %s', e?.message || e);
+    this.emitEvent({ type: 'dev.question', qid, sessionId: input.sessionId, questions });
+    if (useFeishu) {
+      try {
+        state.cardId = (await feishu.sendCardToChat(chatId, buildDevQuestionCard(qid, questions, {}))) || '';
+      } catch (e: any) {
+        logger.warn('[Approver] 发送提问卡失败: %s', e?.message || e);
+      }
     }
     return promise;
   }
@@ -1331,17 +1385,22 @@ class ApproverService {
   private async requestDevPlanApproval(input: { sessionId: string; cwd: string; plan: string; toolUseID: string }): Promise<Decision> {
     const rec = devStore.getDevSession(input.sessionId);
     const chatId = rec?.chatId || appConfig.getConfig('feishuChatId') || '';
-    if (!chatId || !feishu.isRunning()) return 'deny';
+    // 手机端 H5 会话（chatId = mobile）没有飞书聊天：照样挂起，由手机端直接批准/拒绝
+    const useFeishu = !!chatId && !isMobileChannel(chatId) && feishu.isRunning();
+    if (!chatId || (!useFeishu && !isMobileChannel(chatId))) return 'deny';
     const pid = `dp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     let resolveFn!: (d: Decision) => void;
     const promise = new Promise<Decision>((resolve) => { resolveFn = resolve; });
-    const state = { sessionId: input.sessionId, chatId, cardId: '', resolve: resolveFn };
+    const state = { sessionId: input.sessionId, chatId, cardId: '', plan: input.plan || '', resolve: resolveFn };
     this.devPlans.set(pid, state);
     this.setDevPhase(input.sessionId, 'waiting_answer');
-    try {
-      state.cardId = (await feishu.sendCardToChat(chatId, buildDevPlanCard(pid, input.plan))) || '';
-    } catch (e: any) {
-      logger.warn('[Approver] 发送计划卡失败: %s', e?.message || e);
+    this.emitEvent({ type: 'dev.plan', pid, sessionId: input.sessionId, plan: input.plan || '' });
+    if (useFeishu) {
+      try {
+        state.cardId = (await feishu.sendCardToChat(chatId, buildDevPlanCard(pid, input.plan))) || '';
+      } catch (e: any) {
+        logger.warn('[Approver] 发送计划卡失败: %s', e?.message || e);
+      }
     }
     return promise;
   }
@@ -1353,12 +1412,14 @@ class ApproverService {
       st.resolve(null);
       this.devQuestions.delete(qid);
       if (st.cardId) void feishu.patchCard(st.cardId, buildDevQuestionCard(qid, st.questions, st.selected, true)).catch(() => {});
+      this.emitEvent({ type: 'dev.interaction.done', kind: 'question', id: qid, sessionId });
     }
     for (const [pid, st] of [...this.devPlans]) {
       if (st.sessionId !== sessionId) continue;
       st.resolve('deny');
       this.devPlans.delete(pid);
       if (st.cardId) void feishu.patchCard(st.cardId, buildDevPlanCard(pid, '', 'deny')).catch(() => {});
+      this.emitEvent({ type: 'dev.interaction.done', kind: 'plan', id: pid, sessionId });
     }
   }
 
@@ -1387,6 +1448,7 @@ class ApproverService {
     void this.patchQuestionCard(qid, true);
     this.devQuestions.delete(qid);
     if (this.devTurnStart.has(sessionId)) this.setDevPhase(sessionId, 'running');
+    this.emitEvent({ type: 'dev.interaction.done', kind: 'question', id: qid, sessionId });
     return true;
   }
 
@@ -1484,6 +1546,7 @@ class ApproverService {
           if (st.cardId) void feishu.patchCard(st.cardId, buildDevQuestionCard(qid, st.questions, st.selected, true)).catch(() => {});
           this.devQuestions.delete(qid);
           if (this.devTurnStart.has(st.sessionId)) this.setDevPhase(st.sessionId, 'running');
+          this.emitEvent({ type: 'dev.interaction.done', kind: 'question', id: qid, sessionId: st.sessionId });
           return toast('info', '已取消提问，Claude 会按自己的判断继续');
         }
         case 'dev_plan_ok':
@@ -1496,6 +1559,7 @@ class ApproverService {
           this.devPlans.delete(pid);
           if (st.cardId) void feishu.patchCard(st.cardId, buildDevPlanCard(pid, '', allow ? 'allow' : 'deny')).catch(() => {});
           if (this.devTurnStart.has(st.sessionId)) this.setDevPhase(st.sessionId, 'running');
+          this.emitEvent({ type: 'dev.interaction.done', kind: 'plan', id: pid, sessionId: st.sessionId });
           return toast(allow ? 'success' : 'info', allow ? '已批准计划，开始执行' : '未批准，Claude 会继续完善计划');
         }
       }

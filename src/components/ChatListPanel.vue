@@ -6,17 +6,17 @@
 <template>
   <div class="clp" :class="{ folded }">
     <template v-if="!folded">
-      <!-- 快捷新建任务 -->
+      <!-- 快捷新建对话 -->
       <button class="new-chat" type="button" @click="quickNewChat()">
         <AppIcon name="plus" :size="14" />
-        <span>新建任务</span>
+        <span>新建对话</span>
         <span class="kbd">Ctrl+N</span>
       </button>
 
-      <!-- 任务列表区头 -->
+      <!-- 对话列表区头 -->
       <div class="sec-head">
-        <span class="sec-title">任务列表</span>
-        <button class="sec-ic" :title="searchOpen ? '关闭搜索' : '搜索任务'" @click="toggleSearch">
+        <span class="sec-title">对话列表</span>
+        <button class="sec-ic" :title="searchOpen ? '关闭搜索' : '搜索对话'" @click="toggleSearch">
           <AppIcon :name="searchOpen ? 'x' : 'search'" :size="13" />
         </button>
         <button class="sec-ic" title="收起面板" @click="toggleFold">
@@ -24,29 +24,29 @@
         </button>
       </div>
       <div v-if="searchOpen" class="search-box">
-        <input v-model="keyword" type="text" placeholder="搜索任务标题…" />
+        <input v-model="keyword" type="text" placeholder="搜索对话标题…" />
       </div>
 
-      <!-- 任务列表（单笔记库：不再按项目分组，扁平按最近活跃排序） -->
+      <!-- 对话列表（统一收件箱：笔记库对话 / 项目对话 / 飞书 / 手机，扁平按最近活跃排序） -->
       <div class="tree">
         <div
           v-for="s in filteredSessions"
           :key="sid(s)"
           class="leaf"
           :class="{ cur: sid(s) === currentSid }"
-          :title="s.title || '新任务'"
+          :title="s.title || '新对话'"
           @click="openSession(s)"
         >
           <AppIcon name="message-square" :size="13" class="l-ic" />
           <span v-if="s.source === 'feishu'" class="fs-badge" title="来自飞书">飞书</span>
           <span v-else-if="s.source === 'mobile'" class="fs-badge" title="来自移动端">手机</span>
-          <span v-if="s.mode === 'project'" class="fs-badge" title="项目对话（在工作区代码目录里运行）">项目</span>
+          <span v-if="s.mode === 'project'" class="fs-badge" title="项目对话（只读查项目历史与线索，在工作区代码目录里运行）">项目</span>
           <span v-if="taskOf(s)" class="task-badge" :title="taskTip(s)">⏱ 自动</span>
-          <span class="nm">{{ s.title || '新任务' }}</span>
+          <span class="nm">{{ s.title || '新对话' }}</span>
           <span class="tm">{{ fmtRelTime(s) }}</span>
-          <button class="leaf-del" title="删除任务" @click.stop="removeSession(s)">×</button>
+          <button class="leaf-del" title="删除对话" @click.stop="removeSession(s)">×</button>
         </div>
-        <div v-if="!filteredSessions.length" class="tree-empty">{{ searchOpen ? '无匹配任务' : '还没有任务' }}</div>
+        <div v-if="!filteredSessions.length" class="tree-empty">{{ searchOpen ? '无匹配对话' : '还没有对话' }}</div>
       </div>
     </template>
     <button v-else class="unfold" title="展开对话列表" @click="toggleFold">
@@ -130,7 +130,7 @@ async function openSession(s: any) {
 async function removeSession(s: any) {
   const id = sid(s);
   const boundTask = taskOf(s);
-  if (!confirm(boundTask ? '该任务绑定了自动任务，删除会同时移除自动任务，确定删除？' : '确定删除此任务？')) return;
+  if (!confirm(boundTask ? '该对话绑定了自动任务，删除会同时移除自动任务，确定删除？' : '确定删除此对话？')) return;
   try {
     await API.chat.deleteSession(id);
     if (boundTask) { try { await API.task.remove(boundTask.id, true); } catch {} }
@@ -168,7 +168,7 @@ async function loadChatTree() {
       API.chat.getSessionsBySource('feishu'),
       API.chat.getSessionsBySource('mobile'),
     ]);
-    // 统一收件箱：UI（含任务会话）+ 飞书 + 移动端全部展示，任务会话排在列表里可继续对话
+    // 统一收件箱：UI（含项目对话与自动任务会话）+ 飞书 + 移动端全部展示，项目对话排在列表里可继续对话
     sessions.value = [...(ui || []), ...(feishu || []), ...(mobile || [])];
   } catch { sessions.value = []; }
 }

@@ -340,6 +340,12 @@
   /* 消息内图片 */
   .msg-images { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
   .msg-images img { max-width: 140px; max-height: 140px; border-radius: 8px; object-fit: cover; display: block; }
+  /* 项目对话参考的历史记录 */
+  .msg-refs { margin-top: 8px; border-top: 1px solid #f1f5f9; padding-top: 6px; display: flex; flex-direction: column; gap: 4px; }
+  .msg-refs-title { font-size: 11px; color: #9ca3af; }
+  .msg-ref { display: flex; align-items: center; gap: 6px; border: 0; background: #f8fafc; border-radius: 8px; padding: 5px 8px; text-align: left; font-family: inherit; }
+  .msg-ref .ref-src { font-size: 10px; background: #eff6ff; color: #2563eb; border-radius: 5px; padding: 1px 5px; flex-shrink: 0; }
+  .msg-ref .ref-title { font-size: 12px; color: #475569; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   /* Markdown 消息排版（仅助手消息 content 使用） */
   .content.md p { margin: 0 0 8px; }
@@ -412,6 +418,22 @@
   .model-item .check { margin-left: auto; color: #2563eb; font-weight: 700; visibility: hidden; }
   .model-item.current .check { visibility: visible; }
 
+  /* 新建对话页底部选择弹层（上下文 / 模型） */
+  .pick-list { max-height: 56vh; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+  .pick-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 4px; border: 0; border-bottom: 1px solid #f1f5f9; background: transparent; font: inherit; text-align: left; }
+  .pick-item:last-child { border-bottom: 0; }
+  .pick-item:active { background: #f8fafc; }
+  .pick-ico { width: 34px; height: 34px; border-radius: 10px; background: #eff6ff; color: #2563eb; display: flex; align-items: center; justify-content: center; font-size: 16px; flex-shrink: 0; }
+  .pick-ico.warm { background: #fff7ed; color: #c2410c; }
+  .pick-main { flex: 1; min-width: 0; display: block; }
+  .pick-name { display: block; font-size: 14px; font-weight: 600; color: #111827; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pick-desc { display: block; font-size: 11.5px; color: #94a3b8; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pick-check { color: #2563eb; font-weight: 700; font-size: 15px; flex-shrink: 0; }
+  .pick-item.current .pick-name { color: #1d4ed8; }
+  .pick-cap { font-size: 11.5px; font-weight: 600; color: #94a3b8; padding: 12px 4px 2px; }
+  .pick-foot { font-size: 11px; color: #9ca3af; padding: 8px 4px 0; line-height: 1.55; }
+  .pick-empty { padding: 14px 4px; font-size: 12.5px; color: #9ca3af; line-height: 1.6; }
+
   .toast {
     position: fixed; left: 50%; bottom: calc(96px + env(safe-area-inset-bottom));
     transform: translateX(-50%); background: rgba(15, 23, 42, .85); color: #fff;
@@ -434,13 +456,17 @@
   }
   .nc-card:focus-within { border-color: #2563eb; }
   .nc-top { padding: 10px 12px 0; display: flex; align-items: center; gap: 4px; }
-  .nc-pick-wrap { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: #6b7280; }
-  .nc-pick {
-    appearance: none; -webkit-appearance: none; border: 0; background: transparent;
-    font: inherit; font-size: 12.5px; font-weight: 500; color: #6b7280;
-    outline: none; max-width: 240px; cursor: pointer;
+  .nc-pill {
+    display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 46%;
+    height: 30px; padding: 0 9px; border: 1px solid #e5e7eb; border-radius: 9px;
+    background: #f8fafc; color: #475569; font: inherit; font-size: 12.5px; font-weight: 500;
+    transition: background .15s, border-color .15s;
   }
-  .nc-pick:focus { color: #111827; }
+  .nc-pill:active { background: #eef2f7; }
+  .nc-pill.set { background: #eff6ff; border-color: #bfdbfe; color: #1d4ed8; }
+  .nc-pill-ico { font-size: 12px; flex-shrink: 0; }
+  .nc-pill-tx { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .nc-caret { font-size: 10px; color: #94a3b8; flex-shrink: 0; margin-left: 1px; }
   .nc-textarea {
     width: 100%; border: 0; outline: none; resize: none; background: transparent;
     font: inherit; font-size: 15px; line-height: 1.7; color: #111827;
@@ -540,6 +566,321 @@
     writing-mode: vertical-rl; cursor: pointer;
   }
   .notes-handle.show { display: flex; }
+
+  /* ===== 2.0 新增：通用布局 / 项目 / 远程开发 / 事项 / 审批 / 速查 ===== */
+  .scroll-body {
+    flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch;
+    padding: 12px 14px calc(var(--tab-h) + env(safe-area-inset-bottom) + 18px);
+    background: #f3f4f6;
+  }
+  .scroll-body.no-tab { padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
+  .seg { display: flex; gap: 6px; padding: 10px 14px 4px; background: #fff; flex-shrink: 0; overflow-x: auto; scrollbar-width: none; }
+  .seg::-webkit-scrollbar { display: none; }
+  .seg-btn {
+    flex: 1; min-width: 64px; height: 34px; border: 0; border-radius: 10px; background: #f1f5f9;
+    color: #475569; font-size: 13px; font-weight: 600; font-family: inherit; white-space: nowrap; padding: 0 10px;
+  }
+  .seg-btn.active { background: #2563eb; color: #fff; }
+  .pane-tabs { display: flex; background: #fff; border-bottom: 1px solid #e5e7eb; flex-shrink: 0; }
+  .pane-tab {
+    flex: 1; height: 42px; border: 0; background: transparent; color: #6b7280;
+    font-size: 13.5px; font-weight: 600; font-family: inherit; position: relative;
+  }
+  .pane-tab.active { color: #2563eb; }
+  .pane-tab.active::after { content: ''; position: absolute; left: 25%; right: 25%; bottom: 0; height: 2px; background: #2563eb; border-radius: 2px; }
+  .pane-tab .tab-count { font-size: 11px; color: #9ca3af; font-weight: 400; margin-left: 3px; }
+
+  .card { background: #fff; border-radius: 14px; padding: 12px; box-shadow: 0 2px 10px rgba(15, 23, 42, .06); margin-bottom: 10px; }
+  .card.click { cursor: pointer; }
+  .card.click:active { background: #f8fafc; }
+  .badge { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; padding: 2px 7px; border-radius: 6px; background: #f1f5f9; color: #475569; white-space: nowrap; }
+  .badge.blue { background: #eff6ff; color: #2563eb; }
+  .badge.green { background: #ecfdf5; color: #059669; }
+  .badge.amber { background: #fffbeb; color: #b45309; }
+  .badge.red { background: #fef2f2; color: #dc2626; }
+  .badge.gray { background: #f3f4f6; color: #6b7280; }
+  .badge.purple { background: #f5f3ff; color: #7c3aed; }
+  .row-gap { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .muted { color: #9ca3af; font-size: 12px; }
+  .mt6 { margin-top: 6px; }
+  .mt10 { margin-top: 10px; }
+  .btn-primary-sm {
+    height: 36px; padding: 0 14px; border: 0; border-radius: 10px; background: #2563eb; color: #fff;
+    font-size: 13.5px; font-weight: 600; font-family: inherit;
+  }
+  .btn-primary-sm:disabled { opacity: .45; }
+  .btn-ghost-sm {
+    height: 36px; padding: 0 12px; border: 1px solid #d1d5db; border-radius: 10px; background: #fff; color: #374151;
+    font-size: 13px; font-family: inherit;
+  }
+  .btn-ghost-sm:active { background: #f8fafc; }
+  .btn-danger-sm {
+    height: 36px; padding: 0 12px; border: 0; border-radius: 10px; background: #fee2e2; color: #dc2626;
+    font-size: 13px; font-weight: 600; font-family: inherit;
+  }
+  .sec-title { font-size: 13px; font-weight: 600; color: #374151; margin: 14px 2px 8px; display: flex; align-items: center; gap: 6px; }
+  .sec-title em { font-style: normal; font-weight: 400; font-size: 11.5px; color: #9ca3af; }
+  .sec-title .more { margin-left: auto; color: #2563eb; font-size: 13px; font-weight: 500; }
+
+  /* 首页快捷入口 */
+  .home-quick { display: flex; gap: 8px; margin: 0 0 12px; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+  .home-quick::-webkit-scrollbar { display: none; }
+  .quick-chip {
+    flex-shrink: 0; display: inline-flex; align-items: center; gap: 5px; height: 34px; padding: 0 12px;
+    border: 1px solid #e5e7eb; border-radius: 17px; background: #fff; color: #334155; font-size: 12.5px; font-family: inherit;
+    box-shadow: 0 1px 4px rgba(15, 23, 42, .04);
+  }
+  .quick-chip:active { background: #f1f5f9; }
+  .home-search {
+    display: flex; align-items: center; gap: 8px; background: #fff; border: 1px solid #e5e7eb; border-radius: 12px;
+    padding: 10px 12px; margin-bottom: 10px; color: #94a3b8; font-size: 13.5px; box-shadow: 0 2px 10px rgba(15,23,42,.04);
+  }
+  .qc-badge {
+    min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: #dc2626; color: #fff;
+    font-size: 10px; line-height: 16px; text-align: center; font-weight: 600;
+  }
+
+  /* 项目工作区列表 / 详情 */
+  .pj-card { background: #fff; border-radius: 14px; padding: 13px 14px; box-shadow: 0 2px 10px rgba(15, 23, 42, .06); margin-bottom: 10px; }
+  .pj-card:active { background: #f8fafc; }
+  .pj-head-row { display: flex; align-items: center; gap: 6px; }
+  .pj-name { font-size: 15px; font-weight: 600; color: #111827; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pj-dirs { font-size: 11.5px; color: #6b7280; margin-top: 4px; line-height: 1.5; word-break: break-all; }
+  .pj-desc { font-size: 12.5px; color: #6b7280; margin-top: 4px; }
+  .pj-stats { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .pj-last { font-size: 12px; color: #64748b; margin-top: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pj-detail-head { background: #fff; border-radius: 14px; padding: 14px; box-shadow: 0 2px 10px rgba(15,23,42,.06); margin-bottom: 10px; }
+  .pj-actions { display: flex; gap: 8px; margin-top: 12px; }
+  .pj-actions button { flex: 1; }
+  .ws-row {
+    display: flex; align-items: center; gap: 10px; padding: 11px 0; border-bottom: 1px solid #f1f5f9;
+  }
+  .ws-row:last-child { border-bottom: 0; }
+  .ws-row .wr-main { flex: 1; min-width: 0; }
+  .ws-row .wr-title { font-size: 13.5px; color: #111827; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ws-row .wr-sub { font-size: 11.5px; color: #9ca3af; margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ws-row .wr-time { font-size: 11px; color: #9ca3af; flex-shrink: 0; }
+
+  /* 远程开发（Claude Code） */
+  .dev-card { background: #fff; border-radius: 14px; padding: 12px 14px; box-shadow: 0 2px 10px rgba(15, 23, 42, .06); margin-bottom: 10px; }
+  .dev-card:active { background: #f8fafc; }
+  .dev-card-head { display: flex; align-items: center; gap: 6px; }
+  .dev-title { font-size: 14px; font-weight: 600; color: #111827; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dev-sub { font-size: 11.5px; color: #6b7280; margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dev-head-card { background: #fff; border-radius: 14px; padding: 14px; box-shadow: 0 2px 10px rgba(15,23,42,.06); margin-bottom: 10px; }
+  .dev-head-title { font-size: 16px; font-weight: 600; color: #111827; word-break: break-word; }
+  .dev-meta-grid { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; font-size: 12px; color: #6b7280; margin-top: 10px; }
+  .dev-meta-grid b { color: #9ca3af; font-weight: 500; }
+  .dev-meta-grid span { word-break: break-all; color: #374151; }
+  .dev-progress-card { background: #fff; border-radius: 14px; padding: 12px 14px; box-shadow: 0 2px 10px rgba(15,23,42,.06); margin-bottom: 10px; }
+  .dev-progress-line { font-size: 12.5px; color: #475569; line-height: 1.6; word-break: break-word; }
+  .dev-transcript { background: #fff; border-radius: 14px; padding: 4px 14px; box-shadow: 0 2px 10px rgba(15,23,42,.06); margin-bottom: 10px; }
+  .tr-entry { padding: 10px 0; border-bottom: 1px solid #f1f5f9; font-size: 13.5px; line-height: 1.65; color: #111827; word-break: break-word; }
+  .tr-entry:last-child { border-bottom: 0; }
+  .tr-entry .content.md p:first-child { margin-top: 0; }
+  .tr-entry.kind-system { font-size: 12px; color: #94a3b8; }
+  .tr-think summary { font-size: 12px; color: #94a3b8; cursor: pointer; }
+  .tr-think-body { font-size: 12px; color: #6b7280; white-space: pre-wrap; margin-top: 4px; background: #f8fafc; border-radius: 8px; padding: 8px 10px; max-height: 220px; overflow-y: auto; }
+  .tr-tool { border: 1px solid #e5e7eb; border-radius: 10px; padding: 8px 10px; background: #f8fafc; }
+  .tr-tool-head { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; color: #334155; }
+  .tr-tool-status { font-size: 11px; font-weight: 500; }
+  .tr-tool-status.running { color: #d97706; }
+  .tr-tool-status.done { color: #16a34a; }
+  .tr-tool-status.error { color: #dc2626; }
+  .tr-tool pre { margin: 6px 0 0; font-size: 11.5px; white-space: pre-wrap; word-break: break-all; color: #475569; max-height: 160px; overflow-y: auto; background: #fff; border: 1px solid #eef1f5; border-radius: 6px; padding: 6px 8px; }
+  .dev-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+  .dev-composer {
+    display: flex; gap: 8px; align-items: flex-end; padding: 10px 12px;
+    padding-bottom: calc(10px + env(safe-area-inset-bottom));
+    background: #fff; border-top: 1px solid #e5e7eb; flex-shrink: 0;
+  }
+  .dev-composer textarea {
+    flex: 1; resize: none; border: 1px solid #d1d5db; border-radius: 10px; padding: 9px 11px;
+    font-size: 14px; line-height: 1.4; max-height: 110px; min-height: 40px; outline: none; font-family: inherit;
+  }
+  .dev-composer textarea:focus { border-color: #2563eb; }
+  .dev-composer .send { width: 60px; height: 40px; border: 0; border-radius: 10px; background: #2563eb; color: #fff; font-size: 14px; font-weight: 600; }
+  .dev-composer .send:disabled { background: #93c5fd; }
+
+  /* 审批 / 提问 / 计划卡片 */
+  .approval-card { background: #fff; border-radius: 14px; padding: 12px 14px; box-shadow: 0 2px 10px rgba(15,23,42,.06); margin-bottom: 10px; border-left: 4px solid #f59e0b; }
+  .approval-card .ap-tool { font-size: 14px; font-weight: 600; color: #111827; }
+  .approval-card .ap-meta { font-size: 11.5px; color: #9ca3af; margin-top: 3px; }
+  .approval-card .ap-summary { font-size: 13px; color: #334155; margin-top: 8px; word-break: break-word; line-height: 1.55; }
+  .approval-card pre.ap-detail {
+    margin: 8px 0 0; background: #f8fafc; border: 1px solid #e5e7eb; border-radius: 8px; padding: 8px 10px;
+    font-size: 11.5px; line-height: 1.5; white-space: pre-wrap; word-break: break-all; max-height: 220px; overflow-y: auto; color: #475569;
+  }
+  .ap-actions { display: flex; gap: 8px; margin-top: 10px; }
+  .ap-actions button { flex: 1; height: 38px; border-radius: 10px; border: 0; font-size: 13px; font-weight: 600; font-family: inherit; }
+  .ap-allow { background: #dcfce7; color: #15803d; }
+  .ap-session { background: #dbeafe; color: #1d4ed8; }
+  .ap-deny { background: #fee2e2; color: #dc2626; }
+  .q-option {
+    display: block; width: 100%; text-align: left; border: 1px solid #e5e7eb; background: #fff; border-radius: 10px;
+    padding: 9px 11px; margin-top: 6px; font-family: inherit; color: #111827;
+  }
+  .q-option.on { border-color: #2563eb; background: #eff6ff; }
+  .q-option .qo-label { font-size: 13.5px; font-weight: 600; }
+  .q-option .qo-desc { font-size: 11.5px; color: #6b7280; margin-top: 2px; }
+  .q-question { font-size: 13.5px; font-weight: 600; color: #111827; margin-top: 10px; }
+  .q-head { font-size: 11.5px; color: #2563eb; margin-top: 6px; }
+
+  /* 事项：工单 / 提醒 */
+  .item-quick-add { display: flex; gap: 8px; margin-bottom: 10px; }
+  .item-quick-add input[type=text] {
+    flex: 1; height: 40px; border: 1px solid #d1d5db; border-radius: 10px; padding: 0 11px; font-size: 14px; outline: none; font-family: inherit; background: #fff;
+  }
+  .item-quick-add input[type=date] {
+    width: 128px; height: 40px; border: 1px solid #d1d5db; border-radius: 10px; padding: 0 8px; font-size: 12.5px; font-family: inherit; background: #fff;
+  }
+  .item-quick-add button { height: 40px; padding: 0 14px; border: 0; border-radius: 10px; background: #2563eb; color: #fff; font-size: 13.5px; font-weight: 600; font-family: inherit; }
+  .item-quick-add button:disabled { opacity: .45; }
+  .ticket-item { background: #fff; border-radius: 14px; padding: 12px 14px; box-shadow: 0 2px 10px rgba(15,23,42,.06); margin-bottom: 10px; }
+  .ticket-item:active { background: #f8fafc; }
+  .ticket-item .ti-head { display: flex; align-items: flex-start; gap: 8px; }
+  .todo-box {
+    width: 20px; height: 20px; border-radius: 6px; border: 1.5px solid #cbd5e1; background: #fff; flex-shrink: 0;
+    display: inline-flex; align-items: center; justify-content: center; color: #fff; font-size: 12px; padding: 0; margin-top: 1px;
+  }
+  .todo-box.done { background: #2563eb; border-color: #2563eb; }
+  .ti-title { font-size: 14px; font-weight: 600; color: #111827; flex: 1; word-break: break-word; line-height: 1.45; }
+  .ti-title.closed { color: #9ca3af; text-decoration: line-through; }
+  .ti-meta { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; align-items: center; }
+  .ti-meta .tm { font-size: 11.5px; color: #9ca3af; }
+  .filter-row { display: flex; gap: 6px; margin-bottom: 10px; align-items: center; }
+  .filter-row .seg-btn { flex: 0 0 auto; height: 30px; font-size: 12px; }
+  .filter-row input {
+    flex: 1; min-width: 0; height: 32px; border: 1px solid #d1d5db; border-radius: 10px; padding: 0 10px; font-size: 13px; outline: none; font-family: inherit; background: #fff;
+  }
+  .reminder-item { display: flex; align-items: center; gap: 10px; background: #fff; border-radius: 14px; padding: 12px 14px; box-shadow: 0 2px 10px rgba(15,23,42,.06); margin-bottom: 10px; }
+  .reminder-item .rem-main { flex: 1; min-width: 0; }
+  .reminder-item .rem-name { font-size: 14px; font-weight: 600; color: #111827; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .reminder-item .rem-sub { font-size: 11.5px; color: #6b7280; margin-top: 3px; }
+  .switch {
+    position: relative; width: 42px; height: 24px; border-radius: 12px; background: #cbd5e1; border: 0; flex-shrink: 0; padding: 0;
+    transition: background .15s;
+  }
+  .switch::after {
+    content: ''; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px; border-radius: 10px; background: #fff;
+    transition: transform .15s; box-shadow: 0 1px 3px rgba(0,0,0,.2);
+  }
+  .switch.on { background: #2563eb; }
+  .switch.on::after { transform: translateX(18px); }
+
+  /* 工单详情 */
+  .td-head { background: #fff; border-radius: 14px; padding: 14px; box-shadow: 0 2px 10px rgba(15,23,42,.06); margin-bottom: 10px; }
+  .td-title { font-size: 17px; font-weight: 600; color: #111827; line-height: 1.45; word-break: break-word; }
+  .td-content { background: #fff; border-radius: 14px; padding: 12px 14px; box-shadow: 0 2px 10px rgba(15,23,42,.06); margin-bottom: 10px; font-size: 14px; line-height: 1.7; color: #111827; word-break: break-word; }
+  .td-content.empty { color: #9ca3af; font-size: 13px; }
+  .td-fields { display: grid; grid-template-columns: 74px 1fr; gap: 8px 8px; font-size: 13px; }
+  .td-fields .k { color: #9ca3af; }
+  .td-fields .v { color: #111827; word-break: break-word; }
+  .status-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .status-chip {
+    border: 1px solid #e5e7eb; background: #fff; color: #475569; border-radius: 16px; padding: 5px 11px; font-size: 12.5px; font-family: inherit;
+  }
+  .status-chip.on { background: #2563eb; color: #fff; border-color: #2563eb; }
+  .plain-select {
+    width: 100%; height: 38px; border: 1px solid #d1d5db; border-radius: 10px; padding: 0 10px; font-size: 13.5px; background: #fff; font-family: inherit; outline: none; color: #111827;
+  }
+  .log-item { padding: 9px 0; border-bottom: 1px solid #f1f5f9; font-size: 13px; color: #334155; }
+  .log-item:last-child { border-bottom: 0; }
+  .log-item .lg-time { font-size: 11px; color: #9ca3af; }
+  .log-add { display: flex; gap: 8px; margin-top: 8px; }
+  .log-add input { flex: 1; height: 38px; border: 1px solid #d1d5db; border-radius: 10px; padding: 0 10px; font-size: 13.5px; outline: none; font-family: inherit; }
+  .log-add button { height: 38px; padding: 0 12px; border: 0; border-radius: 10px; background: #2563eb; color: #fff; font-size: 13px; font-weight: 600; font-family: inherit; }
+  .flow-node { position: relative; padding: 0 0 10px 14px; font-size: 12.5px; color: #475569; }
+  .flow-node::before { content: ''; position: absolute; left: 0; top: 5px; width: 7px; height: 7px; border-radius: 4px; background: #93c5fd; }
+  .flow-node::after { content: ''; position: absolute; left: 3px; top: 14px; bottom: 0; width: 1px; background: #e5e7eb; }
+  .flow-node:last-child::after { display: none; }
+
+  /* 速查 */
+  .search-results { margin-top: 14px; }
+  .sr-summary { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  .sr-group-t { font-size: 12px; font-weight: 600; color: #6b7280; margin: 12px 2px 6px; display: flex; align-items: center; gap: 6px; }
+  .sr-item { background: #fff; border-radius: 12px; padding: 10px 12px; box-shadow: 0 2px 8px rgba(15,23,42,.05); margin-bottom: 8px; }
+  .sr-item:active { background: #f8fafc; }
+  .sr-item .sri-title { font-size: 13.5px; font-weight: 600; color: #111827; word-break: break-word; }
+  .sr-item .sri-meta { font-size: 11px; color: #9ca3af; margin-top: 3px; }
+  .sr-item .sri-snippet { font-size: 12.5px; color: #475569; margin-top: 5px; line-height: 1.55; word-break: break-word; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  #radarRefs .radar-ref.click { cursor: pointer; }
+  #radarRefs .radar-ref.click:active { background: #f8fafc; }
+
+  /* 知识库统计（对齐桌面「知识库 → 概览」） */
+  .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
+  .stat-tile { background: #fff; border-radius: 14px; padding: 12px 14px; box-shadow: 0 2px 10px rgba(15,23,42,.06); }
+  .stat-tile .st-label { font-size: 12px; color: #6b7280; }
+  .stat-tile .st-num { font-size: 22px; font-weight: 700; color: #111827; margin-top: 3px; line-height: 1.2; }
+  .stat-tile .st-num.run { color: #16a34a; }
+  .stat-tile .st-sub { font-size: 11px; color: #9ca3af; margin-top: 3px; }
+  .stat-card { background: #fff; border-radius: 14px; padding: 12px 14px; box-shadow: 0 2px 10px rgba(15,23,42,.06); margin-bottom: 10px; }
+  .stat-block-label { font-size: 12px; font-weight: 600; color: #475569; margin: 4px 0 8px; }
+  .ub-row { display: flex; align-items: center; gap: 8px; margin-bottom: 5px; }
+  .ub-date { width: 38px; font-size: 11px; color: #9ca3af; flex-shrink: 0; }
+  .ub-bar { flex: 1; height: 8px; border-radius: 4px; background: #f1f5f9; overflow: hidden; }
+  .ub-bar i { display: block; height: 100%; border-radius: 4px; background: #2563eb; }
+  .ub-num { width: 46px; text-align: right; font-size: 11px; color: #6b7280; flex-shrink: 0; }
+  .ub-hours { display: flex; align-items: flex-end; gap: 2px; height: 64px; padding-top: 4px; }
+  .ub-hour { flex: 1; height: 100%; display: flex; align-items: flex-end; }
+  .ub-hour i { display: block; width: 100%; background: #93c5fd; border-radius: 2px 2px 0 0; min-height: 2px; }
+  .ub-hour-axis { display: flex; justify-content: space-between; font-size: 10px; color: #9ca3af; margin-top: 2px; }
+  .ub-tools { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  .ub-tool { font-size: 11.5px; background: #f1f5f9; color: #475569; border-radius: 8px; padding: 3px 8px; }
+  .stat-tool-row { display: flex; align-items: flex-start; gap: 8px; padding: 10px 0; border-bottom: 1px solid #f1f5f9; }
+  .stat-tool-row:last-child { border-bottom: 0; }
+  .stat-tool-dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 5px; flex-shrink: 0; background: #cbd5e1; }
+  .stat-tool-dot.run { background: #16a34a; }
+  .stat-tool-dot.just { background: #22c55e; }
+  .stat-tool-dot.off, .stat-tool-dot.notinstalled { background: #f59e0b; }
+  .stat-tool-main { flex: 1; min-width: 0; }
+  .stat-tool-head { display: flex; align-items: center; gap: 6px; }
+  .stat-tool-name { font-size: 13.5px; font-weight: 600; color: #111827; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .stat-tool-sub { font-size: 11.5px; color: #6b7280; margin-top: 2px; }
+  .stat-tool-last { font-size: 11.5px; color: #9ca3af; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .resume-card { background: #fff; border-radius: 14px; padding: 12px 14px; box-shadow: 0 2px 10px rgba(15,23,42,.06); margin-bottom: 10px; }
+  .resume-card:active { background: #f8fafc; }
+  .resume-card .rc-head { display: flex; align-items: center; gap: 6px; }
+  .resume-card .rc-name { font-size: 14px; font-weight: 600; color: #111827; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .resume-card .rc-time { font-size: 11px; color: #9ca3af; flex-shrink: 0; }
+  .resume-card .rc-body { font-size: 12.5px; color: #334155; margin-top: 6px; line-height: 1.55; word-break: break-word; }
+  .resume-card .rc-sub { font-size: 11.5px; color: #9ca3af; margin-top: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .stat-session-row { display: flex; align-items: flex-start; gap: 8px; padding: 9px 0; border-bottom: 1px solid #f3f4f6; }
+  .stat-session-row:last-child { border-bottom: 0; }
+  .stat-session-row .ss-main { flex: 1; min-width: 0; }
+  .stat-session-row .ss-title { font-size: 13px; color: #111827; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .stat-session-row .ss-sub { font-size: 11.5px; color: #9ca3af; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .stat-session-row .ss-time { font-size: 11px; color: #9ca3af; flex-shrink: 0; }
+  .stat-off { background: #fff; border-radius: 14px; padding: 18px 14px; box-shadow: 0 2px 10px rgba(15,23,42,.06); text-align: center; margin-bottom: 10px; }
+  .stat-off .so-icon { font-size: 34px; }
+  .stat-off .so-title { font-size: 15px; font-weight: 600; color: #111827; margin-top: 6px; }
+  .stat-off .so-desc { font-size: 12.5px; color: #6b7280; line-height: 1.6; margin-top: 6px; }
+
+  /* 通用表单弹层 / 确认 / 操作菜单 */
+  .sheet { max-height: 88vh; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+  .form-body { display: flex; flex-direction: column; gap: 10px; max-height: 62vh; overflow-y: auto; padding-bottom: 2px; }
+  .form-field label { display: block; font-size: 12px; color: #6b7280; margin-bottom: 4px; }
+  .form-field input, .form-field select, .form-field textarea {
+    width: 100%; border: 1px solid #d1d5db; border-radius: 10px; padding: 9px 10px; font-size: 14px; outline: none; font-family: inherit; background: #fff; color: #111827;
+  }
+  .form-field textarea { min-height: 76px; resize: vertical; line-height: 1.5; }
+  .form-field input:focus, .form-field select:focus, .form-field textarea:focus { border-color: #2563eb; }
+  .form-check { display: flex; align-items: center; gap: 8px; font-size: 13.5px; color: #374151; }
+  .form-check input { width: 18px; height: 18px; }
+  .confirm-text { font-size: 13.5px; color: #475569; line-height: 1.6; margin-bottom: 4px; word-break: break-word; white-space: pre-wrap; }
+  .action-row { display: flex; align-items: center; gap: 8px; padding: 13px 4px; border-bottom: 1px solid #f1f5f9; font-size: 14.5px; color: #111827; }
+  .action-row:last-child { border-bottom: 0; }
+  .action-row.danger { color: #dc2626; }
+  .notice.tap { cursor: pointer; }
+
+  /* Android app 内嵌模式：所有子页面隐藏顶栏，统一显示左上角悬浮返回 */
+  body.app-mode #wsDetailView.active .float-back,
+  body.app-mode #devCreateView.active .float-back,
+  body.app-mode #devDetailView.active .float-back,
+  body.app-mode #ticketDetailView.active .float-back,
+  body.app-mode #rdView.active .float-back,
+  body.app-mode #radarView.active .float-back,
+  body.app-mode #kbStatsView.active .float-back { display: flex; }
 </style>
 </head>
 <body>
@@ -582,8 +923,9 @@
   <div id="messages"></div>
   <div id="statusLine"></div>
   <div id="pendingStrip" class="pending-strip hidden"></div>
-  <div class="model-bar">
+  <div class="model-bar" style="gap:6px;align-items:center;">
     <button id="modelBtn" class="model-chip" type="button">默认模型 ▾</button>
+    <button id="outputBtn" class="model-chip" type="button" title="本轮结果自动保存到笔记库">📝 输出笔记库</button>
   </div>
   <div class="composer">
     <button id="imgBtn" class="img-btn" type="button">📷</button>
@@ -593,7 +935,7 @@
   </div>
 </div>
 
-<!-- 新建对话（独立页面）：参考桌面端布局，选项目/模型 + 首条消息，发送后才创建会话 -->
+<!-- 新建对话（独立页面）：默认以笔记库为上下文；可选「项目」页已认领 / 登记的项目工作区（只读查项目历史与线索）+ 选模型 -->
 <div id="composeView" class="screen">
   <div class="topbar">
     <button id="composeBackBtn" class="icon-btn">‹</button>
@@ -606,16 +948,17 @@
       <h1 class="nc-greet" id="composeGreeting">开始新对话</h1>
     </div>
     <div class="nc-card">
-      <div class="nc-top">
-        <span class="nc-pick-wrap">📁
-          <select id="projectSelect" class="nc-pick"></select>
-        </span>
-      </div>
-      <textarea id="composeInput" class="nc-textarea" rows="3" placeholder="描述这次对话要做的事，Enter 发送…"></textarea>
+      <textarea id="composeInput" class="nc-textarea" rows="3" placeholder="向笔记库提问，Enter 发送…"></textarea>
       <div class="nc-bar">
-        <span class="nc-pick-wrap">
-          <select id="modelSelect" class="nc-pick"></select>
-        </span>
+        <button id="composeProjectBtn" class="nc-pill" type="button">
+          <span class="nc-pill-ico">📁</span>
+          <span id="composeProjectLabel" class="nc-pill-tx">笔记库（默认）</span>
+          <span class="nc-caret">▾</span>
+        </button>
+        <button id="composeModelBtn" class="nc-pill" type="button">
+          <span id="composeModelLabel" class="nc-pill-tx">默认模型</span>
+          <span class="nc-caret">▾</span>
+        </button>
         <span class="nc-sp"></span>
         <button id="composeSendBtn" class="nc-send" disabled>↑</button>
       </div>
@@ -629,6 +972,7 @@
   <div class="topbar">
     <button id="notesBackBtn" class="icon-btn">‹</button>
     <div class="title" id="notesTitle">笔记库</div>
+    <button id="notesStatsBtn" class="icon-btn" type="button" title="知识库统计">📊</button>
   </div>
   <button id="notesBackBtnFloat" class="float-back">‹</button>
   <div class="notes-main">
@@ -651,20 +995,36 @@
   <div id="notesHandle" class="notes-handle" title="唤出笔记树">☰</div>
 </div>
 
-<!-- 首页：今天页移动版（昨日简报 / 等你处理 / AI 工具动态 / 最近活跃会话 / 工作日志） -->
+<!-- 首页：今天页移动版（快捷入口 / 昨日简报 / 等你处理 / 未处理工单 / 提醒日程 / 远程开发 / AI 工具动态 / 最近活跃会话 / 工作日志） -->
 <div id="homeView" class="screen">
   <div class="topbar">
     <div class="title">首页</div>
+    <button id="homeSearchBtn" class="icon-btn" type="button" title="速查">🔍</button>
+    <button id="homeMenuBtn" class="icon-btn" type="button" title="更多">⋯</button>
   </div>
   <div class="home-body">
     <div id="homeDate" class="home-date"></div>
+    <div class="home-quick">
+      <button id="quickSearch" class="quick-chip" type="button">🔎 速查</button>
+      <button id="quickDev" class="quick-chip" type="button">🛠 远程开发 <span id="quickDevBadge" class="qc-badge hidden">0</span></button>
+      <button id="quickApproval" class="quick-chip" type="button">🛡 审批 <span id="quickApprovalBadge" class="qc-badge hidden">0</span></button>
+    </div>
     <div class="sec"><div class="sec-t">📋 昨日简报<em id="homeBriefMeta"></em><span id="homeBriefRefresh" class="sec-act">⟳</span></div>
       <div class="home-card"><div id="homeBrief"></div></div>
     </div>
     <div class="sec"><div class="sec-t">🫵 等你处理<em id="homeTodoCount"></em></div>
       <div class="home-card"><div id="homeTodos"></div></div>
     </div>
-    <div class="sec"><div class="sec-t">🤖 AI 工具动态<em id="homeRadarHint"></em></div>
+    <div class="sec"><div class="sec-t">🎫 未处理工单<em id="homeTicketCount"></em><span id="homeTicketsMore" class="sec-act">全部 ›</span></div>
+      <div class="home-card"><div id="homeTickets"></div></div>
+    </div>
+    <div class="sec"><div class="sec-t">⏰ 提醒日程<em id="homeReminderCount"></em><span id="homeRemindersMore" class="sec-act">管理 ›</span></div>
+      <div class="home-card"><div id="homeReminders"></div></div>
+    </div>
+    <div class="sec"><div class="sec-t">🛠 远程开发<em id="homeDevHint"></em><span id="homeDevMore" class="sec-act">全部 ›</span></div>
+      <div class="home-card"><div id="homeDevList"></div></div>
+    </div>
+    <div class="sec"><div class="sec-t">🤖 AI 工具动态<em id="homeRadarHint"></em><span id="homeRadarMore" class="sec-act">统计 ›</span></div>
       <div class="home-cards" id="homeToolCards"></div>
     </div>
     <div class="sec"><div class="sec-t">🗂️ 最近活跃会话</div>
@@ -695,43 +1055,167 @@
   <div id="docBody" class="doc-body"></div>
 </div>
 
-<!-- 问雷达：基于已采集会话的检索问答（复用桌面端 radar-ask，一次性 AI 调用） -->
+<!-- 速查：对齐桌面首页速查 + 问雷达（意图解析 → 本地检索 → AI 总结） -->
 <div id="radarView" class="screen">
   <div class="topbar">
-    <div class="title">问雷达</div>
+    <button id="searchBackBtn" class="icon-btn" type="button">‹</button>
+    <div class="title">速查</div>
   </div>
+  <button id="searchBackBtnFloat" class="float-back" type="button">‹</button>
   <div class="radar-body">
     <div class="radar-hero">
       <div class="radar-mark">📡</div>
-      <div class="radar-hero-t">问雷达</div>
-      <div class="radar-hero-d">向本机采集的全部 AI 工具会话提问</div>
+      <div class="radar-hero-t">启航速查</div>
+      <div class="radar-hero-d">查工作记录、项目进展与 AI 工具会话</div>
     </div>
     <div id="radarExamples" class="radar-examples"></div>
     <div class="radar-card">
-      <textarea id="radarInput" rows="2" placeholder="例如：昨天支付模块做了哪些改动？"></textarea>
+      <textarea id="radarInput" rows="2" placeholder="例如：昨天做了什么？ / 最近一个月改了什么？ / 支付相关会话"></textarea>
       <div class="radar-bar">
         <button id="radarModelBtn" class="model-chip" type="button">默认模型 ▾</button>
         <span id="radarStatus" class="radar-status"></span>
         <button id="radarAskBtn" class="nc-send" disabled>↑</button>
       </div>
     </div>
+    <div id="knowledgeResults" class="search-results hidden"></div>
     <div id="radarAnswerWrap" class="radar-answer hidden">
-      <div class="radar-answer-title">回答</div>
+      <div class="radar-answer-title">AI 总结</div>
       <div id="radarAnswerBody" class="radar-answer-body"></div>
       <div id="radarRefs" class="radar-refs hidden"></div>
     </div>
   </div>
 </div>
 
-<!-- 底部常驻导航：仅会话列表/问雷达/笔记库三个主屏显示（show() 控制），聊天/新建/配对页隐藏 -->
+<!-- 知识库统计（对齐桌面「知识库 → 概览」：雷达动态 + 近 14 天活跃 + 工具状态 + 断点续接 + 最近会话 + 笔记库用量） -->
+<div id="kbStatsView" class="screen">
+  <div class="topbar">
+    <button id="kbStatsBackBtn" class="icon-btn" type="button">‹</button>
+    <div class="title">知识库统计</div>
+    <button id="kbStatsRefreshBtn" class="icon-btn" type="button" title="刷新">⟳</button>
+  </div>
+  <button id="kbStatsBackBtnFloat" class="float-back" type="button">‹</button>
+  <div id="kbStatsBody" class="scroll-body no-tab"></div>
+</div>
+
+<!-- 项目：工作区 + 远程开发（Claude Code） -->
+<div id="projectsView" class="screen">
+  <div class="topbar">
+    <div class="title">项目</div>
+  </div>
+  <div class="pane-tabs">
+    <button id="projectsTabWs" class="pane-tab active" type="button">工作区</button>
+    <button id="projectsTabDev" class="pane-tab" type="button">远程开发 <span id="projectsDevCount" class="tab-count"></span></button>
+  </div>
+  <div id="wsPane" class="scroll-body"></div>
+  <div id="devPane" class="scroll-body hidden"></div>
+  <button id="devNewFab" class="fab hidden" type="button">+</button>
+</div>
+
+<!-- 工作区详情 -->
+<div id="wsDetailView" class="screen">
+  <div class="topbar">
+    <button id="wsBackBtn" class="icon-btn" type="button">‹</button>
+    <div class="title" id="wsTitle">项目</div>
+  </div>
+  <button id="wsBackBtnFloat" class="float-back" type="button">‹</button>
+  <div id="wsDetailBody" class="scroll-body no-tab"></div>
+</div>
+
+<!-- 新建远程开发任务 -->
+<div id="devCreateView" class="screen">
+  <div class="topbar">
+    <button id="devCreateBackBtn" class="icon-btn" type="button">‹</button>
+    <div class="title">新建开发任务</div>
+  </div>
+  <button id="devCreateBackBtnFloat" class="float-back" type="button">‹</button>
+  <div class="scroll-body no-tab">
+    <div class="card">
+      <div class="form-field">
+        <label>项目（本机存在代码目录的已登记工作区）</label>
+        <select id="devProjectSelect" class="plain-select"></select>
+      </div>
+      <div class="form-field mt10">
+        <label>任务内容（Claude Code 会在项目目录里直接改代码）</label>
+        <textarea id="devPromptInput" class="q-option" style="border:1px solid #d1d5db;border-radius:10px;min-height:120px;resize:vertical;padding:10px;font-size:14px;line-height:1.55;" placeholder="例如：修复登录页超时问题，并补上单元测试"></textarea>
+      </div>
+      <div class="form-field mt10">
+        <label>权限模式</label>
+        <select id="devPermSelect" class="plain-select">
+          <option value="acceptEdits">acceptEdits（自动接受文件编辑，其它工具走审批）</option>
+          <option value="default">default（所有敏感操作都审批）</option>
+          <option value="plan">plan（只出计划，不直接改文件）</option>
+        </select>
+      </div>
+      <div class="muted mt10">任务开始前会自动打一个 git 检查点；权限请求会在「事项 → 审批」和顶部通知里弹出，可在这里直接允许 / 拒绝。</div>
+      <div class="dev-actions mt10">
+        <button id="devStartBtn" class="btn-primary-sm" style="flex:1;" type="button">开始执行</button>
+      </div>
+      <div id="devStartStatus" class="muted mt6"></div>
+    </div>
+  </div>
+</div>
+
+<!-- 远程开发会话详情 -->
+<div id="devDetailView" class="screen">
+  <div class="topbar">
+    <button id="devDetailBackBtn" class="icon-btn" type="button">‹</button>
+    <div class="title" id="devDetailTitle">远程开发</div>
+  </div>
+  <button id="devDetailBackBtnFloat" class="float-back" type="button">‹</button>
+  <div id="devDetailBody" class="scroll-body no-tab"></div>
+  <div id="devComposer" class="dev-composer hidden">
+    <textarea id="devFollowupInput" rows="1" placeholder="追问 / 继续调整…"></textarea>
+    <button id="devFollowupBtn" class="send" type="button">发送</button>
+  </div>
+</div>
+
+<!-- 事项：待办 / 工单 / 提醒 / 审批 -->
+<div id="itemsView" class="screen">
+  <div class="topbar">
+    <div class="title">事项</div>
+    <button id="itemsAddBtn" class="icon-btn" type="button" title="新建">＋</button>
+  </div>
+  <div class="pane-tabs">
+    <button id="itemsTabTodo" class="pane-tab active" type="button">待办</button>
+    <button id="itemsTabTickets" class="pane-tab" type="button">工单</button>
+    <button id="itemsTabReminders" class="pane-tab" type="button">提醒</button>
+    <button id="itemsTabApprovals" class="pane-tab" type="button">审批 <span id="itemsApprovalCount" class="tab-count"></span></button>
+  </div>
+  <div id="itemsBody" class="scroll-body"></div>
+</div>
+
+<!-- 工单详情 -->
+<div id="ticketDetailView" class="screen">
+  <div class="topbar">
+    <button id="ticketBackBtn" class="icon-btn" type="button">‹</button>
+    <div class="title">工单详情</div>
+    <button id="ticketEditBtn" class="icon-btn" type="button" title="编辑">✏️</button>
+  </div>
+  <button id="ticketBackBtnFloat" class="float-back" type="button">‹</button>
+  <div id="ticketDetailBody" class="scroll-body no-tab"></div>
+</div>
+
+<!-- 底部常驻导航：五个主屏（首页 / 对话 / 项目 / 事项 / 笔记）显示，子页隐藏 -->
 <!-- 实时通知横幅栈 -->
 <div id="noticeStack" class="notice-stack"></div>
 <nav id="tabBar" class="tab-bar hidden">
   <button id="tabHome" class="tab-item active" type="button"><span class="tab-ico">🏠</span>首页</button>
   <button id="tabList" class="tab-item" type="button"><span class="tab-ico">💬</span><span id="tabListBadge" class="tab-badge hidden">0</span>对话</button>
-  <button id="tabRadar" class="tab-item" type="button"><span class="tab-ico">📡</span>雷达</button>
+  <button id="tabProjects" class="tab-item" type="button"><span class="tab-ico">📂</span><span id="tabProjectsBadge" class="tab-badge hidden">0</span>项目</button>
+  <button id="tabItems" class="tab-item" type="button"><span class="tab-ico">✅</span><span id="tabItemsBadge" class="tab-badge hidden">0</span>事项</button>
   <button id="tabNotes" class="tab-item" type="button"><span class="tab-ico">📁</span>笔记</button>
 </nav>
+
+<!-- 新建对话上下文 / 模型选择弹层 -->
+<div id="composePickSheet" class="sheet-mask">
+  <div class="sheet">
+    <h3 id="composePickTitle">选择对话上下文</h3>
+    <div id="composePickList" class="pick-list"></div>
+    <div class="row">
+      <button id="composePickCancel" class="btn-cancel" type="button">关闭</button>
+    </div>
+  </div>
+</div>
 
 <!-- 模型切换弹层 -->
 <div id="modelSheet" class="sheet-mask">
@@ -770,6 +1254,41 @@
   </div>
 </div>
 
+<!-- 通用表单弹层（新建/编辑工单、提醒） -->
+<div id="formSheet" class="sheet-mask">
+  <div class="sheet">
+    <h3 id="formSheetTitle">编辑</h3>
+    <div id="formSheetBody" class="form-body"></div>
+    <div class="row">
+      <button id="formSheetCancel" class="btn-cancel" type="button">取消</button>
+      <button id="formSheetOk" class="btn-ok" type="button">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- 确认弹层 -->
+<div id="confirmSheet" class="sheet-mask">
+  <div class="sheet">
+    <h3 id="confirmTitle">确认</h3>
+    <div id="confirmText" class="confirm-text"></div>
+    <div class="row">
+      <button id="confirmCancel" class="btn-cancel" type="button">取消</button>
+      <button id="confirmOk" class="btn-ok" type="button">确定</button>
+    </div>
+  </div>
+</div>
+
+<!-- 操作菜单弹层（首页更多） -->
+<div id="actionSheet" class="sheet-mask">
+  <div class="sheet">
+    <h3 id="actionSheetTitle">更多</h3>
+    <div id="actionSheetBody"></div>
+    <div class="row">
+      <button id="actionSheetClose" class="btn-cancel" type="button">关闭</button>
+    </div>
+  </div>
+</div>
+
 <script src="/vendor/marked.umd.js"></script>
 <script>
 (function () {
@@ -799,8 +1318,45 @@
     streaming: false,
     live: null,
     reconnectTimer: null,
-    stopped: false
+    stopped: false,
+    // 2.0：项目 / 远程开发 / 事项 / 审批 / 速查 状态
+    projectsTab: 'ws',
+    workspaces: [],
+    workspacesLoaded: false,
+    devSessions: [],
+    devLoaded: false,
+    devDetail: null,
+    devId: '',
+    devReturn: 'projects',
+    devCreateReturn: 'projects',
+    devCreateWsId: 0,
+    wsId: 0,
+    wsTab: 'dispatch',
+    wsDetail: null,
+    wsRows: [],
+    wsDevSessions: [],
+    wsLoadedMore: false,
+    wsAutoPicked: false,
+    itemsTab: 'todo',
+    ticketScope: 'open',
+    ticketQuery: '',
+    ticketMeta: { typeOptions: [], statusOptions: [], sourceOptions: [], handlers: [] },
+    tickets: [],
+    reminders: [],
+    approvalsPending: [],
+    approvalsHistory: [],
+    approvalsLoaded: false,
+    approvalsPendingCount: 0,
+    currentTicket: null,
+    ticketFrom: 'items',
+    radarReturn: 'home',
+    searchReturn: '',
+    kbStats: null,
+    kbStatsReturn: 'notes',
+    chatReturn: '',
+    outputMap: {}
   };
+  try { state.outputMap = JSON.parse(localStorage.getItem('qihang_mobile_output') || '{}') || {}; } catch (e) { state.outputMap = {}; }
 
   var pairView = document.getElementById('pairView');
   var listView = document.getElementById('listView');
@@ -814,8 +1370,10 @@
   var sendBtn = document.getElementById('sendBtn');
   var chatTitleEl = document.getElementById('chatTitle');
   var pairErrorEl = document.getElementById('pairError');
-  var projectSelect = document.getElementById('projectSelect');
-  var modelSelect = document.getElementById('modelSelect');
+  var composeProjectBtn = document.getElementById('composeProjectBtn');
+  var composeProjectLabel = document.getElementById('composeProjectLabel');
+  var composeModelBtn = document.getElementById('composeModelBtn');
+  var composeModelLabel = document.getElementById('composeModelLabel');
   var composeView = document.getElementById('composeView');
   var composeInput = document.getElementById('composeInput');
   var composeSendBtn = document.getElementById('composeSendBtn');
@@ -853,7 +1411,6 @@
   var noticeStack = document.getElementById('noticeStack');
   var tabListBadge = document.getElementById('tabListBadge');
   var radarModelBtn = document.getElementById('radarModelBtn');
-  var tabRadar = document.getElementById('tabRadar');
   var homeView = document.getElementById('homeView');
   var tabHome = document.getElementById('tabHome');
   var homeDate = document.getElementById('homeDate');
@@ -883,6 +1440,66 @@
   var radarAnswerWrap = document.getElementById('radarAnswerWrap');
   var radarAnswerBody = document.getElementById('radarAnswerBody');
   var radarRefs = document.getElementById('radarRefs');
+  var kbStatsView = document.getElementById('kbStatsView');
+  var kbStatsBody = document.getElementById('kbStatsBody');
+  var kbStatsRefreshBtn = document.getElementById('kbStatsRefreshBtn');
+  var notesStatsBtn = document.getElementById('notesStatsBtn');
+  // 2.0 新增 DOM
+  var projectsView = document.getElementById('projectsView');
+  var wsDetailView = document.getElementById('wsDetailView');
+  var devCreateView = document.getElementById('devCreateView');
+  var devDetailView = document.getElementById('devDetailView');
+  var itemsView = document.getElementById('itemsView');
+  var ticketDetailView = document.getElementById('ticketDetailView');
+  var tabProjects = document.getElementById('tabProjects');
+  var tabItems = document.getElementById('tabItems');
+  var tabProjectsBadge = document.getElementById('tabProjectsBadge');
+  var tabItemsBadge = document.getElementById('tabItemsBadge');
+  var quickDevBadge = document.getElementById('quickDevBadge');
+  var quickApprovalBadge = document.getElementById('quickApprovalBadge');
+  var homeTickets = document.getElementById('homeTickets');
+  var homeTicketCount = document.getElementById('homeTicketCount');
+  var homeReminders = document.getElementById('homeReminders');
+  var homeReminderCount = document.getElementById('homeReminderCount');
+  var homeDevList = document.getElementById('homeDevList');
+  var homeDevHint = document.getElementById('homeDevHint');
+  var wsPane = document.getElementById('wsPane');
+  var devPane = document.getElementById('devPane');
+  var devNewFab = document.getElementById('devNewFab');
+  var wsTitle = document.getElementById('wsTitle');
+  var wsDetailBody = document.getElementById('wsDetailBody');
+  var devProjectSelect = document.getElementById('devProjectSelect');
+  var devPromptInput = document.getElementById('devPromptInput');
+  var devPermSelect = document.getElementById('devPermSelect');
+  var devStartBtn = document.getElementById('devStartBtn');
+  var devStartStatus = document.getElementById('devStartStatus');
+  var devDetailBody = document.getElementById('devDetailBody');
+  var devDetailTitle = document.getElementById('devDetailTitle');
+  var devComposer = document.getElementById('devComposer');
+  var devFollowupInput = document.getElementById('devFollowupInput');
+  var devFollowupBtn = document.getElementById('devFollowupBtn');
+  var itemsBody = document.getElementById('itemsBody');
+  var itemsApprovalCount = document.getElementById('itemsApprovalCount');
+  var ticketDetailBody = document.getElementById('ticketDetailBody');
+  var knowledgeResults = document.getElementById('knowledgeResults');
+  var formSheet = document.getElementById('formSheet');
+  var formSheetTitle = document.getElementById('formSheetTitle');
+  var formSheetBody = document.getElementById('formSheetBody');
+  var formSheetOk = document.getElementById('formSheetOk');
+  var formSheetCancel = document.getElementById('formSheetCancel');
+  var confirmSheet = document.getElementById('confirmSheet');
+  var confirmTitle = document.getElementById('confirmTitle');
+  var confirmText = document.getElementById('confirmText');
+  var confirmOk = document.getElementById('confirmOk');
+  var confirmCancel = document.getElementById('confirmCancel');
+  var actionSheet = document.getElementById('actionSheet');
+  var actionSheetTitle = document.getElementById('actionSheetTitle');
+  var actionSheetBody = document.getElementById('actionSheetBody');
+  var actionSheetClose = document.getElementById('actionSheetClose');
+  var composePickSheet = document.getElementById('composePickSheet');
+  var composePickTitle = document.getElementById('composePickTitle');
+  var composePickList = document.getElementById('composePickList');
+  var composePickCancel = document.getElementById('composePickCancel');
 
   // ---------- Markdown ----------
   function escHtml(s) {
@@ -968,14 +1585,18 @@
   });
 
   function show(view) {
-    [pairView, listView, chatView, composeView, notesView, radarView, homeView].forEach(function (el) { el.classList.remove('active'); });
+    [pairView, listView, chatView, composeView, notesView, radarView, homeView, rdView,
+      projectsView, wsDetailView, devCreateView, devDetailView, itemsView, ticketDetailView, kbStatsView
+    ].forEach(function (el) { if (el) el.classList.remove('active'); });
     view.classList.add('active');
-    // 底部导航只在四个主屏（首页 / 会话列表 / 问雷达 / 笔记库）常驻；聊天/新建/配对页隐藏
-    var onRoot = (view === homeView || view === listView || view === notesView || view === radarView);
+    // 底部导航只在五个主屏（首页 / 对话 / 项目 / 事项 / 笔记）常驻；其它页面隐藏
+    var rootViews = [homeView, listView, projectsView, itemsView, notesView];
+    var onRoot = rootViews.indexOf(view) >= 0;
     tabBar.classList.toggle('hidden', !onRoot);
     tabHome.classList.toggle('active', view === homeView);
     tabList.classList.toggle('active', view === listView);
-    tabRadar.classList.toggle('active', view === radarView);
+    tabProjects.classList.toggle('active', view === projectsView);
+    tabItems.classList.toggle('active', view === itemsView);
     tabNotes.classList.toggle('active', view === notesView);
     // 回到对话列表视为已读：清掉未读角标
     if (view === listView && state.unread) {
@@ -990,9 +1611,21 @@
     history.pushState({ screen: screen }, '', location.href);
   }
   window.addEventListener('popstate', function () {
-    // 雷达会话详情返回回首页，其余子页回对话列表
-    if (rdView.classList.contains('active')) show(homeView);
-    else { show(listView); loadSessions(); }
+    if (pairView.classList.contains('active')) return;
+    if (rdView.classList.contains('active')) { leaveRadarSession(); return; }
+    if (devDetailView.classList.contains('active')) { leaveDevDetail(); return; }
+    if (devCreateView.classList.contains('active')) { leaveDevCreate(); return; }
+    if (wsDetailView.classList.contains('active')) { leaveWsDetail(); return; }
+    if (ticketDetailView.classList.contains('active')) { leaveTicketDetail(); return; }
+    if (kbStatsView.classList.contains('active')) { leaveKbStats(); return; }
+    if (radarView.classList.contains('active')) {
+      if (state.searchReturn === 'stats') { state.searchReturn = ''; show(kbStatsView); return; }
+      enterHome(); return;
+    }
+    if (chatView.classList.contains('active') || composeView.classList.contains('active')) { leaveChatView(); return; }
+    if (projectsView.classList.contains('active') || itemsView.classList.contains('active')) { enterHome(); return; }
+    if (notesView.classList.contains('active')) { show(listView); loadSessions(); return; }
+    show(listView); loadSessions();
   });
   // 从 bfcache 恢复时 DOM 是导航离开那一刻的冻结快照，可能与当前代码/状态不一致
   // （曾出现笔记 tab 高亮却显示新建对话页的脏快照）；强制重载拿一份一致的新文档。
@@ -1001,8 +1634,24 @@
     if (e.persisted) location.reload();
   });
 
+  function leaveChatView() {
+    if (state.chatReturn === 'ws') {
+      state.chatReturn = '';
+      var wid = state.wsId || (state.wsDetail && Number(state.wsDetail.id)) || 0;
+      if (wid) { openWorkspace(wid, true); return; }
+    }
+    state.chatReturn = '';
+    show(listView);
+    loadSessions();
+  }
+
   // 页内返回钮：有历史则走 history.back()（保持历史栈一致），否则直接回列表
   function backToList() {
+    if (state.chatReturn === 'ws') {
+      if (history.state && history.state.screen) history.back();
+      else leaveChatView();
+      return;
+    }
     if (history.state && history.state.screen) history.back();
     else { show(listView); loadSessions(); }
   }
@@ -1082,6 +1731,7 @@
     enterHome();
     loadSessions();
     loadProjects();
+    loadApprovalsBadge();
     connectEvents();
   }
 
@@ -1092,13 +1742,18 @@
     return request('/api/projects').then(function (data) {
       cachedProjects = data.projects || [];
       renderSessions();
+      // 工作区名称用于对话列表里的 📁 项目徽标；未加载过时顺手拉一次
+      if (!state.workspacesLoaded) loadWorkspaces().then(function () { renderSessions(); });
     }).catch(function () {});
   }
 
   function projectNameOf(session) {
     if (session.projectId === null || session.projectId === undefined) return '';
     var hit = cachedProjects.filter(function (p) { return Number(p.id) === Number(session.projectId); })[0];
-    return hit ? hit.name : ('项目 ' + session.projectId);
+    if (hit) return hit.name;
+    var wsHit = (state.workspaces || []).filter(function (p) { return Number(p.id) === Number(session.projectId); })[0];
+    if (wsHit) return wsHit.name;
+    return '项目 ' + session.projectId;
   }
   var SESSIONS_PAGE_SIZE = 20;
 
@@ -1431,6 +2086,25 @@
     modelBtn.textContent = (label.length > 14 ? label.slice(0, 14) + '…' : label) + ' ▾';
   }
 
+  var outputBtn = document.getElementById('outputBtn');
+  function isOutputMode(sid) {
+    return !!(sid && state.outputMap[sid]);
+  }
+  function updateOutputBtn() {
+    var on = isOutputMode(state.current);
+    outputBtn.textContent = on ? '📝 输出笔记库 ✓' : '📝 输出笔记库';
+    outputBtn.style.background = on ? '#dbeafe' : '#f1f5f9';
+    outputBtn.style.color = on ? '#1d4ed8' : '#475569';
+  }
+  outputBtn.addEventListener('click', function () {
+    var sid = state.current;
+    if (!sid || state.streaming) return;
+    state.outputMap[sid] = !state.outputMap[sid];
+    try { localStorage.setItem('qihang_mobile_output', JSON.stringify(state.outputMap)); } catch (e) { /* ignore */ }
+    updateOutputBtn();
+    toast(isOutputMode(sid) ? '本轮起结果会保存到笔记库' : '已切回纯对话');
+  });
+
   function ensureModels() {
     if (cachedModels) return Promise.resolve(cachedModels);
     return request('/api/models').then(function (d) {
@@ -1508,33 +2182,117 @@
   modelCancel.addEventListener('click', closeModelSheet);
   modelSheet.addEventListener('click', function (e) { if (e.target === modelSheet) closeModelSheet(); });
 
-  // 新建对话页：先选项目/模型，收到第一条消息并点发送时才创建会话
-  function loadCreateOptions() {
-    return Promise.all([
-      request('/api/projects').then(function (d) { return d.projects || []; }).catch(function () { return []; }),
-      request('/api/models').then(function (d) { return d.models || []; }).catch(function () { return []; })
-    ]).then(function (r) {
-      var projects = r[0] || [];
-      var models = r[1] || [];
-      projectSelect.innerHTML = '<option value="">不绑定项目</option>';
-      projects.forEach(function (p) {
-        var opt = document.createElement('option');
-        opt.value = String(p.id);
-        opt.textContent = p.name + (p.isDefault ? '（默认）' : '');
-        projectSelect.appendChild(opt);
-      });
-      var def = projects.filter(function (p) { return p.isDefault; })[0];
-      if (def) projectSelect.value = String(def.id);
+  // 新建对话页：默认笔记库上下文；可选「项目」页已认领 / 登记且本机有代码目录的项目工作区（这里只选不新增项目）
+  var composeWorkspaces = [];
+  var composeModels = [];
+  var composeProjectId = '';
+  var composeModelPattern = '';
 
-      modelSelect.innerHTML = '<option value="">默认模型</option>';
-      models.forEach(function (m) {
-        var opt = document.createElement('option');
-        opt.value = m.pattern;
-        opt.textContent = (m.providerLabel ? m.providerLabel + ' · ' : '') + (m.name || m.pattern);
-        modelSelect.appendChild(opt);
-      });
-    });
+  function composeModelText(pattern) {
+    if (!pattern) return '默认模型';
+    var hit = composeModels.filter(function (m) { return m.pattern === pattern; })[0];
+    if (!hit) return pattern;
+    return (hit.providerLabel ? hit.providerLabel + ' · ' : '') + (hit.name || hit.pattern);
   }
+  function updateComposePicks() {
+    var ws = composeWorkspaces.filter(function (w) { return String(w.id) === String(composeProjectId); })[0];
+    if (!composeProjectId || !ws) composeProjectId = '';
+    composeProjectLabel.textContent = ws ? '项目 · ' + (ws.name || ('项目 ' + ws.id)) : '笔记库（默认）';
+    composeProjectBtn.classList.toggle('set', !!ws);
+    composeModelLabel.textContent = composeModelText(composeModelPattern);
+    composeModelBtn.classList.toggle('set', !!composeModelPattern);
+  }
+  function loadCreateOptions() {
+    var modelsReq = ensureModels().then(function () {
+      composeModels = (cachedModels || []).slice();
+      updateComposePicks();
+    }).catch(function () {});
+    var wsReq = request('/api/workspaces').then(function (r) {
+      var list = (r && r.workspaces) || [];
+      state.workspaces = list;
+      state.workspacesLoaded = true;
+      composeWorkspaces = list.filter(function (w) { return w && (w.localDirs || []).length > 0; });
+      updateComposePicks();
+      renderSessions();
+    }).catch(function () {
+      composeWorkspaces = [];
+      updateComposePicks();
+    });
+    return Promise.all([modelsReq, wsReq]);
+  }
+
+  function closeComposePick() { composePickSheet.classList.remove('show'); }
+  function composePickRow(opts) {
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'pick-item' + (opts.current ? ' current' : '');
+    btn.innerHTML = '<span class="pick-ico' + (opts.warm ? ' warm' : '') + '">' + escHtml(opts.icon || '📁') + '</span>'
+      + '<span class="pick-main"><span class="pick-name">' + escHtml(opts.name || '') + '</span>'
+      + (opts.desc ? '<span class="pick-desc">' + escHtml(opts.desc) + '</span>' : '') + '</span>'
+      + (opts.current ? '<span class="pick-check">✓</span>' : '');
+    btn.addEventListener('click', function () { closeComposePick(); opts.onPick(); });
+    return btn;
+  }
+  function openComposeProjectSheet() {
+    composePickTitle.textContent = '选择对话上下文';
+    composePickList.innerHTML = '';
+    composePickList.appendChild(composePickRow({
+      icon: '📚', warm: true, name: '笔记库', desc: '默认 · 对所有笔记与资料提问',
+      current: !composeProjectId,
+      onPick: function () { composeProjectId = ''; updateComposePicks(); }
+    }));
+    if (composeWorkspaces.length) {
+      var cap = document.createElement('div');
+      cap.className = 'pick-cap';
+      cap.textContent = '项目工作区 · 只读查项目历史与线索';
+      composePickList.appendChild(cap);
+      composeWorkspaces.forEach(function (w) {
+        composePickList.appendChild(composePickRow({
+          icon: '📁', name: w.name || ('项目 ' + w.id), desc: (w.localDirs || [])[0] || '',
+          current: String(w.id) === String(composeProjectId),
+          onPick: function () { composeProjectId = String(w.id); updateComposePicks(); }
+        }));
+      });
+    } else {
+      var none = document.createElement('div');
+      none.className = 'pick-empty';
+      none.textContent = '还没有登记的项目，到桌面端「项目」页从雷达采集的会话里认领或手动登记。';
+      composePickList.appendChild(none);
+    }
+    var foot = document.createElement('div');
+    foot.className = 'pick-foot';
+    foot.textContent = '项目只在「项目」页认领 / 登记，这里只做选择。';
+    composePickList.appendChild(foot);
+    composePickSheet.classList.add('show');
+  }
+  function openComposeModelSheet() {
+    composePickTitle.textContent = '选择模型';
+    composePickList.innerHTML = '';
+    composePickList.appendChild(composePickRow({
+      icon: '✨', name: '默认模型', desc: '跟随系统默认接入点',
+      current: !composeModelPattern,
+      onPick: function () { composeModelPattern = ''; updateComposePicks(); }
+    }));
+    composeModels.forEach(function (m) {
+      composePickList.appendChild(composePickRow({
+        icon: '🤖', name: m.name || m.pattern,
+        desc: (m.providerLabel ? m.providerLabel + ' · ' : '') + m.pattern,
+        current: m.pattern === composeModelPattern,
+        onPick: function () { composeModelPattern = m.pattern; updateComposePicks(); }
+      }));
+    });
+    if (!composeModels.length) {
+      var none = document.createElement('div');
+      none.className = 'pick-empty';
+      none.textContent = '暂无可用模型，可在桌面端「设置 → 对话模型配置」中添加。';
+      composePickList.appendChild(none);
+    }
+    composePickSheet.classList.add('show');
+  }
+  composeProjectBtn.addEventListener('click', openComposeProjectSheet);
+  composeModelBtn.addEventListener('click', openComposeModelSheet);
+  composePickCancel.addEventListener('click', closeComposePick);
+  composePickSheet.addEventListener('click', function (e) { if (e.target === composePickSheet) closeComposePick(); });
 
   var composeBusy = false;
 
@@ -1544,6 +2302,9 @@
     composeStatus.textContent = '';
     composeSendBtn.disabled = true;
     composeBusy = false;
+    composeProjectId = '';
+    composeModelPattern = '';
+    updateComposePicks();
     // 问候语与桌面端 NewChatView 保持一致
     var hour = new Date().getHours();
     document.getElementById('composeGreeting').textContent =
@@ -1552,8 +2313,6 @@
       : hour < 14 ? '中午好，劳逸结合更重要'
       : hour < 18 ? '下午好，继续保持节奏'
       : '晚上好，今天辛苦了';
-    projectSelect.innerHTML = '<option value="">不绑定项目</option>';
-    modelSelect.innerHTML = '<option value="">默认模型</option>';
     show(composeView);
     pushScreen('compose');
     setTimeout(function () { composeInput.focus(); }, 60);
@@ -1585,15 +2344,20 @@
     composeSendBtn.disabled = true;
     composeStatus.textContent = '正在创建对话…';
     var title = text.length > 24 ? text.slice(0, 24) + '…' : text;
+    // 默认不选项目 → 笔记库上下文（project_id=null）；选了已登记项目 → 项目对话（mode='project'，只读查项目历史与线索）
     var payload = { title: title };
-    if (projectSelect.value) payload.projectId = Number(projectSelect.value);
-    if (modelSelect.value) payload.modelId = modelSelect.value;
+    var wsId = Number(composeProjectId);
+    if (composeProjectId && Number.isFinite(wsId) && wsId > 0) {
+      payload.projectId = wsId;
+      payload.mode = 'project';
+    }
+    if (composeModelPattern) payload.modelId = composeModelPattern;
     postJson('/api/sessions', payload).then(function (data) {
       var s = data.session;
       composeBusy = false;
       state.sessions.unshift(s);
       // 新会话还没有任何消息，直接进聊天页并发送首条消息（此时才真正落库）
-      openSession(s.sessionId, s.title, true, s.modelId);
+      openSession(s.sessionId, s.title, true, s.modelId, '');
       inputEl.value = text;
       resizeInput();
       sendMessage();
@@ -1606,16 +2370,18 @@
   }
 
   // ---------- 聊天 ----------
-  function openSession(sessionId, title, skipLoad, modelId) {
+  function openSession(sessionId, title, skipLoad, modelId, returnTo) {
     state.current = sessionId;
     state.messages = [];
     state.live = null;
     state.streaming = false;
     state.currentModel = modelId || '';
+    state.chatReturn = returnTo === 'ws' ? 'ws' : '';
     pendingImages = [];
     renderPending();
     chatTitleEl.textContent = title || '对话';
     updateModelChip();
+    updateOutputBtn();
     ensureModels().then(updateModelChip).catch(function () {});
     messagesEl.innerHTML = '';
     statusEl.textContent = '';
@@ -1646,7 +2412,7 @@
       if (m.role === 'user') {
         messagesEl.appendChild(bubbleWrap('user', String(m.content || ''), '', m.images));
       } else if (m.role === 'assistant') {
-        messagesEl.appendChild(bubbleWrap('assistant', String(m.content || ''), m.thinking));
+        messagesEl.appendChild(bubbleWrap('assistant', String(m.content || ''), m.thinking, null, m.refs));
       }
     });
     scrollBottom();
@@ -1665,7 +2431,31 @@
     if (wrap.children.length) bubble.appendChild(wrap);
   }
 
-  function bubbleWrap(role, text, thinking, images) {
+  function appendRefs(bubble, refs) {
+    if (!refs || !refs.length) return;
+    var wrap = document.createElement('div');
+    wrap.className = 'msg-refs';
+    var title = document.createElement('div');
+    title.className = 'msg-refs-title';
+    title.textContent = '参考了这些历史记录';
+    wrap.appendChild(title);
+    refs.forEach(function (r) {
+      if (!r) return;
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'msg-ref';
+      btn.innerHTML = '<span class="ref-src">' + escHtml(String(r.sourceLabel || r.source || r.tool || '会话')) + '</span>'
+        + '<span class="ref-title">' + escHtml(String(r.title || '（无标题）')) + '</span>';
+      btn.addEventListener('click', function () {
+        if (r.mode === 'radar') openRadarSession(r.tool, r.sessionId, r.title, 'chat');
+        else openSession(r.sessionId, r.title || '对话');
+      });
+      wrap.appendChild(btn);
+    });
+    bubble.appendChild(wrap);
+  }
+
+  function bubbleWrap(role, text, thinking, images, refs) {
     var row = document.createElement('div');
     row.className = 'msg ' + role;
     var bubble = document.createElement('div');
@@ -1684,6 +2474,7 @@
     }
     bubble.appendChild(content);
     if (role === 'user') appendImages(bubble, images);
+    if (role === 'assistant' && refs && refs.length) appendRefs(bubble, refs);
     row.appendChild(bubble);
     return row;
   }
@@ -1913,7 +2704,8 @@
     ensureLive();
     postJson('/api/sessions/' + encodeURIComponent(sid) + '/messages', {
       question: text,
-      images: images.length ? images : undefined
+      images: images.length ? images : undefined,
+      outputTarget: isOutputMode(sid) ? '' : undefined
     })
       .then(function () {
         if (state.current === sid) statusEl.textContent = 'AI 正在回答…';
@@ -2003,13 +2795,18 @@
   function pushNotice(opts) {
     if (opts.id && noticeStack.querySelector('[data-id="' + opts.id + '"]')) return;
     var el = document.createElement('div');
-    el.className = 'notice ' + (opts.kind || 'ok');
+    el.className = 'notice ' + (opts.kind || 'ok') + (opts.onClick ? ' tap' : '');
     if (opts.id) el.setAttribute('data-id', opts.id);
     el.innerHTML = '<div class="n-ico">' + opts.icon + '</div>'
       + '<div class="n-body"><div class="n-title">' + escHtml(opts.title) + '</div>'
       + (opts.brief ? '<div class="n-brief">' + escHtml(opts.brief) + '</div>' : '')
       + '</div><button class="n-close" type="button">✕</button>';
-    el.querySelector('.n-close').addEventListener('click', function () { removeNotice(el); });
+    el.querySelector('.n-close').addEventListener('click', function (ev) { ev.stopPropagation(); removeNotice(el); });
+    if (opts.onClick) {
+      el.addEventListener('click', function () {
+        try { opts.onClick(); } catch (e) { /* ignore */ }
+      });
+    }
     noticeStack.appendChild(el);
     while (noticeStack.children.length > NOTICE_MAX) removeNotice(noticeStack.firstElementChild);
     if (!opts.sticky) setTimeout(function () { removeNotice(el); }, 8000);
@@ -2020,22 +2817,53 @@
     setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 180);
   }
 
-  // 外部 agent 审批通道事件（与桌面今天页通知栈同源：approval.required / approval.decided / task-done）
+  // 外部 agent 审批通道 / 远程开发事件（与桌面通知栈同源）
   function onApproverEvent(e) {
-    if (e && e.type === 'approval.required' && e.request) {
+    if (!e) return;
+    if (e.type === 'approval.required' && e.request) {
       var req = e.request;
       pushNotice({
         id: 'ap-' + req.id,
         kind: 'appr',
         icon: '🛡️',
         title: '待审批 · ' + (req.tool || '') + '（' + (req.agent || '') + '）',
-        brief: req.inputSummary || '请在电脑端或飞书卡片中处理',
-        sticky: true
+        brief: req.inputSummary || '点击去事项 → 审批处理',
+        sticky: true,
+        onClick: function () { removeNotice(noticeStack.querySelector('[data-id="ap-' + req.id + '"]')); openApprovalsTab(); }
       });
-    } else if (e && e.type === 'approval.decided') {
+      loadApprovalsBadge();
+      if (itemsView.classList.contains('active') && state.itemsTab === 'approvals') loadApprovals();
+      if (devDetailView.classList.contains('active') && state.devId) loadDevDetail(true, true);
+    } else if (e.type === 'approval.decided') {
       var apId = e.request && e.request.id;
       if (apId) removeNotice(noticeStack.querySelector('[data-id="ap-' + apId + '"]'));
-    } else if (e && e.type === 'task-done' && e.report) {
+      loadApprovalsBadge();
+      if (itemsView.classList.contains('active') && state.itemsTab === 'approvals') loadApprovals();
+      if (devDetailView.classList.contains('active') && state.devDetail && state.devId) loadDevDetail(false, true);
+    } else if (e.type === 'dev.question' || e.type === 'dev.plan') {
+      var isQ = e.type === 'dev.question';
+      var nid = (isQ ? 'devq-' : 'devp-') + (isQ ? e.qid : e.pid);
+      var qText = isQ && e.questions && e.questions[0] ? (e.questions[0].question || e.questions[0].header || '') : '';
+      pushNotice({
+        id: nid,
+        kind: 'appr',
+        icon: isQ ? '❓' : '📋',
+        title: isQ ? 'Claude Code 等待你的选择' : 'Claude Code 提交了执行计划',
+        brief: isQ ? (qText || '点击去远程开发会话回答') : String(e.plan || '').replace(/\s+/g, ' ').slice(0, 100),
+        sticky: true,
+        onClick: function () {
+          removeNotice(noticeStack.querySelector('[data-id="' + nid + '"]'));
+          if (devDetailView.classList.contains('active') && state.devId === String(e.sessionId)) loadDevDetail(false, true);
+          else openDevDetail(e.sessionId, 'projects');
+        }
+      });
+      if (devDetailView.classList.contains('active') && state.devId === String(e.sessionId)) loadDevDetail(false, true);
+      if (projectsView.classList.contains('active')) loadDevSessions(true);
+    } else if (e.type === 'dev.interaction.done') {
+      var doneId = (e.kind === 'plan' ? 'devp-' : 'devq-') + e.id;
+      removeNotice(noticeStack.querySelector('[data-id="' + doneId + '"]'));
+      if (devDetailView.classList.contains('active') && state.devDetail && state.devId) loadDevDetail(false, true);
+    } else if (e.type === 'task-done' && e.report) {
       var r = e.report;
       var ok = r.ok !== false;
       pushNotice({
@@ -2043,9 +2871,13 @@
         icon: ok ? '✅' : '❌',
         title: (ok ? '任务完成' : '任务失败') + ' · ' + dirName(r.cwd) + '（' + (r.agent || '') + '）',
         brief: String(ok ? (r.task || '') : (r.error || r.task || '')).replace(/\s+/g, ' ').trim().slice(0, 120),
-        sticky: !ok
+        sticky: !ok,
+        onClick: r.sessionId && state.devDetail && state.devId === String(r.sessionId) ? function () { loadDevDetail(false, true); } : undefined
       });
       if (!ok) markUnread();
+      if (devDetailView.classList.contains('active') && r.sessionId && state.devId === String(r.sessionId)) loadDevDetail(false, true);
+      if (projectsView.classList.contains('active')) loadDevSessions(true);
+      if (homeView.classList.contains('active')) loadToday();
     }
   }
 
@@ -2222,6 +3054,72 @@
       homeTodos.appendChild(fold);
     }
 
+    // 未处理工单（非待办类型，对齐桌面今天页）
+    var tickets = data.tickets || [];
+    homeTicketCount.textContent = tickets.length ? tickets.length + ' 项' : '';
+    homeTickets.innerHTML = '';
+    if (!tickets.length) {
+      homeTickets.appendChild(emptyNode('暂无未处理工单'));
+    } else {
+      tickets.slice(0, 5).forEach(function (t) {
+        var pinfo = fmtPromiseLabel(t.promiseTime);
+        var row = document.createElement('div');
+        row.className = 'home-row click';
+        row.innerHTML = '<div class="dot' + (pinfo && pinfo.urgent ? ' warn' : '') + '"></div>'
+          + '<div class="tx">' + escHtml(String(t.title || '')) + '<div class="sub">'
+          + escHtml([t.type, t.status, t.owner].filter(Boolean).join(' · ')) + '</div></div>'
+          + (pinfo ? '<div class="tm">' + escHtml(pinfo.label) + '</div>' : '');
+        row.addEventListener('click', function () { openTicketDetail(t.id, 'home'); });
+        homeTickets.appendChild(row);
+      });
+    }
+
+    // 提醒日程（启用中，按最近触发时间）
+    var reminders = data.reminders || [];
+    homeReminderCount.textContent = reminders.length ? reminders.length + ' 项' : '';
+    homeReminders.innerHTML = '';
+    if (!reminders.length) {
+      homeReminders.appendChild(emptyNode('暂无启用的提醒'));
+    } else {
+      reminders.slice(0, 4).forEach(function (r) {
+        var row = document.createElement('div');
+        row.className = 'home-row click';
+        row.innerHTML = '<div class="tx">' + escHtml(String(r.name || '提醒')) + '</div>'
+          + '<div class="tm">' + escHtml(String(r.when || '')) + '</div>';
+        row.addEventListener('click', function () { enterItems('reminders'); });
+        homeReminders.appendChild(row);
+      });
+    }
+
+    // 远程开发（Claude Code）：运行中 / 等待中的排前
+    var devs = data.devSessions || [];
+    var devActive = devs.filter(function (d) { return d.running || d.status === 'waiting_approval' || d.status === 'waiting_answer'; }).length;
+    homeDevHint.textContent = devActive ? devActive + ' 个进行中' : '';
+    homeDevList.innerHTML = '';
+    if (!devs.length) {
+      var dem = emptyNode('还没有远程开发任务，点右上「全部」新建');
+      dem.classList.add('tap');
+      dem.addEventListener('click', function () { enterProjects('dev'); });
+      homeDevList.appendChild(dem);
+    } else {
+      devs.slice(0, 4).forEach(function (d) {
+        var st = devStatusInfo(d.status);
+        var row = document.createElement('div');
+        row.className = 'home-row click';
+        row.innerHTML = '<span class="home-badge" style="' + st.chipStyle + '">' + escHtml(st.label) + '</span>'
+          + '<div class="tx">' + escHtml(String(d.title || '开发任务')) + '<div class="sub">'
+          + escHtml([d.projectName || dirName(d.cwd), fmtHomeTime(d.updatedAt)].filter(Boolean).join(' · ')) + '</div></div>';
+        row.addEventListener('click', function () { openDevDetail(d.id, 'home'); });
+        homeDevList.appendChild(row);
+      });
+    }
+    if (typeof data.approvalsPending === 'number') {
+      state.approvalsPendingCount = data.approvalsPending;
+      renderApprovalBadges();
+    }
+    setQuickBadge(quickDevBadge, devActive);
+    setQuickBadge(tabProjectsBadge, devActive);
+
     // AI 工具动态：一行 2 卡，运行中会话标绿
     var cards = (data.radar && data.radar.cards) || [];
     homeRadarHint.textContent = (data.radar && data.radar.enabled === false) ? '雷达未开启' : '';
@@ -2281,7 +3179,8 @@
 
   // ---------- 首页交互：会话详情 / 文档阅读 / 待办勾选 ----------
   // 会话详情（只读）：连续助手消息合并为一块，思考过程折叠，工具调用暂不展示
-  function openRadarSession(tool, sessionId, title) {
+  function openRadarSession(tool, sessionId, title, returnTo) {
+    state.radarReturn = returnTo || 'home';
     rdTitle.textContent = String(title || '会话');
     rdMessages.innerHTML = '';
     rdMessages.appendChild(emptyNode('加载中…'));
@@ -2294,9 +3193,18 @@
         rdMessages.appendChild(emptyNode(e.message || '加载失败'));
       });
   }
+  function leaveRadarSession() {
+    var ret = state.radarReturn || 'home';
+    state.radarReturn = 'home';
+    if (ret === 'search') { show(radarView); updateRadarSend(); return; }
+    if (ret === 'stats') { show(kbStatsView); return; }
+    if (ret === 'ws' && state.wsDetail) { show(wsDetailView); renderWsDetail(); return; }
+    if (ret === 'chat') { show(chatView); return; }
+    enterHome();
+  }
   function backFromRd() {
     if (history.state && history.state.screen) history.back();
-    else show(homeView);
+    else leaveRadarSession();
   }
   function renderRadarMessages(msgs) {
     rdMessages.innerHTML = '';
@@ -2341,6 +3249,8 @@
   function openHomeDoc(f) {
     var proj = null;
     (cachedProjects || []).forEach(function (p) { if (Number(p.id) === Number(f.projectId)) proj = p; });
+    if (!proj && cachedProjects && cachedProjects.length === 1) proj = cachedProjects[0];
+    if (!proj && cachedProjects && cachedProjects.length) proj = cachedProjects[0];
     if (!proj || !proj.dir) { toast('找不到该笔记所属项目，请先进入一次笔记页'); return; }
     docTitle.textContent = String(f.rel || '').split(/[\\/]/).pop() || '文档';
     docBody.innerHTML = '';
@@ -2458,14 +3368,17 @@
     });
   });
 
-  // ---------- 问雷达 ----------
-  // 基于已采集的 AI 工具会话检索问答：POST /api/radar/ask（一次性 AI 调用，服务端 120s 硬超时）。
-  // 空态显示示例问题卡片，点击直接提问；回答 markdown 渲染，来源列表展示命中会话。
+  // ---------- 速查（对齐桌面首页速查） ----------
+  // 一次查询两路结果：① POST /api/knowledge/search 本地检索（意图解析 → 笔记 / 会话 / 轮次定稿，
+  // 纯 SQLite 毫秒级）；② POST /api/radar/ask AI 总结（一次性 AI 调用，服务端 120s 硬超时）。
+  // 本地结果与会话详情里的来源都能点开看原文；AI 回答 markdown 渲染，来源可点进只读会话详情。
   var radarAsking = false;
+  var searchSeq = 0;
   var RADAR_EXAMPLES = [
-    { icon: '🔧', text: 'Claude Code 最近帮我修了哪些 bug？' },
-    { icon: '💬', text: '本周我在 Qoder 里讨论过什么？' },
-    { icon: '📦', text: '支付模块最近做过哪些改动？' }
+    { icon: '📋', text: '昨天做了什么？' },
+    { icon: '📦', text: '最近一个月改了什么？' },
+    { icon: '💬', text: '支付相关的会话' },
+    { icon: '🔧', text: 'Claude Code 最近修了哪些 bug？' }
   ];
 
   function renderRadarExamples() {
@@ -2508,10 +3421,118 @@
   radarModelBtn.addEventListener('click', function () { openModelSheet('radar'); });
   updateRadarModelChip();
 
-  function enterRadar() {
+  function openSearchView(from) {
+    state.searchReturn = from === 'stats' ? 'stats' : '';
     show(radarView);
+    pushScreen('search');
     if (!radarExamples.children.length) renderRadarExamples();
     updateRadarSend();
+  }
+  function enterRadar() { openSearchView(); }
+  function backFromSearch() {
+    if (history.state && history.state.screen) history.back();
+    else enterHome();
+  }
+
+  function fmtSearchTime(ts) {
+    var n = Number(ts);
+    if (!n) return '';
+    var d = new Date(n);
+    var pad = function (x) { return (x < 10 ? '0' : '') + x; };
+    return (d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+
+  // 本地检索：与 AI 总结并行发起，先到先渲染
+  function runKnowledgeSearch(q) {
+    var seq = ++searchSeq;
+    knowledgeResults.classList.remove('hidden');
+    knowledgeResults.innerHTML = '<div class="muted">正在检索本地记录…</div>';
+    postJson('/api/knowledge/search', { q: q }).then(function (r) {
+      if (seq !== searchSeq) return;
+      renderKnowledgeResults(r || {});
+    }).catch(function (e) {
+      if (seq !== searchSeq) return;
+      knowledgeResults.innerHTML = '';
+      knowledgeResults.appendChild(emptyNode(e.message || '检索失败'));
+    });
+  }
+
+  function renderKnowledgeResults(r) {
+    knowledgeResults.innerHTML = '';
+    if (!r || r.ok === false) {
+      knowledgeResults.appendChild(emptyNode((r && r.error) || '检索失败'));
+      return;
+    }
+    var intent = r.intent || {};
+    var chips = [];
+    chips.push('<span class="badge ' + (intent.mode === 'browse' ? 'purple' : 'blue') + '">' + (intent.mode === 'browse' ? '📊 盘点' : '🔍 检索') + '</span>');
+    if (intent.project && intent.project.name) chips.push('<span class="badge gray">📦 ' + escHtml(intent.project.name) + '</span>');
+    if (intent.range && intent.range.label) chips.push('<span class="badge gray">🕒 ' + escHtml(intent.range.label) + '</span>');
+    (intent.keywords || []).slice(0, 6).forEach(function (k) {
+      chips.push('<span class="badge amber">' + escHtml(k) + '</span>');
+    });
+    var summary = document.createElement('div');
+    summary.className = 'sr-summary';
+    summary.innerHTML = chips.join('');
+    knowledgeResults.appendChild(summary);
+
+    var notes = r.notes || [];
+    var sessions = r.sessions || [];
+    var rounds = r.rounds || [];
+    var total = r.total || {};
+    if (!notes.length && !sessions.length && !rounds.length) {
+      knowledgeResults.appendChild(emptyNode('没有查到相关的会话、项目记录或笔记\n换个关键词，或看看上面的 AI 总结'));
+      return;
+    }
+    if (intent.mode === 'browse' && Number(total.sessions) > 0) {
+      var st = document.createElement('div');
+      st.className = 'muted';
+      st.style.cssText = 'margin:0 2px 4px;';
+      st.textContent = '共 ' + Number(total.sessions || 0) + ' 个会话'
+        + (total.withSummary ? '（' + Number(total.withSummary) + ' 个有摘要）' : '')
+        + (total.rounds ? ' · ' + Number(total.rounds) + ' 条定稿' : '');
+      knowledgeResults.appendChild(st);
+    }
+
+    function itemEl(title, meta, snippet, onClick) {
+      var el = document.createElement('div');
+      el.className = 'sr-item tap';
+      el.innerHTML = '<div class="sri-title">' + escHtml(title || '（无标题）') + '</div>'
+        + (meta ? '<div class="sri-meta">' + escHtml(meta) + '</div>' : '')
+        + (snippet ? '<div class="sri-snippet">' + escHtml(String(snippet).replace(/\s+/g, ' ').trim()) + '</div>' : '');
+      el.addEventListener('click', onClick);
+      return el;
+    }
+    function group(title, list, render) {
+      if (!list.length) return;
+      var h = document.createElement('div');
+      h.className = 'sr-group-t';
+      h.textContent = title + '（' + list.length + '）';
+      knowledgeResults.appendChild(h);
+      list.forEach(function (it) {
+        var el = render(it);
+        if (el) knowledgeResults.appendChild(el);
+      });
+    }
+
+    group('📝 笔记', notes, function (n) {
+      var title = n.title || String(n.rel || '').split(/[\\/]/).pop() || '笔记';
+      return itemEl(title, [n.project, n.rel].filter(Boolean).join(' · '), n.snippet, function () {
+        openHomeDoc({ projectId: n.libId || 0, rel: n.rel, projectName: n.project || '' });
+      });
+    });
+    group('💬 会话', sessions, function (s) {
+      var meta = [s.tool || '', (intent.mode === 'browse' && s.roundsInWindow) ? Number(s.roundsInWindow) + ' 条定稿' : '', fmtSearchTime(s.updatedAt)].filter(Boolean).join(' · ');
+      return itemEl(s.title || '（无标题会话）', meta, s.snippet, function () {
+        openRadarSession(s.tool, s.sessionId, s.title, 'search');
+      });
+    });
+    group('📌 轮次定稿', rounds, function (rd) {
+      return itemEl((rd.title || '（无标题会话）') + ' · 第' + (rd.roundNo || '?') + '轮',
+        [rd.tool || '', fmtSearchTime(rd.closedAt)].filter(Boolean).join(' · '), rd.snippet, function () {
+          openRadarSession(rd.tool, rd.sessionId, rd.title, 'search');
+        });
+    });
   }
 
   function askRadarFlow() {
@@ -2519,15 +3540,17 @@
     if (!q || radarAsking) return;
     radarAsking = true;
     updateRadarSend();
-    setRadarStatus('<span class="radar-spin"></span>正在检索已采集对话并汇总…');
+    setRadarStatus('<span class="radar-spin"></span>正在检索本地记录并汇总…');
+    radarAnswerWrap.classList.add('hidden');
+    runKnowledgeSearch(q);
     postJson('/api/radar/ask', { question: q, model: state.radarModel || undefined })
       .then(function (data) {
         radarAsking = false;
         updateRadarSend();
         setRadarStatus('');
         radarAnswerWrap.classList.remove('hidden');
-        if (!data.ok) {
-          radarAnswerBody.textContent = data.error || '提问失败';
+        if (!data || !data.ok) {
+          radarAnswerBody.textContent = (data && data.error) || '提问失败';
           radarRefs.classList.add('hidden');
           return;
         }
@@ -2539,15 +3562,18 @@
           radarRefs.innerHTML = '';
           refs.forEach(function (r) {
             var row = document.createElement('div');
-            row.className = 'radar-ref';
+            row.className = 'radar-ref click';
             row.innerHTML = '<span class="rf-tool">' + escHtml(r.tool || '') + '</span>'
               + '<span class="rf-title">' + escHtml(r.title || '（无标题会话）') + '</span>';
+            row.addEventListener('click', function () {
+              openRadarSession(r.tool, r.sessionId, r.title, 'search');
+            });
             radarRefs.appendChild(row);
           });
         } else {
           radarRefs.classList.add('hidden');
         }
-        radarAnswerWrap.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        radarAnswerWrap.scrollIntoView({ block: 'start' });
       })
       .catch(function (e) {
         radarAsking = false;
@@ -2952,14 +3978,2008 @@
 
   tabHome.addEventListener('click', enterHome);
   tabNotes.addEventListener('click', enterNotes);
-  tabRadar.addEventListener('click', enterRadar);
   tabList.addEventListener('click', backToList);
+  tabProjects.addEventListener('click', function () { enterProjects(); });
+  tabItems.addEventListener('click', function () { enterItems(); });
+  document.getElementById('searchBackBtn').addEventListener('click', backFromSearch);
+  document.getElementById('searchBackBtnFloat').addEventListener('click', backFromSearch);
   notesBackBtn.addEventListener('click', backNotes);
   notesBackBtnFloat.addEventListener('click', backNotes);
   notesQuery.addEventListener('input', onNotesSearch);
   readerCloseBtn.addEventListener('click', function () { closeNoteReader(); });
   readerToggleBtn.addEventListener('click', toggleNotesPane);
   notesHandle.addEventListener('click', toggleNotesPane);
+
+  // =====================================================================
+  // 2.0 新场景：项目 / 远程开发（Claude Code）/ 事项（待办·工单·提醒·审批）
+  // 与桌面端「项目 / 事项 / 审批中心」及飞书 /开发 远程开发对齐
+  // =====================================================================
+  var projectsTabWsBtn = document.getElementById('projectsTabWs');
+  var projectsTabDevBtn = document.getElementById('projectsTabDev');
+  var projectsDevCountEl = document.getElementById('projectsDevCount');
+  var itemsAddBtnEl = document.getElementById('itemsAddBtn');
+  var itemsTabTodoEl = document.getElementById('itemsTabTodo');
+  var itemsTabTicketsEl = document.getElementById('itemsTabTickets');
+  var itemsTabRemindersEl = document.getElementById('itemsTabReminders');
+  var itemsTabApprovalsEl = document.getElementById('itemsTabApprovals');
+
+  // ---------- 通用：徽标 / 确认弹层 / 表单弹层 / 操作菜单 ----------
+  function setQuickBadge(el, n) {
+    if (!el) return;
+    el.textContent = n > 99 ? '99+' : String(n || 0);
+    el.classList.toggle('hidden', !(Number(n) > 0));
+  }
+  function escAttr(s) {
+    return escHtml(String(s == null ? '' : s)).replace(/"/g, '&quot;');
+  }
+  function renderApprovalBadges() {
+    var n = Number(state.approvalsPendingCount) || 0;
+    setQuickBadge(quickApprovalBadge, n);
+    if (itemsApprovalCount) itemsApprovalCount.textContent = n > 0 ? String(n) : '';
+    setQuickBadge(tabItemsBadge, n);
+  }
+  function devStatusInfo(status) {
+    switch (String(status || '')) {
+      case 'running': return { label: '运行中', chipStyle: 'background:#dcfce7;color:#166534;' };
+      case 'waiting_approval': return { label: '等待审批', chipStyle: 'background:#fef3c7;color:#92400e;' };
+      case 'waiting_answer': return { label: '等待回答', chipStyle: 'background:#ede9fe;color:#5b21b6;' };
+      case 'failed': return { label: '失败', chipStyle: 'background:#fee2e2;color:#991b1b;' };
+      default: return { label: '已完成', chipStyle: 'background:#f1f5f9;color:#475569;' };
+    }
+  }
+  function fmtPromiseLabel(str) {
+    var s = String(str || '').trim();
+    if (!s) return null;
+    var m = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+    if (!m) return { label: s, urgent: false };
+    var d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    var today = new Date();
+    today.setHours(0, 0, 0, 0);
+    var diff = Math.round((d.getTime() - today.getTime()) / 86400000);
+    var label = diff === 0 ? '今天到期' : diff === 1 ? '明天到期' : diff < 0 ? '已逾期 ' + (-diff) + ' 天' : (Number(m[2]) + '-' + Number(m[3]) + ' 到期');
+    return { label: label, urgent: diff <= 1 };
+  }
+  function fmtElapsed(ms) {
+    var sec = Math.max(0, Math.round(Number(ms) || 0) / 1000);
+    if (sec < 60) return Math.round(sec) + ' 秒';
+    var m = Math.floor(sec / 60);
+    if (m < 60) return m + ' 分 ' + Math.round(sec % 60) + ' 秒';
+    return Math.floor(m / 60) + ' 小时 ' + (m % 60) + ' 分';
+  }
+  function devActionButton(label, cls, onClick) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.className = cls;
+    b.textContent = label;
+    b.addEventListener('click', onClick);
+    return b;
+  }
+
+  var confirmResolve = null;
+  function askConfirm(title, text, okLabel) {
+    if (confirmResolve) closeConfirm(false);
+    return new Promise(function (resolve) {
+      confirmResolve = resolve;
+      confirmTitle.textContent = title || '确认';
+      confirmText.textContent = text || '';
+      confirmOk.textContent = okLabel || '确定';
+      confirmSheet.classList.add('show');
+    });
+  }
+  function closeConfirm(val) {
+    confirmSheet.classList.remove('show');
+    var fn = confirmResolve;
+    confirmResolve = null;
+    if (fn) fn(val);
+  }
+  confirmOk.addEventListener('click', function () { closeConfirm(true); });
+  confirmCancel.addEventListener('click', function () { closeConfirm(false); });
+  confirmSheet.addEventListener('click', function (e) { if (e.target === confirmSheet) closeConfirm(false); });
+
+  var formSheetSubmit = null;
+  function openFormSheet(title, fieldsHtml, onSubmit, okLabel) {
+    formSheetTitle.textContent = title;
+    formSheetBody.innerHTML = fieldsHtml;
+    formSheetOk.textContent = okLabel || '保存';
+    formSheetOk.disabled = false;
+    formSheetSubmit = onSubmit;
+    formSheet.classList.add('show');
+  }
+  function closeFormSheet() {
+    formSheet.classList.remove('show');
+    formSheetSubmit = null;
+  }
+  formSheetCancel.addEventListener('click', closeFormSheet);
+  formSheet.addEventListener('click', function (e) { if (e.target === formSheet) closeFormSheet(); });
+  formSheetOk.addEventListener('click', function () {
+    if (!formSheetSubmit || formSheetOk.disabled) return;
+    var r = formSheetSubmit(formSheetBody);
+    if (r && typeof r.then === 'function') {
+      formSheetOk.disabled = true;
+      r.then(function (ok) { formSheetOk.disabled = false; if (ok !== false) closeFormSheet(); })
+        .catch(function (e) { formSheetOk.disabled = false; toast(e.message || '保存失败'); });
+    } else if (r !== false) {
+      closeFormSheet();
+    }
+  });
+  function readField(body, name) {
+    var el = body.querySelector('[data-field="' + name + '"]');
+    if (!el) return '';
+    return String(el.value || '').trim();
+  }
+  function optionsHtml(list, current) {
+    return (list || []).map(function (v) {
+      return '<option value="' + escAttr(v) + '"' + (v === current ? ' selected' : '') + '>' + escHtml(v) + '</option>';
+    }).join('');
+  }
+
+  function openActionSheet(title, actions) {
+    actionSheetTitle.textContent = title || '更多';
+    actionSheetBody.innerHTML = '';
+    (actions || []).forEach(function (a) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'action-row' + (a.danger ? ' danger' : '');
+      b.style.cssText = 'width:100%;background:transparent;border:0;border-bottom:1px solid #f1f5f9;font-family:inherit;text-align:left;';
+      b.textContent = a.label;
+      b.addEventListener('click', function () {
+        actionSheet.classList.remove('show');
+        try { a.onClick(); } catch (e) { /* ignore */ }
+      });
+      actionSheetBody.appendChild(b);
+    });
+    actionSheet.classList.add('show');
+  }
+  actionSheetClose.addEventListener('click', function () { actionSheet.classList.remove('show'); });
+  actionSheet.addEventListener('click', function (e) { if (e.target === actionSheet) actionSheet.classList.remove('show'); });
+
+  // ---------- 审批中心（允许一次 / 本会话允许 / 拒绝） ----------
+  function decisionLabel(d) {
+    return d === 'allow_once' ? '允许一次' : d === 'allow_session' ? '本会话允许' : d === 'deny' ? '拒绝' : (d || '');
+  }
+  function loadApprovalsBadge() {
+    return request('/api/approvals').then(function (r) {
+      if (!r) return;
+      state.approvalsPending = r.pending || [];
+      state.approvalsPendingCount = state.approvalsPending.length;
+      renderApprovalBadges();
+    }).catch(function () {});
+  }
+  function loadApprovals() {
+    itemsBody.innerHTML = '';
+    itemsBody.appendChild(emptyNode('加载中…'));
+    return request('/api/approvals?history=1').then(function (r) {
+      state.approvalsPending = (r && r.pending) || [];
+      state.approvalsHistory = (r && r.history) || [];
+      state.approvalsPendingCount = state.approvalsPending.length;
+      state.approvalsLoaded = true;
+      renderApprovalBadges();
+      if (state.itemsTab === 'approvals') renderApprovals();
+    }).catch(function (e) {
+      itemsBody.innerHTML = '';
+      itemsBody.appendChild(emptyNode(e.message || '加载失败'));
+    });
+  }
+  function openApprovalsTab() {
+    enterItems('approvals');
+  }
+  function approvalCardEl(ap, pending) {
+    var el = document.createElement('div');
+    el.className = 'approval-card';
+    el.innerHTML = '<div class="ap-tool">🛡️ ' + escHtml(ap.tool || '权限请求') + (ap.agent ? ' · ' + escHtml(ap.agent) : '') + '</div>'
+      + '<div class="ap-meta">' + escHtml([dirName(ap.cwd), ap.createdAt].filter(Boolean).join(' · ')) + '</div>'
+      + (ap.inputSummary ? '<div class="ap-summary">' + escHtml(ap.inputSummary) + '</div>' : '')
+      + (ap.detail ? '<pre class="ap-detail hidden">' + escHtml(ap.detail) + '</pre>' : '')
+      + (pending
+        ? '<div class="ap-actions">'
+          + '<button class="ap-allow" data-d="allow_once" type="button">允许一次</button>'
+          + '<button class="ap-session" data-d="allow_session" type="button">本会话允许</button>'
+          + '<button class="ap-deny" data-d="deny" type="button">拒绝</button></div>'
+        : '<div class="ap-meta">' + escHtml([decisionLabel(ap.decision), ap.decidedBy, ap.decidedAt].filter(Boolean).join(' · ')) + '</div>');
+    if (ap.detail) {
+      el.addEventListener('click', function (e) {
+        if (e.target && e.target.closest && e.target.closest('.ap-actions')) return;
+        var pre = el.querySelector('pre.ap-detail');
+        if (pre) pre.classList.toggle('hidden');
+      });
+    }
+    if (pending) {
+      [].slice.call(el.querySelectorAll('.ap-actions button')).forEach(function (btn) {
+        btn.addEventListener('click', function (e) {
+          e.stopPropagation();
+          decideApproval(ap.id, btn.getAttribute('data-d'), btn);
+        });
+      });
+    }
+    return el;
+  }
+  function decideApproval(id, decision, btn) {
+    if (btn) btn.disabled = true;
+    postJson('/api/approvals/decide', { id: id, decision: decision }).then(function (r) {
+      if (!r || !r.ok) {
+        toast((r && r.error) || '处理失败');
+        if (btn) btn.disabled = false;
+        return;
+      }
+      toast('已处理：' + decisionLabel(decision));
+      loadApprovalsBadge();
+      if (itemsView.classList.contains('active') && state.itemsTab === 'approvals') loadApprovals();
+      if (devDetailView.classList.contains('active') && state.devId) loadDevDetail(true, true);
+    }).catch(function (e) {
+      toast(e.message || '处理失败');
+      if (btn) btn.disabled = false;
+    });
+  }
+  function renderApprovals() {
+    itemsBody.innerHTML = '';
+    if (!state.approvalsPending.length) {
+      itemsBody.appendChild(emptyNode('没有待审批的权限请求\nClaude Code 等智能体需要权限时会出现在这里'));
+    } else {
+      state.approvalsPending.forEach(function (ap) { itemsBody.appendChild(approvalCardEl(ap, true)); });
+    }
+    var hist = state.approvalsHistory || [];
+    if (hist.length) {
+      var h = document.createElement('div');
+      h.className = 'sec-title';
+      h.textContent = '最近已处理';
+      itemsBody.appendChild(h);
+      hist.slice(0, 20).forEach(function (ap) { itemsBody.appendChild(approvalCardEl(ap, false)); });
+    }
+  }
+
+  // ---------- 项目：工作区列表 ----------
+  function enterProjects(tab) {
+    var wasActive = projectsView.classList.contains('active');
+    show(projectsView);
+    if (tab) state.projectsTab = tab;
+    setProjectsTab(state.projectsTab);
+    if (!wasActive) pushScreen('projects');
+    loadWorkspaces();
+    if (state.projectsTab === 'dev') loadDevSessions(true);
+  }
+  function setProjectsTab(tab) {
+    state.projectsTab = tab === 'dev' ? 'dev' : 'ws';
+    var isWs = state.projectsTab === 'ws';
+    wsPane.classList.toggle('hidden', !isWs);
+    devPane.classList.toggle('hidden', isWs);
+    devNewFab.classList.toggle('hidden', isWs);
+    projectsTabWsBtn.classList.toggle('active', isWs);
+    projectsTabDevBtn.classList.toggle('active', !isWs);
+    if (!isWs) loadDevSessions();
+  }
+  function loadWorkspaces(force) {
+    if (state.workspacesLoaded && !force) {
+      renderWorkspaces();
+      return Promise.resolve();
+    }
+    if (!wsPane.children.length) wsPane.appendChild(emptyNode('加载中…'));
+    return request('/api/workspaces').then(function (r) {
+      state.workspaces = (r && r.workspaces) || [];
+      state.workspacesLoaded = true;
+      renderWorkspaces();
+    }).catch(function (e) {
+      wsPane.innerHTML = '';
+      wsPane.appendChild(emptyNode(e.message || '加载失败'));
+    });
+  }
+  function renderWorkspaces() {
+    wsPane.innerHTML = '';
+    var list = state.workspaces || [];
+    if (!list.length) {
+      wsPane.appendChild(emptyNode('还没有登记项目\n请到桌面端「项目」页从雷达采集的会话里认领，或手动登记项目目录'));
+      return;
+    }
+    list.forEach(function (w) {
+      var card = document.createElement('div');
+      card.className = 'pj-card';
+      var hasLocal = (w.localDirs || []).length > 0;
+      var stats = '<span class="badge gray">💬 ' + Number(w.sessions || 0) + ' 会话</span>';
+      if (w.memory) stats += '<span class="badge purple">🧠 记忆 ' + Number(w.memory.entries || 0) + '</span>';
+      if (w.archive) stats += '<span class="badge gray">📚 档案 ' + Number(w.archive.rounds || 0) + '</span>';
+      if (w.openTickets) stats += '<span class="badge amber">🎫 ' + Number(w.openTickets) + ' 工单</span>';
+      if (!hasLocal) stats += '<span class="badge gray">本机无目录</span>';
+      card.innerHTML = '<div class="pj-head-row"><div class="pj-name">📂 ' + escHtml(w.name || '') + '</div>'
+        + (w.running ? '<span class="badge green">' + Number(w.running) + ' 进行中</span>' : '') + '</div>'
+        + '<div class="pj-dirs">' + escHtml((hasLocal ? w.localDirs : (w.dirs || [])).join(' · ')) + '</div>'
+        + (w.description ? '<div class="pj-desc">' + escHtml(w.description) + '</div>' : '')
+        + '<div class="pj-stats">' + stats + '</div>'
+        + (w.lastTitle ? '<div class="pj-last">最近：' + escHtml(String(w.lastTitle).slice(0, 60)) + (w.lastTool ? ' · ' + escHtml(w.lastTool) : '') + ' · ' + escHtml(fmtHomeTime(w.lastAt)) + '</div>' : '');
+      card.addEventListener('click', function () { openWorkspace(w.id); });
+      wsPane.appendChild(card);
+    });
+  }
+
+  // ---------- 远程开发：任务列表 ----------
+  function loadDevSessions(force) {
+    if (state.devLoaded && !force) {
+      renderDevSessions();
+      return Promise.resolve();
+    }
+    if (!devPane.children.length) devPane.appendChild(emptyNode('加载中…'));
+    return request('/api/dev/sessions?limit=50').then(function (r) {
+      state.devSessions = (r && r.sessions) || [];
+      state.devLoaded = true;
+      renderDevSessions();
+    }).catch(function (e) {
+      devPane.innerHTML = '';
+      devPane.appendChild(emptyNode(e.message || '加载失败'));
+    });
+  }
+  function renderDevSessions() {
+    devPane.innerHTML = '';
+    var list = state.devSessions || [];
+    var active = list.filter(function (d) { return d.status === 'running' || d.status === 'waiting_approval' || d.status === 'waiting_answer'; }).length;
+    if (projectsDevCountEl) projectsDevCountEl.textContent = active ? String(active) : '';
+    setQuickBadge(tabProjectsBadge, active);
+    if (!list.length) {
+      devPane.appendChild(emptyNode('还没有远程开发任务\n点右下角 + 派发一个 Claude Code 任务'));
+      return;
+    }
+    list.forEach(function (d) { devPane.appendChild(devSessionCardEl(d, 'projects')); });
+  }
+  function devSessionCardEl(d, from) {
+    var st = devStatusInfo(d.status);
+    var el = document.createElement('div');
+    el.className = 'dev-card';
+    var hint = d.status === 'waiting_approval' ? '⏸ 等待审批 · ' + Number(d.waitingApproval || 1) + ' 项'
+      : d.status === 'waiting_answer' ? '❓ 等待你的选择'
+      : d.status === 'running' ? '⏳ 执行中…'
+      : d.status === 'failed' ? '任务失败' : '已完成';
+    el.innerHTML = '<div class="dev-card-head"><div class="dev-title">' + escHtml(d.title || '开发任务') + '</div>'
+      + '<span class="home-badge" style="' + st.chipStyle + '">' + escHtml(st.label) + '</span></div>'
+      + '<div class="dev-sub">' + escHtml([d.projectName || dirName(d.cwd), d.model, fmtHomeTime(d.updatedAt)].filter(Boolean).join(' · ')) + '</div>'
+      + '<div class="dev-sub">' + escHtml(hint + (d.permissionMode ? ' · ' + d.permissionMode : '')) + '</div>';
+    el.addEventListener('click', function () { openDevDetail(d.id, from || 'projects'); });
+    return el;
+  }
+
+  // ---------- 工作区详情（头部 + 分区时间线 + 项目对话 + 远程开发任务） ----------
+  function leaveWsDetail() {
+    show(projectsView);
+    setProjectsTab(state.projectsTab);
+    loadWorkspaces(true);
+    if (state.projectsTab === 'dev') loadDevSessions(true);
+  }
+  function wsBack() {
+    if (history.state && history.state.screen) history.back();
+    else leaveWsDetail();
+  }
+  function openWorkspace(id, skipPush) {
+    var wid = Number(id);
+    if (!wid) return;
+    if (skipPush && state.wsId === wid && state.wsDetail && Number(state.wsDetail.id) === wid) {
+      show(wsDetailView);
+      renderWsDetail();
+      loadWsDetail(0);
+      return;
+    }
+    state.wsId = wid;
+    state.wsTab = 'dispatch';
+    state.wsDetail = null;
+    state.wsRows = [];
+    state.wsDevSessions = [];
+    state.wsLoadedMore = false;
+    state.wsAutoPicked = false;
+    wsDetailBody.innerHTML = '';
+    wsDetailBody.appendChild(emptyNode('加载中…'));
+    show(wsDetailView);
+    if (!skipPush) pushScreen('wsDetail');
+    loadWsDetail(0);
+  }
+  var wsSeq = 0;
+  function loadWsDetail(offset) {
+    var wid = state.wsId;
+    var scope = state.wsTab;
+    var seq = ++wsSeq;
+    request('/api/workspace/detail?id=' + encodeURIComponent(wid) + '&scope=' + encodeURIComponent(scope) + '&limit=30&offset=' + (offset || 0)).then(function (r) {
+      if (state.wsId !== wid || seq !== wsSeq) return;
+      if (!r || !r.ok || !r.detail) {
+        if (!offset) {
+          wsDetailBody.innerHTML = '';
+          wsDetailBody.appendChild(emptyNode((r && r.error) || '加载失败'));
+        }
+        return;
+      }
+      var d = r.detail;
+      if (!offset) {
+        state.wsDetail = d;
+        state.wsRows = d.sessionsRows || [];
+        state.wsDevSessions = r.devSessions || [];
+      } else {
+        state.wsRows = state.wsRows.concat(d.sessionsRows || []);
+        state.wsDetail = Object.assign({}, state.wsDetail || {}, { loaded: d.loaded, sessions: d.sessions, sessionsAll: d.sessionsAll, scopes: d.scopes || (state.wsDetail && state.wsDetail.scopes) });
+      }
+      state.wsLoadedMore = state.wsRows.length < Number((d && d.sessions) || 0);
+      // 默认分区没内容时，自动切到有内容的分区（派发任务 → 项目对话 → 其他会话）
+      if (!offset && !state.wsAutoPicked && !state.wsRows.length) {
+        var scopes = d.scopes || {};
+        if (!Number(scopes[scope] || 0)) {
+          var alt = ['dispatch', 'chat', 'radar'].filter(function (k) { return Number(scopes[k] || 0) > 0; })[0];
+          if (alt && alt !== scope) {
+            state.wsAutoPicked = true;
+            state.wsTab = alt;
+            loadWsDetail(0);
+            return;
+          }
+        }
+      }
+      if (!offset) state.wsAutoPicked = true;
+      renderWsDetail();
+    }).catch(function (e) {
+      if (state.wsId !== wid || seq !== wsSeq) return;
+      if (!offset) {
+        wsDetailBody.innerHTML = '';
+        wsDetailBody.appendChild(emptyNode(e.message || '加载失败'));
+      }
+    });
+  }
+  function wsRowEl(r) {
+    var el = document.createElement('div');
+    el.className = 'ws-row';
+    var tool = String(r.tool || '');
+    var isChat = tool === 'qihang';
+    var run = String(r.state || '') === 'running';
+    var title = r.title || r.firstUser || '（无标题会话）';
+    var sub = String(r.summary || r.firstUser || '').replace(/\s+/g, ' ').trim();
+    el.innerHTML = '<div class="wr-main"><div class="wr-title">' + escHtml(String(title).slice(0, 80)) + '</div>'
+      + (sub ? '<div class="wr-sub">' + escHtml(sub.slice(0, 140)) + '</div>'
+        : '<div class="wr-sub">' + escHtml(isChat && state.wsTab === 'chat' ? '项目对话' : tool) + '</div>') + '</div>'
+      + (run ? '<span class="dot run"></span>' : '<span class="wr-time">' + escHtml(fmtHomeTime(r.sourceUpdatedAt)) + '</span>');
+    el.addEventListener('click', function () {
+      if (state.wsTab === 'chat' && isChat) openSession(r.sessionId, title, false, '', 'ws');
+      else openRadarSession(tool, r.sessionId, title, 'ws');
+    });
+    return el;
+  }
+  function renderWsDetail() {
+    var d = state.wsDetail;
+    if (!d) return;
+    var hadContent = !!wsDetailBody.querySelector('.pj-detail-head');
+    var prevTop = wsDetailBody.scrollTop;
+    wsTitle.textContent = d.name || '项目';
+    wsDetailBody.innerHTML = '';
+
+    // 头部
+    var head = document.createElement('div');
+    head.className = 'pj-detail-head';
+    var hasLocal = (d.localDirs || []).length > 0;
+    var scopes = d.scopes || {};
+    var stats = '<span class="badge gray">💬 ' + Number(d.sessionsAll || d.sessions || 0) + ' 会话</span>';
+    if (d.memory) stats += '<span class="badge purple">🧠 记忆 ' + Number(d.memory.entries || 0) + '</span>';
+    if (d.archive) stats += '<span class="badge gray">📚 档案 ' + Number(d.archive.rounds || 0) + '</span>';
+    stats += '<span class="badge amber">🎫 ' + ((d.tickets || []).length) + ' 工单</span>';
+    head.innerHTML = '<div class="pj-head-row"><div class="pj-name">📂 ' + escHtml(d.name || '') + '</div>'
+      + (d.running ? '<span class="badge green">' + Number(d.running) + ' 进行中</span>' : '') + '</div>'
+      + '<div class="pj-dirs">' + escHtml((d.dirs || []).join(' · ')) + '</div>'
+      + (d.description ? '<div class="pj-desc">' + escHtml(d.description) + '</div>' : '')
+      + '<div class="pj-stats">' + stats + '</div>';
+    var actions = document.createElement('div');
+    actions.className = 'pj-actions';
+    if (hasLocal) {
+      actions.appendChild(devActionButton('💬 项目对话', 'btn-primary-sm', function () {
+        var inp = document.getElementById('wsChatInput');
+        if (inp) { inp.scrollIntoView({ block: 'center' }); inp.focus(); }
+      }));
+      actions.appendChild(devActionButton('🚀 派发远程开发', 'btn-ghost-sm', function () { openDevCreate(d.id, 'ws'); }));
+    }
+    if (d.memory) {
+      actions.appendChild(devActionButton('🧠 项目记忆', 'btn-ghost-sm', function () {
+        openHomeDoc({ projectId: d.libId, rel: d.memory.rel, projectName: d.libName || d.name });
+      }));
+    }
+    if (d.archive) {
+      actions.appendChild(devActionButton('📚 项目档案', 'btn-ghost-sm', function () {
+        openHomeDoc({ projectId: d.libId, rel: d.archive.rel, projectName: d.libName || d.name });
+      }));
+    }
+    head.appendChild(actions);
+    wsDetailBody.appendChild(head);
+
+    // 分区 tabs
+    var tabs = document.createElement('div');
+    tabs.style.cssText = 'display:flex;background:#fff;border-radius:12px;overflow:hidden;margin-bottom:10px;box-shadow:0 2px 10px rgba(15,23,42,.06);';
+    [['dispatch', '派发任务', scopes.dispatch], ['chat', '项目对话', scopes.chat], ['radar', '其他会话', scopes.radar]].forEach(function (t) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'pane-tab' + (state.wsTab === t[0] ? ' active' : '');
+      b.innerHTML = escHtml(t[1]) + (t[2] !== undefined ? ' <span class="tab-count">' + Number(t[2]) + '</span>' : '');
+      b.addEventListener('click', function () {
+        if (state.wsTab === t[0]) return;
+        state.wsTab = t[0];
+        state.wsRows = [];
+        state.wsAutoPicked = true;
+        loadWsDetail(0);
+      });
+      tabs.appendChild(b);
+    });
+    wsDetailBody.appendChild(tabs);
+
+    // 远程开发任务（关联到本项目）
+    var devs = state.wsDevSessions || [];
+    if (devs.length) {
+      var dh = document.createElement('div');
+      dh.className = 'sec-title';
+      dh.style.marginTop = '4px';
+      dh.textContent = '🛠 远程开发任务';
+      wsDetailBody.appendChild(dh);
+      devs.slice(0, 5).forEach(function (ds) { wsDetailBody.appendChild(devSessionCardEl(ds, 'ws')); });
+    }
+
+    // 项目对话输入卡
+    if (hasLocal) {
+      var chatCard = document.createElement('div');
+      chatCard.className = 'card';
+      chatCard.innerHTML = '<div class="sec-title" style="margin:0 0 6px;">💬 项目对话</div>'
+        + '<div class="muted" style="margin-bottom:8px;line-height:1.5;">以该项目为工作目录开一个对话（自动带入项目记忆与历史参考）；回答时打开「📝 输出笔记库」会沉淀到项目记忆。</div>';
+      var ta = document.createElement('textarea');
+      ta.id = 'wsChatInput';
+      ta.rows = 2;
+      ta.style.cssText = 'width:100%;box-sizing:border-box;border:1px solid #d1d5db;border-radius:10px;min-height:64px;resize:vertical;padding:10px;font-size:14px;line-height:1.5;font-family:inherit;outline:none;';
+      ta.placeholder = '就这个项目提问，例如：这个项目的登录流程是怎样的？';
+      chatCard.appendChild(ta);
+      var row = document.createElement('div');
+      row.className = 'dev-actions';
+      var chatBtn = devActionButton('开始对话', 'btn-primary-sm', function () {
+        var text = ta.value.trim();
+        if (!text) { toast('请先输入问题'); return; }
+        if (chatBtn.disabled) return;
+        chatBtn.disabled = true;
+        var title = text.length > 24 ? text.slice(0, 24) + '…' : text;
+        postJson('/api/sessions', { title: title, projectId: d.id, mode: 'project' }).then(function (res) {
+          chatBtn.disabled = false;
+          var s = res && res.session;
+          if (!s || !s.sessionId) { toast('创建对话失败'); return; }
+          openSession(s.sessionId, s.title, true, s.modelId, 'ws');
+          inputEl.value = text;
+          resizeInput();
+          sendMessage();
+        }).catch(function (e) {
+          chatBtn.disabled = false;
+          toast(e.message || '创建对话失败');
+        });
+      });
+      row.appendChild(chatBtn);
+      chatCard.appendChild(row);
+      wsDetailBody.appendChild(chatCard);
+    } else {
+      var noLocal = document.createElement('div');
+      noLocal.className = 'muted';
+      noLocal.style.cssText = 'margin:4px 2px 10px;line-height:1.6;';
+      noLocal.textContent = '该项目在本机没有代码目录，项目对话与远程开发只能在有代码的电脑上发起。';
+      wsDetailBody.appendChild(noLocal);
+    }
+
+    // 会话行
+    var rows = state.wsRows || [];
+    if (!rows.length) {
+      wsDetailBody.appendChild(emptyNode(state.wsTab === 'chat' ? '还没有项目对话\n在上方输入问题，开始第一次项目对话'
+        : state.wsTab === 'dispatch' ? '还没有派发的任务\n点「派发远程开发」让 Claude Code 在这个项目里干活'
+        : '还没有采集到该项目的其他会话'));
+    } else {
+      var box = document.createElement('div');
+      box.className = 'card';
+      box.style.paddingTop = '2px';
+      box.style.paddingBottom = '2px';
+      rows.forEach(function (r) { box.appendChild(wsRowEl(r)); });
+      wsDetailBody.appendChild(box);
+      if (state.wsLoadedMore) {
+        var more = document.createElement('button');
+        more.type = 'button';
+        more.className = 'btn-ghost-sm';
+        more.style.cssText = 'display:block;width:100%;margin:0 0 12px;';
+        more.textContent = '加载更多';
+        more.addEventListener('click', function () {
+          more.disabled = true;
+          loadWsDetail(state.wsRows.length);
+        });
+        wsDetailBody.appendChild(more);
+      }
+    }
+    if (hadContent) wsDetailBody.scrollTop = prevTop;
+  }
+
+  // ---------- 远程开发：新建任务 ----------
+  function openDevCreate(projectId, from) {
+    state.devCreateReturn = from || 'projects';
+    state.devCreateWsId = Number(projectId) || 0;
+    devPromptInput.value = '';
+    devStartStatus.textContent = '';
+    devStartBtn.disabled = false;
+    devPermSelect.value = 'acceptEdits';
+    show(devCreateView);
+    pushScreen('devCreate');
+    fillDevProjectSelect();
+    setTimeout(function () { devPromptInput.focus(); }, 80);
+  }
+  function leaveDevCreate() {
+    var ret = state.devCreateReturn || 'projects';
+    state.devCreateReturn = 'projects';
+    if (ret === 'ws' && state.wsDetail) {
+      show(wsDetailView);
+      renderWsDetail();
+      loadWsDetail(0);
+      return;
+    }
+    if (ret === 'devDetail' && state.devId && state.devDetail) {
+      show(devDetailView);
+      renderDevDetail();
+      scheduleDevPolling();
+      return;
+    }
+    show(projectsView);
+    state.projectsTab = 'dev';
+    setProjectsTab('dev');
+    loadDevSessions(true);
+  }
+  function backDevCreate() {
+    if (history.state && history.state.screen) history.back();
+    else leaveDevCreate();
+  }
+  function fillDevProjectSelect() {
+    devProjectSelect.innerHTML = '<option value="">加载项目中…</option>';
+    loadWorkspaces().then(function () {
+      var wsList = (state.workspaces || []).filter(function (w) { return (w.localDirs || []).length > 0; });
+      devProjectSelect.innerHTML = '';
+      if (!wsList.length) {
+        var o = document.createElement('option');
+        o.value = '';
+        o.textContent = '没有本机有代码目录的工作区';
+        devProjectSelect.appendChild(o);
+        devStartStatus.textContent = '请先在桌面端登记项目工作区';
+        return;
+      }
+      wsList.forEach(function (w) {
+        var opt = document.createElement('option');
+        opt.value = String(w.id);
+        opt.textContent = w.name + '（' + w.localDirs[0] + '）';
+        devProjectSelect.appendChild(opt);
+      });
+      if (state.devCreateWsId && wsList.some(function (w) { return Number(w.id) === Number(state.devCreateWsId); })) {
+        devProjectSelect.value = String(state.devCreateWsId);
+      }
+    });
+  }
+  function startDevTask() {
+    var pid = Number(devProjectSelect.value);
+    var prompt = devPromptInput.value.trim();
+    if (!pid) { devStartStatus.textContent = '请选择项目'; return; }
+    if (!prompt) { devStartStatus.textContent = '请填写任务内容'; devPromptInput.focus(); return; }
+    devStartBtn.disabled = true;
+    devStartStatus.textContent = '正在启动 Claude Code（会先打 git 检查点）…';
+    postJson('/api/dev/start', {
+      projectId: pid,
+      prompt: prompt,
+      permissionMode: devPermSelect.value
+    }).then(function (r) {
+      devStartBtn.disabled = false;
+      if (!r || !r.ok) { devStartStatus.textContent = (r && r.error) || '启动失败'; return; }
+      devStartStatus.textContent = '';
+      state.devLoaded = false;
+      var from = state.devCreateReturn === 'devDetail' ? 'projects' : (state.devCreateReturn || 'projects');
+      if (from === 'projects') state.projectsTab = 'dev';
+      openDevDetail(r.sessionId, from);
+    }).catch(function (e) {
+      devStartBtn.disabled = false;
+      devStartStatus.textContent = e.message || '启动失败';
+    });
+  }
+
+  // ---------- 远程开发：会话详情（进度 / 审批 / 提问 / 计划 / 续聊 / 回滚） ----------
+  var devPollTimer = null;
+  var devLoading = false;
+  function stopDevPolling() {
+    if (devPollTimer) { clearTimeout(devPollTimer); devPollTimer = null; }
+  }
+  function scheduleDevPolling() {
+    stopDevPolling();
+    if (!devDetailView.classList.contains('active') || !state.devId) return;
+    var d = state.devDetail;
+    if (!d) return;
+    var inter = d.interactions || {};
+    var alive = !!(d.running
+      || (d.pendingApprovals && d.pendingApprovals.length)
+      || (inter.questions && inter.questions.length)
+      || (inter.plans && inter.plans.length));
+    if (!alive) return;
+    devPollTimer = setTimeout(function () {
+      devPollTimer = null;
+      if (!devDetailView.classList.contains('active') || !state.devId) return;
+      loadDevDetail(true, true);
+    }, 1500);
+  }
+  function openDevDetail(id, from) {
+    var sid = String(id || '');
+    if (!sid) return;
+    stopDevPolling();
+    devLoading = false;
+    state.devId = sid;
+    state.devReturn = from || 'projects';
+    state.devDetail = null;
+    devDetailTitle.textContent = '远程开发';
+    devDetailBody.innerHTML = '';
+    devDetailBody.appendChild(emptyNode('加载中…'));
+    devComposer.classList.add('hidden');
+    show(devDetailView);
+    pushScreen('devDetail');
+    loadDevDetail(false, false);
+  }
+  function leaveDevDetail() {
+    stopDevPolling();
+    var ret = state.devReturn || 'projects';
+    state.devReturn = 'projects';
+    if (ret === 'home') { enterHome(); return; }
+    if (ret === 'ws' && state.wsDetail) {
+      show(wsDetailView);
+      renderWsDetail();
+      loadWsDetail(0);
+      return;
+    }
+    show(projectsView);
+    setProjectsTab(state.projectsTab);
+    if (state.projectsTab === 'dev') loadDevSessions(true);
+    else loadWorkspaces();
+  }
+  function backDevDetail() {
+    if (history.state && history.state.screen) history.back();
+    else leaveDevDetail();
+  }
+  function loadDevDetail(silent, interactionsOnly) {
+    var sid = state.devId;
+    if (!sid) return Promise.resolve();
+    if (!silent && !interactionsOnly) {
+      devDetailBody.innerHTML = '';
+      devDetailBody.appendChild(emptyNode('加载中…'));
+    }
+    if (devLoading) return Promise.resolve();
+    devLoading = true;
+    return request('/api/dev/session?id=' + encodeURIComponent(sid)).then(function (r) {
+      devLoading = false;
+      if (state.devId !== sid) return;
+      if (!r || !r.ok) {
+        if (!silent && !interactionsOnly) {
+          devDetailBody.innerHTML = '';
+          devDetailBody.appendChild(emptyNode((r && r.error) || '加载失败'));
+        }
+        return;
+      }
+      state.devDetail = r;
+      var s = r.session || {};
+      devDetailTitle.textContent = s.title || s.projectName || '远程开发';
+      if (devDetailView.classList.contains('active')) renderDevDetail();
+      scheduleDevPolling();
+    }).catch(function (e) {
+      devLoading = false;
+      if (state.devId !== sid) return;
+      if (!silent && !interactionsOnly) {
+        devDetailBody.innerHTML = '';
+        devDetailBody.appendChild(emptyNode(e.message || '加载失败'));
+      }
+      if (devDetailView.classList.contains('active') && state.devDetail && !devPollTimer) scheduleDevPolling();
+    });
+  }
+  function normalizeTranscript(entries) {
+    var out = [];
+    var idx = {};
+    (entries || []).forEach(function (e) {
+      if (!e) return;
+      var id = e.id || '';
+      if (id && idx[id] !== undefined) {
+        var i = idx[id];
+        var cur = out[i];
+        if (e.replace) {
+          out[i] = Object.assign({}, cur, e);
+        } else if (e.delta) {
+          out[i] = Object.assign({}, cur, { text: String(cur.text || '') + String(e.text || '') });
+        } else {
+          out[i] = Object.assign({}, cur, e);
+        }
+      } else {
+        var copy = Object.assign({}, e);
+        if (id) idx[id] = out.length;
+        out.push(copy);
+      }
+    });
+    return out;
+  }
+  function renderTranscriptEntry(e) {
+    if (!e) return null;
+    if (e.kind === 'text') {
+      if (!String(e.text || '').trim()) return null;
+      var d = document.createElement('div');
+      d.className = 'tr-entry md';
+      d.innerHTML = mdRender(String(e.text || ''));
+      decorateCode(d);
+      return d;
+    }
+    if (e.kind === 'thinking') {
+      if (!String(e.text || '').trim()) return null;
+      var t = document.createElement('details');
+      t.className = 'tr-entry kind-system tr-think';
+      t.innerHTML = '<summary>💭 思考过程</summary><div class="tr-think-body">' + escHtml(String(e.text || '')) + '</div>';
+      return t;
+    }
+    if (e.kind === 'tool' && e.tool) {
+      var tool = e.tool;
+      var w = document.createElement('div');
+      w.className = 'tr-entry tr-tool';
+      var cls = tool.status === 'running' ? 'running' : tool.status === 'error' ? 'error' : 'done';
+      var ico = tool.status === 'running' ? '▶' : tool.status === 'error' ? '✖' : '✔';
+      w.innerHTML = '<div class="tr-tool-head"><span>🔧 ' + escHtml(tool.name || 'tool') + '</span>'
+        + '<span class="tr-tool-status ' + cls + '">' + ico + ' ' + escHtml(tool.status || 'done') + '</span></div>'
+        + (tool.args ? '<pre>' + escHtml(tool.args) + '</pre>' : '')
+        + (tool.result ? '<details><summary style="font-size:11.5px;color:#64748b;cursor:pointer;">查看结果</summary><pre>' + escHtml(tool.result) + '</pre></details>' : '');
+      return w;
+    }
+    if (e.kind === 'system' && String(e.text || '').trim()) {
+      var s = document.createElement('div');
+      s.className = 'tr-entry kind-system';
+      s.textContent = String(e.text);
+      return s;
+    }
+    return null;
+  }
+  function renderQuestionCard(q) {
+    var wrap = document.createElement('div');
+    wrap.className = 'card';
+    (q.questions || []).forEach(function (item, qi) {
+      var box = document.createElement('div');
+      var picked = (q.selected && q.selected[qi]) || [];
+      box.innerHTML = '<div class="q-head">' + escHtml((item.header || ('问题 ' + (qi + 1))) + (item.multiSelect ? ' · 可多选' : '')) + '</div>'
+        + '<div class="q-question">' + escHtml(item.question || '') + '</div>';
+      (item.options || []).forEach(function (opt, oi) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'q-option' + (picked.indexOf(opt.label) >= 0 ? ' on' : '');
+        b.innerHTML = '<div class="qo-label">' + escHtml(opt.label || '') + '</div>'
+          + (opt.description ? '<div class="qo-desc">' + escHtml(opt.description) + '</div>' : '');
+        b.addEventListener('click', function () {
+          devAction({ act: 'dev_q_opt', qid: q.qid, qi: qi, oi: oi, sid: q.sessionId });
+        });
+        box.appendChild(b);
+      });
+      var row = document.createElement('div');
+      row.className = 'dev-actions';
+      if ((q.questions || []).length > 1) {
+        row.appendChild(devActionButton('确认本题选择', 'btn-primary-sm', function () {
+          devAction({ act: 'dev_q_done', qid: q.qid, qi: qi, sid: q.sessionId });
+        }));
+      }
+      row.appendChild(devActionButton('跳过本题', 'btn-ghost-sm', function () {
+        devAction({ act: 'dev_q_skip', qid: q.qid, qi: qi, sid: q.sessionId });
+      }));
+      box.appendChild(row);
+      wrap.appendChild(box);
+    });
+    var cancel = devActionButton('取消提问，让 Claude 自行判断', 'btn-danger-sm', function () {
+      devAction({ act: 'dev_q_cancel', qid: q.qid, sid: q.sessionId });
+    });
+    cancel.style.marginTop = '10px';
+    wrap.appendChild(cancel);
+    return wrap;
+  }
+  function renderPlanCard(p) {
+    var wrap = document.createElement('div');
+    wrap.className = 'card';
+    wrap.innerHTML = '<div class="q-head" style="margin-top:0;">📋 Claude 提交了执行计划 · 待确认</div>';
+    var body = document.createElement('div');
+    body.className = 'tr-entry md';
+    body.style.borderBottom = '0';
+    body.innerHTML = mdRender(String(p.plan || ''));
+    decorateCode(body);
+    wrap.appendChild(body);
+    var row = document.createElement('div');
+    row.className = 'dev-actions';
+    row.appendChild(devActionButton('批准并执行', 'btn-primary-sm', function () {
+      devAction({ act: 'dev_plan_ok', pid: p.pid, sid: p.sessionId });
+    }));
+    row.appendChild(devActionButton('不批准，继续完善', 'btn-danger-sm', function () {
+      devAction({ act: 'dev_plan_no', pid: p.pid, sid: p.sessionId });
+    }));
+    wrap.appendChild(row);
+    return wrap;
+  }
+  function devAction(value) {
+    postJson('/api/dev/action', { value: value }).then(function (r) {
+      if (!r || !r.ok) toast((r && r.error) || (r && r.message) || '操作失败');
+      else if (r.message) toast(r.message);
+      if (devDetailView.classList.contains('active')) loadDevDetail(true, true);
+    }).catch(function (e) { toast(e.message || '操作失败'); });
+  }
+  function stopDevTask() {
+    askConfirm('停止任务', '确定停止当前 Claude Code 任务吗？已修改的文件不会自动回滚，可稍后点「回滚改动」恢复到任务开始前。', '停止任务').then(function (ok) {
+      if (!ok) return;
+      postJson('/api/dev/abort', { id: state.devId }).then(function (r) {
+        if (!r || !r.ok) { toast((r && r.error) || '停止失败'); return; }
+        toast('正在停止…');
+        loadDevDetail(true, true);
+      }).catch(function (e) { toast(e.message || '停止失败'); });
+    });
+  }
+  function rollbackDevTask() {
+    askConfirm('回滚改动', '将撤销任务开始以来对工作区的所有改动（包括 Claude 做的提交），回到任务开始前的检查点。确定回滚吗？', '回滚').then(function (ok) {
+      if (!ok) return;
+      postJson('/api/dev/rollback', { id: state.devId }).then(function (r) {
+        toast((r && (r.message || r.error)) || (r && r.ok ? '回滚完成' : '回滚失败'));
+        state.devLoaded = false;
+        loadDevDetail(true, true);
+      }).catch(function (e) { toast(e.message || '回滚失败'); });
+    });
+  }
+  function sendDevFollowup() {
+    var text = devFollowupInput.value.trim();
+    if (!text || !state.devId || devFollowupBtn.disabled) return;
+    devFollowupBtn.disabled = true;
+    postJson('/api/dev/continue', { id: state.devId, text: text }).then(function (r) {
+      devFollowupBtn.disabled = false;
+      if (!r || !r.ok) { toast((r && r.error) || '发送失败'); return; }
+      devFollowupInput.value = '';
+      devFollowupInput.style.height = 'auto';
+      toast('已发送，继续执行中…');
+      state.devLoaded = false;
+      loadDevDetail(true, true);
+    }).catch(function (e) {
+      devFollowupBtn.disabled = false;
+      toast(e.message || '发送失败');
+    });
+  }
+  function renderDevDetail() {
+    var d = state.devDetail;
+    if (!d) return;
+    var s = d.session || {};
+    var nearBottom = devDetailBody.scrollHeight - devDetailBody.scrollTop - devDetailBody.clientHeight < 160;
+    var prevTop = devDetailBody.scrollTop;
+    devDetailBody.innerHTML = '';
+
+    // 头部卡
+    var st = devStatusInfo(d.status);
+    var head = document.createElement('div');
+    head.className = 'dev-head-card';
+    head.innerHTML = '<div class="dev-head-title" style="display:flex;align-items:center;gap:8px;">'
+      + '<span style="flex:1;min-width:0;">' + escHtml((s.projectName || dirName(s.cwd)) + ' · ' + (s.title || '开发任务')) + '</span>'
+      + '<span class="home-badge" style="' + st.chipStyle + '">' + escHtml(st.label) + '</span></div>'
+      + '<div class="dev-meta-grid">'
+      + '<b>模型</b><span>' + escHtml(s.model || '默认模型') + '</span>'
+      + '<b>权限</b><span>' + escHtml(s.permissionMode || 'default') + '</span>'
+      + (s.hasCheckpoint
+        ? '<b>检查点</b><span>' + escHtml((s.checkpointHead || '') + (s.checkpointBranch ? ' @ ' + s.checkpointBranch : '')) + '</span>'
+        : '<b>检查点</b><span>无（非 git 目录，不能回滚）</span>')
+      + '<b>开始</b><span>' + escHtml(fmtHomeTime(s.createdAt)) + '</span>'
+      + '<b>目录</b><span>' + escHtml(s.cwd || '') + '</span>'
+      + '</div>';
+    var actions = document.createElement('div');
+    actions.className = 'dev-actions';
+    if (d.running) actions.appendChild(devActionButton('⏹ 停止任务', 'btn-danger-sm', stopDevTask));
+    if (d.canRollback) actions.appendChild(devActionButton('↩ 回滚改动', 'btn-ghost-sm', rollbackDevTask));
+    if (!d.running && s.projectId) {
+      actions.appendChild(devActionButton('＋ 新任务', 'btn-ghost-sm', function () { openDevCreate(s.projectId, 'devDetail'); }));
+    }
+    if (!d.running) actions.appendChild(devActionButton('🔄 刷新', 'btn-ghost-sm', function () { loadDevDetail(false, true); }));
+    head.appendChild(actions);
+    devDetailBody.appendChild(head);
+
+    // 待审批
+    var pending = d.pendingApprovals || [];
+    if (pending.length) {
+      pending.forEach(function (ap) { devDetailBody.appendChild(approvalCardEl(ap, true)); });
+    }
+
+    // 提问 / 计划
+    var inter = d.interactions || {};
+    (inter.questions || []).forEach(function (q) { devDetailBody.appendChild(renderQuestionCard(q)); });
+    (inter.plans || []).forEach(function (p) { devDetailBody.appendChild(renderPlanCard(p)); });
+
+    // 进度
+    var pv = d.progress || {};
+    if (d.running || pv.latestText || pv.latestTool) {
+      var pc = document.createElement('div');
+      pc.className = 'dev-progress-card';
+      var toolLine = pv.latestTool
+        ? ((pv.latestTool.status === 'running' ? '▶ ' : pv.latestTool.status === 'error' ? '✖ ' : '✔ ') + pv.latestTool.name + (pv.latestTool.summary ? ' ' + pv.latestTool.summary : ''))
+        : '思考 / 阅读中…';
+      pc.innerHTML = '<div class="dev-progress-line">' + (d.running ? '⏳ 执行中' : '最近状态')
+        + ' · 已用 ' + escHtml(fmtElapsed(d.elapsedMs || pv.elapsedMs || 0))
+        + ' · 工具 ' + Number(pv.completedTools || 0) + '/' + Number(pv.toolCount || 0) + '</div>'
+        + '<div class="dev-progress-line" style="margin-top:4px;">当前步骤：' + escHtml(toolLine) + '</div>';
+      if (pv.latestText && d.running) {
+        var lt = document.createElement('div');
+        lt.className = 'dev-progress-line';
+        lt.style.cssText = 'margin-top:6px;color:#334155;white-space:pre-wrap;';
+        lt.textContent = '最近输出：' + String(pv.latestText).slice(-300);
+        pc.appendChild(lt);
+      }
+      devDetailBody.appendChild(pc);
+    }
+
+    // 改动概览
+    var ch = d.changes;
+    if (ch && ((ch.files && ch.files.length) || (ch.untrackedNew && ch.untrackedNew.length) || String(ch.stat || '').trim())) {
+      var cc = document.createElement('div');
+      cc.className = 'card';
+      cc.innerHTML = '<div class="sec-title" style="margin:0 0 6px;">📝 改动概览</div>'
+        + (String(ch.stat || '').trim() ? '<pre style="margin:0;font-size:11.5px;line-height:1.55;white-space:pre-wrap;word-break:break-word;color:#475569;">' + escHtml(String(ch.stat).trim()) + '</pre>' : '')
+        + ((ch.untrackedNew || []).length ? '<div class="mt6" style="font-size:12px;color:#475569;word-break:break-word;">新增未跟踪：' + escHtml(ch.untrackedNew.join('、')) + '</div>' : '');
+      devDetailBody.appendChild(cc);
+    }
+
+    // 错误
+    if (d.lastError) {
+      var er = document.createElement('div');
+      er.className = 'card';
+      er.style.cssText = 'border-left:3px solid #ef4444;';
+      er.innerHTML = '<div class="sec-title" style="margin:0 0 4px;color:#b91c1c;">错误</div>'
+        + '<div style="font-size:12.5px;white-space:pre-wrap;word-break:break-word;color:#7f1d1d;">' + escHtml(d.lastError) + '</div>';
+      devDetailBody.appendChild(er);
+    }
+
+    // 执行记录
+    var entries = normalizeTranscript(d.transcript || []);
+    if (entries.length) {
+      var th = document.createElement('div');
+      th.className = 'sec-title';
+      th.textContent = '执行记录';
+      devDetailBody.appendChild(th);
+      var tr = document.createElement('div');
+      tr.className = 'dev-transcript';
+      entries.forEach(function (e) {
+        var el = renderTranscriptEntry(e);
+        if (el) tr.appendChild(el);
+      });
+      if (tr.children.length) devDetailBody.appendChild(tr);
+    } else if (!d.running) {
+      devDetailBody.appendChild(emptyNode('还没有执行记录'));
+    }
+
+    // 续聊输入：任务不在执行中时可追问
+    devComposer.classList.toggle('hidden', !!d.running);
+    devFollowupBtn.disabled = false;
+
+    if (nearBottom) devDetailBody.scrollTop = devDetailBody.scrollHeight;
+    else devDetailBody.scrollTop = prevTop;
+  }
+
+  // ---------- 事项：待办 / 工单 / 提醒 / 审批 ----------
+  function enterItems(tab) {
+    var wasActive = itemsView.classList.contains('active');
+    show(itemsView);
+    if (tab) state.itemsTab = tab;
+    renderItemsTabs();
+    if (!wasActive) pushScreen('items');
+    loadItemsTab();
+  }
+  function renderItemsTabs() {
+    var map = { todo: itemsTabTodoEl, tickets: itemsTabTicketsEl, reminders: itemsTabRemindersEl, approvals: itemsTabApprovalsEl };
+    Object.keys(map).forEach(function (k) {
+      if (map[k]) map[k].classList.toggle('active', state.itemsTab === k);
+    });
+    if (itemsAddBtnEl) itemsAddBtnEl.classList.toggle('hidden', state.itemsTab === 'approvals');
+  }
+  function loadItemsTab() {
+    if (state.itemsTab === 'approvals') { loadApprovals(); return; }
+    if (state.itemsTab === 'reminders') { loadReminders(); return; }
+    if (state.itemsTab === 'tickets') { loadTickets(false); return; }
+    loadTodos();
+  }
+  function toggleStatusForDone(meta, done) {
+    var terminals = (meta && meta.terminalStatuses) || ['已完成', '已关闭'];
+    var statuses = (meta && meta.statusOptions) || ['待处理', '处理中', '已完成', '已关闭'];
+    if (done) return terminals.indexOf('已完成') >= 0 ? '已完成' : (terminals[0] || '已完成');
+    return statuses.filter(function (s) { return terminals.indexOf(s) < 0; })[0] || '待处理';
+  }
+
+  // 待办（类型「待办」的工单）
+  function loadTodos() {
+    itemsBody.innerHTML = '';
+    itemsBody.appendChild(emptyNode('加载中…'));
+    request('/api/tickets?type=' + encodeURIComponent('待办')).then(function (r) {
+      if (state.itemsTab !== 'todo') return;
+      state.ticketMeta = (r && r.meta) || state.ticketMeta;
+      renderTodos((r && r.tickets) || []);
+    }).catch(function (e) {
+      itemsBody.innerHTML = '';
+      itemsBody.appendChild(emptyNode(e.message || '加载失败'));
+    });
+  }
+  function renderTodos(rows) {
+    itemsBody.innerHTML = '';
+    var addCard = document.createElement('div');
+    addCard.className = 'item-quick-add';
+    addCard.innerHTML = '<input id="todoQuickInput" type="text" placeholder="快速添加待办，回车保存" maxlength="200"><button id="todoQuickBtn" type="button">添加</button>';
+    itemsBody.appendChild(addCard);
+    var qi = document.getElementById('todoQuickInput');
+    var qb = document.getElementById('todoQuickBtn');
+    function quickAdd() {
+      var v = qi.value.trim();
+      if (!v || qb.disabled) return;
+      qb.disabled = true;
+      postJson('/api/tickets/create', { form: { '标题': v, '类型': '待办' } }).then(function (r) {
+        qb.disabled = false;
+        if (!r || !r.ok) { toast((r && r.error) || '添加失败'); return; }
+        qi.value = '';
+        toast('已添加待办');
+        loadTodos();
+      }).catch(function (e) {
+        qb.disabled = false;
+        toast(e.message || '添加失败');
+      });
+    }
+    qb.addEventListener('click', quickAdd);
+    qi.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); quickAdd(); }
+    });
+    if (!rows.length) {
+      itemsBody.appendChild(emptyNode('没有待办事项\n在上方输入一条，回车即可添加'));
+      return;
+    }
+    rows.slice().sort(function (a, b) { return Number(a.closed) - Number(b.closed); }).forEach(function (t) {
+      var el = document.createElement('div');
+      el.className = 'ticket-item';
+      var box = document.createElement('button');
+      box.type = 'button';
+      box.className = 'todo-box' + (t.closed ? ' done' : '');
+      box.textContent = t.closed ? '✓' : '';
+      box.addEventListener('click', function (e) {
+        e.stopPropagation();
+        if (box.disabled) return;
+        box.disabled = true;
+        var next = toggleStatusForDone(state.ticketMeta, !t.closed);
+        postJson('/api/tickets/update', { id: t.id, form: { '状态': next } }).then(function (r) {
+          if (!r || !r.ok) { box.disabled = false; toast((r && r.error) || '更新失败'); return; }
+          loadTodos();
+        }).catch(function (err) {
+          box.disabled = false;
+          toast(err.message || '更新失败');
+        });
+      });
+      var body = document.createElement('div');
+      body.className = 'ti-head';
+      var pinfo = fmtPromiseLabel(t.promiseTime);
+      var meta = [];
+      if (pinfo && !t.closed) meta.push('<span class="badge ' + (pinfo.urgent ? 'red' : 'gray') + '">' + escHtml(pinfo.label) + '</span>');
+      if (t.project) meta.push('<span class="tm">' + escHtml(t.project) + '</span>');
+      if (t.status && !t.closed) meta.push('<span class="tm">' + escHtml(t.status) + '</span>');
+      body.innerHTML = '<div class="ti-title' + (t.closed ? ' closed' : '') + '">' + escHtml(t.title) + '</div>';
+      el.appendChild(body);
+      el.insertBefore(box, body);
+      if (meta.length) {
+        var m = document.createElement('div');
+        m.className = 'ti-meta';
+        m.style.paddingLeft = '28px';
+        m.innerHTML = meta.join('');
+        el.appendChild(m);
+      }
+      el.addEventListener('click', function () { openTicketDetail(t.id, 'items'); });
+      itemsBody.appendChild(el);
+    });
+  }
+
+  // 工单（非待办类型）
+  function loadTickets(keepShell) {
+    if (!keepShell) {
+      itemsBody.innerHTML = '';
+      itemsBody.appendChild(emptyNode('加载中…'));
+    }
+    var q = state.ticketQuery.trim();
+    var qs = [];
+    if (state.ticketScope === 'open') qs.push('openOnly=1');
+    if (q) qs.push('q=' + encodeURIComponent(q));
+    request('/api/tickets' + (qs.length ? '?' + qs.join('&') : '')).then(function (r) {
+      if (state.itemsTab !== 'tickets') return;
+      var rows = (r && r.tickets) || [];
+      state.ticketMeta = (r && r.meta) || state.ticketMeta;
+      state.tickets = rows.filter(function (t) { return t.type !== '待办'; });
+      if (keepShell) fillTicketList(document.getElementById('ticketListBox'));
+      else renderTickets();
+    }).catch(function (e) {
+      if (keepShell) return;
+      itemsBody.innerHTML = '';
+      itemsBody.appendChild(emptyNode(e.message || '加载失败'));
+    });
+  }
+  var ticketSearchTimer = null;
+  function renderTickets() {
+    itemsBody.innerHTML = '';
+    var bar = document.createElement('div');
+    bar.className = 'filter-row';
+    bar.innerHTML = '<button class="seg-btn' + (state.ticketScope === 'open' ? ' active' : '') + '" data-scope="open" type="button">未完成</button>'
+      + '<button class="seg-btn' + (state.ticketScope === 'all' ? ' active' : '') + '" data-scope="all" type="button">全部</button>'
+      + '<input id="ticketSearchInput" type="search" placeholder="搜索标题 / 内容 / 处理人" value="' + escAttr(state.ticketQuery) + '">';
+    itemsBody.appendChild(bar);
+    [].slice.call(bar.querySelectorAll('[data-scope]')).forEach(function (b) {
+      b.addEventListener('click', function () {
+        var sc = b.getAttribute('data-scope');
+        if (state.ticketScope === sc) return;
+        state.ticketScope = sc;
+        loadTickets(false);
+      });
+    });
+    var inp = bar.querySelector('#ticketSearchInput');
+    inp.addEventListener('input', function () {
+      state.ticketQuery = inp.value;
+      if (ticketSearchTimer) clearTimeout(ticketSearchTimer);
+      ticketSearchTimer = setTimeout(function () { loadTickets(true); }, 320);
+    });
+    var box = document.createElement('div');
+    box.id = 'ticketListBox';
+    itemsBody.appendChild(box);
+    fillTicketList(box);
+  }
+  function fillTicketList(box) {
+    if (!box) return;
+    box.innerHTML = '';
+    var rows = state.tickets || [];
+    if (!rows.length) {
+      box.appendChild(emptyNode(state.ticketQuery.trim() ? '没有匹配的工单' : '暂无工单\n点右上角 ＋ 新建'));
+      return;
+    }
+    rows.forEach(function (t) {
+      var pinfo = fmtPromiseLabel(t.promiseTime);
+      var el = document.createElement('div');
+      el.className = 'ticket-item';
+      var badges = '<span class="badge blue">' + escHtml(t.type || '工单') + '</span>'
+        + '<span class="badge ' + (t.closed ? 'green' : 'amber') + '">' + escHtml(t.status || '') + '</span>'
+        + (pinfo ? '<span class="badge ' + (pinfo.urgent && !t.closed ? 'red' : 'gray') + '">' + escHtml(pinfo.label) + '</span>' : '');
+      var meta = [t.owner ? '处理人 ' + t.owner : '', t.project, t.source].filter(Boolean).join(' · ');
+      el.innerHTML = '<div class="ti-head"><div class="ti-title' + (t.closed ? ' closed' : '') + '">' + escHtml(t.title) + '</div></div>'
+        + '<div class="ti-meta">' + badges + (meta ? '<span class="tm">' + escHtml(meta) + '</span>' : '') + '</div>';
+      el.addEventListener('click', function () { openTicketDetail(t.id, 'items'); });
+      box.appendChild(el);
+    });
+  }
+
+  // 提醒
+  function reminderRuleLabel(r) {
+    var t = r.type;
+    var hm = r.time || '09:00';
+    if (t === 'daily') return '每天 ' + hm;
+    if (t === 'weekly') return '每周' + '一二三四五六日'[(Number(r.day_of_week) || 1) - 1] + ' ' + hm;
+    if (t === 'monthly') return '每月 ' + (r.day_of_month || 1) + ' 日 ' + hm;
+    if (t === 'quarterly') return '每季 ' + (r.day_of_month || 1) + ' 日 ' + hm;
+    if (t === 'yearly') return '每年 ' + String(r.month_day || '1-1').replace('-', ' 月 ') + ' 日 ' + hm;
+    return (r.date || '未设日期') + ' ' + hm;
+  }
+  function loadReminders() {
+    itemsBody.innerHTML = '';
+    itemsBody.appendChild(emptyNode('加载中…'));
+    request('/api/reminders').then(function (r) {
+      if (state.itemsTab !== 'reminders') return;
+      state.reminders = (r && r.reminders) || [];
+      renderReminders();
+    }).catch(function (e) {
+      itemsBody.innerHTML = '';
+      itemsBody.appendChild(emptyNode(e.message || '加载失败'));
+    });
+  }
+  function renderReminders() {
+    itemsBody.innerHTML = '';
+    if (!state.reminders.length) {
+      itemsBody.appendChild(emptyNode('还没有提醒\n点右上角 ＋ 新建一个提醒'));
+      return;
+    }
+    state.reminders.forEach(function (r) {
+      var el = document.createElement('div');
+      el.className = 'reminder-item';
+      var main = document.createElement('div');
+      main.className = 'rem-main';
+      main.innerHTML = '<div class="rem-name">' + escHtml(r.name || '提醒') + '</div>'
+        + '<div class="rem-sub">' + escHtml(reminderRuleLabel(r) + (r.enabled && r.when ? ' · 下次 ' + r.when : '')
+          + (r.message ? ' · ' + r.message : '') + (r.notify_feishu ? ' · 飞书' : '')) + '</div>';
+      main.addEventListener('click', function () { openReminderForm(r); });
+      el.appendChild(main);
+      var sw = document.createElement('button');
+      sw.type = 'button';
+      sw.className = 'switch' + (r.enabled ? ' on' : '');
+      sw.setAttribute('aria-label', r.enabled ? '停用' : '启用');
+      sw.addEventListener('click', function () {
+        if (sw.disabled) return;
+        sw.disabled = true;
+        postJson('/api/reminders/toggle', { id: r.id, enabled: !r.enabled }).then(function (res) {
+          if (!res || !res.ok) { sw.disabled = false; toast((res && res.error) || '操作失败'); return; }
+          loadReminders();
+        }).catch(function (e) {
+          sw.disabled = false;
+          toast(e.message || '操作失败');
+        });
+      });
+      el.appendChild(sw);
+      itemsBody.appendChild(el);
+    });
+  }
+  function deleteReminder(r) {
+    askConfirm('删除提醒', '确定删除「' + (r.name || '提醒') + '」吗？', '删除').then(function (ok) {
+      if (!ok) return;
+      postJson('/api/reminders/remove', { id: r.id }).then(function (res) {
+        if (!res || !res.ok) { toast((res && res.error) || '删除失败'); return; }
+        toast('已删除');
+        closeFormSheet();
+        if (itemsView.classList.contains('active') && state.itemsTab === 'reminders') loadReminders();
+      }).catch(function (e) { toast(e.message || '删除失败'); });
+    });
+  }
+  function openReminderForm(r) {
+    var isEdit = !!r;
+    var cur = r || { name: '', message: '', type: 'daily', time: '09:00', date: '', day_of_week: 1, day_of_month: 1, month_day: '1-1', notify_feishu: false, enabled: true };
+    var typeOpts = [['once', '仅一次'], ['daily', '每天'], ['weekly', '每周'], ['monthly', '每月'], ['quarterly', '每季度'], ['yearly', '每年']];
+    var html = ''
+      + '<div class="form-field"><label>名称</label><input data-field="name" type="text" maxlength="100" value="' + escAttr(cur.name) + '"></div>'
+      + '<div class="form-field"><label>提醒内容（可选）</label><textarea data-field="message" maxlength="500">' + escHtml(cur.message || '') + '</textarea></div>'
+      + '<div class="form-field"><label>重复规则</label><select data-field="type">' + typeOpts.map(function (t) {
+        return '<option value="' + t[0] + '"' + (cur.type === t[0] ? ' selected' : '') + '>' + t[1] + '</option>';
+      }).join('') + '</select></div>'
+      + '<div class="form-field"><label>时间（HH:MM）</label><input data-field="time" type="time" value="' + escAttr(cur.time || '09:00') + '"></div>'
+      + '<div class="form-field"><label>日期（仅一次时必填）</label><input data-field="date" type="date" value="' + escAttr(cur.date || '') + '"></div>'
+      + '<div class="form-field"><label>星期几（每周：1=周一 … 7=周日）</label><input data-field="day_of_week" type="number" min="1" max="7" value="' + escAttr(cur.day_of_week || 1) + '"></div>'
+      + '<div class="form-field"><label>几号（每月 / 每季）</label><input data-field="day_of_month" type="number" min="1" max="31" value="' + escAttr(cur.day_of_month || 1) + '"></div>'
+      + '<div class="form-field"><label>月-日（每年，如 1-1）</label><input data-field="month_day" type="text" placeholder="1-1" value="' + escAttr(cur.month_day || '1-1') + '"></div>'
+      + '<label class="form-check"><input data-field="notify_feishu" type="checkbox"' + (cur.notify_feishu ? ' checked' : '') + '> 同时发飞书提醒</label>'
+      + '<label class="form-check"><input data-field="enabled" type="checkbox"' + (cur.enabled !== false ? ' checked' : '') + '> 启用</label>';
+    openFormSheet(isEdit ? '编辑提醒' : '新建提醒', html, function (body) {
+      var name = readField(body, 'name');
+      if (!name) { toast('请填写提醒名称'); return false; }
+      var type = readField(body, 'type');
+      var d = readField(body, 'date');
+      if (type === 'once' && !/^\d{4}-\d{2}-\d{2}$/.test(d)) { toast('请选择日期'); return false; }
+      var feishuEl = body.querySelector('[data-field="notify_feishu"]');
+      var enEl = body.querySelector('[data-field="enabled"]');
+      var payload = {
+        id: isEdit ? cur.id : undefined,
+        name: name,
+        message: readField(body, 'message'),
+        type: type,
+        time: readField(body, 'time') || '09:00',
+        date: d,
+        day_of_week: Number(readField(body, 'day_of_week')) || 1,
+        day_of_month: Number(readField(body, 'day_of_month')) || 1,
+        month_day: readField(body, 'month_day') || '1-1',
+        notify_feishu: !!(feishuEl && feishuEl.checked),
+        enabled: !!(enEl && enEl.checked)
+      };
+      return postJson('/api/reminders/save', { reminder: payload }).then(function (res) {
+        if (!res || !res.ok) { toast((res && res.error) || '保存失败'); return false; }
+        toast(isEdit ? '已保存' : '已创建');
+        if (itemsView.classList.contains('active') && state.itemsTab === 'reminders') loadReminders();
+        return true;
+      });
+    });
+    if (isEdit) {
+      var del = devActionButton('删除提醒', 'btn-danger-sm', function () { deleteReminder(cur); });
+      del.style.cssText = 'margin-top:4px;align-self:flex-start;';
+      formSheetBody.appendChild(del);
+    }
+  }
+
+  // 工单表单 / 详情
+  function openTicketForm(ticket) {
+    var isEdit = !!(ticket && ticket.id);
+    var t = ticket || {};
+    var meta = state.ticketMeta || {};
+    var typeOptions = (meta.typeOptions && meta.typeOptions.length ? meta.typeOptions : ['待办', '需求', '问题', '咨询', '跟进']).slice();
+    if (t.type && typeOptions.indexOf(t.type) < 0) typeOptions.push(t.type);
+    var statusOptions = (meta.statusOptions && meta.statusOptions.length ? meta.statusOptions : ['待处理', '处理中', '已完成', '已关闭']).slice();
+    if (t.status && statusOptions.indexOf(t.status) < 0) statusOptions.push(t.status);
+    var handlers = (meta.handlers || []).slice();
+    if (t.owner && handlers.indexOf(t.owner) < 0) handlers.push(t.owner);
+    var defType = t.type || typeOptions.filter(function (x) { return x !== '待办'; })[0] || typeOptions[0];
+    var defStatus = t.status || statusOptions[0];
+    var html = ''
+      + '<div class="form-field"><label>标题</label><input data-field="标题" type="text" maxlength="200" value="' + escAttr(t.title || '') + '"></div>'
+      + '<div class="form-field"><label>类型</label><select data-field="类型">' + optionsHtml(typeOptions, defType) + '</select></div>'
+      + '<div class="form-field"><label>状态</label><select data-field="状态">' + optionsHtml(statusOptions, defStatus) + '</select></div>'
+      + '<div class="form-field"><label>处理人</label><select data-field="处理人"><option value="">未指定</option>' + optionsHtml(handlers, t.owner || '') + '</select></div>'
+      + '<div class="form-field"><label>项目</label><input data-field="项目" type="text" value="' + escAttr(t.project || '') + '"></div>'
+      + '<div class="form-field"><label>来源</label><input data-field="来源" type="text" value="' + escAttr(t.source || '手机端') + '"></div>'
+      + '<div class="form-field"><label>承诺时间（YYYY-MM-DD）</label><input data-field="承诺时间" type="text" placeholder="2026-12-31" value="' + escAttr(t.promiseTime || '') + '"></div>'
+      + '<div class="form-field"><label>内容</label><textarea data-field="内容">' + escHtml(t.content || '') + '</textarea></div>'
+      + '<div class="form-field"><label>备注</label><textarea data-field="备注">' + escHtml(t.remark || '') + '</textarea></div>';
+    openFormSheet(isEdit ? '编辑工单' : '新建工单', html, function (body) {
+      var form = {
+        '标题': readField(body, '标题'),
+        '类型': readField(body, '类型'),
+        '状态': readField(body, '状态'),
+        '处理人': readField(body, '处理人'),
+        '项目': readField(body, '项目'),
+        '来源': readField(body, '来源'),
+        '承诺时间': readField(body, '承诺时间'),
+        '内容': readField(body, '内容'),
+        '备注': readField(body, '备注')
+      };
+      if (!form['标题']) { toast('请填写标题'); return false; }
+      var req = isEdit
+        ? postJson('/api/tickets/update', { id: t.id, form: form })
+        : postJson('/api/tickets/create', { form: form });
+      return req.then(function (r) {
+        if (!r || !r.ok) { toast((r && r.error) || '保存失败'); return false; }
+        toast(isEdit ? '已保存' : '已创建');
+        if (isEdit && state.ticketId && ticketDetailView.classList.contains('active')) loadTicketDetail();
+        if (itemsView.classList.contains('active')) loadItemsTab();
+        return true;
+      });
+    });
+  }
+  function openTicketDetail(id, from) {
+    var tid = Number(id);
+    if (!tid) return;
+    state.ticketFrom = from || 'items';
+    state.ticketId = tid;
+    state.currentTicket = null;
+    ticketDetailBody.innerHTML = '';
+    ticketDetailBody.appendChild(emptyNode('加载中…'));
+    show(ticketDetailView);
+    pushScreen('ticketDetail');
+    loadTicketDetail();
+  }
+  function leaveTicketDetail() {
+    var ret = state.ticketFrom || 'items';
+    state.ticketFrom = 'items';
+    if (ret === 'home') { enterHome(); return; }
+    show(itemsView);
+    renderItemsTabs();
+    loadItemsTab();
+  }
+  function ticketBack() {
+    if (history.state && history.state.screen) history.back();
+    else leaveTicketDetail();
+  }
+  function loadTicketDetail() {
+    var tid = state.ticketId;
+    if (!tid) return;
+    request('/api/ticket?id=' + encodeURIComponent(tid)).then(function (r) {
+      if (state.ticketId !== tid) return;
+      if (!r || !r.ok) {
+        ticketDetailBody.innerHTML = '';
+        ticketDetailBody.appendChild(emptyNode((r && r.error) || '加载失败'));
+        return;
+      }
+      state.currentTicket = { ticket: r.ticket, logs: r.logs || [], flowNodes: r.flowNodes || [], meta: r.meta || state.ticketMeta };
+      state.ticketMeta = r.meta || state.ticketMeta;
+      renderTicketDetail();
+    }).catch(function (e) {
+      if (state.ticketId !== tid) return;
+      ticketDetailBody.innerHTML = '';
+      ticketDetailBody.appendChild(emptyNode(e.message || '加载失败'));
+    });
+  }
+  function updateTicketField(id, form) {
+    postJson('/api/tickets/update', { id: id, form: form }).then(function (r) {
+      if (!r || !r.ok) { toast((r && r.error) || '更新失败'); return; }
+      toast('已更新');
+      loadTicketDetail();
+    }).catch(function (e) { toast(e.message || '更新失败'); });
+  }
+  function deleteCurrentTicket() {
+    var cur = state.currentTicket;
+    if (!cur || !cur.ticket) return;
+    askConfirm('删除工单', '删除后不可恢复，确定删除「' + cur.ticket.title + '」吗？', '删除').then(function (ok) {
+      if (!ok) return;
+      postJson('/api/tickets/remove', { id: cur.ticket.id }).then(function (r) {
+        if (!r || !r.ok) { toast((r && r.error) || '删除失败'); return; }
+        toast('已删除');
+        if (history.state && history.state.screen) history.back();
+        else leaveTicketDetail();
+      }).catch(function (e) { toast(e.message || '删除失败'); });
+    });
+  }
+  function renderTicketDetail() {
+    var cur = state.currentTicket;
+    if (!cur || !cur.ticket) return;
+    var t = cur.ticket;
+    var meta = cur.meta || state.ticketMeta || {};
+    ticketDetailBody.innerHTML = '';
+
+    var pinfo = fmtPromiseLabel(t.promiseTime);
+    var head = document.createElement('div');
+    head.className = 'td-head';
+    head.innerHTML = '<div class="td-title">' + escHtml(t.title) + '</div>'
+      + '<div class="ti-meta">'
+      + '<span class="badge blue">' + escHtml(t.type || '工单') + '</span>'
+      + '<span class="badge ' + (t.closed ? 'green' : 'amber') + '">' + escHtml(t.status || '') + '</span>'
+      + (pinfo ? '<span class="badge ' + (pinfo.urgent && !t.closed ? 'red' : 'gray') + '">' + escHtml(pinfo.label) + '</span>' : '')
+      + '</div>'
+      + '<div class="dev-actions">'
+      + '<button id="tdEditBtn" class="btn-ghost-sm" type="button">✏️ 编辑</button>'
+      + '<button id="tdDeleteBtn" class="btn-danger-sm" type="button">删除</button>'
+      + '</div>';
+    ticketDetailBody.appendChild(head);
+    document.getElementById('tdEditBtn').addEventListener('click', function () { openTicketForm(t); });
+    document.getElementById('tdDeleteBtn').addEventListener('click', deleteCurrentTicket);
+
+    var content = document.createElement('div');
+    if (String(t.content || '').trim()) {
+      content.className = 'td-content md';
+      content.innerHTML = mdRender(String(t.content));
+      decorateCode(content);
+    } else {
+      content.className = 'td-content empty';
+      content.textContent = '（无详细内容）';
+    }
+    ticketDetailBody.appendChild(content);
+
+    // 字段 + 状态切换
+    var fieldsCard = document.createElement('div');
+    fieldsCard.className = 'card';
+    function kv(k, v) {
+      return '<div class="k">' + escHtml(k) + '</div><div class="v">' + escHtml(v || '—') + '</div>';
+    }
+    fieldsCard.innerHTML = '<div class="td-fields">'
+      + kv('处理人', t.owner)
+      + kv('项目', t.project)
+      + kv('来源', t.source)
+      + kv('新建人', t.creator)
+      + kv('承诺时间', t.promiseTime)
+      + kv('处理时间', t.handleTime)
+      + kv('完结时间', t.closeTime)
+      + kv('创建时间', t.createdAt)
+      + (t.remark ? kv('备注', t.remark) : '')
+      + '</div>';
+    var statuses = (meta.statusOptions && meta.statusOptions.length) ? meta.statusOptions : ['待处理', '处理中', '已完成', '已关闭'];
+    var stWrap = document.createElement('div');
+    stWrap.className = 'status-chips';
+    statuses.forEach(function (s) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'status-chip' + (s === t.status ? ' on' : '');
+      b.textContent = s;
+      b.addEventListener('click', function () {
+        if (s === t.status) return;
+        updateTicketField(t.id, { '状态': s });
+      });
+      stWrap.appendChild(b);
+    });
+    fieldsCard.appendChild(stWrap);
+    ticketDetailBody.appendChild(fieldsCard);
+
+    // 处理记录
+    var logsCard = document.createElement('div');
+    logsCard.className = 'card';
+    var lh = document.createElement('div');
+    lh.className = 'sec-title';
+    lh.style.margin = '0 0 4px';
+    lh.textContent = '📜 处理记录';
+    logsCard.appendChild(lh);
+    var logs = cur.logs || [];
+    if (!logs.length) {
+      var le = document.createElement('div');
+      le.className = 'muted';
+      le.textContent = '暂无处理记录';
+      logsCard.appendChild(le);
+    } else {
+      logs.forEach(function (lg) {
+        var row = document.createElement('div');
+        row.className = 'log-item';
+        var desc = '';
+        if (lg.action === 'note') desc = String(lg.note || '');
+        else if (lg.action === 'status' || lg.action === 'update') desc = (lg.field || '') + '：' + (lg.from_value || '（空）') + ' → ' + (lg.to_value || '（空）');
+        else if (lg.action === 'create') desc = '新建工单' + (lg.to_value ? '：' + lg.to_value : '');
+        else desc = [lg.note || lg.action || '', lg.from_value ? '原：' + lg.from_value : '', lg.to_value ? '新：' + lg.to_value : ''].filter(Boolean).join(' · ');
+        row.innerHTML = '<div>' + escHtml(desc) + '</div><div class="lg-time">' + escHtml(String(lg.created_at || '')) + '</div>';
+        logsCard.appendChild(row);
+      });
+    }
+    var add = document.createElement('div');
+    add.className = 'log-add';
+    add.innerHTML = '<input id="ticketLogInput" type="text" placeholder="补一条处理记录" maxlength="500"><button id="ticketLogBtn" type="button">添加</button>';
+    logsCard.appendChild(add);
+    ticketDetailBody.appendChild(logsCard);
+    var li = document.getElementById('ticketLogInput');
+    var lb = document.getElementById('ticketLogBtn');
+    function addLog() {
+      var v = li.value.trim();
+      if (!v || lb.disabled) return;
+      lb.disabled = true;
+      postJson('/api/tickets/log', { id: t.id, note: v }).then(function (r) {
+        lb.disabled = false;
+        if (!r || !r.ok) { toast((r && r.error) || '添加失败'); return; }
+        li.value = '';
+        loadTicketDetail();
+      }).catch(function (e) {
+        lb.disabled = false;
+        toast(e.message || '添加失败');
+      });
+    }
+    lb.addEventListener('click', addLog);
+    li.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); addLog(); } });
+
+    // 流转节点
+    var nodes = cur.flowNodes || [];
+    if (nodes.length) {
+      var fc = document.createElement('div');
+      fc.className = 'card';
+      var fh = document.createElement('div');
+      fh.className = 'sec-title';
+      fh.style.margin = '0 0 8px';
+      fh.textContent = '🔄 流转记录';
+      fc.appendChild(fh);
+      nodes.forEach(function (n) {
+        var el = document.createElement('div');
+        el.className = 'flow-node';
+        var dur = n.duration_minutes != null ? ' · 停留 ' + n.duration_minutes + ' 分钟' : '';
+        el.innerHTML = '<div>' + escHtml((n.status || '') + (n.handler_name ? ' · ' + n.handler_name : '')) + '</div>'
+          + '<div class="muted">' + escHtml(String(n.entered_at || '') + (n.exited_at ? ' → ' + n.exited_at : '（当前）') + dur) + '</div>'
+          + (n.result ? '<div>' + escHtml(n.result) + '</div>' : '');
+        fc.appendChild(el);
+      });
+      ticketDetailBody.appendChild(fc);
+    }
+  }
+
+  // ---------- 首页快捷入口 / 弹层绑定 ----------
+  document.getElementById('homeSearchBtn').addEventListener('click', openSearchView);
+  document.getElementById('quickSearch').addEventListener('click', openSearchView);
+  document.getElementById('quickDev').addEventListener('click', function () { enterProjects('dev'); });
+  document.getElementById('quickApproval').addEventListener('click', openApprovalsTab);
+  document.getElementById('homeTicketsMore').addEventListener('click', function () { enterItems('tickets'); });
+  document.getElementById('homeRemindersMore').addEventListener('click', function () { enterItems('reminders'); });
+  document.getElementById('homeDevMore').addEventListener('click', function () { enterProjects('dev'); });
+  document.getElementById('homeRadarMore').addEventListener('click', function () { openKbStats('home'); });
+  document.getElementById('homeMenuBtn').addEventListener('click', function () {
+    openActionSheet('更多', [
+      { label: '📡 速查', onClick: openSearchView },
+      { label: '📊 知识库统计', onClick: function () { openKbStats('home'); } },
+      { label: '📂 项目与远程开发', onClick: function () { enterProjects('dev'); } },
+      { label: '✅ 事项（待办 / 工单 / 提醒 / 审批）', onClick: function () { enterItems('todo'); } },
+      { label: '📁 笔记库', onClick: enterNotes },
+      { label: '🔄 刷新首页数据', onClick: function () { loadToday(); loadHomeBrief(true); } },
+      { label: '🔓 退出配对', danger: true, onClick: function () {
+        askConfirm('退出配对', '退出后需要重新输入桌面端配对码才能使用手机端。', '退出').then(function (ok) { if (ok) logout(); });
+      } }
+    ]);
+  });
+
+  // ---------- 新页面事件绑定 ----------
+  projectsTabWsBtn.addEventListener('click', function () { setProjectsTab('ws'); });
+  projectsTabDevBtn.addEventListener('click', function () { setProjectsTab('dev'); });
+  devNewFab.addEventListener('click', function () { openDevCreate(0, 'projects'); });
+  document.getElementById('wsBackBtn').addEventListener('click', wsBack);
+  document.getElementById('wsBackBtnFloat').addEventListener('click', wsBack);
+  document.getElementById('devCreateBackBtn').addEventListener('click', backDevCreate);
+  document.getElementById('devCreateBackBtnFloat').addEventListener('click', backDevCreate);
+  devStartBtn.addEventListener('click', startDevTask);
+  document.getElementById('devDetailBackBtn').addEventListener('click', backDevDetail);
+  document.getElementById('devDetailBackBtnFloat').addEventListener('click', backDevDetail);
+  devFollowupBtn.addEventListener('click', sendDevFollowup);
+  devFollowupInput.addEventListener('input', function () {
+    devFollowupInput.style.height = 'auto';
+    devFollowupInput.style.height = Math.min(100, devFollowupInput.scrollHeight) + 'px';
+  });
+  devFollowupInput.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      sendDevFollowup();
+    }
+  });
+  itemsTabTodoEl.addEventListener('click', function () { enterItems('todo'); });
+  itemsTabTicketsEl.addEventListener('click', function () { enterItems('tickets'); });
+  itemsTabRemindersEl.addEventListener('click', function () { enterItems('reminders'); });
+  itemsTabApprovalsEl.addEventListener('click', function () { enterItems('approvals'); });
+  itemsAddBtnEl.addEventListener('click', function () {
+    if (state.itemsTab === 'todo') openTicketForm({ type: '待办', status: toggleStatusForDone(state.ticketMeta, false) });
+    else if (state.itemsTab === 'tickets') openTicketForm(null);
+    else if (state.itemsTab === 'reminders') openReminderForm(null);
+  });
+  document.getElementById('ticketBackBtn').addEventListener('click', ticketBack);
+  document.getElementById('ticketBackBtnFloat').addEventListener('click', ticketBack);
+  document.getElementById('ticketEditBtn').addEventListener('click', function () {
+    if (state.currentTicket && state.currentTicket.ticket) openTicketForm(state.currentTicket.ticket);
+  });
+  notesStatsBtn.addEventListener('click', function () { openKbStats('notes'); });
+  document.getElementById('kbStatsBackBtn').addEventListener('click', backKbStats);
+  document.getElementById('kbStatsBackBtnFloat').addEventListener('click', backKbStats);
+  kbStatsRefreshBtn.addEventListener('click', function () { loadKbStats(true); });
+
+  // ---------- 知识库统计（对齐桌面「知识库 → 概览」） ----------
+  var KB_TOOL_LABELS = {
+    zcode: 'ZCode', 'claude-code': 'Claude Code', codex: 'Codex', opencode: 'OpenCode',
+    qoder: 'Qoder', trae: 'Trae', dsh: 'DSH', pi: 'Pi', mcode: 'MiniMax Code', autoclaw: 'AutoClaw', stepcode: 'StepCode'
+  };
+  function kbToolLabel(t) { return KB_TOOL_LABELS[t] || String(t || ''); }
+  function fmtStatDay(ts) {
+    var n = Number(ts);
+    if (!n) return '';
+    var d = new Date(n);
+    var pad = function (x) { return (x < 10 ? '0' : '') + x; };
+    var md = pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+    return d.getFullYear() === new Date().getFullYear() ? md : d.getFullYear() + '-' + md;
+  }
+  function fmtStatClock(ts) {
+    var n = Number(ts);
+    if (!n) return '';
+    var d = new Date(n);
+    var pad = function (x) { return (x < 10 ? '0' : '') + x; };
+    return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+  }
+  function kbRelTime(diff) {
+    if (diff < 60000) return '刚刚';
+    if (diff < 3600000) return Math.floor(diff / 60000) + ' 分钟前';
+    if (diff < 86400000) return Math.floor(diff / 3600000) + ' 小时前';
+    return Math.floor(diff / 86400000) + ' 天前';
+  }
+  function kbCardState(c) {
+    if (c.enabled === false) return 'off';
+    if (c.installed === false) return 'notinstalled';
+    if (Number(c.running || 0) > 0) return 'run';
+    if (c.lastActivity && Date.now() - Number(c.lastActivity) < 5 * 60000) return 'just';
+    return 'idle';
+  }
+  function kbCardBadge(c) {
+    var s = kbCardState(c);
+    if (s === 'run' || s === 'just') return { text: s === 'run' ? '运行中' : '刚完成', style: 'background:#dcfce7;color:#166534;' };
+    if (s === 'notinstalled') return { text: '未安装', style: 'background:#fef3c7;color:#92400e;' };
+    if (s === 'off') return { text: '已停用', style: 'background:#f1f5f9;color:#64748b;' };
+    return { text: '空闲', style: 'background:#f1f5f9;color:#475569;' };
+  }
+  function kbCardSub(c) {
+    if (c.enabled === false) return '已在设置中停用采集';
+    if (c.installed === false) return '未检测到源存储（' + (dirName(c.sourcePath || '') || '默认路径') + '）';
+    if (Number(c.running || 0) > 0) return '正在运行 · ' + Number(c.running) + ' 个会话';
+    if (!c.lastActivity) return '已连接 · 暂无活动';
+    var diff = Date.now() - Number(c.lastActivity);
+    if (diff < 30 * 60000) return '已连接 · 最近活动 ' + kbRelTime(diff);
+    return '已连接 · 近30分钟无活动';
+  }
+  // 近 14 天活跃：按日合并工具维度、算柱宽百分比（与桌面同一口径）
+  function kbUsageDaily(daily) {
+    var byDate = {};
+    var order = [];
+    (daily || []).forEach(function (r) {
+      var k = String(r.date || '');
+      if (!byDate[k]) { byDate[k] = { date: k, messages: 0, sessions: 0 }; order.push(k); }
+      byDate[k].messages += Number(r.messages) || 0;
+      byDate[k].sessions = Math.max(byDate[k].sessions, Number(r.sessions) || 0);
+    });
+    var rows = order.map(function (k) { return byDate[k]; })
+      .sort(function (a, b) { return a.date < b.date ? 1 : -1; })
+      .slice(0, 14);
+    var max = 1;
+    rows.forEach(function (r) { if (r.messages > max) max = r.messages; });
+    rows.forEach(function (r) { r.pct = Math.max(4, Math.round((r.messages / max) * 100)); });
+    return rows;
+  }
+
+  function renderKbStats(data) {
+    kbStatsBody.innerHTML = '';
+    if (!data || !data.ok) {
+      kbStatsBody.appendChild(emptyNode('加载知识库统计失败：' + ((data && data.error) || '未知错误') + '\n点右上角刷新重试'));
+      return;
+    }
+    var status = data.status || {};
+    var stats = status.stats || null;
+    var enabled = !!status.enabled;
+    var running = !!status.running;
+
+    // 头部：状态 + 采集摘要 + 速查入口 + 笔记库用量
+    var head = document.createElement('div');
+    head.className = 'stat-card';
+    var statusChip = running
+      ? '<span class="home-badge" style="background:#dcfce7;color:#166534;">监控中</span>'
+      : enabled
+        ? '<span class="home-badge" style="background:#f1f5f9;color:#475569;">启动中…</span>'
+        : '<span class="home-badge" style="background:#f1f5f9;color:#64748b;">未开启</span>';
+    var collect = '';
+    if (stats) {
+      collect = '已采 ' + Number(stats.sessions || 0) + ' 会话 · ' + Number(stats.messages || 0) + ' 条';
+      if (status.lastRound && status.lastRound.finishedAt) collect += ' · 上次采集 ' + fmtStatClock(status.lastRound.finishedAt);
+    }
+    head.innerHTML = '<div class="stat-tool-head"><span class="stat-tool-name">知识库概览</span>' + statusChip + '</div>'
+      + '<div class="stat-tool-sub">本机 AI 工具动态与用量 · 会话对话自动存档在本地，数据不出机器</div>'
+      + (collect ? '<div class="stat-tool-last">' + escHtml(collect) + '</div>' : '');
+    var searchBtn = document.createElement('button');
+    searchBtn.type = 'button';
+    searchBtn.className = 'seg-btn';
+    searchBtn.style.cssText = 'flex:0 0 auto;min-width:0;height:28px;padding:0 10px;font-size:12px;background:#eff6ff;color:#2563eb;margin-top:8px;display:inline-block;';
+    searchBtn.textContent = '📡 速查';
+    searchBtn.addEventListener('click', function () { openSearchView('stats'); });
+    head.appendChild(searchBtn);
+    kbStatsBody.appendChild(head);
+
+    // 用量 KPI + 笔记库
+    var grid = document.createElement('div');
+    grid.className = 'stat-grid';
+    var kpis = [
+      { label: '采集会话', num: Number((stats && stats.sessions) || 0), sub: '本地存档' },
+      { label: '采集消息', num: Number((stats && stats.messages) || 0), sub: '条' },
+      { label: '今日活跃', num: Number((stats && stats.activeToday) || 0), sub: '个会话' },
+      { label: '运行中会话', num: Number((stats && stats.running) || 0), sub: '实时', run: true }
+    ];
+    kpis.forEach(function (k) {
+      var tile = document.createElement('div');
+      tile.className = 'stat-tile';
+      tile.innerHTML = '<div class="st-label">' + k.label + '</div>'
+        + '<div class="st-num' + (k.run && k.num > 0 ? ' run' : '') + '">' + k.num + '</div>'
+        + '<div class="st-sub">' + k.sub + '</div>';
+      grid.appendChild(tile);
+    });
+    var notes = data.notes || {};
+    var projNames = (notes.projects || []).map(function (p) { return (p && (p.name || p.project)) || ''; }).filter(Boolean);
+    var noteTile = document.createElement('div');
+    noteTile.className = 'stat-tile';
+    noteTile.style.gridColumn = '1 / -1';
+    noteTile.innerHTML = '<div class="st-label">📁 笔记库</div>'
+      + '<div class="st-num">' + Number(notes.total || 0) + ' <span style="font-size:12px;font-weight:400;color:#6b7280;">篇笔记</span></div>'
+      + '<div class="st-sub">' + (projNames.length
+        ? escHtml(projNames.slice(0, 6).join(' · ')) + (projNames.length > 6 ? ' 等 ' + projNames.length + ' 个库' : '')
+        : '暂无笔记库') + '</div>';
+    grid.appendChild(noteTile);
+    kbStatsBody.appendChild(grid);
+
+    if (!enabled) {
+      var off = document.createElement('div');
+      off.className = 'stat-off';
+      off.innerHTML = '<div class="so-icon">📡</div>'
+        + '<div class="so-title">雷达未开启</div>'
+        + '<div class="so-desc">开启后将只读扫描本机 AI 工具（ZCode / Claude Code / Codex / OpenCode / Qoder / Trae / DSH / Pi）的会话记录，运行状态与用量在这里实时汇总。<br>请到桌面端「设置 → 智能体雷达」开启。</div>';
+      kbStatsBody.appendChild(off);
+      return;
+    }
+
+    // ① 近 14 天活跃
+    var usage = data.usage || {};
+    var dailyRows = kbUsageDaily(usage.daily || []);
+    var tools = usage.tools || [];
+    var usageTotal = 0, usageSessions = 0;
+    tools.forEach(function (t) { usageTotal += Number(t.messages) || 0; usageSessions += Number(t.sessions) || 0; });
+    var usageCard = document.createElement('div');
+    usageCard.className = 'stat-card';
+    var uHtml = '<div class="stat-tool-head"><span class="stat-tool-name" style="font-size:13.5px;">近 14 天活跃</span>'
+      + '<span class="muted" style="font-size:11px;">'
+      + (usageTotal > 0 ? '消息 ' + usageTotal + ' 条 · 会话 ' + usageSessions + ' 个' : '暂无采集数据')
+      + '</span></div>';
+    uHtml += '<div class="stat-block-label">每日活跃</div>';
+    if (!dailyRows.length) {
+      uHtml += '<div class="muted" style="padding:6px 0 10px;">近 14 天暂无采集数据</div>';
+    } else {
+      dailyRows.forEach(function (d) {
+        uHtml += '<div class="ub-row"><span class="ub-date">' + escHtml(String(d.date).slice(5)) + '</span>'
+          + '<div class="ub-bar"><i style="width:' + d.pct + '%;"></i></div>'
+          + '<span class="ub-num">' + d.messages + '</span></div>';
+      });
+    }
+    uHtml += '<div class="stat-block-label" style="margin-top:10px;">活跃时段（本地时间）</div>';
+    var hours = usage.hours || [];
+    if (!hours.length) hours = new Array(24).fill(0);
+    var hmax = 1;
+    hours.forEach(function (c) { if (Number(c) > hmax) hmax = Number(c); });
+    uHtml += '<div class="ub-hours">';
+    for (var hi = 0; hi < 24; hi++) {
+      var hv = Number(hours[hi] || 0);
+      uHtml += '<div class="ub-hour"><i style="height:' + Math.max(2, Math.round((hv / hmax) * 100)) + '%;"></i></div>';
+    }
+    uHtml += '</div><div class="ub-hour-axis"><span>0</span><span>6</span><span>12</span><span>18</span><span>23</span></div>';
+    if (tools.length) {
+      uHtml += '<div class="stat-block-label" style="margin-top:10px;">各工具分布</div><div class="ub-tools">';
+      tools.slice(0, 8).forEach(function (t) {
+        uHtml += '<span class="ub-tool">' + escHtml(kbToolLabel(t.tool)) + ' ' + Number(t.messages || 0) + '</span>';
+      });
+      uHtml += '</div>';
+    }
+    usageCard.innerHTML = uHtml;
+    kbStatsBody.appendChild(usageCard);
+
+    // ② 工具状态
+    var cards = data.cards || [];
+    var toolCard = document.createElement('div');
+    toolCard.className = 'stat-card';
+    var tHtml = '<div class="stat-tool-head" style="margin-bottom:2px;"><span class="stat-tool-name" style="font-size:13.5px;">工具状态</span>'
+      + '<span class="muted" style="font-size:11px;">' + cards.length + ' 个工具</span></div>';
+    if (!cards.length) {
+      tHtml += '<div class="muted" style="padding:8px 0;">等待首轮扫描…</div>';
+    } else {
+      cards.forEach(function (c) {
+        var st = kbCardState(c);
+        var badge = kbCardBadge(c);
+        var last = c.lastSessionTitle || c.lastSessionProject || '';
+        tHtml += '<div class="stat-tool-row">'
+          + '<span class="stat-tool-dot ' + st + '"></span>'
+          + '<div class="stat-tool-main">'
+          + '<div class="stat-tool-head"><span class="stat-tool-name">' + escHtml(kbToolLabel(c.tool)) + '</span>'
+          + '<span class="home-badge" style="' + badge.style + '">' + badge.text + '</span></div>'
+          + '<div class="stat-tool-sub">' + escHtml(kbCardSub(c)) + '</div>'
+          + (last ? '<div class="stat-tool-last">' + escHtml(String(last))
+            + (c.lastActivity ? ' · ' + escHtml(fmtHomeTime(c.lastActivity)) : '') + '</div>' : '')
+          + '</div></div>';
+      });
+    }
+    toolCard.innerHTML = tHtml;
+    kbStatsBody.appendChild(toolCard);
+
+    // ③ 断点续接：每个项目最近一轮定稿的「结果与遗留」，点击进该轮会话
+    var resume = data.resume || [];
+    if (resume.length) {
+      var rsec = document.createElement('div');
+      var rlabel = document.createElement('div');
+      rlabel.className = 'stat-block-label';
+      rlabel.style.padding = '0 2px';
+      rlabel.textContent = '断点续接 · 各项目上次做到哪';
+      rsec.appendChild(rlabel);
+      resume.forEach(function (r) {
+        var el = document.createElement('div');
+        el.className = 'resume-card click';
+        el.innerHTML = '<div class="rc-head"><span class="rc-name">' + escHtml(String(r.project || '（未知项目）')) + '</span>'
+          + '<span class="rc-time">' + escHtml(fmtStatDay(r.closedAt)) + '</span></div>'
+          + '<div class="rc-body">' + escHtml(String(r.resume || '（无遗留记录）')) + '</div>'
+          + '<div class="rc-sub">上次会话：' + escHtml(String(r.title || '（无标题）')) + ' · ' + escHtml(kbToolLabel(r.tool)) + '</div>';
+        el.addEventListener('click', function () { openRadarSession(r.tool, r.sessionId, r.title, 'stats'); });
+        rsec.appendChild(el);
+      });
+      kbStatsBody.appendChild(rsec);
+    }
+
+    // ④ 最近活跃会话
+    var sessions = data.sessions || [];
+    var sLabel = document.createElement('div');
+    sLabel.className = 'stat-block-label';
+    sLabel.style.padding = '0 2px';
+    sLabel.textContent = '最近活跃会话';
+    kbStatsBody.appendChild(sLabel);
+    var sCard = document.createElement('div');
+    sCard.className = 'stat-card';
+    if (!sessions.length) {
+      sCard.innerHTML = '<div class="muted" style="padding:8px 0;">暂无会话，等待扫描…</div>';
+    } else {
+      var sHtml = '';
+      sessions.slice(0, 15).forEach(function (s, idx) {
+        var run = String(s.state) === 'running';
+        var tag = s.frozen ? '冻结' : run ? '活跃' : '历史';
+        var tagStyle = run ? 'background:#dbeafe;color:#1d4ed8;' : 'background:#f1f5f9;color:#475569;';
+        var summary = String(s.summary || s.firstUser || '').split('\n')[0].replace(/\*\*/g, '');
+        var cnt = Number(s.actual_count || s.messageCount || 0);
+        sHtml += '<div class="stat-session-row click" data-idx="' + idx + '">'
+          + '<div class="ss-main"><div class="ss-title">' + escHtml(String(s.title || '（无标题）')) + '</div>'
+          + '<div class="ss-sub">' + escHtml(kbToolLabel(s.tool) + (s.projectDir ? ' · ' + dirName(s.projectDir) : '') + ' · ' + cnt + ' 消息') + '</div>'
+          + (summary ? '<div class="ss-sub">' + escHtml(summary) + '</div>' : '')
+          + '</div>'
+          + '<span class="home-badge" style="' + tagStyle + '">' + tag + '</span>'
+          + '<span class="ss-time">' + escHtml(fmtHomeTime(s.sourceUpdatedAt)) + '</span>'
+          + '</div>';
+      });
+      sCard.innerHTML = sHtml;
+      [].slice.call(sCard.querySelectorAll('.stat-session-row')).forEach(function (row) {
+        row.addEventListener('click', function () {
+          var s = sessions[Number(row.getAttribute('data-idx'))];
+          if (s) openRadarSession(s.tool, s.sessionId, s.title, 'stats');
+        });
+      });
+    }
+    kbStatsBody.appendChild(sCard);
+  }
+
+  var kbStatsLoading = false;
+  function loadKbStats(force) {
+    if (kbStatsLoading) return;
+    kbStatsLoading = true;
+    kbStatsRefreshBtn.disabled = true;
+    if (force || !state.kbStats) {
+      kbStatsBody.innerHTML = '';
+      kbStatsBody.appendChild(emptyNode('加载中…'));
+    }
+    request('/api/knowledge/stats').then(function (data) {
+      kbStatsLoading = false;
+      kbStatsRefreshBtn.disabled = false;
+      state.kbStats = data;
+      if (kbStatsView.classList.contains('active')) renderKbStats(data);
+    }).catch(function (e) {
+      kbStatsLoading = false;
+      kbStatsRefreshBtn.disabled = false;
+      if (kbStatsView.classList.contains('active')) {
+        kbStatsBody.innerHTML = '';
+        kbStatsBody.appendChild(emptyNode(e.message || '加载失败'));
+      }
+    });
+  }
+  function openKbStats(from) {
+    state.kbStatsReturn = from || 'notes';
+    show(kbStatsView);
+    pushScreen('kbStats');
+    state.kbStats = null;
+    loadKbStats(true);
+  }
+  function leaveKbStats() {
+    var ret = state.kbStatsReturn || 'notes';
+    if (ret === 'home') { enterHome(); return; }
+    show(notesView);
+  }
+  function backKbStats() {
+    if (history.state && history.state.screen) history.back();
+    else leaveKbStats();
+  }
 
   // ---------- 启动 ----------
   document.getElementById('nameInput').value = state.name || '';

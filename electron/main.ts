@@ -3122,8 +3122,14 @@ app.whenReady().then(async () => {
   agentRadar.onRound((stat) => sendToRenderer('radar:event', { type: 'round', stat }));
   // 提炼层②：AI 会话摘要（订阅 idle 收口事件；价值分门槛挡住水会话，达标才调模型）
   startRadarDigest();
+  // 雷达采集线程（重 IO/CPU：整文件解析、SQLCipher 解密、批量入库）等窗口显示后再启动：
+  // 之前随服务启动与渲染进程同时竞争 CPU/磁盘，启动日志显示曾把首帧从 ~1s 拖到 3s+（白屏几秒）。
   if (agentRadar.isEnabled()) {
-    agentRadar.start().catch((e) => logger.error('[Radar] auto start failed: %s', e?.message || e));
+    runAfterWindowReady(() => {
+      agentRadar.start()
+        .then(() => updateTrayMenu(getServicesStatus()))
+        .catch((e) => logger.error('[Radar] auto start failed: %s', e?.message || e));
+    });
   }
   // 审批与托管会话事件：桌面待审批面板 / 智能体运行窗口实时刷新
   approver.onEvent((e) => {
@@ -3134,7 +3140,10 @@ app.whenReady().then(async () => {
       return;
     }
     sendToRenderer('approver:event', e);
-    if (e?.type === 'approval.required' || e?.type === 'approval.decided' || e?.type === 'task-done') {
+    if (
+      e?.type === 'approval.required' || e?.type === 'approval.decided' || e?.type === 'task-done' ||
+      e?.type === 'dev.question' || e?.type === 'dev.plan' || e?.type === 'dev.interaction.done'
+    ) {
       broadcastMobileEvent('approver:event', e);
     }
   });

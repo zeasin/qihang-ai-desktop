@@ -87,7 +87,7 @@
           <li>开启雷达（「设置 → 🛰 智能体雷达」），勾选要采集的工具</li>
           <li>在首页速查输入一句话，例如「<code>项目名</code> 最近一个月改了什么」</li>
           <li>在「今天」页看昨日简报、待办、提醒和未处理工单</li>
-          <li>在「任务」页开始对话或设置自动任务；在「事项」页管待办、工单和提醒</li>
+          <li>在「对话」页开始对话或设置自动任务；在「事项」页管待办、工单和提醒</li>
           <li>（可选）把本机知识库 MCP 配置加到 Claude Code、Codex 等外部智能体里，它们就能查你的笔记库和会话记忆</li>
         </ol>
       </div>
@@ -100,7 +100,7 @@
           <tbody>
           <tr><td>🏠 首页 · 速查</td><td><code>/query</code></td><td>一句话查你的工作记录，先出本地结果，再给带来源的 AI 总结</td></tr>
           <tr><td>📅 今天</td><td><code>/overview</code></td><td>昨日简报、等你处理、提醒日程、未处理工单、最近更新、AI 会话动态</td></tr>
-          <tr><td>💬 任务</td><td><code>/chat</code></td><td>对话中心：纯对话或「输出到笔记库」，定时 / 循环任务也在这里管理</td></tr>
+          <tr><td>💬 对话</td><td><code>/chat</code></td><td>对话中心：默认以笔记库为上下文，可选已登记的项目工作区（只读查项目历史与线索）；纯对话或「输出到笔记库」，定时 / 循环的自动任务也在这里管理</td></tr>
           <tr><td>📚 知识库</td><td><code>/knowledge</code></td><td>五个子页：概览、检索、笔记、AI 会话、记忆</td></tr>
           <tr><td>🧾 事项</td><td><code>/items</code></td><td>待办、工单、提醒、工单设置；从工单可发起「需求 → 整理 → 拆工单」</td></tr>
           <tr><td>🔌 MCP 数据源</td><td><code>/sources</code></td><td>服务端：管理本机知识库服务；客户端：接入外部 MCP 服务</td></tr>
@@ -149,8 +149,8 @@
       </div>
 
       <div class="card" id="sec-chat">
-        <h2>💬 任务（对话中心）</h2>
-        <p class="text-muted mb-2">侧栏「任务」就是对话页：既可以直接对话，也可以让 AI 定时自动执行。定时 / 循环任务改为挂在对话上的「自动任务」。</p>
+        <h2>💬 对话（对话中心）</h2>
+        <p class="text-muted mb-2">侧栏「对话」页主要做问答与查询：写笔记库问答、或选一个已登记的项目做只读查询与线索梳理；需要动手改代码时到「项目」页派发给 Claude Code / DSH。也可以让 AI 定时自动执行——定时 / 循环任务改为挂在对话上的「自动任务」。</p>
         <table class="help-table">
           <thead><tr><th>能力</th><th>说明</th></tr></thead>
           <tbody>
@@ -641,7 +641,7 @@ const sections = [
   { id: 'sec-nav', icon: '🧭', label: '页面导航' },
   { id: 'sec-query', icon: '🔍', label: '首页速查' },
   { id: 'sec-today', icon: '📅', label: '今天' },
-  { id: 'sec-chat', icon: '💬', label: '任务（对话）' },
+  { id: 'sec-chat', icon: '💬', label: '对话' },
   { id: 'sec-kb', icon: '📚', label: '知识库' },
   { id: 'sec-layout', icon: '🗂️', label: '笔记库布局' },
   { id: 'sec-items', icon: '🧾', label: '事项与工单' },

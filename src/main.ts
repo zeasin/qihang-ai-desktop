@@ -285,3 +285,5 @@ const app = createApp(App);
 app.use(createPinia());
 app.use(router);
 app.mount('#app');
+// Vue 已挂载：移除 index.html 里的启动占位（避免遮挡应用）
+document.getElementById('app-splash')?.remove();

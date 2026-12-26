@@ -13,7 +13,7 @@
       <template v-else-if="currentSessionId">
         <div class="chat-header">
           <div class="chat-header-left">
-            <h3 class="chat-title">{{ currentSession?.title || '任务' }}</h3>
+            <h3 class="chat-title">{{ currentSession?.title || '对话' }}</h3>
             <span
               v-if="currentSession?.source === 'feishu'"
               class="chat-source-badge"
@@ -166,11 +166,11 @@
         </div>
       </template>
 
-      <!-- 无任务：兜底空态（正常会被重定向到 /new） -->
+      <!-- 无对话：兜底空态（正常会被重定向到 /new） -->
       <div v-else class="chat-empty">
         <div class="empty-icon">📋</div>
-        <div class="empty-desc">选择左侧任务，或开始一个新任务</div>
-        <button class="btn btn-primary" @click="router.push('/new')">新建任务</button>
+        <div class="empty-desc">选择左侧对话，或开始一个新对话</div>
+        <button class="btn btn-primary" @click="router.push('/new')">新建对话</button>
       </div>
     </div>
   </div>
@@ -567,7 +567,7 @@ async function onGateReady() {
 
 async function loadSessions() {
   try {
-    // 统一收件箱：UI（含任务会话）+ 飞书发起 + 移动端发起的会话全部合并展示
+    // 统一收件箱：UI（含项目对话与自动任务会话）+ 飞书发起 + 移动端发起的会话全部合并展示
     const [ui, feishu, mobile] = await Promise.all([
       API.chat.getSessionsBySource('ui'),
       API.chat.getSessionsBySource('feishu'),

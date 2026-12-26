@@ -1,7 +1,7 @@
 <!--
   AppSidebar —— 全局固定图标导航栏（64px 迷你导航，所有页面统一）
   图标+小字纵向排列，宽度让给内容区；对话列表已挪进对话页内的 ChatListPanel 面板。
-  结构：品牌区（仅浏览器模式）→ 顶部菜单（今天/任务/项目/速查/知识库/事项）→ 底部图标区（MCP/日志/帮助/主题/设置）
+  结构：品牌区（仅浏览器模式）→ 顶部菜单（首页/今天/对话/项目/知识库/事项）→ 底部图标区（MCP/日志/帮助/主题/设置）
 -->
 <template>
   <aside class="sidebar">
@@ -63,10 +63,10 @@ function quickNewChat() {
 
 // ========== 导航 ==========
 const topMenu = computed(() => [
-  // 主要动线：速查（首页）→ 今天 → 任务（对话/自动任务）→ 项目 → 知识库 → 事项
+  // 主要动线：首页（速查）→ 今天 → 对话（问答/项目查询/自动任务）→ 项目 → 知识库 → 事项
   { path: '/query', label: '首页', icon: 'home', badge: 0, badgeClass: '' },
   { path: '/overview', label: '今天', icon: 'calendar', badge: 0, badgeClass: '' },
-  { path: '/chat', label: '任务', icon: 'workflow', badge: 0, badgeClass: '' },
+  { path: '/chat', label: '对话', icon: 'workflow', badge: 0, badgeClass: '' },
   // 项目（工作区 = 真实项目的代码目录）：雷达采集的真实对话按项目归拢。知识库负责「记得」，项目负责「动手」
   // 徽标 = 派发出去由 Claude Code / DSH 托管的、正在执行（或等审批）的智能体会话数
   { path: '/project', label: '项目', icon: 'folder', badge: agentRuns.runningCount, badgeClass: 'run' },
@@ -77,7 +77,7 @@ const topMenu = computed(() => [
 
 const isActive = (path: string) => {
   if (path === '/planner' && route.path.startsWith('/task/')) return true;
-  // 任务项覆盖 /chat（对话/任务中心）与 /new（新建对话）
+  // 对话项覆盖 /chat（对话中心）与 /new（新建对话）
   if (path === '/chat' && (route.path === '/new' || route.path.startsWith('/chat/'))) return true;
   return route.path === path || route.path.startsWith(path + '/');
 };
