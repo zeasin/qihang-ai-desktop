@@ -86,8 +86,8 @@ export class SessionManager {
     this.bus.emit({ type: 'session.updated', session });
   }
 
-  async createSession(kind: AgentKind, cwd: string, title?: string, resume?: string): Promise<AgentSession> {
-    const session = await this.adapterOf(kind).createSession({ cwd, title, resume });
+  async createSession(kind: AgentKind, cwd: string, title?: string, resume?: string, extra?: { id?: string; permissionMode?: string; model?: string }): Promise<AgentSession> {
+    const session = await this.adapterOf(kind).createSession({ cwd, title, resume, ...(extra || {}) });
     this.sessions.set(session.id, session);
     this.transcripts.set(session.id, []);
     this.bus.emit({ type: 'session.started', session });

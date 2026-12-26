@@ -14,7 +14,7 @@ import * as path from 'node:path';
 import * as fs from 'node:fs';
 import * as http from 'node:http';
 import { spawn } from 'node:child_process';
-import { clipboard } from 'electron';
+import { clipboard, powerSaveBlocker } from 'electron';
 import { Bus } from './bus';
 import { History } from './history';
 import { ApprovalCenter } from './approval-center';
@@ -27,6 +27,20 @@ import { ClaudeAdapter } from './agents/claude';
 import { DshAdapter } from './agents/dsh';
 import { buildApprovalCard, buildDecidedCard, buildTaskCard, DECISION_LABEL } from './card';
 import type { TaskFollowupRef } from './card';
+import * as devStore from './dev-store';
+import type { DevSessionRecord } from './dev-store';
+import {
+  buildDevProgressCard,
+  progressViewOf,
+  buildDevResultCard,
+  buildDevDoneNoticeCard,
+  buildDevQuestionCard,
+  buildDevPlanCard,
+  DEV_USAGE_TEXT,
+} from './dev-cards';
+import type { DevProgressView, DevQuestionItem } from './dev-cards';
+import { createCheckpoint, changeSummary, rollbackToCheckpoint } from './git-checkpoint';
+import { syncDevSessionToClaudeDesktop } from './claude-desktop-sync';
 import { startApproverServer } from './server';
 import { scanLocalSessions, readLocalTranscript } from './local-sessions';
 import { DECISIONS } from './types';
@@ -134,6 +148,33 @@ class ApproverService {
    * stash 落在轮询循环睡眠期会被下一轮检查取走（取数先于超时判断），不存在孤儿。
    */
   private readonly quickPollers = new Set<string>();
+
+  // ---- 飞书远程开发会话（Claude Code）运行时状态 ----
+  /** dev 会话当前回合开始时间（sessionId → ms）；有记录 = 该会话正在跑/刚结束未收口 */
+  private readonly devTurnStart = new Map<string, number>();
+  /** dev 会话进度阶段 */
+  private readonly devPhase = new Map<string, DevProgressView['phase']>();
+  /** 进度卡节流定时器（sessionId → timer） */
+  private readonly devProgressTimers = new Map<string, NodeJS.Timeout>();
+  /** 进度卡最近一次刷新时间（节流） */
+  private readonly devProgressAt = new Map<string, number>();
+  /** AskUserQuestion 交互状态：qid → 问题/已选/卡片/挂起 promise */
+  private readonly devQuestions = new Map<string, {
+    sessionId: string;
+    chatId: string;
+    questions: DevQuestionItem[];
+    selected: Record<number, string[]>;
+    cardId: string;
+    resolve: (answers: Record<string, string> | null) => void;
+  }>();
+  /** ExitPlanMode 计划审批：pid → 挂起 promise 信息 */
+  private readonly devPlans = new Map<string, {
+    sessionId: string;
+    chatId: string;
+    cardId: string;
+    resolve: (d: Decision) => void;
+  }>();
+  private powerBlockId: number | null = null;
 
   isRunning(): boolean {
     return this.runningFlag;
@@ -350,7 +391,15 @@ class ApproverService {
     const live = (this.manager ? this.manager.list() : []).map((s) => ({ ...s, resumable: true }));
     const seen = new Set(live.map((s) => s.id));
     let stored: any[] = [];
-    try { stored = runStore.listStoredSessions().filter((s) => !seen.has(s.id)); } catch { /* 忽略 */ }
+    try {
+      // 飞书远程开发会话落盘了 claude_session_id，重启后仍可用 --resume 恢复，允许继续追问
+      stored = runStore.listStoredSessions()
+        .filter((s) => !seen.has(s.id))
+        .map((s) => {
+          const dev = devStore.getDevSession(s.id);
+          return dev && dev.claudeSessionId ? { ...s, resumable: true } : s;
+        });
+    } catch { /* 忽略 */ }
     const all = [...live, ...stored].sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
     return { ok: true, sessions: all };
   }
@@ -365,6 +414,9 @@ class ApproverService {
       const body = String(text || '').trim();
       if (!id) return { ok: false, error: '缺少会话 ID' };
       if (!body) return { ok: false, error: '追问内容为空' };
+      // 飞书远程开发会话：走续聊管线（置回合状态/刷新进度卡/审批卡发回来源私聊/完成发结果卡）
+      const devRec = devStore.getDevSession(id);
+      if (devRec) return this.continueDevSession(id, body);
       if (!this.manager) return { ok: false, error: '智能体会话运行时未启动' };
       const s = this.manager.get(id);
       if (!s) return { ok: false, error: '该会话已不在当前运行中（应用重启前的历史会话只能回看，不能继续追问）' };
@@ -388,7 +440,11 @@ class ApproverService {
     const s = this.manager?.get(id);
     if (s) return { ok: true, session: { ...s, resumable: true }, transcript: this.manager?.transcript(id) || [] };
     const stored = runStore.getStoredSession(id);
-    if (stored) return { ok: true, session: stored, transcript: runStore.getStoredTranscript(id) };
+    if (stored) {
+      const dev = devStore.getDevSession(id);
+      const resumable = !!(dev && dev.claudeSessionId);
+      return { ok: true, session: { ...stored, resumable }, transcript: runStore.getStoredTranscript(id) };
+    }
     return { ok: false, error: '会话不存在或尚未启动' };
   }
 
@@ -468,6 +524,8 @@ class ApproverService {
 
   async start(): Promise<void> {
     if (this.runningFlag) return;
+    // 上次进程退出时还在跑的远程开发会话：内存里已不可能有结果，DB 状态收口为失败
+    try { devStore.recoverInterruptedDevSessions(); } catch { /* ignore */ }
     const dir = approvalDataDir();
     const bus = new Bus();
     const history = new History(path.join(dir, 'history.jsonl'));
@@ -485,8 +543,16 @@ class ApproverService {
       bus,
       history,
       sendCard: async (req) => {
-        if (!feishu.isRunning() || !chatId) return undefined;
-        return feishu.sendCardToChat(chatId, buildApprovalCard(req));
+        if (!feishu.isRunning()) return undefined;
+        // 远程开发会话：审批卡发到发起任务的飞书聊天（来源 chatId），找不到再回落配置的默认聊天
+        const target = req.chatId || chatId;
+        if (!target) return undefined;
+        const mid = await feishu.sendCardToChat(target, buildApprovalCard(req));
+        if (mid) return mid;
+        if (req.chatId && chatId && req.chatId !== chatId) {
+          return feishu.sendCardToChat(chatId, buildApprovalCard(req));
+        }
+        return undefined;
       },
       patchCard: async (req) => {
         if (!req.feishuMessageId) return;
@@ -591,11 +657,24 @@ class ApproverService {
       return {};
     };
     const deps: AgentDeps = {
-      requestApproval: (input) => center.request(input),
+      requestApproval: async (input) => {
+        const devRec = devStore.getDevSession(input.sessionId);
+        const isDev = !!devRec || this.devTurnStart.has(input.sessionId);
+        if (isDev) this.setDevPhase(input.sessionId, 'waiting_approval');
+        // 远程开发会话的审批卡发到来源飞书聊天（私聊窗口），而不是配置里的默认群
+        const devChatId = devRec?.chatId || undefined;
+        try {
+          return await center.request({ ...input, chatId: devChatId });
+        } finally {
+          if (isDev && this.devPhase.get(input.sessionId) === 'waiting_approval') this.setDevPhase(input.sessionId, 'running');
+        }
+      },
       autoAllowed: (input) => center.recordAutoAllowed({ agent: 'dsh', ...input }),
       onTranscript: (sessionId, entry) => manager.addTranscript(sessionId, entry),
       onSessionUpdate: (session) => manager.updateSession(session),
       cancelApprovals: (sessionId) => center.cancelBySession(sessionId),
+      requestUserQuestion: (input) => this.requestDevUserQuestion(input),
+      approvePlan: (input) => this.requestDevPlanApproval(input),
     };
 
     const claudeAdapter = new ClaudeAdapter(deps, {
@@ -606,6 +685,12 @@ class ApproverService {
       dshArgs: ['--profile', 'acp'],
     });
     manager = new SessionManager(bus, { claude: claudeAdapter, dsh: dshAdapter }, (session, task, ok, durationMs, result) => {
+      // 飞书远程开发会话：结果卡发到来源会话（带改动概览/续聊/回滚），不走通用 task-done 卡片
+      const devRec = session.agent === 'claude' ? devStore.getDevSession(session.id) : null;
+      if (devRec) {
+        void this.finishDevTurn(devRec, session, task, ok, durationMs, result);
+        return;
+      }
       notifyTask({
         agent: session.agent,
         sessionId: session.id,
@@ -645,8 +730,16 @@ class ApproverService {
           dirtyTranscripts.delete(e.session.id);
           flushTranscript(e.session.id);
         }
+        // 远程开发会话：同步 claude_session_id（重启后 --resume 用）与状态到 dev 表
+        if (e.session.agent === 'claude' && devStore.getDevSession(e.session.id)) {
+          devStore.updateDevSession(e.session.id, {
+            claudeSessionId: e.session.externalId || '',
+            status: e.session.status,
+          });
+        }
       } else if (e.type === 'output.delta') {
         markTranscriptDirty(e.sessionId);
+        if (this.devTurnStart.has(e.sessionId)) this.scheduleDevProgress(e.sessionId);
       }
     });
 
@@ -848,6 +941,16 @@ class ApproverService {
   async stop(): Promise<void> {
     if (!this.runningFlag) return;
     this.runningFlag = false;
+    // 清掉远程开发的挂起交互与进度定时器
+    for (const timer of this.devProgressTimers.values()) { try { clearTimeout(timer); } catch { /* ignore */ } }
+    this.devProgressTimers.clear();
+    for (const st of this.devQuestions.values()) { try { st.resolve(null); } catch { /* ignore */ } }
+    this.devQuestions.clear();
+    for (const st of this.devPlans.values()) { try { st.resolve('deny'); } catch { /* ignore */ } }
+    this.devPlans.clear();
+    this.devTurnStart.clear();
+    this.devPhase.clear();
+    this.releasePowerBlockerIfIdle();
     try { await this.manager?.disposeAll(); } catch { /* ignore */ }
     await new Promise<void>((resolve) => {
       const s = this.server;
@@ -860,6 +963,499 @@ class ApproverService {
     this.center = null;
     this.bus = null;
     logger.info('[Approver] 审批通道已停止');
+  }
+
+  // ================= 飞书远程开发会话（Claude Code） =================
+  // 一条开发会话 = 一个常驻 claude 受管会话 + devStore 里的飞书来源信息。
+  // 流程：/开发 → startDevSession（打 git 检查点、发进度卡、异步跑）→ 进度卡节流刷新 →
+  // 权限请求走审批卡 / AskUserQuestion 走选项卡 / ExitPlanMode 走计划卡 →
+  // 回合结束 finishDevTurn（结果卡：改动概览 + 接着聊/新任务/回滚）→ 续聊 / 新会话。
+
+  private devActiveTtlMs(): number {
+    const raw = String(appConfig.getConfig('devActiveWindowMin') || '').trim();
+    const n = Number(raw);
+    return (raw !== '' && Number.isFinite(n) && n > 0 ? n : 240) * 60_000;
+  }
+
+  /** 某飞书会话当前活跃的开发会话（续聊窗口内，默认 4 小时） */
+  getActiveDevSession(chatId: string): DevSessionRecord | null {
+    return devStore.getActiveDevSession(String(chatId || ''), this.devActiveTtlMs());
+  }
+
+  listDevSessions(limit = 20): DevSessionRecord[] {
+    return devStore.listDevSessions(limit);
+  }
+
+  clearDevActive(chatId: string): void {
+    devStore.clearActiveDevSession(String(chatId || ''));
+  }
+
+  /** 把某开发会话设为该飞书会话的当前续聊目标（点「接着聊」/自动续聊时刷新窗口） */
+  armDevActive(chatId: string, sessionId: string): DevSessionRecord | null {
+    const rec = devStore.getDevSession(String(sessionId || ''));
+    if (!rec) return null;
+    devStore.setActiveDevSession(String(chatId || ''), rec.id);
+    return rec;
+  }
+
+  devUsageText(): string {
+    return DEV_USAGE_TEXT;
+  }
+
+  private setDevPhase(sessionId: string, phase: DevProgressView['phase']): void {
+    this.devPhase.set(sessionId, phase);
+    this.scheduleDevProgress(sessionId, 200);
+  }
+
+  private armPowerBlocker(): void {
+    if (this.powerBlockId !== null) return;
+    try { this.powerBlockId = powerSaveBlocker.start('prevent-app-suspension'); } catch { this.powerBlockId = null; }
+  }
+
+  private releasePowerBlockerIfIdle(): void {
+    if (this.devTurnStart.size > 0 || this.powerBlockId === null) return;
+    try { powerSaveBlocker.stop(this.powerBlockId); } catch { /* ignore */ }
+    this.powerBlockId = null;
+  }
+
+  /** 进度卡节流刷新：同一会话至少间隔 2.5 秒；期间多次事件只保留一个定时器 */
+  private scheduleDevProgress(sessionId: string, minDelayMs = 2500): void {
+    if (!this.devTurnStart.has(sessionId)) return;
+    if (this.devProgressTimers.has(sessionId)) return;
+    const last = this.devProgressAt.get(sessionId) || 0;
+    const wait = Math.max(minDelayMs, 2500 - (Date.now() - last), 50);
+    const timer = setTimeout(() => {
+      this.devProgressTimers.delete(sessionId);
+      void this.patchDevProgress(sessionId);
+    }, wait);
+    timer.unref?.();
+    this.devProgressTimers.set(sessionId, timer);
+  }
+
+  private async patchDevProgress(sessionId: string): Promise<void> {
+    if (!this.manager || !this.devTurnStart.has(sessionId)) return;
+    const rec = devStore.getDevSession(sessionId);
+    const s = this.manager.get(sessionId);
+    if (!rec || !s || !rec.progressCardId) return;
+    this.devProgressAt.set(sessionId, Date.now());
+    const phase = this.devPhase.get(sessionId) || (s.status === 'running' ? 'running' : 'stopping');
+    const started = this.devTurnStart.get(sessionId) || Date.now();
+    const view = progressViewOf(this.manager.transcript(sessionId), phase, sessionId, Date.now() - started);
+    try {
+      await feishu.patchCard(rec.progressCardId, buildDevProgressCard(rec, view));
+    } catch (e: any) {
+      logger.warn('[Approver] 刷新开发进度卡失败: %s', e?.message || e);
+    }
+    // 仍在跑：持续刷新已用时间
+    if (this.devTurnStart.has(sessionId) && s.status === 'running' && !this.devProgressTimers.has(sessionId)) {
+      this.scheduleDevProgress(sessionId, 2500);
+    }
+  }
+
+  /** 新建一个远程开发会话并开始执行（feishu 入口调用） */
+  async startDevSession(opts: {
+    chatId: string;
+    chatType?: string;
+    projectId?: number | null;
+    projectName?: string;
+    cwd: string;
+    title?: string;
+    prompt: string;
+    permissionMode?: string;
+    model?: string;
+  }): Promise<{ ok: boolean; sessionId?: string; error?: string }> {
+    try {
+      const chatId = String(opts.chatId || '').trim();
+      const cwd = String(opts.cwd || '').trim();
+      const prompt = String(opts.prompt || '').trim();
+      if (!chatId) return { ok: false, error: '缺少飞书会话 ID' };
+      if (!cwd || !fs.existsSync(cwd)) return { ok: false, error: `项目目录不存在: ${cwd}` };
+      if (!prompt) return { ok: false, error: '任务内容为空' };
+      await this.ensureStarted();
+      if (!this.manager) return { ok: false, error: '智能体会话运行时未就绪' };
+      const permissionMode = String(opts.permissionMode || appConfig.getConfig('claudeDevPermissionMode') || '').trim() || 'acceptEdits';
+      const model = String(opts.model || appConfig.getConfig('claudeDevModel') || '').trim() || undefined;
+      const title = String(opts.title || prompt.replace(/\s+/g, ' ').slice(0, 40) || '远程开发任务').slice(0, 80);
+      const checkpoint = createCheckpoint(cwd);
+      const session = await this.manager.createSession('claude', cwd, title, undefined, { permissionMode, model });
+      const rec: DevSessionRecord = {
+        id: session.id,
+        chatId,
+        chatType: opts.chatType || '',
+        projectId: opts.projectId === undefined ? null : opts.projectId,
+        projectName: opts.projectName || '',
+        cwd,
+        title,
+        claudeSessionId: '',
+        status: 'running',
+        permissionMode,
+        model: model || '',
+        checkpoint,
+        progressCardId: '',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      };
+      devStore.saveDevSession(rec);
+      devStore.setActiveDevSession(chatId, rec.id);
+      this.devTurnStart.set(rec.id, Date.now());
+      this.devPhase.set(rec.id, 'running');
+      this.armPowerBlocker();
+      try {
+        const msgId = await feishu.sendCardToChat(chatId, buildDevProgressCard(rec, progressViewOf([], 'running', rec.id, 0)));
+        if (msgId) {
+          rec.progressCardId = msgId;
+          devStore.updateDevSession(rec.id, { progressCardId: msgId });
+        }
+      } catch (e: any) {
+        logger.warn('[Approver] 发送开发进度卡失败: %s', e?.message || e);
+      }
+      this.scheduleDevProgress(rec.id, 2500);
+      logger.info('[Approver] 远程开发会话启动: session=%s project=%s cwd=%s mode=%s checkpoint=%s',
+        rec.id, rec.projectName, cwd, permissionMode, checkpoint ? checkpoint.head.slice(0, 8) : 'none');
+      // 异步执行不阻塞飞书回调
+      void this.manager.prompt(rec.id, prompt).catch((e: any) => logger.error('[Approver] 开发任务执行失败: %s', e?.message || e));
+      return { ok: true, sessionId: rec.id };
+    } catch (e: any) {
+      logger.error('[Approver] 启动开发会话失败: %s', e?.message || e);
+      return { ok: false, error: e?.message || String(e) };
+    }
+  }
+
+  /** 续聊同一个 Claude 开发会话（内存里有进程直接写 stdin；应用重启后用 --resume 拉起） */
+  async continueDevSession(sessionId: string, text: string): Promise<{ ok: boolean; error?: string }> {
+    try {
+      const id = String(sessionId || '').trim();
+      const body = String(text || '').trim();
+      if (!id || !body) return { ok: false, error: '会话或内容为空' };
+      await this.ensureStarted();
+      if (!this.manager) return { ok: false, error: '智能体会话运行时未就绪' };
+      const rec = devStore.getDevSession(id);
+      if (!rec) return { ok: false, error: '开发会话不存在' };
+      const chatId = rec.chatId || appConfig.getConfig('feishuChatId') || '';
+      let s = this.manager.get(id);
+      if (!s) {
+        if (!rec.claudeSessionId) return { ok: false, error: '该会话没有可续接的 Claude 会话 ID（可能上次没跑起来）' };
+        s = await this.manager.createSession('claude', rec.cwd, rec.title, rec.claudeSessionId, {
+          id: rec.id,
+          permissionMode: rec.permissionMode || 'acceptEdits',
+          model: rec.model || undefined,
+        });
+        logger.info('[Approver] 开发会话从历史恢复: session=%s resume=%s', rec.id, rec.claudeSessionId.slice(0, 12));
+      }
+      if (s.status === 'running' || s.status === 'starting') return { ok: false, error: '该会话正在执行，等这轮完成后再发' };
+      devStore.updateDevSession(id, { status: 'running' });
+      if (chatId) devStore.setActiveDevSession(chatId, id);
+      this.devTurnStart.set(id, Date.now());
+      this.devPhase.set(id, 'running');
+      this.armPowerBlocker();
+      if (rec.progressCardId) {
+        // 同一张进度卡从结果态切回进行中
+        void feishu.patchCard(rec.progressCardId, buildDevProgressCard(rec, progressViewOf(this.manager.transcript(id), 'running', id, 0))).catch(() => {});
+      }
+      this.scheduleDevProgress(id, 2500);
+      logger.info('[Approver] 远程开发续聊: session=%s %s字', id, body.length);
+      void this.manager.prompt(id, body, '追问').catch((e: any) => logger.error('[Approver] 开发续聊失败: %s', e?.message || e));
+      return { ok: true };
+    } catch (e: any) {
+      return { ok: false, error: e?.message || String(e) };
+    }
+  }
+
+  /** 回合结束：把进度卡原位更新为结果卡（总结 + 改动概览 + 接着聊/新任务/回滚） */
+  private async finishDevTurn(rec: DevSessionRecord, session: AgentSession, task: string, ok: boolean, durationMs: number, result?: string): Promise<void> {
+    // 收尾前抓一份最后进度，用于旧进度卡收尾态（保留任务执行过程）
+    const lastView = this.manager ? progressViewOf(this.manager.transcript(session.id), 'stopping', session.id, durationMs) : undefined;
+    this.devTurnStart.delete(session.id);
+    this.devPhase.delete(session.id);
+    const timer = this.devProgressTimers.get(session.id);
+    if (timer) { clearTimeout(timer); this.devProgressTimers.delete(session.id); }
+    this.cancelDevInteractions(session.id);
+    const cur = devStore.getDevSession(session.id) || rec;
+    const changes = changeSummary(cur.cwd, cur.checkpoint);
+    devStore.updateDevSession(session.id, {
+      status: ok ? 'idle' : 'failed',
+      claudeSessionId: session.externalId || cur.claudeSessionId,
+    });
+    // 登记到 Claude Code 桌面端本地会话索引（重启桌面端后可在项目下看到并继续这段对话）
+    syncDevSessionToClaudeDesktop({ ...cur, claudeSessionId: session.externalId || cur.claudeSessionId }, { turnDone: true });
+    // 完成后刷新续聊窗口：仅当该聊天当前没有指向更新会话时才抢占活跃目标，
+    // 避免旧任务晚收口把用户刚开的新任务顶掉
+    if (cur.chatId) {
+      const curActive = devStore.peekActiveDevSessionId(cur.chatId);
+      if (!curActive || curActive === session.id) devStore.setActiveDevSession(cur.chatId, session.id);
+    }
+    const card = buildDevResultCard(cur, {
+      ok,
+      durationMs,
+      result,
+      error: session.lastError,
+      changes,
+      hasCheckpoint: !!cur.checkpoint && cur.checkpoint.isGit,
+      followup: task.startsWith('追问'),
+    });
+    try {
+      // 结果一律作为新消息发到聊天底部：进度卡后面往往堆了多张审批卡，
+      // 原位 patch 进度卡用户翻不到，也不会产生新消息提醒。
+      let sentNewId: string | undefined;
+      if (cur.chatId) {
+        sentNewId = await feishu.sendCardToChat(cur.chatId, card);
+      }
+      if (sentNewId) {
+        if (cur.progressCardId && cur.progressCardId !== sentNewId) {
+          await feishu.patchCard(cur.progressCardId, buildDevDoneNoticeCard(cur, { ok, durationMs, view: lastView }));
+        }
+        // 后续续聊时把这张结果卡切回进度态
+        devStore.updateDevSession(session.id, { progressCardId: sentNewId });
+      } else if (cur.progressCardId) {
+        // 兜底：新卡发不出去（例如没配 chatId）时才退回原位更新进度卡
+        await feishu.patchCard(cur.progressCardId, card);
+      }
+    } catch (e: any) {
+      logger.warn('[Approver] 发送开发结果卡失败: %s', e?.message || e);
+    }
+    const dirName = (cur.cwd || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() || cur.cwd || '?';
+    notify(`${ok ? '✅ 开发任务完成' : '❌ 开发任务失败'} · ${dirName}`, cur.title || 'Claude Code 开发任务');
+    for (const fn of this.eventSubs) {
+      try { fn({ type: 'task-done', report: { agent: 'claude', sessionId: session.id, label: cur.title, cwd: cur.cwd, task, ok, durationMs, error: session.lastError, result } }); } catch { /* ignore */ }
+    }
+    this.releasePowerBlockerIfIdle();
+  }
+
+  /** 中止开发会话（先让 CLI 自己 interrupt，超时才强杀） */
+  async abortDevSession(sessionId: string): Promise<{ ok: boolean; error?: string }> {
+    try {
+      const id = String(sessionId || '').trim();
+      if (!this.manager) return { ok: false, error: '智能体会话运行时未启动' };
+      if (devStore.getDevSession(id)) this.setDevPhase(id, 'stopping');
+      this.cancelDevInteractions(id);
+      await this.manager.abort(id);
+      return { ok: true };
+    } catch (e: any) {
+      return { ok: false, error: e?.message || String(e) };
+    }
+  }
+
+  /** 回滚到任务开始前的 git 检查点 */
+  async rollbackDevSession(sessionId: string): Promise<{ ok: boolean; message: string }> {
+    const rec = devStore.getDevSession(String(sessionId || ''));
+    if (!rec) return { ok: false, message: '开发会话不存在' };
+    const s = this.manager?.get(rec.id);
+    if (s && (s.status === 'running' || s.status === 'starting')) return { ok: false, message: '任务还在执行，先点「⏹ 停止」再回滚' };
+    return rollbackToCheckpoint(rec.cwd, rec.checkpoint);
+  }
+
+  // ---- AskUserQuestion / ExitPlanMode 远程桥接 ----
+
+  private async requestDevUserQuestion(input: { sessionId: string; cwd: string; questions: any[] }): Promise<Record<string, string> | null> {
+    const rec = devStore.getDevSession(input.sessionId);
+    const chatId = rec?.chatId || appConfig.getConfig('feishuChatId') || '';
+    const questions: DevQuestionItem[] = (input.questions || []).slice(0, 4).map((q: any) => ({
+      question: String(q?.question || ''),
+      header: String(q?.header || ''),
+      multiSelect: !!q?.multiSelect,
+      options: (Array.isArray(q?.options) ? q.options : []).slice(0, 4).map((o: any) => ({
+        label: String(o?.label || ''),
+        description: String(o?.description || ''),
+      })),
+    })).filter((q) => q.question && q.options.length);
+    if (!questions.length || !chatId || !feishu.isRunning()) return null;
+    const qid = `dq-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    let resolveFn!: (answers: Record<string, string> | null) => void;
+    const promise = new Promise<Record<string, string> | null>((resolve) => { resolveFn = resolve; });
+    const state = {
+      sessionId: input.sessionId,
+      chatId,
+      questions,
+      selected: {} as Record<number, string[]>,
+      cardId: '',
+      resolve: resolveFn,
+    };
+    this.devQuestions.set(qid, state);
+    this.setDevPhase(input.sessionId, 'waiting_answer');
+    try {
+      state.cardId = (await feishu.sendCardToChat(chatId, buildDevQuestionCard(qid, questions, {}))) || '';
+    } catch (e: any) {
+      logger.warn('[Approver] 发送提问卡失败: %s', e?.message || e);
+    }
+    return promise;
+  }
+
+  private async requestDevPlanApproval(input: { sessionId: string; cwd: string; plan: string; toolUseID: string }): Promise<Decision> {
+    const rec = devStore.getDevSession(input.sessionId);
+    const chatId = rec?.chatId || appConfig.getConfig('feishuChatId') || '';
+    if (!chatId || !feishu.isRunning()) return 'deny';
+    const pid = `dp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    let resolveFn!: (d: Decision) => void;
+    const promise = new Promise<Decision>((resolve) => { resolveFn = resolve; });
+    const state = { sessionId: input.sessionId, chatId, cardId: '', resolve: resolveFn };
+    this.devPlans.set(pid, state);
+    this.setDevPhase(input.sessionId, 'waiting_answer');
+    try {
+      state.cardId = (await feishu.sendCardToChat(chatId, buildDevPlanCard(pid, input.plan))) || '';
+    } catch (e: any) {
+      logger.warn('[Approver] 发送计划卡失败: %s', e?.message || e);
+    }
+    return promise;
+  }
+
+  /** 中止/结束回合时：挂起的提问与计划审批按取消收口，避免 promise 永久悬挂 */
+  private cancelDevInteractions(sessionId: string): void {
+    for (const [qid, st] of [...this.devQuestions]) {
+      if (st.sessionId !== sessionId) continue;
+      st.resolve(null);
+      this.devQuestions.delete(qid);
+      if (st.cardId) void feishu.patchCard(st.cardId, buildDevQuestionCard(qid, st.questions, st.selected, true)).catch(() => {});
+    }
+    for (const [pid, st] of [...this.devPlans]) {
+      if (st.sessionId !== sessionId) continue;
+      st.resolve('deny');
+      this.devPlans.delete(pid);
+      if (st.cardId) void feishu.patchCard(st.cardId, buildDevPlanCard(pid, '', 'deny')).catch(() => {});
+    }
+  }
+
+  private async patchQuestionCard(qid: string, finished = false): Promise<void> {
+    const st = this.devQuestions.get(qid);
+    if (!st || !st.cardId) return;
+    try {
+      await feishu.patchCard(st.cardId, buildDevQuestionCard(qid, st.questions, st.selected, finished));
+    } catch { /* 卡片刷新失败不影响答案回传 */ }
+  }
+
+  /** 所有问题都有答案（或跳过）时收口并回传；返回是否已收口 */
+  private finishQuestionIfDone(qid: string): boolean {
+    const st = this.devQuestions.get(qid);
+    if (!st) return true;
+    for (let i = 0; i < st.questions.length; i++) {
+      if (!(st.selected[i] && st.selected[i].length)) return false;
+    }
+    const answers: Record<string, string> = {};
+    st.questions.forEach((q, i) => {
+      const picked = st.selected[i] || [];
+      answers[q.question] = picked.join(', ') || '（用户跳过本题，请按最佳判断继续）';
+    });
+    const sessionId = st.sessionId;
+    st.resolve(answers);
+    void this.patchQuestionCard(qid, true);
+    this.devQuestions.delete(qid);
+    if (this.devTurnStart.has(sessionId)) this.setDevPhase(sessionId, 'running');
+    return true;
+  }
+
+  /** 开发会话相关卡片按钮/表单提交（main.ts 的 card.action.trigger 路由到这里） */
+  handleDevAction(value: any, formText: string, chatId: string, operator: string): { toast: { type: string; content: string } } | null {
+    const act = String(value?.act || '');
+    if (!act.startsWith('dev_')) return null;
+    const sid = String(value?.sid || '');
+    const chat = String(chatId || '');
+    const toast = (type: string, content: string) => ({ toast: { type, content } });
+    try {
+      switch (act) {
+        case 'dev_arm_followup': {
+          const rec = this.armDevActive(chat, sid);
+          if (!rec) return toast('error', '原开发会话不存在，请重新发起');
+          return toast('info', '好的，直接发消息就会续聊这条开发会话（4 小时内有效）');
+        }
+        case 'dev_new': {
+          devStore.clearActiveDevSession(chat);
+          return toast('info', '已结束当前续聊，发下一条消息或 /开发 开始新任务');
+        }
+        case 'dev_followup': {
+          const text = String(formText || '').trim();
+          if (!text) return toast('error', '请先输入要接着聊的内容');
+          const rec = devStore.getDevSession(sid);
+          if (!rec) return toast('error', '原开发会话不存在，请重新发起');
+          if (rec.status === 'running' && this.manager?.get(sid)) return toast('info', '该会话正在执行，等这轮完成后再发');
+          if (chat) devStore.setActiveDevSession(chat, sid);
+          void this.continueDevSession(sid, text.slice(0, 6000)).then((r) => {
+            if (!r.ok && chat && feishu.isRunning()) void feishu.sendTextToChat(chat, `⚠️ ${r.error || '续聊失败'}`);
+          }).catch((e: any) => logger.error('[Approver] dev_followup error: %s', e?.message || e));
+          return toast('success', '已提交，续聊同一个 Claude 会话执行中…');
+        }
+        case 'dev_rollback': {
+          const rec = devStore.getDevSession(sid);
+          if (!rec) return toast('error', '开发会话不存在');
+          if (this.manager?.get(sid)?.status === 'running') return toast('info', '任务还在执行，先点「⏹ 停止」再回滚');
+          void this.rollbackDevSession(sid).then((r) => {
+            if (chat && feishu.isRunning()) void feishu.sendTextToChat(chat, `${r.ok ? '↩ 回滚完成' : '⚠️ 回滚失败'}：${r.message}`);
+          }).catch((e: any) => logger.error('[Approver] 回滚失败: %s', e?.message || e));
+          return toast('success', '正在回滚到任务开始前的检查点…');
+        }
+        case 'dev_stop': {
+          void this.abortDevSession(sid).then((r) => {
+            if (!r.ok && chat && feishu.isRunning()) void feishu.sendTextToChat(chat, `⚠️ 停止失败：${r.error || '未知错误'}`);
+          }).catch(() => {});
+          return toast('info', '正在停止任务…');
+        }
+        case 'dev_q_opt': {
+          const qid = String(value.qid || '');
+          const qi = Number(value.qi);
+          const oi = Number(value.oi);
+          const st = this.devQuestions.get(qid);
+          if (!st) return toast('info', '该问题已处理或已过期');
+          const q = st.questions[qi];
+          const opt = q?.options?.[oi];
+          if (!q || !opt) return toast('error', '无效的选项');
+          if (q.multiSelect) {
+            const cur = new Set(st.selected[qi] || []);
+            if (cur.has(opt.label)) cur.delete(opt.label); else cur.add(opt.label);
+            st.selected[qi] = [...cur];
+            void this.patchQuestionCard(qid, false);
+            return toast('success', `已${cur.has(opt.label) ? '勾选' : '取消'}：${opt.label}`);
+          }
+          st.selected[qi] = [opt.label];
+          const done = this.finishQuestionIfDone(qid);
+          if (!done) void this.patchQuestionCard(qid, false);
+          return toast('success', `已选择：${opt.label}`);
+        }
+        case 'dev_q_done': {
+          const qid = String(value.qid || '');
+          const qi = Number(value.qi);
+          const st = this.devQuestions.get(qid);
+          if (!st) return toast('info', '该问题已处理或已过期');
+          if (!(st.selected[qi] && st.selected[qi].length)) return toast('error', '请先至少选一个选项');
+          const done = this.finishQuestionIfDone(qid);
+          if (!done) void this.patchQuestionCard(qid, false);
+          return toast('success', '已记录本题选择');
+        }
+        case 'dev_q_skip': {
+          const qid = String(value.qid || '');
+          const qi = Number(value.qi);
+          const st = this.devQuestions.get(qid);
+          if (!st) return toast('info', '该问题已处理或已过期');
+          st.selected[qi] = ['（用户跳过本题，请按你的最佳判断继续）'];
+          const done = this.finishQuestionIfDone(qid);
+          if (!done) void this.patchQuestionCard(qid, false);
+          return toast('success', '已跳过本题');
+        }
+        case 'dev_q_cancel': {
+          const qid = String(value.qid || '');
+          const st = this.devQuestions.get(qid);
+          if (!st) return toast('info', '该问题已处理或已过期');
+          st.resolve(null);
+          if (st.cardId) void feishu.patchCard(st.cardId, buildDevQuestionCard(qid, st.questions, st.selected, true)).catch(() => {});
+          this.devQuestions.delete(qid);
+          if (this.devTurnStart.has(st.sessionId)) this.setDevPhase(st.sessionId, 'running');
+          return toast('info', '已取消提问，Claude 会按自己的判断继续');
+        }
+        case 'dev_plan_ok':
+        case 'dev_plan_no': {
+          const pid = String(value.pid || '');
+          const st = this.devPlans.get(pid);
+          if (!st) return toast('info', '该计划已处理或已过期');
+          const allow = act === 'dev_plan_ok';
+          st.resolve(allow ? 'allow_once' : 'deny');
+          this.devPlans.delete(pid);
+          if (st.cardId) void feishu.patchCard(st.cardId, buildDevPlanCard(pid, '', allow ? 'allow' : 'deny')).catch(() => {});
+          if (this.devTurnStart.has(st.sessionId)) this.setDevPhase(st.sessionId, 'running');
+          return toast(allow ? 'success' : 'info', allow ? '已批准计划，开始执行' : '未批准，Claude 会继续完善计划');
+        }
+      }
+    } catch (e: any) {
+      logger.error('[Approver] dev action error: %s', e?.message || e);
+      return toast('error', '处理失败，请重试');
+    }
+    return null;
   }
 
   // ---- 飞书卡片回调入口（main.ts 的 card.action.trigger 路由到这里） ----

@@ -31,6 +31,8 @@ export interface ApprovalRequest {
   decidedAt?: string;
   decidedBy?: string;
   feishuMessageId?: string;
+  /** 审批卡发送目标（飞书 chat_id）；远程开发会话填来源聊天，留空用配置的 approverChatId */
+  chatId?: string;
 }
 
 export interface AgentSession {
@@ -43,6 +45,8 @@ export interface AgentSession {
   /** claude = SDK session_id；dsh = ACP sessionId */
   externalId?: string;
   model?: string;
+  /** 托管会话的权限模式（claude：default / acceptEdits / plan / bypassPermissions） */
+  permissionMode?: string;
   lastError?: string;
 }
 

@@ -93,6 +93,8 @@ export class ApprovalCenter {
     tool: string;
     inputSummary: string;
     detail: string;
+    /** 飞书审批卡目标 chat_id（远程开发会话传来源聊天）；留空走配置的默认聊天 */
+    chatId?: string;
   }, onSubmitted?: (id: string) => void): Promise<Decision> {
     const req: ApprovalRequest = {
       id: randomUUID(),
@@ -104,6 +106,7 @@ export class ApprovalCenter {
       detail: input.detail.slice(0, DETAIL_MAX),
       createdAt: new Date().toISOString(),
       status: 'pending',
+      chatId: input.chatId || undefined,
     };
     this.all.set(req.id, req);
     this.deps.history.append({ type: 'submitted', at: req.createdAt, request: req });

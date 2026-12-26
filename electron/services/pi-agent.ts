@@ -830,32 +830,55 @@ function readSettingsJsonFile(): any | null {
   return parsed;
 }
 
+/** 读取 ~/.pi/agent/auth.json（OAuth/令牌登录态），不存在或解析失败按空对象 */
+function readPiAuthJson(): any {
+  try {
+    const raw = fs.readFileSync(path.join(getAgentDir(), 'auth.json'), 'utf-8');
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch { return {}; }
+}
+
+/**
+ * 某 provider 是否配置了可用凭据（纯文件判断，不加载 pi SDK）：
+ * models.json 的 provider.apiKey 非空，或 auth.json 里有该 provider 的登录条目。
+ */
+function providerHasAuth(prov: any, auth: any, providerKey: string): boolean {
+  if (prov && typeof prov.apiKey === 'string' && prov.apiKey.trim()) return true;
+  if (auth && auth[providerKey] !== undefined && auth[providerKey] !== null && auth[providerKey] !== '') return true;
+  return false;
+}
+
 /**
  * 同步 pi SDK 的默认模型（~/.pi/agent/settings.json 的 defaultProvider/defaultModel）。
  * 仍会回落到该默认值的链路：未显式选型的对话/追问、任务未选模型时、问雷达/工具箱（用户选「默认」时）；
  * 若默认值仍指向已删除的接入点（或没有 API Key 的模型），SDK 会选中它并报
  * 「当前模型未配置 API Key」，因此这里改为应用内配置的第一个模型。
  * 默认模型仍可用时保持不动，不干扰用户在 pi CLI 里的选择。
+ *
+ * ⚠️ 启动期调用：**绝不加载 pi SDK**（动态 import + 冷盘 ESM 求值曾把主进程事件循环卡住
+ * 18~30 秒，首启窗口白屏、定时器全部延后到解冻瞬间才触发）。这里只读 models.json / auth.json
+ * 做纯文件判断，几百字节、毫秒级。
  */
 export async function syncDefaultModelSettings(): Promise<void> {
   const settings = readSettingsJsonFile();
   if (!settings) return;
+  const cfg = readModelsJson();
+  const auth = readPiAuthJson();
+  const providers = cfg.providers || {};
   const currentProvider = settings.defaultProvider || '';
   const currentModel = settings.defaultModel || '';
   if (currentProvider && currentModel) {
-    try {
-      const bundle = await getRuntime();
-      const found = bundle.registry.find(currentProvider, currentModel);
-      if (found && bundle.registry.hasConfiguredAuth(found)) return;
-    } catch (e: any) {
-      logger.warn('[PiAgent] 默认模型有效性检查失败: %s', e && e.message ? e.message : e);
-    }
+    const prov = providers[currentProvider];
+    const models: any[] = Array.isArray(prov?.models) ? prov.models : [];
+    const hasModel = models.some((m: any) => m && String(m.id) === String(currentModel));
+    if (hasModel && providerHasAuth(prov, auth, currentProvider)) return;
   }
   let first: { provider: string; model: string } | null = null;
-  const cfg = readModelsJson();
-  for (const [provKey, provVal] of Object.entries(cfg.providers || {})) {
+  for (const [provKey, provVal] of Object.entries(providers)) {
     const models = (provVal as any)?.models;
     if (!Array.isArray(models)) continue;
+    if (!providerHasAuth(provVal, auth, provKey)) continue;
     for (const m of models) {
       if (m && m.id) { first = { provider: provKey, model: String(m.id) }; break; }
     }

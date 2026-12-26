@@ -77,6 +77,7 @@ import { hasSummaryNotesDir, summariesFromNotes, summaryDateCountsFromNotes, fin
 import { upgradeLegacySummaryNotes } from './radar/note-upgrade';
 import { approver } from './approval/approver';
 import * as runStore from './approval/run-store';
+import { buildDevProjectPickerCard } from './approval/dev-cards';
 import { stashFollowup } from './approval/task-notify';
 import { startMobileGateway, stopMobileGateway, mobileGatewayStatus, requestMobilePairCode, broadcastMobileEvent } from './mobile/gateway';
 import { startFrpc, stopFrpc, restartFrpc, frpcStatus, resolveFrpcPaths } from './mobile/frpc';
@@ -479,6 +480,44 @@ function detectWorkOrderEnd(text: string): string {
 // 供回调时构造伪消息走既有派活流程（/项目 N）。
 const feishuChatTypes = new Map<string, string>();
 
+// ========== 远程开发（/开发）待选项目的任务正文暂存 ==========
+// 用户发 /开发 但没点名项目（或项目名认不出）→ 暂存正文 → 发代码项目选择卡 →
+// 点「pick_dev_project」按钮后自动带出正文开工。30 分钟过期。
+const DEV_PENDING_TTL = 30 * 60 * 1000;
+const pendingDevBodies = new Map<string, { text: string; at: number }>();
+function stashDevPending(chatId: string, text: string): void {
+  if (!chatId) return;
+  const body = String(text || '').trim();
+  if (!body) return;
+  const now = Date.now();
+  for (const [k, v] of pendingDevBodies) if (now - v.at > DEV_PENDING_TTL) pendingDevBodies.delete(k);
+  pendingDevBodies.set(chatId, { text: body, at: now });
+}
+function takeDevPending(chatId: string): string {
+  if (!chatId) return '';
+  const v = pendingDevBodies.get(chatId);
+  pendingDevBodies.delete(chatId);
+  if (!v || Date.now() - v.at > DEV_PENDING_TTL) return '';
+  return v.text;
+}
+function clearDevPending(chatId: string): void {
+  if (chatId) pendingDevBodies.delete(chatId);
+}
+/** 可派远程开发的代码项目：type='code' 且本机存在目录（目录解析走 workspace.resolveChatProject，兼容多目录/主目录不在本机的情况） */
+function listDevProjects(): any[] {
+  let rows: any[] = [];
+  try { rows = (db.project.list('code') as any[]) || []; } catch { rows = []; }
+  const out: any[] = [];
+  for (const p of rows) {
+    try {
+      const r: any = workspace.resolveChatProject(p.id);
+      if (!r || !r.ok || !r.cwd || !fs.existsSync(String(r.cwd))) continue;
+      out.push({ ...p, name: (r.workspace && r.workspace.name) || p.name, dir: String(r.cwd) });
+    } catch { /* 单个项目解析失败不影响其它项目 */ }
+  }
+  return out;
+}
+
 // 飞书侧正在执行的会话（内存防重入）：飞书消息会话化后（2026-10-31）没有任务行可挂
 // status，改用进程内集合——「继续」命中执行中的会话时直接婉拒。
 const feishuRunningSessions = new Set<string>();
@@ -525,6 +564,36 @@ feishu.setCardActionHandler(async (action: any) => {
       return approver.handleTaskFollowup({ ...v, act: 'task_followup' }, String(v.text || '继续'), String(action.operatorOpenId || 'unknown')) || undefined;
     }
 
+    // 远程开发（Claude Code）卡片动作：接着聊/新任务/回滚/停止/提问选项/计划审批
+    if (typeof v.act === 'string' && v.act.startsWith('dev_')) {
+      if (v.act === 'dev_new' || v.act === 'dev_arm_followup') clearPendingFollowup(chatId);
+      const formText = String(action?.formValue?.followup || action?.form_value?.followup || '');
+      return approver.handleDevAction(v, formText, chatId, String(action.operatorOpenId || 'unknown')) || undefined;
+    }
+
+    // 开发项目选择卡：点按钮选定代码项目 → 取出暂存的任务正文开工
+    if (v.act === 'pick_dev_project') {
+      const pid = Number(v.pid);
+      const proj = listDevProjects().find((p: any) => Number(p.id) === pid) || null;
+      if (!proj) return { toast: { type: 'error', content: '该项目不存在、目录不在本机或已被删除' } };
+      const chatType = feishuChatTypes.get(chatId) || 'p2p';
+      clearPendingFollowup(chatId);
+      approver.clearDevActive(chatId);
+      clearAskedChoice(chatId);
+      bindChatToProject(db, chatId, chatType, Number(proj.id));
+      const body = takeDevPending(chatId);
+      if (!body) {
+        return { toast: { type: 'success', content: `已选定项目「${proj.name}」，请发送 /开发 ${proj.name} 任务内容` } };
+      }
+      void approver.startDevSession({
+        chatId, chatType, projectId: Number(proj.id), projectName: String(proj.name),
+        cwd: String(proj.dir), title: body.replace(/\s+/g, ' ').slice(0, 40), prompt: body,
+      }).then((r) => {
+        if (!r.ok) void feishu.sendTextToChat(chatId, `⚠️ 启动开发任务失败：${r.error || '未知错误'}`);
+      }).catch((e: any) => logger.error('[Feishu] pick_dev_project start failed: %s', e?.message || e));
+      return { toast: { type: 'success', content: `已开工：${proj.name}` } };
+    }
+
     // 「1. 项目名」/「就用当前项目」按钮：按项目 id 派活
     if (v.act === 'pick_project') {
       const pid = Number(v.pid);
@@ -533,8 +602,9 @@ feishu.setCardActionHandler(async (action: any) => {
         logger.warn('[Feishu] Card action: unknown project id %s', v.pid);
         return { toast: { type: 'error', content: '该项目不存在或已删除，请重新选择' } };
       }
-      // 显式选项目 = 开始新话题，退出「接着问」模式
+      // 显式选项目 = 开始新话题，退出「接着问」模式与远程开发续聊
       clearPendingFollowup(chatId);
+      approver.clearDevActive(chatId);
       const chatType = feishuChatTypes.get(chatId) || 'p2p';
       logger.info('[Feishu] Card action → 派活到项目「%s」(id=%s), chatType=%s', proj.name, proj.id, chatType);
       // 用「/项目#<id>」而不是「/项目 <id>」：后者序号优先，项目数 ≥ id 时会落到别的项目
@@ -553,6 +623,8 @@ feishu.setCardActionHandler(async (action: any) => {
       const sid = String(v.sid || '');
       const session = sid ? db.chat.getSession(sid) : null;
       if (!session) return { toast: { type: 'error', content: '原对话不存在，请重新发送消息' } };
+      // 续聊 pi 对话 → 退出远程开发续聊，避免两条续聊互相抢普通消息
+      approver.clearDevActive(chatId);
       stashPendingFollowup(chatId, sid);
       return { toast: { type: 'info', content: '好的，直接回复你的追问，会接在这条对话后面（30 分钟内有效）' } };
     }
@@ -625,11 +697,131 @@ const feishuMessageHandler = async (msg) => {
   // ===== 工作流指令：继续追问 =====
   const cmd = String(msg.text || '').trim();
 
+  // ===== 远程开发（Claude Code）指令 =====
+  // /开发 项目名 任务内容 —— 在项目目录里起 Claude Code 开发会话；结果/进度/审批都走飞书卡片
+  const devCmd = cmd.match(/^\s*[/#]\s*(?:开发|dev|claude)(?=\s|[:：]|#|$)\s*[:：]?\s*([\s\S]*)$/i);
+  if (devCmd) {
+    try {
+      const rest = String(devCmd[1] || '').trim();
+      const chatType = msg.chatType || 'p2p';
+      clearPendingFollowup(msg.chatId);
+      approver.clearDevActive(msg.chatId); // /开发 = 新任务，退出旧开发会话的续聊
+      if (!rest) {
+        feishu.replyCard(msg, approver.devUsageText(), '🛠 远程开发（Claude Code）');
+        return;
+      }
+      // 解析项目：**必须显式点名**（/开发 项目名 ...、[项目：X]、开头项目名）。
+      // 会话绑定/唯一项目只是普通派活的默认上下文，不能替远程写代码做决定——
+      // 没点名就一律弹代码项目选择卡让用户点选，绝不静默落到默认/上次绑定的项目。
+      const target = resolveFeishuTarget({ text: rest, chatId: msg.chatId, chatType, db });
+      const p: any = target.project;
+      let proj: any = null;
+      if (p && p.type === 'code' && target.explicit && !target.needChoice) {
+        try {
+          const resolved: any = workspace.resolveChatProject(p.id);
+          if (resolved && resolved.ok && resolved.cwd && fs.existsSync(String(resolved.cwd))) {
+            proj = { ...p, name: (resolved.workspace && resolved.workspace.name) || p.name, dir: String(resolved.cwd) };
+          }
+        } catch { proj = null; }
+      }
+      const bodyText = String(target.cleanText || '').trim();
+      if (!proj) {
+        const devProjects = listDevProjects();
+        if (!devProjects.length) {
+          feishu.replyCard(msg, '⚠️ 还没有可用的代码项目目录。请先在电脑端左侧导航的「项目」页点「登记」添加代码项目目录，再通过飞书 /开发 派活。', '⚠️ 无代码项目');
+          return;
+        }
+        stashDevPending(msg.chatId, bodyText || rest);
+        markAskedChoice(msg.chatId);
+        if (msg.chatId) void feishu.sendCardToChat(msg.chatId, buildDevProjectPickerCard(devProjects, bodyText ? `任务：${bodyText.slice(0, 100)}` : ''));
+        return;
+      }
+      if (!bodyText) {
+        feishu.replyCard(msg, `项目「${proj.name}」已选定，请在「/开发」后写上任务内容，例如：/开发 ${proj.name} 修复登录超时`, '💡 请补充任务');
+        return;
+      }
+      // 显式点名项目 → 写入会话绑定，后续 /开发 不带项目名也能落到它
+      if (target.explicit && msg.chatId) bindChatToProject(db, msg.chatId, chatType, Number(proj.id));
+      clearAskedChoice(msg.chatId);
+      approver.clearDevActive(msg.chatId);
+      const r = await approver.startDevSession({
+        chatId: msg.chatId,
+        chatType,
+        projectId: Number(proj.id),
+        projectName: String(proj.name),
+        cwd: String(proj.dir),
+        title: bodyText.replace(/\s+/g, ' ').slice(0, 40),
+        prompt: bodyText,
+      });
+      if (!r.ok) {
+        feishu.replyCard(msg, `❌ 启动开发任务失败：${r.error || '未知错误'}`, '⚠️ 开发任务失败');
+      }
+      return;
+    } catch (e: any) {
+      logger.error('[Feishu] /开发 command error: %s', e?.message || e);
+      feishu.replyCard(msg, `处理出错: ${e?.message || e}`, '❌ 错误');
+      return;
+    }
+  }
+
+  // /新 /新会话：结束当前开发续聊（下一条消息重新路由）
+  if (/^\s*\/\s*(?:新|新会话|新建|new|reset)\s*$/i.test(cmd)) {
+    if (msg.chatId) {
+      approver.clearDevActive(msg.chatId);
+      clearPendingFollowup(msg.chatId);
+      clearAskedChoice(msg.chatId);
+      clearDevPending(msg.chatId);
+    }
+    feishu.replyCard(msg, '✅ 已结束当前续聊。下一条消息按普通路由处理；要写代码请发 /开发 项目名 任务内容', '🆕 已开新会话');
+    return;
+  }
+
+  // /停止：中断当前活跃的开发任务
+  if (/^\s*\/\s*(?:停止|停|stop|中断)\s*$/i.test(cmd)) {
+    const active = msg.chatId ? approver.getActiveDevSession(msg.chatId) : null;
+    if (!active) {
+      feishu.replyCard(msg, '当前没有活跃的开发会话。', 'ℹ️ 无开发会话');
+      return;
+    }
+    const r = await approver.abortDevSession(active.id);
+    feishu.replyCard(msg, r.ok ? `⏹ 已请求停止开发会话「${active.title}」，中断结果会更新在进度卡上。` : `❌ 停止失败：${r.error || '未知错误'}`, r.ok ? '⏹ 正在停止' : '⚠️ 停止失败');
+    return;
+  }
+
+  // /状态：查看当前开发会话
+  if (/^\s*\/\s*(?:状态|status)\s*$/i.test(cmd)) {
+    const active = msg.chatId ? approver.getActiveDevSession(msg.chatId) : null;
+    if (!active) {
+      feishu.replyCard(msg, '当前没有活跃的开发会话。发 /开发 项目名 任务内容 开始。', 'ℹ️ 无开发会话');
+      return;
+    }
+    feishu.replyCard(
+      msg,
+      `**当前开发会话**\n项目：${active.projectName}\n任务：${active.title}\n状态：${active.status}\n工作目录：${active.cwd}\nClaude 会话：${active.claudeSessionId || '（尚未建立）'}\n续聊窗口：4 小时内直接发消息即可接着聊；发 /新 结束`,
+      '🛠 开发会话状态',
+    );
+    return;
+  }
+
   // 「继续 <内容>」：对最近的飞书对话追问（会话化后不再查任务表，
   // 按 source='feishu' 的最近会话定位；本飞书会话（群/私聊）优先、旧会话全局兜底）
   const cont = cmd.match(/^继续\s*[:：]?\s*([\s\S]*)$/);
   if (cont) {
     const question = (cont[1] || '').trim();
+    // 活跃的远程开发会话优先：「继续」/「继续 xxx」续聊同一个 Claude 开发会话
+    const contDev = msg.chatId ? approver.getActiveDevSession(msg.chatId) : null;
+    if (contDev) {
+      const devQ = question || '继续';
+      const r = await approver.continueDevSession(contDev.id, devQ);
+      if (r.ok) {
+        feishu.replyMessage(msg, buildFeishuAckText({ name: ackName }));
+      } else if (/正在执行/.test(String(r.error || ''))) {
+        feishu.replyCard(msg, '⏳ 开发会话还在执行中，等这轮完成后再发（发 /停止 可中断）。', '⏳ 执行中');
+      } else {
+        feishu.replyCard(msg, `⚠️ 续聊开发会话失败：${r.error || '未知错误'}`, '⚠️ 续聊失败');
+      }
+      return;
+    }
     if (!question) {
       feishu.replyCard(msg, '请在「继续」后写上你的要求，例如：继续 把刚才的报告补充一段风险说明', '💡 用法');
       return;
@@ -720,6 +912,29 @@ const feishuMessageHandler = async (msg) => {
   let activeSessionId: string | null = null;
 
   try {
+    // ===== 远程开发续聊：本会话有活跃的开发会话（4 小时窗口内）时，非命令消息默认续聊它 =====
+    if (msg.chatId && !cmd.startsWith('/')) {
+      const activeDev = approver.getActiveDevSession(msg.chatId);
+      if (activeDev) {
+        const devText = cmd || (msgImages.length ? '请查看这张图片并结合项目上下文处理。' : '');
+        if (!devText) {
+          feishu.replyCard(msg, '请输入要继续的内容。', '💡 请输入');
+          return;
+        }
+        const r = await approver.continueDevSession(activeDev.id, devText);
+        if (r.ok) {
+          feishu.replyMessage(msg, buildFeishuAckText({ name: ackName }));
+          return;
+        }
+        if (/正在执行/.test(String(r.error || ''))) {
+          feishu.replyCard(msg, '⏳ 开发会话还在执行中，等这轮完成后再发（发 /停止 可中断）。', '⏳ 执行中');
+          return;
+        }
+        feishu.replyCard(msg, `⚠️ 续聊开发会话失败：${r.error || '未知错误'}\n如需新开任务请先发 /新，再发 /开发 项目名 任务内容。`, '⚠️ 续聊失败');
+        return;
+      }
+    }
+
     // ===== 「接着问」续聊：点过结果卡片「💬 接着问」后，本会话的普通消息接在那条对话的
     // 会话后面继续，不再每条新开会话。命令（/ 开头）与工单指令不在此列，仍走正常路由。
     if (msg.chatId && !cmd.startsWith('/')) {
@@ -783,7 +998,7 @@ const feishuMessageHandler = async (msg) => {
     const allProjects = listRoutingProjects(db);
 
     if (!allProjects.length && !defaultProject) {
-      feishu.replyCard(msg, '⚠️ 请先在「设置 → 项目」中添加项目目录，配置完成后即可通过飞书派活。', '⚠️ 项目未配置');
+      feishu.replyCard(msg, '⚠️ 请先在电脑端左侧导航的「项目」页点「登记」添加项目目录，配置完成后即可通过飞书派活。', '⚠️ 项目未配置');
       return;
     }
 
@@ -826,6 +1041,7 @@ const feishuMessageHandler = async (msg) => {
     }
     const projectDir = feishuWs && feishuWs.ok && feishuWs.cwd ? feishuWs.cwd : String(feishuProject.dir || '');
     clearAskedChoice(msg.chatId);   // 项目已确定，不再处于「等待选择」状态
+    approver.clearDevActive(msg.chatId); // 显式切换/指定项目 = 退出远程开发续聊
 
     // 正文：命令里带了正文就用它；只给了「/项目 N」则执行上一条被挂起的消息（含随行图片）
     const stashed = msg.chatId ? takePendingBody(msg.chatId) : null;

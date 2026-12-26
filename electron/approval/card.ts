@@ -62,7 +62,7 @@ export function buildApprovalCard(req: ApprovalRequest): string {
       ? '决策会回灌到你正在用的 opencode 窗口；「允许并记住」会在该项目里保存放行规则（以后同类命令不再询问）'
       : '审批在终端原会话内执行；60 分钟无人处理将自动过期';
   return JSON.stringify({
-    config: { wide_screen_mode: true },
+    config: { wide_screen_mode: true, update_multi: true },
     header: {
       template: 'orange',
       title: { tag: 'plain_text', content: `[${agentLabel} 审批] ${dirName(req.cwd)}` },
@@ -94,7 +94,7 @@ export function buildDecidedCard(req: ApprovalRequest): string {
   const voided = req.decidedBy === 'terminal-answered';
   const label = voided ? '终端已处理' : req.decision ? DECISION_LABEL[req.decision] : '已处理';
   return JSON.stringify({
-    config: { wide_screen_mode: true },
+    config: { wide_screen_mode: true, update_multi: true },
     header: {
       template: approved ? 'green' : 'grey',
       title: { tag: 'plain_text', content: `[${agentLabel} 审批] ${dirName(req.cwd)} · ${label}` },
@@ -125,7 +125,7 @@ export interface TaskFollowupRef {
 export function buildTaskCard(text: string, r: TaskReport, ref: TaskFollowupRef): string {
   const agentLabel = AGENT_LABEL[r.agent] || r.agent;
   return JSON.stringify({
-    config: { wide_screen_mode: true },
+    config: { wide_screen_mode: true, update_multi: true },
     header: {
       template: r.ok ? 'green' : 'red',
       title: { tag: 'plain_text', content: `[${agentLabel}] ${r.ok ? '任务完成' : '任务失败'} · ${dirName(r.cwd)}` },
