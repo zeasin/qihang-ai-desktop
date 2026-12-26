@@ -286,6 +286,22 @@
   }
   .session .tag { font-size: 10px; padding: 1px 6px; border-radius: 6px; background: #eff6ff; color: #2563eb; flex-shrink: 0; }
   .session .tag.mobile { background: #ecfdf5; color: #059669; }
+  /* 对话列表按项目分组：吸顶组头，可折叠 */
+  .sess-group-h {
+    position: sticky; top: 0; z-index: 4; display: flex; align-items: center; gap: 7px;
+    padding: 9px 16px 7px; background: rgba(248, 250, 252, .94);
+    -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+    border-bottom: 1px solid #eef0f4; font-size: 12px; font-weight: 700; color: #475569;
+    cursor: pointer; user-select: none;
+  }
+  .sess-group-h .g-ic { font-size: 13px; line-height: 1; }
+  .sess-group-h .g-nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sess-group-h .g-cnt {
+    font-size: 11px; font-weight: 600; color: #64748b; background: #fff;
+    border: 1px solid #e5e7eb; border-radius: 999px; padding: 0 7px; line-height: 17px;
+  }
+  .sess-group-h .g-arrow { font-size: 10px; color: #94a3b8; transition: transform .15s; }
+  .sess-group-h.closed .g-arrow { transform: rotate(-90deg); }
   .empty { padding: 48px 24px; text-align: center; color: #9ca3af; font-size: 13px; line-height: 1.8; }
 
   /* 聊天页 */
@@ -881,6 +897,360 @@
   body.app-mode #rdView.active .float-back,
   body.app-mode #radarView.active .float-back,
   body.app-mode #kbStatsView.active .float-back { display: flex; }
+  /* ==================== 2026-12 视觉全面焕新：浅色顶栏 / 卡片 / 圆角 / 底部 SVG 导航 ==================== */
+  :root {
+    --tab-h: 60px;
+    --m-bg: #f4f6fb;
+    --m-surface: #ffffff;
+    --m-text: #0f172a;
+    --m-text-2: #475569;
+    --m-muted: #94a3b8;
+    --m-border: #e7eaf0;
+    --m-primary: #2563eb;
+    --m-primary-soft: #eef4ff;
+    --m-shadow-sm: 0 1px 2px rgba(15, 23, 42, .04), 0 6px 18px -12px rgba(15, 23, 42, .16);
+    --m-shadow: 0 1px 2px rgba(15, 23, 42, .04), 0 14px 34px -18px rgba(15, 23, 42, .2);
+  }
+  body { background: var(--m-bg); color: var(--m-text); -webkit-font-smoothing: antialiased; }
+  svg { display: block; }
+
+  /* 顶栏：深色块 → 浅色毛玻璃 */
+  .topbar {
+    background: rgba(255, 255, 255, .92);
+    -webkit-backdrop-filter: saturate(180%) blur(18px);
+    backdrop-filter: saturate(180%) blur(18px);
+    color: var(--m-text);
+    border-bottom: 1px solid var(--m-border);
+    padding: 9px 12px;
+    padding-top: calc(9px + env(safe-area-inset-top));
+    min-height: 50px;
+    gap: 6px;
+  }
+  .topbar .title { font-size: 17px; font-weight: 700; letter-spacing: .01em; }
+  .topbar .icon-btn {
+    color: var(--m-text-2); width: 34px; height: 34px; padding: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+    border-radius: 10px; font-size: 21px; line-height: 1; flex-shrink: 0;
+    transition: background .15s, color .15s;
+  }
+  .topbar .icon-btn:active { background: #eef1f6; color: var(--m-text); }
+  .icon-btn svg { width: 20px; height: 20px; }
+  .topbar .icon-btn svg { width: 20px; height: 20px; }
+  .doc-hdr {
+    background: rgba(255, 255, 255, .94);
+    -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+    color: var(--m-text); border-bottom: 1px solid var(--m-border);
+    padding: 9px 12px; padding-top: calc(9px + env(safe-area-inset-top));
+  }
+  .doc-hdr .icon-btn { color: var(--m-text-2); width: 34px; height: 34px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+  .doc-title { font-size: 16px; font-weight: 700; }
+  .float-back {
+    background: rgba(255, 255, 255, .88); color: var(--m-text);
+    -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+    box-shadow: 0 4px 16px rgba(15, 23, 42, .16);
+    border: 1px solid rgba(15, 23, 42, .06); font-size: 21px; line-height: 1;
+  }
+  .float-back svg { width: 20px; height: 20px; }
+
+  /* 底部导航：SVG 图标 + 毛玻璃 + 选中胶囊 */
+  .tab-bar {
+    background: rgba(255, 255, 255, .93);
+    -webkit-backdrop-filter: saturate(180%) blur(20px);
+    backdrop-filter: saturate(180%) blur(20px);
+    border-top: 1px solid rgba(15, 23, 42, .07);
+    box-shadow: 0 -8px 28px rgba(15, 23, 42, .07);
+    padding: 4px 8px env(safe-area-inset-bottom);
+  }
+  .tab-item {
+    height: 56px; gap: 3px; color: #94a3b8; font-size: 10.5px; font-weight: 500;
+    border-radius: 14px; transition: color .18s;
+  }
+  .tab-item .tab-ico {
+    width: 40px; height: 27px; display: flex; align-items: center; justify-content: center;
+    border-radius: 10px; font-size: 0; transition: background .18s, transform .18s;
+  }
+  .tab-item .tab-ico svg { width: 21px; height: 21px; }
+  .tab-item.active { color: var(--m-primary); font-weight: 700; }
+  .tab-item.active .tab-ico { background: var(--m-primary-soft); }
+  .tab-item:active { background: transparent; }
+  .tab-item:active .tab-ico { transform: scale(.92); }
+  .tab-badge {
+    top: 5px; left: calc(50% + 5px); min-width: 17px; height: 17px; border-radius: 9px;
+    line-height: 17px; box-shadow: 0 0 0 2px #fff; font-size: 10px;
+  }
+  .fab {
+    background: linear-gradient(135deg, #4f8ff7, #2563eb);
+    box-shadow: 0 10px 24px -8px rgba(37, 99, 235, .65), 0 2px 6px rgba(15, 23, 42, .12);
+  }
+
+  /* 首页 */
+  .home-body {
+    background: linear-gradient(180deg, #e9f1ff 0, rgba(233, 241, 255, 0) 200px);
+    padding: 12px 14px calc(var(--tab-h) + env(safe-area-inset-bottom) + 20px);
+  }
+  .home-date { font-size: 12px; font-weight: 600; color: #64748b; letter-spacing: .03em; margin: 2px 4px 10px; }
+  .home-body .sec { margin-bottom: 18px; }
+  .sec-t { font-size: 13.5px; font-weight: 700; color: #334155; margin: 0 4px 8px; gap: 6px; }
+  .sec-t svg { width: 15px; height: 15px; color: #64748b; flex-shrink: 0; }
+  .sec-t em { font-size: 11.5px; color: var(--m-muted); font-weight: 400; }
+  .sec-act { color: var(--m-primary); font-size: 13px; font-weight: 600; }
+  .home-card, .tool-card, .card, .pj-card, .pj-detail-head, .dev-card, .dev-head-card,
+  .dev-progress-card, .dev-transcript, .approval-card, .ticket-item, .radar-card, .radar-answer {
+    background: var(--m-surface);
+    border: 1px solid var(--m-border);
+    border-radius: 16px;
+    box-shadow: var(--m-shadow-sm);
+  }
+  .home-card { padding: 4px 12px; }
+  .home-row { padding: 10px 0; border-bottom-color: #f1f3f7; gap: 9px; }
+  .home-row .dot { width: 7px; height: 7px; margin-top: 6px; }
+  .home-row .tx { font-size: 13.2px; color: #1e293b; }
+  .home-row .sub { font-size: 11.5px; color: var(--m-muted); margin-top: 3px; }
+  .home-row .tm { font-size: 11px; color: var(--m-muted); }
+  .home-cards { gap: 11px; }
+  .tool-card { padding: 13px 13px 12px; position: relative; overflow: hidden; }
+  .tool-card .tc-name { font-size: 12.5px; font-weight: 600; color: #64748b; }
+  .tool-card .tc-num { font-size: 22px; font-weight: 800; color: var(--m-text); margin-top: 3px; letter-spacing: -.01em; }
+  .tool-card .tc-sub { font-size: 11px; color: var(--m-muted); }
+  .home-badge { background: var(--m-primary-soft); color: var(--m-primary); border-radius: 999px; padding: 2px 8px; font-size: 10.5px; font-weight: 600; }
+  .home-quick { gap: 8px; margin: 0 0 14px; }
+  .quick-chip {
+    height: 36px; padding: 0 13px; border-radius: 12px; background: #fff;
+    border: 1px solid var(--m-border); color: #334155; font-size: 12.5px; font-weight: 600;
+    box-shadow: var(--m-shadow-sm); gap: 6px;
+    transition: background .15s, border-color .15s;
+  }
+  .quick-chip svg { width: 15px; height: 15px; color: var(--m-primary); flex-shrink: 0; }
+  .quick-chip:active { background: var(--m-primary-soft); border-color: #bfdbfe; color: #1d4ed8; }
+  .qc-badge { box-shadow: 0 0 0 2px #fff; }
+  .brief-md { font-size: 13.5px; line-height: 1.75; color: #1e293b; }
+  .brief-md h3 { color: #1d4ed8; font-size: 13.5px; }
+
+  /* 对话列表 */
+  #listView { background: var(--m-bg); }
+  #sessionList { background: transparent; }
+  .sess-group-h {
+    padding: 10px 16px 7px; gap: 7px;
+    background: rgba(244, 246, 251, .93);
+    border-bottom: 1px solid #e9edf4;
+    color: #64748b; font-size: 11.5px; font-weight: 700; letter-spacing: .03em;
+  }
+  .sess-group-h .g-cnt { background: #fff; border-color: var(--m-border); color: #64748b; font-weight: 600; }
+  .session { background: #fff; border-bottom: 1px solid #f0f2f6; }
+  .session .session-main { padding: 13px 16px 12px; gap: 5px; background: #fff; }
+  .session:active .session-main { background: #f6f8fc; }
+  .session .name { font-size: 14.5px; font-weight: 600; color: #0f172a; }
+  .session .time { font-size: 11px; color: var(--m-muted); }
+  .session .preview { font-size: 12px; color: #64748b; }
+  .session .tag { border-radius: 999px; padding: 2px 7px; font-size: 10px; font-weight: 600; background: #eef4ff; color: #2563eb; }
+  .session .tag.mobile { background: #ecfdf5; color: #059669; }
+  .empty { color: var(--m-muted); font-size: 13px; }
+
+  /* 聊天页 */
+  #chatView { background: var(--m-bg); }
+  #messages { padding: 14px 12px 6px; }
+  .msg { margin-bottom: 12px; }
+  .bubble { max-width: 86%; padding: 10px 13px; border-radius: 16px; font-size: 14.5px; line-height: 1.6; }
+  .msg.user .bubble {
+    background: linear-gradient(135deg, #4f8ff7, #2563eb); color: #fff;
+    border-bottom-right-radius: 5px; box-shadow: 0 6px 16px -10px rgba(37, 99, 235, .7);
+  }
+  .msg.assistant .bubble { background: #fff; border: 1px solid var(--m-border); border-bottom-left-radius: 5px; box-shadow: var(--m-shadow-sm); }
+  .msg.system .bubble { background: #fff7ed; color: #9a3412; border: 1px solid #fed7aa; font-size: 12.5px; border-radius: 12px; }
+  .content.md code { background: #f1f5f9; border-radius: 5px; }
+  .content.md pre { border-radius: 12px; padding: 11px 12px; }
+  .model-bar { padding: 6px 12px 2px; background: transparent; gap: 6px; }
+  .model-chip {
+    background: #fff; border: 1px solid var(--m-border); color: #475569;
+    border-radius: 999px; font-size: 11.5px; font-weight: 500; padding: 5px 11px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, .03);
+  }
+  .model-chip:active { background: #f1f5f9; }
+  #chatView .composer, #chatView .pending-strip { background: rgba(255, 255, 255, .95); border-top-color: var(--m-border); }
+  .composer { padding: 9px 12px; padding-bottom: calc(9px + env(safe-area-inset-bottom)); gap: 8px; }
+  .composer textarea {
+    border: 1px solid var(--m-border); border-radius: 14px; background: #f6f8fc;
+    padding: 10px 12px; font-size: 15px; transition: border-color .15s, background .15s, box-shadow .15s;
+  }
+  .composer textarea:focus { border-color: var(--m-primary); background: #fff; box-shadow: 0 0 0 3px rgba(37, 99, 235, .1); }
+  .composer .send {
+    width: 58px; height: 42px; border-radius: 13px; background: linear-gradient(135deg, #4f8ff7, #2563eb);
+    box-shadow: 0 6px 14px -8px rgba(37, 99, 235, .7);
+  }
+  .composer .send:disabled { background: #c7d9fb; box-shadow: none; }
+  .img-btn {
+    width: 42px; height: 42px; border: 1px solid var(--m-border); border-radius: 13px;
+    background: #fff; color: #64748b; display: flex; align-items: center; justify-content: center; padding: 0;
+  }
+  .img-btn svg { width: 19px; height: 19px; }
+  #statusLine { color: #64748b; }
+
+  /* 新建对话 */
+  #composeView {
+    background:
+      radial-gradient(900px 360px at 50% -60px, #dbeafe 0, rgba(219, 234, 254, 0) 65%),
+      var(--m-bg);
+  }
+  .nc-body { justify-content: flex-start; padding: 11vh 16px calc(24px + env(safe-area-inset-bottom)); }
+  .nc-hero { margin-bottom: 22px; }
+  .nc-mark {
+    width: 62px; height: 62px; margin: 0 auto; border-radius: 18px;
+    background: linear-gradient(150deg, #ffffff, #dbeafe);
+    color: #2563eb; display: flex; align-items: center; justify-content: center;
+    opacity: 1; box-shadow: 0 14px 30px -14px rgba(37, 99, 235, .45), 0 1px 2px rgba(15, 23, 42, .05);
+    border: 1px solid rgba(255, 255, 255, .9);
+  }
+  .nc-mark svg { width: 32px; height: 32px; }
+  .nc-greet { margin-top: 13px; font-size: 21px; font-weight: 700; color: var(--m-text); letter-spacing: .01em; }
+  .nc-card {
+    border-radius: 20px; border: 1px solid var(--m-border);
+    box-shadow: 0 18px 44px -22px rgba(15, 23, 42, .28), 0 1px 2px rgba(15, 23, 42, .04);
+    overflow: hidden;
+  }
+  .nc-card:focus-within { border-color: #93c5fd; box-shadow: 0 18px 44px -22px rgba(37, 99, 235, .38), 0 0 0 3px rgba(37, 99, 235, .08); }
+  .nc-textarea { font-size: 15.5px; padding: 14px 15px 6px; min-height: 96px; line-height: 1.65; }
+  .nc-bar { padding: 8px 12px 12px; gap: 8px; }
+  .nc-pill {
+    height: 32px; padding: 0 10px; border-radius: 10px; background: #f5f7fb; border-color: var(--m-border);
+    color: #475569; font-size: 12.5px; font-weight: 600;
+  }
+  .nc-pill.set { background: var(--m-primary-soft); border-color: #bfdbfe; color: #1d4ed8; }
+  .nc-pill-ico { display: inline-flex; align-items: center; justify-content: center; }
+  .nc-pill-ico svg { width: 13px; height: 13px; }
+  .nc-send {
+    width: 38px; height: 38px; background: linear-gradient(135deg, #4f8ff7, #2563eb);
+    box-shadow: 0 6px 14px -6px rgba(37, 99, 235, .65);
+  }
+  .nc-send:disabled { background: #c7d9fb; box-shadow: none; opacity: 1; }
+  #composeStatus { color: #64748b; }
+
+  /* 笔记库 */
+  .notes-main { background: #fff; }
+  .notes-proj-bar { padding: 10px 14px 6px; }
+  .notes-chip { background: #f3f5f9; color: #475569; border-radius: 999px; font-size: 12.5px; padding: 6px 13px; font-weight: 500; }
+  .notes-chip.active { background: var(--m-primary); color: #fff; box-shadow: 0 4px 12px -6px rgba(37, 99, 235, .6); }
+  .notes-query { padding: 6px 14px 10px; }
+  .notes-query input { height: 40px; border-radius: 12px; border-color: var(--m-border); background: #f6f8fc; font-size: 14px; }
+  .notes-query input:focus { border-color: var(--m-primary); background: #fff; box-shadow: 0 0 0 3px rgba(37, 99, 235, .1); }
+  .notes-row { border-bottom-color: #f2f4f8; }
+  .notes-row .name { font-size: 14px; color: #1e293b; }
+  .notes-row .icon { color: #64748b; }
+  .notes-children { background: #fafbfe; }
+  .reader-hdr { background: #fff; border-bottom-color: var(--m-border); padding: 9px 10px; padding-top: calc(9px + env(safe-area-inset-top)); gap: 6px; }
+  .reader-hdr .reader-title { font-size: 16px; font-weight: 700; }
+  .reader-hdr .icon-btn { color: #475569; width: 34px; height: 34px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: 10px; }
+  .reader-hdr .icon-btn svg { width: 20px; height: 20px; }
+  #readerBody { padding: 16px 16px calc(var(--tab-h) + env(safe-area-inset-bottom) + 26px); }
+  .notes-handle {
+    background: linear-gradient(180deg, #4f8ff7, #2563eb); border-radius: 14px;
+    box-shadow: 0 6px 16px -6px rgba(37, 99, 235, .6); writing-mode: horizontal-tb;
+    width: 28px; height: 74px;
+  }
+  .notes-handle svg { width: 16px; height: 16px; }
+
+  /* 通用页面 / 卡片 / 按钮 */
+  .scroll-body { background: var(--m-bg); padding: 12px 14px calc(var(--tab-h) + env(safe-area-inset-bottom) + 20px); }
+  .card { padding: 13px 14px; margin-bottom: 11px; }
+  .pj-card, .dev-card, .ticket-item, .dev-head-card, .dev-progress-card, .dev-transcript, .approval-card { padding: 13px 14px; margin-bottom: 11px; }
+  .sec-title { font-size: 13.5px; font-weight: 700; color: #334155; margin: 16px 4px 8px; }
+  .btn-primary-sm, .item-quick-add button {
+    height: 38px; border-radius: 12px; background: linear-gradient(135deg, #4f8ff7, #2563eb);
+    box-shadow: 0 6px 14px -9px rgba(37, 99, 235, .7); font-weight: 600;
+  }
+  .btn-ghost-sm { height: 38px; border-radius: 12px; border-color: var(--m-border); color: #475569; font-weight: 500; background: #fff; }
+  .btn-danger-sm { height: 38px; border-radius: 12px; background: #fef2f2; color: #dc2626; font-weight: 600; }
+  .btn-primary-sm:active, .btn-ghost-sm:active, .btn-danger-sm:active { transform: scale(.98); }
+  .badge { border-radius: 999px; padding: 2.5px 8px; font-size: 10.5px; font-weight: 600; }
+  .muted { color: var(--m-muted); }
+  .pane-tabs { background: #fff; border-bottom: 1px solid var(--m-border); padding: 8px 12px; gap: 6px; }
+  .pane-tab { height: 36px; border-radius: 10px; color: #64748b; font-size: 13px; font-weight: 600; transition: background .15s, color .15s; }
+  .pane-tab.active { color: #1d4ed8; background: var(--m-primary-soft); }
+  .pane-tab.active::after { display: none; }
+  .pane-tab .tab-count { color: #94a3b8; }
+  .seg { background: transparent; padding: 10px 14px 6px; gap: 8px; }
+  .seg-btn { height: 34px; border-radius: 999px; background: #fff; border: 1px solid var(--m-border); color: #64748b; font-size: 12.5px; font-weight: 600; }
+  .seg-btn.active { background: var(--m-primary); border-color: var(--m-primary); color: #fff; box-shadow: 0 4px 12px -6px rgba(37, 99, 235, .6); }
+
+  .pj-name, .dev-title { font-size: 14.5px; color: #0f172a; }
+  .pj-dirs { color: #64748b; }
+  .pj-last, .dev-sub { color: #64748b; }
+  .dev-head-title { font-size: 15.5px; }
+  .dev-meta-grid { gap: 5px 10px; line-height: 1.5; }
+
+  /* 表单 / 弹层 */
+  .sheet-mask { background: rgba(15, 23, 42, .5); -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px); }
+  .sheet { border-radius: 22px 22px 0 0; padding: 10px 18px calc(18px + env(safe-area-inset-bottom)); box-shadow: 0 -12px 40px rgba(15, 23, 42, .22); }
+  .sheet::before { content: ''; display: block; width: 38px; height: 4px; border-radius: 99px; background: #dfe4ec; margin: 0 auto 14px; }
+  .sheet h3 { font-size: 16px; font-weight: 700; margin-bottom: 14px; }
+  .sheet input { height: 44px; border-radius: 12px; border-color: var(--m-border); background: #f6f8fc; font-size: 15px; }
+  .sheet input:focus { border-color: var(--m-primary); background: #fff; box-shadow: 0 0 0 3px rgba(37, 99, 235, .1); }
+  .sheet .row { gap: 10px; margin-top: 16px; }
+  .sheet .row button { height: 44px; border-radius: 12px; font-size: 15px; }
+  .sheet .btn-cancel { background: #f1f4f9; color: #475569; }
+  .sheet .btn-ok { background: linear-gradient(135deg, #4f8ff7, #2563eb); }
+  .pick-item { padding: 11px 4px; border-bottom-color: #f2f4f8; }
+  .pick-name { font-size: 14px; }
+  .pick-ico { border-radius: 11px; }
+
+  .item-quick-add { gap: 7px; margin-bottom: 12px; }
+  .item-quick-add input[type=text], .item-quick-add input[type=date] {
+    height: 42px; border-radius: 12px; border-color: var(--m-border); background: #fff; font-size: 14px;
+  }
+  .item-quick-add input[type=text]:focus, .item-quick-add input[type=date]:focus { border-color: var(--m-primary); box-shadow: 0 0 0 3px rgba(37, 99, 235, .1); outline: none; }
+  .item-quick-add button { height: 42px; padding: 0 15px; border-radius: 12px; }
+  .form-field label { font-size: 12px; font-weight: 600; color: #475569; margin-bottom: 5px; }
+  .form-field input, .form-field select, .form-field textarea, .plain-select {
+    border: 1px solid var(--m-border); border-radius: 12px; background: #f6f8fc; font-family: inherit; font-size: 14px; color: #0f172a;
+  }
+  .form-field input:focus, .form-field select:focus, .form-field textarea:focus, .plain-select:focus {
+    border-color: var(--m-primary); background: #fff; box-shadow: 0 0 0 3px rgba(37, 99, 235, .1); outline: none;
+  }
+  .plain-select { width: 100%; min-height: 42px; padding: 8px 10px; }
+
+  /* 审批 / 提问 / 计划 / 开发记录 */
+  .approval-card { border-left: 4px solid #f59e0b; }
+  .approval-card .ap-tool { font-size: 13.5px; }
+  .ap-actions button { height: 40px; border-radius: 12px; }
+  .ap-allow { background: #dcfce7; color: #15803d; }
+  .ap-session { background: #dbeafe; color: #1d4ed8; }
+  .ap-deny { background: #fee2e2; color: #dc2626; }
+  .q-option { border-color: var(--m-border); border-radius: 12px; padding: 10px 12px; background: #fff; }
+  .q-option.on { border-color: var(--m-primary); background: var(--m-primary-soft); }
+  .dev-composer { background: rgba(255, 255, 255, .96); border-top-color: var(--m-border); }
+  .dev-composer textarea { border-radius: 13px; border-color: var(--m-border); background: #f6f8fc; }
+  .dev-composer textarea:focus { border-color: var(--m-primary); background: #fff; box-shadow: 0 0 0 3px rgba(37, 99, 235, .1); }
+  .dev-composer .send { border-radius: 13px; background: linear-gradient(135deg, #4f8ff7, #2563eb); }
+  .tr-tool { background: #f7f9fc; border-color: var(--m-border); border-radius: 12px; }
+  .toast {
+    border-radius: 999px; padding: 9px 18px; background: rgba(15, 23, 42, .9);
+    box-shadow: 0 10px 28px rgba(15, 23, 42, .28); font-size: 12.5px;
+    -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+  }
+  .notice { border-radius: 16px; border-left-width: 4px; box-shadow: 0 12px 32px -8px rgba(15, 23, 42, .3); }
+
+  /* 速查 / 统计 */
+  .radar-body {
+    background:
+      radial-gradient(900px 340px at 50% -60px, #dbeafe 0, rgba(219, 234, 254, 0) 65%),
+      var(--m-bg);
+  }
+  .radar-mark {
+    width: 58px; height: 58px; border-radius: 18px; font-size: 0;
+    background: linear-gradient(150deg, #ffffff, #dbeafe); color: #2563eb;
+    box-shadow: 0 14px 30px -14px rgba(37, 99, 235, .45), 0 1px 2px rgba(15, 23, 42, .05);
+    border: 1px solid rgba(255, 255, 255, .9);
+  }
+  .radar-mark svg { width: 28px; height: 28px; }
+  .radar-hero-t { font-size: 18px; font-weight: 700; }
+  .radar-ex { border-radius: 14px; border-color: var(--m-border); box-shadow: var(--m-shadow-sm); color: #475569; padding: 11px 13px; }
+  .radar-card { padding: 12px 13px; }
+  .radar-answer { padding: 14px; }
+
+  /* 配对页 */
+  #pairView { background: linear-gradient(160deg, #0b1220 0%, #172554 55%, #1e3a8a 100%); }
+  .pair-box h1 { font-size: 22px; font-weight: 700; }
+  .pair-box .btn { border-radius: 12px; background: linear-gradient(135deg, #4f8ff7, #2563eb); box-shadow: 0 10px 24px -10px rgba(37, 99, 235, .7); }
+
 </style>
 </head>
 <body>
@@ -916,19 +1286,19 @@
 <!-- 聊天 -->
 <div id="chatView" class="screen">
   <div class="topbar">
-    <button id="backBtn" class="icon-btn">‹</button>
+    <button id="backBtn" class="icon-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
     <div id="chatTitle" class="title">对话</div>
   </div>
-  <button id="backBtnFloat" class="float-back">‹</button>
+  <button id="backBtnFloat" class="float-back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
   <div id="messages"></div>
   <div id="statusLine"></div>
   <div id="pendingStrip" class="pending-strip hidden"></div>
   <div class="model-bar" style="gap:6px;align-items:center;">
     <button id="modelBtn" class="model-chip" type="button">默认模型 ▾</button>
-    <button id="outputBtn" class="model-chip" type="button" title="本轮结果自动保存到笔记库">📝 输出笔记库</button>
+    <button id="outputBtn" class="model-chip" type="button" title="本轮回答另存为笔记库里的 Markdown 笔记（留空存到 qihang-work/输出/）">📝 存为笔记</button>
   </div>
   <div class="composer">
-    <button id="imgBtn" class="img-btn" type="button">📷</button>
+    <button id="imgBtn" class="img-btn" type="button" title="添加图片"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-4.5-4.5L5 21"/></svg></button>
     <textarea id="input" rows="1" placeholder="输入消息…"></textarea>
     <button id="sendBtn" class="send" disabled>发送</button>
     <input id="imgInput" type="file" accept="image/*" multiple hidden>
@@ -938,20 +1308,20 @@
 <!-- 新建对话（独立页面）：默认以笔记库为上下文；可选「项目」页已认领 / 登记的项目工作区（只读查项目历史与线索）+ 选模型 -->
 <div id="composeView" class="screen">
   <div class="topbar">
-    <button id="composeBackBtn" class="icon-btn">‹</button>
+    <button id="composeBackBtn" class="icon-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
     <div class="title">新建对话</div>
   </div>
-  <button id="composeBackBtnFloat" class="float-back">‹</button>
+  <button id="composeBackBtnFloat" class="float-back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
   <div class="nc-body">
     <div class="nc-hero">
-      <div class="nc-mark">⛵</div>
+      <div class="nc-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 18H2a4 4 0 0 0 4 3h12a4 4 0 0 0 4-3Z"/><path d="M3 18 12 3l1 15"/><path d="M12 6h6l3 9"/></svg></div>
       <h1 class="nc-greet" id="composeGreeting">开始新对话</h1>
     </div>
     <div class="nc-card">
       <textarea id="composeInput" class="nc-textarea" rows="3" placeholder="向笔记库提问，Enter 发送…"></textarea>
       <div class="nc-bar">
         <button id="composeProjectBtn" class="nc-pill" type="button">
-          <span class="nc-pill-ico">📁</span>
+          <span class="nc-pill-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
           <span id="composeProjectLabel" class="nc-pill-tx">笔记库（默认）</span>
           <span class="nc-caret">▾</span>
         </button>
@@ -970,11 +1340,11 @@
 <!-- 笔记库：左树面板（项目条 + 搜索 + 目录树，文件夹点按原地展开）+ 右全屏阅读器 -->
 <div id="notesView" class="screen">
   <div class="topbar">
-    <button id="notesBackBtn" class="icon-btn">‹</button>
+    <button id="notesBackBtn" class="icon-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
     <div class="title" id="notesTitle">笔记库</div>
-    <button id="notesStatsBtn" class="icon-btn" type="button" title="知识库统计">📊</button>
+    <button id="notesStatsBtn" class="icon-btn" type="button" title="知识库统计"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></button>
   </div>
-  <button id="notesBackBtnFloat" class="float-back">‹</button>
+  <button id="notesBackBtnFloat" class="float-back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
   <div class="notes-main">
     <div id="notesPane" class="notes-pane">
       <div id="notesProjBar" class="notes-proj-bar"></div>
@@ -985,52 +1355,52 @@
     </div>
     <div id="notesReader">
       <div class="reader-hdr">
-        <button id="readerCloseBtn" class="icon-btn" type="button" title="关闭笔记">‹</button>
+        <button id="readerCloseBtn" class="icon-btn" type="button" title="关闭笔记"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
         <div class="reader-title" id="readerTitle">笔记</div>
-        <button id="readerToggleBtn" class="icon-btn" type="button" title="展开/收起笔记树">☰</button>
+        <button id="readerToggleBtn" class="icon-btn" type="button" title="展开/收起笔记树"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
       </div>
       <div id="readerBody"></div>
     </div>
   </div>
-  <div id="notesHandle" class="notes-handle" title="唤出笔记树">☰</div>
+  <div id="notesHandle" class="notes-handle" title="唤出笔记树"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></div>
 </div>
 
 <!-- 首页：今天页移动版（快捷入口 / 昨日简报 / 等你处理 / 未处理工单 / 提醒日程 / 远程开发 / AI 工具动态 / 最近活跃会话 / 工作日志） -->
 <div id="homeView" class="screen">
   <div class="topbar">
     <div class="title">首页</div>
-    <button id="homeSearchBtn" class="icon-btn" type="button" title="速查">🔍</button>
-    <button id="homeMenuBtn" class="icon-btn" type="button" title="更多">⋯</button>
+    <button id="homeSearchBtn" class="icon-btn" type="button" title="速查"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></button>
+    <button id="homeMenuBtn" class="icon-btn" type="button" title="更多"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none"/></svg></button>
   </div>
   <div class="home-body">
     <div id="homeDate" class="home-date"></div>
     <div class="home-quick">
-      <button id="quickSearch" class="quick-chip" type="button">🔎 速查</button>
-      <button id="quickDev" class="quick-chip" type="button">🛠 远程开发 <span id="quickDevBadge" class="qc-badge hidden">0</span></button>
-      <button id="quickApproval" class="quick-chip" type="button">🛡 审批 <span id="quickApprovalBadge" class="qc-badge hidden">0</span></button>
+      <button id="quickSearch" class="quick-chip" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>速查</button>
+      <button id="quickDev" class="quick-chip" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 17 6-5-6-5"/><path d="M12 19h8"/></svg>远程开发<span id="quickDevBadge" class="qc-badge hidden">0</span></button>
+      <button id="quickApproval" class="quick-chip" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-3.5 8-10V5l-8-3-8 3v7c0 6.5 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>审批<span id="quickApprovalBadge" class="qc-badge hidden">0</span></button>
     </div>
-    <div class="sec"><div class="sec-t">📋 昨日简报<em id="homeBriefMeta"></em><span id="homeBriefRefresh" class="sec-act">⟳</span></div>
+    <div class="sec"><div class="sec-t"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M8 11h8M8 16h5"/></svg>昨日简报<em id="homeBriefMeta"></em><span id="homeBriefRefresh" class="sec-act">⟳</span></div>
       <div class="home-card"><div id="homeBrief"></div></div>
     </div>
-    <div class="sec"><div class="sec-t">🫵 等你处理<em id="homeTodoCount"></em></div>
+    <div class="sec"><div class="sec-t"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg>等你处理<em id="homeTodoCount"></em></div>
       <div class="home-card"><div id="homeTodos"></div></div>
     </div>
-    <div class="sec"><div class="sec-t">🎫 未处理工单<em id="homeTicketCount"></em><span id="homeTicketsMore" class="sec-act">全部 ›</span></div>
+    <div class="sec"><div class="sec-t"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L2 12V2h10l8.6 8.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.2" fill="currentColor" stroke="none"/></svg>未处理工单<em id="homeTicketCount"></em><span id="homeTicketsMore" class="sec-act">全部 ›</span></div>
       <div class="home-card"><div id="homeTickets"></div></div>
     </div>
-    <div class="sec"><div class="sec-t">⏰ 提醒日程<em id="homeReminderCount"></em><span id="homeRemindersMore" class="sec-act">管理 ›</span></div>
+    <div class="sec"><div class="sec-t"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>提醒日程<em id="homeReminderCount"></em><span id="homeRemindersMore" class="sec-act">管理 ›</span></div>
       <div class="home-card"><div id="homeReminders"></div></div>
     </div>
-    <div class="sec"><div class="sec-t">🛠 远程开发<em id="homeDevHint"></em><span id="homeDevMore" class="sec-act">全部 ›</span></div>
+    <div class="sec"><div class="sec-t"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 17 6-5-6-5"/><path d="M12 19h8"/></svg>远程开发<em id="homeDevHint"></em><span id="homeDevMore" class="sec-act">全部 ›</span></div>
       <div class="home-card"><div id="homeDevList"></div></div>
     </div>
-    <div class="sec"><div class="sec-t">🤖 AI 工具动态<em id="homeRadarHint"></em><span id="homeRadarMore" class="sec-act">统计 ›</span></div>
+    <div class="sec"><div class="sec-t"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>AI 工具动态<em id="homeRadarHint"></em><span id="homeRadarMore" class="sec-act">统计 ›</span></div>
       <div class="home-cards" id="homeToolCards"></div>
     </div>
-    <div class="sec"><div class="sec-t">🗂️ 最近活跃会话</div>
+    <div class="sec"><div class="sec-t"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>最近活跃会话</div>
       <div class="home-card"><div id="homeSessions"></div></div>
     </div>
-    <div class="sec"><div class="sec-t">📔 工作日志</div>
+    <div class="sec"><div class="sec-t"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 5.5A2.5 2.5 0 0 1 4.5 3H12v18H4.5A2.5 2.5 0 0 1 2 18.5z"/><path d="M22 5.5A2.5 2.5 0 0 0 19.5 3H12v18h7.5a2.5 2.5 0 0 0 2.5-2.5z"/></svg>工作日志</div>
       <div class="home-card"><div id="homeFiles"></div></div>
     </div>
   </div>
@@ -1039,17 +1409,17 @@
 <!-- 雷达会话详情（只读）：用户消息右对齐气泡，助手消息合并成块，思考过程折叠 -->
 <div id="rdView" class="screen">
   <div class="topbar">
-    <button id="rdBackBtn" class="icon-btn">‹</button>
+    <button id="rdBackBtn" class="icon-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
     <div class="title" id="rdTitle">会话</div>
   </div>
-  <button id="rdBackBtnFloat" class="float-back">‹</button>
+  <button id="rdBackBtnFloat" class="float-back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
   <div id="rdMessages" class="rd-messages"></div>
 </div>
 
 <!-- 全屏文档阅读器（工作日志跳转） -->
 <div id="docReader" class="doc-reader">
   <div class="doc-hdr">
-    <button id="docCloseBtn" class="icon-btn" type="button">‹</button>
+    <button id="docCloseBtn" class="icon-btn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
     <div class="doc-title" id="docTitle">文档</div>
   </div>
   <div id="docBody" class="doc-body"></div>
@@ -1058,13 +1428,13 @@
 <!-- 速查：对齐桌面首页速查 + 问雷达（意图解析 → 本地检索 → AI 总结） -->
 <div id="radarView" class="screen">
   <div class="topbar">
-    <button id="searchBackBtn" class="icon-btn" type="button">‹</button>
+    <button id="searchBackBtn" class="icon-btn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
     <div class="title">速查</div>
   </div>
-  <button id="searchBackBtnFloat" class="float-back" type="button">‹</button>
+  <button id="searchBackBtnFloat" class="float-back" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
   <div class="radar-body">
     <div class="radar-hero">
-      <div class="radar-mark">📡</div>
+      <div class="radar-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8a6 6 0 1 0 .1 8.5"/><path d="M19.1 4.9A10 10 0 1 0 21 12"/><path d="m12 12 7-7"/></svg></div>
       <div class="radar-hero-t">启航速查</div>
       <div class="radar-hero-d">查工作记录、项目进展与 AI 工具会话</div>
     </div>
@@ -1089,11 +1459,11 @@
 <!-- 知识库统计（对齐桌面「知识库 → 概览」：雷达动态 + 近 14 天活跃 + 工具状态 + 断点续接 + 最近会话 + 笔记库用量） -->
 <div id="kbStatsView" class="screen">
   <div class="topbar">
-    <button id="kbStatsBackBtn" class="icon-btn" type="button">‹</button>
+    <button id="kbStatsBackBtn" class="icon-btn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
     <div class="title">知识库统计</div>
-    <button id="kbStatsRefreshBtn" class="icon-btn" type="button" title="刷新">⟳</button>
+    <button id="kbStatsRefreshBtn" class="icon-btn" type="button" title="刷新"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.5-4.5L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.5 4.5L20 16"/><path d="M20 20v-4h-4"/></svg></button>
   </div>
-  <button id="kbStatsBackBtnFloat" class="float-back" type="button">‹</button>
+  <button id="kbStatsBackBtnFloat" class="float-back" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
   <div id="kbStatsBody" class="scroll-body no-tab"></div>
 </div>
 
@@ -1114,20 +1484,20 @@
 <!-- 工作区详情 -->
 <div id="wsDetailView" class="screen">
   <div class="topbar">
-    <button id="wsBackBtn" class="icon-btn" type="button">‹</button>
+    <button id="wsBackBtn" class="icon-btn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
     <div class="title" id="wsTitle">项目</div>
   </div>
-  <button id="wsBackBtnFloat" class="float-back" type="button">‹</button>
+  <button id="wsBackBtnFloat" class="float-back" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
   <div id="wsDetailBody" class="scroll-body no-tab"></div>
 </div>
 
 <!-- 新建远程开发任务 -->
 <div id="devCreateView" class="screen">
   <div class="topbar">
-    <button id="devCreateBackBtn" class="icon-btn" type="button">‹</button>
+    <button id="devCreateBackBtn" class="icon-btn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
     <div class="title">新建开发任务</div>
   </div>
-  <button id="devCreateBackBtnFloat" class="float-back" type="button">‹</button>
+  <button id="devCreateBackBtnFloat" class="float-back" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
   <div class="scroll-body no-tab">
     <div class="card">
       <div class="form-field">
@@ -1158,10 +1528,10 @@
 <!-- 远程开发会话详情 -->
 <div id="devDetailView" class="screen">
   <div class="topbar">
-    <button id="devDetailBackBtn" class="icon-btn" type="button">‹</button>
+    <button id="devDetailBackBtn" class="icon-btn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
     <div class="title" id="devDetailTitle">远程开发</div>
   </div>
-  <button id="devDetailBackBtnFloat" class="float-back" type="button">‹</button>
+  <button id="devDetailBackBtnFloat" class="float-back" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
   <div id="devDetailBody" class="scroll-body no-tab"></div>
   <div id="devComposer" class="dev-composer hidden">
     <textarea id="devFollowupInput" rows="1" placeholder="追问 / 继续调整…"></textarea>
@@ -1173,7 +1543,7 @@
 <div id="itemsView" class="screen">
   <div class="topbar">
     <div class="title">事项</div>
-    <button id="itemsAddBtn" class="icon-btn" type="button" title="新建">＋</button>
+    <button id="itemsAddBtn" class="icon-btn" type="button" title="新建"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
   </div>
   <div class="pane-tabs">
     <button id="itemsTabTodo" class="pane-tab active" type="button">待办</button>
@@ -1187,11 +1557,11 @@
 <!-- 工单详情 -->
 <div id="ticketDetailView" class="screen">
   <div class="topbar">
-    <button id="ticketBackBtn" class="icon-btn" type="button">‹</button>
+    <button id="ticketBackBtn" class="icon-btn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
     <div class="title">工单详情</div>
-    <button id="ticketEditBtn" class="icon-btn" type="button" title="编辑">✏️</button>
+    <button id="ticketEditBtn" class="icon-btn" type="button" title="编辑"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
   </div>
-  <button id="ticketBackBtnFloat" class="float-back" type="button">‹</button>
+  <button id="ticketBackBtnFloat" class="float-back" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
   <div id="ticketDetailBody" class="scroll-body no-tab"></div>
 </div>
 
@@ -1199,11 +1569,11 @@
 <!-- 实时通知横幅栈 -->
 <div id="noticeStack" class="notice-stack"></div>
 <nav id="tabBar" class="tab-bar hidden">
-  <button id="tabHome" class="tab-item active" type="button"><span class="tab-ico">🏠</span>首页</button>
-  <button id="tabList" class="tab-item" type="button"><span class="tab-ico">💬</span><span id="tabListBadge" class="tab-badge hidden">0</span>对话</button>
-  <button id="tabProjects" class="tab-item" type="button"><span class="tab-ico">📂</span><span id="tabProjectsBadge" class="tab-badge hidden">0</span>项目</button>
-  <button id="tabItems" class="tab-item" type="button"><span class="tab-ico">✅</span><span id="tabItemsBadge" class="tab-badge hidden">0</span>事项</button>
-  <button id="tabNotes" class="tab-item" type="button"><span class="tab-ico">📁</span>笔记</button>
+  <button id="tabHome" class="tab-item active" type="button"><span class="tab-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9 21v-6h6v6"/></svg></span>首页</button>
+  <button id="tabList" class="tab-item" type="button"><span class="tab-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4l-1.5 1.5V11.5A8.5 8.5 0 1 1 21 11.5z"/><path d="M8.5 10h7M8.5 14h4.5"/></svg></span><span id="tabListBadge" class="tab-badge hidden">0</span>对话</button>
+  <button id="tabProjects" class="tab-item" type="button"><span class="tab-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span><span id="tabProjectsBadge" class="tab-badge hidden">0</span>项目</button>
+  <button id="tabItems" class="tab-item" type="button"><span class="tab-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 6h11M10 12h11M10 18h11"/><path d="m3 6 1.5 1.5L7 5"/><path d="m3 12 1.5 1.5L7 11"/><path d="m3 18 1.5 1.5L7 17"/></svg></span><span id="tabItemsBadge" class="tab-badge hidden">0</span>事项</button>
+  <button id="tabNotes" class="tab-item" type="button"><span class="tab-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 5.5A2.5 2.5 0 0 1 4.5 3H12v18H4.5A2.5 2.5 0 0 1 2 18.5z"/><path d="M22 5.5A2.5 2.5 0 0 0 19.5 3H12v18h7.5a2.5 2.5 0 0 0 2.5-2.5z"/></svg></span>笔记</button>
 </nav>
 
 <!-- 新建对话上下文 / 模型选择弹层 -->
@@ -1310,6 +1680,9 @@
     sessionsHasMore: false,
     sessionsLoadingMore: false,
     sessionsRefreshing: false,
+    collapsedGroups: (function () {
+      try { var v = JSON.parse(localStorage.getItem('qihang_mobile_collapsed_groups') || '[]'); return Array.isArray(v) ? v.map(String) : []; } catch (e) { return []; }
+    })(),
     current: '',
     unread: 0,
     currentModel: '',
@@ -1909,6 +2282,32 @@
     });
   }
 
+  function sessionGroupOf(s) {
+    var pid = (s.projectId === null || s.projectId === undefined) ? null : Number(s.projectId);
+    if (pid !== null && Number.isFinite(pid) && pid > 0) {
+      // 笔记库自己的 id（旧会话可能记成笔记库 id）归到「笔记库」组；其余按项目分组
+      var isDefaultLib = cachedProjects.some(function (p) { return p.isDefault && Number(p.id) === pid; });
+      if (!(isDefaultLib && s.mode !== 'project')) {
+        return { key: 'p:' + pid, label: projectNameOf(s), icon: '📁' };
+      }
+    }
+    return { key: 'notes', label: '笔记库', icon: '📚' };
+  }
+
+  function sessionTimeOf(s) {
+    var raw = String(s.updatedAt || s.createdAt || '').replace(' ', 'T');
+    var t = raw ? new Date(raw).getTime() : 0;
+    return Number.isFinite(t) ? t : 0;
+  }
+
+  function toggleSessionGroup(key) {
+    var arr = state.collapsedGroups || (state.collapsedGroups = []);
+    var i = arr.indexOf(key);
+    if (i >= 0) arr.splice(i, 1); else arr.push(key);
+    try { localStorage.setItem('qihang_mobile_collapsed_groups', JSON.stringify(arr)); } catch (e) {}
+    renderSessions();
+  }
+
   function renderSessions() {
     sessionListEl.innerHTML = '';
     openSessionItem = null;
@@ -1919,61 +2318,96 @@
       sessionListEl.appendChild(empty);
       return;
     }
+    // 按项目分组：组内按最近活跃倒序，组间按组内最新一条倒序；组头可折叠
+    var groupMap = {};
+    var groupOrder = [];
     state.sessions.forEach(function (s) {
-      var item = document.createElement('div');
-      item.className = 'session';
-
-      var actions = document.createElement('div');
-      actions.className = 'actions';
-      var renameBtn = document.createElement('button');
-      renameBtn.className = 'rename';
-      renameBtn.textContent = '重命名';
-      var delBtn = document.createElement('button');
-      delBtn.className = 'del';
-      delBtn.textContent = '删除';
-      actions.appendChild(renameBtn);
-      actions.appendChild(delBtn);
-
-      var main = document.createElement('div');
-      main.className = 'session-main';
-      var row1 = document.createElement('div');
-      row1.className = 'row1';
-      var name = document.createElement('div');
-      name.className = 'name';
-      name.textContent = s.title || '新对话';
-      var time = document.createElement('div');
-      time.className = 'time';
-      time.textContent = timeLabel(s.updatedAt);
-      row1.appendChild(name);
-      row1.appendChild(time);
-      if (s.source) {
-        var tag = document.createElement('span');
-        tag.className = 'tag' + (s.source === 'mobile' ? ' mobile' : '');
-        tag.textContent = s.source === 'mobile' ? '手机' : (s.source === 'feishu' ? '飞书' : '桌面');
-        row1.appendChild(tag);
+      var g = sessionGroupOf(s);
+      var bucket = groupMap[g.key];
+      if (!bucket) {
+        bucket = groupMap[g.key] = { key: g.key, label: g.label, icon: g.icon, latest: 0, sessions: [] };
+        groupOrder.push(bucket);
       }
-      var meta = document.createElement('div');
-      meta.className = 'meta';
-      var projName = projectNameOf(s);
-      if (projName) {
-        var proj = document.createElement('span');
-        proj.className = 'proj';
-        proj.textContent = '📁 ' + projName;
-        meta.appendChild(proj);
-      }
-      var preview = document.createElement('div');
-      preview.className = 'preview';
-      preview.textContent = (s.lastMessage || '').replace(/\s+/g, ' ').slice(0, 60) || '暂无消息';
-      meta.appendChild(preview);
-      main.appendChild(row1);
-      main.appendChild(meta);
+      bucket.sessions.push(s);
+      bucket.latest = Math.max(bucket.latest, sessionTimeOf(s));
+    });
+    groupOrder.forEach(function (g) {
+      g.sessions.sort(function (a, b) { return sessionTimeOf(b) - sessionTimeOf(a); });
+    });
+    groupOrder.sort(function (a, b) { return b.latest - a.latest; });
+    var collapsed = state.collapsedGroups || [];
+    groupOrder.forEach(function (g) {
+      var head = document.createElement('div');
+      var closed = collapsed.indexOf(g.key) >= 0;
+      head.className = 'sess-group-h' + (closed ? ' closed' : '');
+      var ic = document.createElement('span');
+      ic.className = 'g-ic';
+      ic.textContent = g.icon;
+      var nm = document.createElement('span');
+      nm.className = 'g-nm';
+      nm.textContent = g.label;
+      var cnt = document.createElement('span');
+      cnt.className = 'g-cnt';
+      cnt.textContent = String(g.sessions.length);
+      var arrow = document.createElement('span');
+      arrow.className = 'g-arrow';
+      arrow.textContent = '▾';
+      head.appendChild(ic);
+      head.appendChild(nm);
+      head.appendChild(cnt);
+      head.appendChild(arrow);
+      head.addEventListener('click', function () { toggleSessionGroup(g.key); });
+      sessionListEl.appendChild(head);
+      if (closed) return;
+      g.sessions.forEach(function (s) {
+        var item = document.createElement('div');
+        item.className = 'session';
 
-      item.appendChild(actions);
-      item.appendChild(main);
-      renameBtn.addEventListener('click', function () { openRenameSheet(s); });
-      delBtn.addEventListener('click', function () { openDeleteSheet(s); });
-      attachSwipe(item, main, s);
-      sessionListEl.appendChild(item);
+        var actions = document.createElement('div');
+        actions.className = 'actions';
+        var renameBtn = document.createElement('button');
+        renameBtn.className = 'rename';
+        renameBtn.textContent = '重命名';
+        var delBtn = document.createElement('button');
+        delBtn.className = 'del';
+        delBtn.textContent = '删除';
+        actions.appendChild(renameBtn);
+        actions.appendChild(delBtn);
+
+        var main = document.createElement('div');
+        main.className = 'session-main';
+        var row1 = document.createElement('div');
+        row1.className = 'row1';
+        var name = document.createElement('div');
+        name.className = 'name';
+        name.textContent = s.title || '新对话';
+        var time = document.createElement('div');
+        time.className = 'time';
+        time.textContent = timeLabel(s.updatedAt);
+        row1.appendChild(name);
+        row1.appendChild(time);
+        if (s.source) {
+          var tag = document.createElement('span');
+          tag.className = 'tag' + (s.source === 'mobile' ? ' mobile' : '');
+          tag.textContent = s.source === 'mobile' ? '手机' : (s.source === 'feishu' ? '飞书' : '桌面');
+          row1.appendChild(tag);
+        }
+        var meta = document.createElement('div');
+        meta.className = 'meta';
+        var preview = document.createElement('div');
+        preview.className = 'preview';
+        preview.textContent = (s.lastMessage || '').replace(/\s+/g, ' ').slice(0, 60) || '暂无消息';
+        meta.appendChild(preview);
+        main.appendChild(row1);
+        main.appendChild(meta);
+
+        item.appendChild(actions);
+        item.appendChild(main);
+        renameBtn.addEventListener('click', function () { openRenameSheet(s); });
+        delBtn.addEventListener('click', function () { openDeleteSheet(s); });
+        attachSwipe(item, main, s);
+        sessionListEl.appendChild(item);
+      });
     });
     if (state.sessionsLoadingMore) {
       var more = document.createElement('div');
@@ -2092,7 +2526,7 @@
   }
   function updateOutputBtn() {
     var on = isOutputMode(state.current);
-    outputBtn.textContent = on ? '📝 输出笔记库 ✓' : '📝 输出笔记库';
+    outputBtn.textContent = on ? '📝 存为笔记 ✓' : '📝 存为笔记';
     outputBtn.style.background = on ? '#dbeafe' : '#f1f5f9';
     outputBtn.style.color = on ? '#1d4ed8' : '#475569';
   }
@@ -4510,7 +4944,7 @@
       var chatCard = document.createElement('div');
       chatCard.className = 'card';
       chatCard.innerHTML = '<div class="sec-title" style="margin:0 0 6px;">💬 项目对话</div>'
-        + '<div class="muted" style="margin-bottom:8px;line-height:1.5;">以该项目为工作目录开一个对话（自动带入项目记忆与历史参考）；回答时打开「📝 输出笔记库」会沉淀到项目记忆。</div>';
+        + '<div class="muted" style="margin-bottom:8px;line-height:1.5;">以该项目为工作目录开一个对话（自动带入项目记忆与历史参考）；回答时打开「📝 存为笔记」会沉淀到项目记忆。</div>';
       var ta = document.createElement('textarea');
       ta.id = 'wsChatInput';
       ta.rows = 2;
