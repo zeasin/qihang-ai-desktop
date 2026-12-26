@@ -3,10 +3,14 @@
     <header class="page-head">
       <div>
         <h1 class="page-title">事项</h1>
-        <p class="page-sub">待办与工单同表存储、分开显示：要动手的是待办，要跟进的是工单，到点的都会提醒你。</p>
+        <p class="page-sub">待办与工单同表存储、分开显示：要动手的是待办，要跟进的是工单，到点的都会提醒你；智能体的权限审批也在这里处理。</p>
       </div>
       <div class="page-actions">
         <button class="btn btn-sm btn-secondary" @click="showDone = !showDone">{{ showDone ? '隐藏已完成' : '显示已完成' }}</button>
+        <button class="btn btn-sm btn-secondary" title="智能体权限审批：待审批请求与最近已处理" @click="scrollToApprovals">
+          <AppIcon name="key" :size="13" />审批
+          <span v-if="approvalsPending.length" class="apr-btn-badge">{{ approvalsPending.length }}</span>
+        </button>
         <button class="btn btn-sm btn-secondary" title="工单设置（类型/来源/状态枚举与自定义字段）" @click="showTicketSettings = true"><AppIcon name="settings" :size="13" />工单设置</button>
         <button class="btn btn-sm btn-secondary" title="新建工单；类型选「需求」即为原始需求（可在工单里 AI 整理并拆成工单）" @click="openTicketCreate"><AppIcon name="clipboard-list" :size="13" />新建工单</button>
         <button class="btn btn-primary btn-sm" @click="createReminder"><AppIcon name="bell" :size="13" />新建提醒</button>
@@ -156,6 +160,65 @@
           </div>
         </div>
       </div>
+    </section>
+
+    <!-- ========== 审批（智能体敏感权限请求；并入事项页，不单独占侧栏菜单） ========== -->
+    <div ref="approvalsEl" id="items-approvals" class="sec-label">
+      <AppIcon name="key" :size="13" />审批
+      <em>{{ approvalsOn ? (approvalsPending.length ? '待审批 ' + approvalsPending.length + ' 个' : '暂无待审批') : '审批通道未开启' }}</em>
+      <span class="apr-head-right">
+        <span class="apr-status" :class="approvalsOn ? 'on' : 'off'"><i class="apr-dot"></i>{{ approvalsLoading && !approvalsLoaded ? '读取中…' : (approvalsOn ? '审批通道运行中' : '审批通道未开启') }}</span>
+        <button v-if="!approvalsOn && !approvalsLoading" class="btn btn-secondary btn-xs" @click="router.push('/config')"><AppIcon name="settings" :size="11" />去设置开启</button>
+        <button class="btn btn-secondary btn-xs" :disabled="approvalsLoading" @click="loadApprovals()"><AppIcon name="refresh-cw" :size="11" />刷新</button>
+      </span>
+    </div>
+    <section class="panel approvals-panel">
+      <div v-if="!approvalsOn && !approvalsLoading" class="apr-guide">
+        <div class="apr-guide-ic"><AppIcon name="key" :size="20" /></div>
+        <div class="apr-guide-body">
+          <b>审批通道默认关闭，现在不会收到新的审批请求</b>
+          <p>需要时到「设置 → 智能体审批与雷达通知」开启。开启后，Claude Code / DSH / OpenCode 的敏感操作请求会出现在这里（也可同时推送到飞书审批卡）；「项目 → 远程开发」里的 Claude Code 任务也在这里等你批准。</p>
+        </div>
+      </div>
+      <template v-else>
+        <div v-if="approvalsLoading && !approvalsLoaded" class="empty-row">加载中…</div>
+        <template v-else>
+          <div v-if="approvalsPending.length" class="apr-list">
+            <div v-for="ap in approvalsPending" :key="ap.id" class="apr-card pending">
+              <div class="apr-card-head">
+                <span class="apr-agent" :class="'ag-' + ap.agent">{{ agentLabel(ap.agent) }}</span>
+                <span class="apr-tool">{{ ap.tool || '权限请求' }}</span>
+                <span class="apr-sp"></span>
+                <span class="apr-tm">{{ ap.createdAt }}</span>
+              </div>
+              <div class="apr-cwd" :title="ap.cwd"><AppIcon name="folder" :size="12" />{{ ap.cwd || '未知目录' }}</div>
+              <div v-if="ap.inputSummary" class="apr-summary">{{ ap.inputSummary }}</div>
+              <details v-if="ap.detail" class="apr-detail">
+                <summary>查看完整内容（命令 / 文件 / diff）</summary>
+                <pre>{{ ap.detail }}</pre>
+              </details>
+              <div class="apr-actions">
+                <button class="btn btn-primary btn-sm" :disabled="decidingId === ap.id" @click="decideApproval(ap.id, 'allow_once')">允许一次</button>
+                <button class="btn btn-secondary btn-sm" :disabled="decidingId === ap.id" @click="decideApproval(ap.id, 'allow_session')">本会话放行</button>
+                <button class="btn btn-danger btn-sm" :disabled="decidingId === ap.id" @click="decideApproval(ap.id, 'deny')">拒绝</button>
+              </div>
+            </div>
+          </div>
+          <div v-else class="apr-none"><AppIcon name="circle-check" :size="18" /><span>没有待审批的权限请求，有智能体需要确认时会实时出现在这里</span></div>
+          <details v-if="approvalsHistory.length" class="apr-history-wrap">
+            <summary>最近已处理（{{ approvalsHistory.length }}）</summary>
+            <div class="apr-hist">
+              <div v-for="ap in approvalsHistory" :key="ap.id" class="apr-hist-row" :title="ap.inputSummary || ap.detail || ''">
+                <span class="apr-decision" :class="'d-' + (ap.decision || ap.status)">{{ decisionLabel(ap) }}</span>
+                <span class="apr-agent" :class="'ag-' + ap.agent">{{ agentLabel(ap.agent) }}</span>
+                <span class="apr-hist-tool">{{ ap.tool || '权限请求' }}</span>
+                <span class="apr-hist-sum">{{ ap.inputSummary || ap.detail || '—' }}</span>
+                <span class="apr-hist-tm">{{ ap.decidedAt || ap.createdAt }}</span>
+              </div>
+            </div>
+          </details>
+        </template>
+      </template>
     </section>
 
     <!-- 提醒编辑模态框 -->
@@ -332,12 +395,79 @@
  * 逾期信息不再靠分组表达，改为卡片上的红色逾期标记。定时提醒保持卡片网格收在页尾。
  */
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
+import { useRouter } from 'vue-router';
 import AppIcon from '@/components/AppIcon.vue';
 import TicketFormModal from '@/components/TicketFormModal.vue';
 import TicketSettingsModal from '@/components/TicketSettingsModal.vue';
 import { useTickets, isClosed, promiseOf, promiseDateOf, todayStr } from '@/composables/useTickets';
 
 const API = window.electronAPI;
+const router = useRouter();
+
+// ========== 审批（并入事项页；审批通道默认关闭时只给引导） ==========
+const approvalsEl = ref<HTMLElement | null>(null);
+const approvalsOn = ref(false);
+const approvalsLoading = ref(false);
+const approvalsLoaded = ref(false);
+const approvalsPending = ref<ApprovalRequest[]>([]);
+const approvalsHistory = ref<ApprovalRequest[]>([]);
+const decidingId = ref('');
+let approvalsTimer: number | undefined;
+let approvalsDebounce: number | undefined;
+let offApprovalEvent: (() => void) | undefined;
+
+function agentLabel(agent: string): string {
+  switch (String(agent || '')) {
+    case 'claude': return 'Claude Code';
+    case 'dsh': return 'DSH';
+    case 'opencode': return 'OpenCode';
+    case 'pi': return 'pi';
+    default: return agent || '智能体';
+  }
+}
+function decisionLabel(ap: ApprovalRequest): string {
+  if (ap.status === 'expired') return '已过期';
+  if (ap.decision === 'allow_once') return '允许一次';
+  if (ap.decision === 'allow_session') return '本会话放行';
+  if (ap.decision === 'deny') return '已拒绝';
+  return ap.status === 'pending' ? '待处理' : '已处理';
+}
+function scrollToApprovals() {
+  approvalsEl.value?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+async function loadApprovals(silent = false) {
+  if (!silent) approvalsLoading.value = true;
+  try {
+    const [st, p, h] = await Promise.all([
+      API.approver.status().catch(() => null),
+      API.approver.pending().catch(() => []),
+      API.approver.history(30).catch(() => []),
+    ]);
+    if (st) approvalsOn.value = !!(st.running || st.enabled);
+    approvalsPending.value = Array.isArray(p) ? p : [];
+    approvalsHistory.value = Array.isArray(h) ? h : [];
+    approvalsLoaded.value = true;
+  } finally {
+    approvalsLoading.value = false;
+  }
+}
+async function decideApproval(id: string, decision: 'allow_once' | 'allow_session' | 'deny') {
+  decidingId.value = id;
+  try {
+    const r = await API.approver.decide(id, decision);
+    if (!r || !r.ok) { alert((r && r.error) || '处理失败'); return; }
+    approvalsPending.value = approvalsPending.value.filter((x) => x.id !== id);
+    await loadApprovals(true);
+  } catch (e: any) {
+    alert(e?.message || '处理失败');
+  } finally { decidingId.value = ''; }
+}
+function onApprovalEvent(e: any) {
+  const t = String(e?.type || '');
+  if (!t.startsWith('approval.') && !t.startsWith('dev.')) return;
+  if (approvalsDebounce) window.clearTimeout(approvalsDebounce);
+  approvalsDebounce = window.setTimeout(() => { approvalsDebounce = undefined; void loadApprovals(true); }, 300);
+}
 
 // ========== 待办 ==========
 interface Todo {
@@ -763,12 +893,18 @@ onMounted(() => {
   loadReminders();
   initTickets();
   loadHandlers();   // 处理人必选弹窗的快选项
+  loadApprovals();  // 审批：待审批 + 最近已处理（并入事项页）
+  offApprovalEvent = API.on('approver:event', onApprovalEvent);
+  approvalsTimer = window.setInterval(() => { if (!document.hidden) void loadApprovals(true); }, 8000);
   window.addEventListener('keydown', onKeydown);
 });
 // 工单表一变（含外部写入：AI/飞书/移动端）→ 待办映射跟着重建
 watch(tickets, () => { void loadTodos(); });
 onUnmounted(() => {
   window.removeEventListener('keydown', onKeydown);
+  if (approvalsTimer) window.clearInterval(approvalsTimer);
+  if (approvalsDebounce) window.clearTimeout(approvalsDebounce);
+  offApprovalEvent?.();
 });
 </script>
 
@@ -1210,4 +1346,92 @@ onUnmounted(() => {
 textarea.form-control { resize: vertical; min-height: 80px; }
 select.form-control { cursor: pointer; }
 .icon-btn { background: none; border: none; color: var(--text-secondary); cursor: pointer; padding: 4px; }
+
+/* ========== 审批区（并入事项页） ========== */
+.apr-btn-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  margin-left: 3px;
+  border-radius: 999px;
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+.apr-head-right { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.apr-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  background: var(--surface);
+}
+.apr-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text-muted); }
+.apr-status.on { color: #15803d; border-color: rgba(22, 163, 74, 0.3); background: rgba(22, 163, 74, 0.08); }
+.apr-status.on .apr-dot { background: #16a34a; box-shadow: 0 0 0 2px rgba(22, 163, 74, 0.2); }
+.approvals-panel { padding: 14px 16px; }
+.apr-guide { display: flex; align-items: center; gap: 12px; }
+.apr-guide-ic {
+  width: 38px; height: 38px; border-radius: 10px; background: var(--primary-soft); color: var(--primary);
+  display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+}
+.apr-guide-body { flex: 1; min-width: 0; }
+.apr-guide-body b { display: block; font-size: 13px; color: var(--text-primary); margin-bottom: 3px; }
+.apr-guide-body p { margin: 0; font-size: 12px; line-height: 1.65; color: var(--text-secondary); }
+.apr-none { display: flex; align-items: center; gap: 7px; padding: 6px 0 2px; font-size: 12.5px; color: var(--text-muted); }
+.apr-none svg { color: #16a34a; flex-shrink: 0; }
+.apr-list { display: flex; flex-direction: column; gap: 9px; }
+.apr-card {
+  border: 1px solid var(--border); border-radius: 11px; padding: 11px 12px;
+  display: flex; flex-direction: column; gap: 7px; background: var(--surface);
+}
+.apr-card.pending {
+  border-color: color-mix(in srgb, var(--warning) 35%, var(--border));
+  background: color-mix(in srgb, var(--warning-soft) 40%, var(--surface));
+}
+.apr-card-head { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.apr-agent {
+  font-size: 10.5px; font-weight: 600; padding: 2px 6px; border-radius: 6px;
+  background: var(--hover); color: var(--text-secondary); white-space: nowrap; flex-shrink: 0;
+}
+.apr-agent.ag-claude { background: rgba(217, 119, 6, 0.14); color: #b45309; }
+.apr-agent.ag-dsh { background: rgba(37, 99, 235, 0.12); color: #2563eb; }
+.apr-agent.ag-opencode { background: rgba(5, 150, 105, 0.13); color: #047857; }
+.apr-agent.ag-pi { background: rgba(124, 58, 237, 0.12); color: #6d28d9; }
+.apr-tool { font-size: 13px; font-weight: 600; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.apr-sp { flex: 1; }
+.apr-tm { font-size: 11px; color: var(--text-muted); font-family: var(--font-mono); flex-shrink: 0; }
+.apr-cwd { display: flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--text-muted); word-break: break-all; }
+.apr-cwd svg { flex-shrink: 0; }
+.apr-summary { font-size: 12.5px; color: var(--text-primary); line-height: 1.55; word-break: break-word; }
+.apr-detail summary { cursor: pointer; font-size: 11.5px; color: var(--text-secondary); }
+.apr-detail pre {
+  margin: 6px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--bg-main);
+  border: 1px solid var(--border); font-size: 11.5px; line-height: 1.55;
+  white-space: pre-wrap; word-break: break-word; max-height: 260px; overflow: auto; color: var(--text-secondary);
+}
+.apr-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.apr-history-wrap { margin-top: 12px; border-top: 1px dashed var(--border); padding-top: 9px; }
+.apr-history-wrap summary { cursor: pointer; font-size: 12px; font-weight: 600; color: var(--text-secondary); }
+.apr-hist { margin-top: 6px; display: flex; flex-direction: column; }
+.apr-hist-row { display: flex; align-items: center; gap: 7px; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 11.5px; min-width: 0; }
+.apr-hist-row:last-child { border-bottom: 0; }
+.apr-decision { font-size: 10px; font-weight: 600; padding: 2px 6px; border-radius: 6px; white-space: nowrap; flex-shrink: 0; }
+.apr-decision.d-allow_once { background: rgba(22, 163, 74, 0.12); color: #15803d; }
+.apr-decision.d-allow_session { background: rgba(37, 99, 235, 0.12); color: #2563eb; }
+.apr-decision.d-deny { background: rgba(220, 38, 38, 0.1); color: #b91c1c; }
+.apr-decision.d-expired { background: var(--hover); color: var(--text-muted); }
+.apr-hist-tool { font-weight: 500; color: var(--text-primary); white-space: nowrap; flex-shrink: 0; }
+.apr-hist-sum { flex: 1; min-width: 0; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.apr-hist-tm { font-size: 10.5px; color: var(--text-muted); font-family: var(--font-mono); flex-shrink: 0; }
 </style>
