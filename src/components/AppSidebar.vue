@@ -66,10 +66,10 @@ const topMenu = computed(() => [
   // 主要动线：首页（速查）→ 今天 → 对话（问答/项目查询/自动任务）→ 项目 → 知识库 → 事项
   { path: '/query', label: '首页', icon: 'home', badge: 0, badgeClass: '' },
   { path: '/overview', label: '今天', icon: 'calendar', badge: 0, badgeClass: '' },
-  { path: '/chat', label: '对话', icon: 'workflow', badge: 0, badgeClass: '' },
-  // 项目（工作区 = 真实项目的代码目录）：雷达采集的真实对话按项目归拢。知识库负责「记得」，项目负责「动手」
-  // 徽标 = 派发出去由 Claude Code / DSH 托管的、正在执行（或等审批）的智能体会话数
-  { path: '/project', label: '项目', icon: 'folder', badge: agentRuns.runningCount, badgeClass: 'run' },
+  { path: '/chat', label: '对话', icon: 'workflow', badge: agentRuns.runningCount, badgeClass: 'run' },
+  // 对话：问答 / 项目对话（按项目分组）/ 派发任务；徽标 = 受管运行中（或等审批）的智能体会话数
+  // 项目：登记簿 + 知识沉淀 + 其他智能体采集
+  { path: '/project', label: '项目', icon: 'folder', badge: 0, badgeClass: '' },
   // 知识库（概览/统一检索/笔记/AI 会话/记忆）是雷达大本营，运行中的 AI 会话数徽标挂在这里
   { path: '/knowledge', label: '知识库', icon: 'library', badge: radarRunning.value, badgeClass: 'run' },
   { path: '/items', label: '事项', icon: 'list-checks', badge: todoOpen.value, badgeClass: '', beta: false },

@@ -1007,6 +1007,28 @@ export function listCandidates(): WorkspaceCandidate[] {
     .sort((a, b) => b.lastAt - a.lastAt);
 }
 
+/** 对话页「派发任务」：汇总所有已登记项目里采集到的派发会话
+ *  （受管运行由前端 agentRuns 提供，雷达里同一会话已按 external_id 去重） */
+export interface DispatchTaskRow extends SessionRow {
+  workspaceId: number;
+  workspaceName: string;
+}
+export function dispatchTasks(limitPerWorkspace = 100): { ok: boolean; error?: string; tasks: DispatchTaskRow[] } {
+  try {
+    const index = radar().projectIndex();
+    const out: DispatchTaskRow[] = [];
+    const cap = Math.min(Math.max(Number(limitPerWorkspace) || 100, 1), 300);
+    for (const ws of listWorkspaces()) {
+      const act = activityOf(ws, index, { scope: 'dispatch', limit: cap });
+      for (const r of act.rows) out.push({ ...(r as any), workspaceId: ws.id, workspaceName: ws.name });
+    }
+    out.sort((a, b) => Number(b.sourceUpdatedAt || 0) - Number(a.sourceUpdatedAt || 0));
+    return { ok: true, tasks: out };
+  } catch (e: any) {
+    return { ok: false, error: e?.message || String(e), tasks: [] };
+  }
+}
+
 export function workspaceOverview(): WorkspaceOverview[] {
   const mem = memories();
   const tickets = allTickets();

@@ -83,8 +83,9 @@ function quickWindowSec(): number {
 const DEFAULT_DSH_PATH = 'C:/Users/ASUS/AppData/Local/Programs/DeepSeek Harness/resources/runtime/cli/bin/dsh.cmd';
 
 /**
- * 移动端 H5 发起的远程开发会话使用虚拟 chatId（mobile / mobile:*），不是真实飞书聊天：
- * 不往飞书发进度卡/结果卡，提问与计划审批改由手机端 H5 直接回答。
+ * 本机虚拟渠道（移动端 H5）发起的远程开发会话使用虚拟 chatId：
+ * mobile / mobile:*，不是真实飞书聊天——
+ * 不往飞书发进度卡/结果卡，提问与计划审批改由手机 H5 界面直接回答。
  */
 function isMobileChannel(chatId: string): boolean {
   return /^mobile(?:[:#_-]|$)/i.test(String(chatId || '').trim());
@@ -229,7 +230,7 @@ class ApproverService {
    * 审批通道尚未启动时按需启动（即使设置里没开审批通道，也能派发并走通知审批）。
    */
   async dispatchTask(input: {
-    agent?: string; cwd?: string; title?: string; prompt?: string; mode?: string;
+    agent?: string; cwd?: string; title?: string; prompt?: string; mode?: string; permissionMode?: string;
   }): Promise<{ ok: boolean; sessionId?: string; session?: AgentSession; terminal?: boolean; native?: 'dsh-app' | 'dsh-web'; taskFile?: string; error?: string }> {
     try {
       const agent = input?.agent === 'dsh' ? 'dsh' : 'claude';
@@ -245,10 +246,15 @@ class ApproverService {
       }
       await this.ensureStarted();
       if (!this.manager) return { ok: false, error: '智能体会话运行时未就绪' };
+      const permRaw = String(input?.permissionMode || '').trim();
+      // 与手机端「远程开发」一致的三种 Claude Code 权限模式；其它值不传，由适配器按默认处理
+      const permissionMode = agent === 'claude' && ['acceptEdits', 'default', 'plan'].includes(permRaw) ? permRaw : undefined;
       const session = await this.manager.createSession(
         agent,
         cwd,
         input.title ? String(input.title).slice(0, 80) : '项目派发任务',
+        undefined,
+        permissionMode ? { permissionMode } : undefined,
       );
       logger.info('[Approver] 派发任务: agent=%s session=%s cwd=%s', agent, session.id, cwd);
       // 异步执行，不阻塞 IPC；完成后由既有 task-done 通知链路回飞书卡 / 桌面通知

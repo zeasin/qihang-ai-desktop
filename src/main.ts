@@ -224,6 +224,15 @@ if (import.meta.env.DEV && !(window as any).electronAPI) {
           if (idx >= 0) workspaces.splice(idx, 1);
           return { ok: true };
         },
+        // 对话页「派发任务」示例（dev:web 浏览器预览用）
+        dispatchList: async () => ({
+          ok: true,
+          tasks: [
+            { workspaceId: 9, workspaceName: 'qihang-erp-pro', tool: 'claude-code', sessionId: 'demo-dispatch-1', title: '项目派发：修复供应商分页边界问题', firstUser: '# 任务上下文摘要 · qihang-erp-pro', sourceUpdatedAt: now - 25 * 60000, messageCount: 18, state: 'running' },
+            { workspaceId: 9, workspaceName: 'qihang-erp-pro', tool: 'dsh', sessionId: 'demo-dispatch-2', title: '项目派发：梳理订单导出超时', firstUser: '# 任务上下文摘要 · qihang-erp-pro', sourceUpdatedAt: now - 3 * 3600000, messageCount: 12, state: 'idle' },
+          ],
+        }),
+        dispatchStart: async () => ({ ok: false, error: '浏览器预览模式不启动真实智能体' }),
       };
     })(),
     ticket: {
@@ -269,7 +278,18 @@ if (import.meta.env.DEV && !(window as any).electronAPI) {
       restore: async () => ({ ok: true }),
       recurringDone: async () => ({ ok: true }),
     },
-    pi: { models: async () => ({ models: [] }) },
+    pi: { models: async () => ({ models: [], defaultPattern: '' }) },
+    // 审批示例数据（dev:web 浏览器预览用）
+    approver: {
+      status: async () => ({ enabled: false, running: false, port: 8790, pending: 0, sessions: 0, lastError: '', piGate: { targetDir: '', file: '', installed: false, action: 'none', target: '' } }),
+      chats: async () => ({ ok: true, chats: [] }),
+      apply: async () => ({ ok: true }),
+      pending: async () => [],
+      history: async () => [],
+      decide: async () => ({ ok: true }),
+      deployGate: async () => ({ ok: true }),
+      sessions: async () => [],
+    },
   };
   (window as any).electronAPI = new Proxy(fixture, {
     get(target, prop) {

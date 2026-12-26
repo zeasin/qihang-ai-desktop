@@ -13,41 +13,104 @@
         <span class="kbd">Ctrl+N</span>
       </button>
 
-      <!-- 对话列表区头 -->
-      <div class="sec-head">
-        <span class="sec-title">对话列表</span>
-        <button class="sec-ic" :title="searchOpen ? '关闭搜索' : '搜索对话'" @click="toggleSearch">
-          <AppIcon :name="searchOpen ? 'x' : 'search'" :size="13" />
+      <!-- 模式切换：对话（项目对话 / 笔记库对话） / 派发任务（派给智能体执行的任务汇总） -->
+      <div class="clp-tabs" role="tablist" aria-label="对话页内容">
+        <button class="clp-tab" type="button" :class="{ on: !dispatchMode }" role="tab" :aria-selected="!dispatchMode" @click="goChatMode">
+          <AppIcon name="message-square" :size="13" />
+          <span>对话</span>
         </button>
-        <button class="sec-ic" title="收起面板" @click="toggleFold">
-          <AppIcon name="chevron-right" :size="13" style="transform: rotate(180deg);" />
+        <button class="clp-tab" type="button" :class="{ on: dispatchMode }" role="tab" :aria-selected="dispatchMode" title="派发给 Claude Code / DSH 等智能体的任务" @click="goDispatchMode">
+          <AppIcon name="rocket" :size="13" />
+          <span>派发任务</span>
+          <i v-if="dispatchStore.liveCount" class="clp-tab-badge">{{ dispatchStore.liveCount }}</i>
         </button>
-      </div>
-      <div v-if="searchOpen" class="search-box">
-        <input v-model="keyword" type="text" placeholder="搜索对话标题…" />
       </div>
 
-      <!-- 对话列表（统一收件箱：笔记库对话 / 项目对话 / 飞书 / 手机，扁平按最近活跃排序） -->
-      <div class="tree">
-        <div
-          v-for="s in filteredSessions"
-          :key="sid(s)"
-          class="leaf"
-          :class="{ cur: sid(s) === currentSid }"
-          :title="s.title || '新对话'"
-          @click="openSession(s)"
-        >
-          <AppIcon name="message-square" :size="13" class="l-ic" />
-          <span v-if="s.source === 'feishu'" class="fs-badge" title="来自飞书">飞书</span>
-          <span v-else-if="s.source === 'mobile'" class="fs-badge" title="来自移动端">手机</span>
-          <span v-if="s.mode === 'project'" class="fs-badge" title="项目对话（只读查项目历史与线索，在工作区代码目录里运行）">项目</span>
-          <span v-if="taskOf(s)" class="task-badge" :title="taskTip(s)">⏱ 自动</span>
-          <span class="nm">{{ s.title || '新对话' }}</span>
-          <span class="tm">{{ fmtRelTime(s) }}</span>
-          <button class="leaf-del" title="删除对话" @click.stop="removeSession(s)">×</button>
+      <template v-if="!dispatchMode">
+        <!-- 对话列表区头 -->
+        <div class="sec-head">
+          <span class="sec-title">对话列表</span>
+          <button class="sec-ic" :title="searchOpen ? '关闭搜索' : '搜索对话'" @click="toggleSearch">
+            <AppIcon :name="searchOpen ? 'x' : 'search'" :size="13" />
+          </button>
+          <button class="sec-ic" title="收起面板" @click="toggleFold">
+            <AppIcon name="chevron-right" :size="13" style="transform: rotate(180deg);" />
+          </button>
         </div>
-        <div v-if="!filteredSessions.length" class="tree-empty">{{ searchOpen ? '无匹配对话' : '还没有对话' }}</div>
-      </div>
+        <div v-if="searchOpen" class="search-box">
+          <input v-model="keyword" type="text" placeholder="搜索对话标题…" />
+        </div>
+
+        <!-- 对话列表（统一收件箱：按项目分组，笔记库为默认组；组内按最近活跃倒序） -->
+        <div class="tree">
+          <template v-for="g in groupedSessions" :key="g.key">
+            <div
+              class="prj-row"
+              :class="{ closed: isGroupCollapsed(g.key) }"
+              :title="g.key === LIST_GROUP_NOTES ? '笔记库对话（默认）' : '项目：' + g.label"
+              @click="toggleGroup(g.key)"
+            >
+              <AppIcon :name="g.icon" :size="13" class="f-ic" />
+              <span class="nm">{{ g.label }}</span>
+              <span class="grp-count">{{ g.sessions.length }}</span>
+              <AppIcon name="chevron-down" :size="12" class="grp-arrow" />
+            </div>
+            <template v-if="!isGroupCollapsed(g.key)">
+              <div
+                v-for="s in g.sessions"
+                :key="sid(s)"
+                class="leaf"
+                :class="{ cur: sid(s) === currentSid }"
+                :title="s.title || '新对话'"
+                @click="openSession(s)"
+              >
+                <AppIcon name="message-square" :size="13" class="l-ic" />
+                <span v-if="s.source === 'feishu'" class="fs-badge" title="来自飞书">飞书</span>
+                <span v-else-if="s.source === 'mobile'" class="fs-badge" title="来自移动端">手机</span>
+                <span v-if="taskOf(s)" class="task-badge" :title="taskTip(s)">⏱ 自动</span>
+                <span class="nm">{{ s.title || '新对话' }}</span>
+                <span class="tm">{{ fmtRelTime(s) }}</span>
+                <button class="leaf-del" title="删除对话" @click.stop="removeSession(s)">×</button>
+              </div>
+            </template>
+          </template>
+          <div v-if="!groupedSessions.length" class="tree-empty">{{ searchOpen ? '无匹配对话' : '还没有对话' }}</div>
+        </div>
+      </template>
+
+      <!-- 派发任务：派给 Claude Code / DSH 等智能体的任务（受管运行 + 雷达采集记录） -->
+      <template v-else>
+        <div class="sec-head">
+          <span class="sec-title">派发任务</span>
+          <button class="sec-ic" title="刷新派发任务" @click="dispatchStore.load(true)">
+            <AppIcon name="refresh-cw" :size="13" />
+          </button>
+          <button class="sec-ic" title="收起面板" @click="toggleFold">
+            <AppIcon name="chevron-right" :size="13" style="transform: rotate(180deg);" />
+          </button>
+        </div>
+        <div class="dsp-side-list">
+          <button
+            v-for="it in dispatchStore.items"
+            :key="it.key"
+            type="button"
+            class="dsp-side-item"
+            :class="{ live: it.live }"
+            :title="it.title"
+            @click="openDispatch(it)"
+          >
+            <i class="dsp-dot" :class="it.stateKey"></i>
+            <span class="dsp-side-main">
+              <span class="dsp-side-title">{{ it.title }}</span>
+              <span class="dsp-side-sub">{{ it.projectName }} · {{ it.statusLabel }}</span>
+            </span>
+          </button>
+          <div v-if="!dispatchStore.items.length && !dispatchStore.loading" class="tree-empty" style="padding-left:10px;">
+            还没有派发任务，在项目对话的 AI 回答下方点「派发给其他智能体」
+          </div>
+          <div v-else-if="dispatchStore.loading && !dispatchStore.items.length" class="tree-empty" style="padding-left:10px;">加载中…</div>
+        </div>
+      </template>
     </template>
     <button v-else class="unfold" title="展开对话列表" @click="toggleFold">
       <AppIcon name="chevron-right" :size="14" />
@@ -56,13 +119,41 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import AppIcon from './AppIcon.vue';
+import { useAgentRunsStore } from '@/stores/agent-runs';
+import { useDispatchTasksStore } from '@/stores/dispatch-tasks';
+import type { DispatchTaskItem } from '@/stores/dispatch-tasks';
 
 const API = window.electronAPI;
 const route = useRoute();
 const router = useRouter();
+const agentRuns = useAgentRunsStore();
+const dispatchStore = useDispatchTasksStore();
+
+// ========== 模式切换：对话 / 派发任务 ==========
+const dispatchMode = computed(() => route.path === '/chat' && route.query.view === 'dispatch');
+function goChatMode() {
+  if (!dispatchMode.value) return;
+  if (currentSid.value) router.push({ path: '/chat', query: { session: currentSid.value } });
+  else router.push('/new');
+}
+function goDispatchMode() {
+  if (dispatchMode.value) return;
+  router.push({ path: '/chat', query: { view: 'dispatch' } });
+}
+function openDispatch(it: DispatchTaskItem) {
+  if (it.kind === 'run' && it.run) {
+    agentRuns.openSession(it.run.id);
+    return;
+  }
+  if (it.kind === 'radar' && it.row) {
+    const target = dispatchStore.openRadar(it.row);
+    if (target) router.push(target);
+  }
+}
+watch(dispatchMode, (on) => { if (on) void dispatchStore.load(true); });
 
 function quickNewChat() {
   router.push('/new');
@@ -76,11 +167,33 @@ function toggleFold() {
   try { localStorage.setItem(FOLD_KEY, folded.value ? '1' : '0'); } catch {}
 }
 
-// ========== 对话列表（单笔记库：扁平列表，按最近活跃倒序） ==========
+// ========== 对话列表（统一收件箱：按项目分组，笔记库为默认组，组内最近活跃倒序） ==========
 const sessions = ref<any[]>([]);
+const workspaces = ref<any[]>([]);
+const kbLibraries = ref<any[]>([]);
 const searchOpen = ref(false);
 const keyword = ref('');
 const currentSid = ref('');
+const LIST_GROUP_NOTES = 'notes';
+const COLLAPSE_KEY = 'chat_list_collapsed_groups';
+const collapsedGroups = ref<string[]>(loadCollapsedGroups());
+function loadCollapsedGroups(): string[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(COLLAPSE_KEY) || '[]');
+    return Array.isArray(raw) ? raw.map(String) : [];
+  } catch { return []; }
+}
+function isGroupCollapsed(key: string): boolean {
+  // 搜索时全部展开，避免命中项被折叠隐藏
+  if (keyword.value.trim()) return false;
+  return collapsedGroups.value.includes(key);
+}
+function toggleGroup(key: string) {
+  const set = new Set(collapsedGroups.value);
+  if (set.has(key)) set.delete(key); else set.add(key);
+  collapsedGroups.value = [...set];
+  try { localStorage.setItem(COLLAPSE_KEY, JSON.stringify(collapsedGroups.value)); } catch {}
+}
 
 // 与 ChatView 共享的当前会话标识（chat_home_state 由 ChatView.saveState 写入）
 const CHAT_STATE_KEY = 'chat_home_state';
@@ -114,11 +227,62 @@ function fmtRelTime(s: any): string {
   return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+function projectIdOf(s: any): number | null {
+  const n = Number(s.project_id ?? s.projectId);
+  return Number.isFinite(n) && n > 0 ? Math.trunc(n) : null;
+}
+function noteLibId(): number | null {
+  const lib = kbLibraries.value.find((k: any) => k && k.isDefault) || kbLibraries.value[0];
+  const n = Number(lib?.id);
+  return Number.isFinite(n) && n > 0 ? Math.trunc(n) : null;
+}
+function groupKeyOf(s: any): string {
+  const pid = projectIdOf(s);
+  if (!pid) return LIST_GROUP_NOTES;
+  // 笔记库自己的 id（旧会话可能记成笔记库 id）归到笔记库组；其余按项目分组
+  if (pid === noteLibId() && s.mode !== 'project') return LIST_GROUP_NOTES;
+  return 'p:' + pid;
+}
+function projectNameOfId(pid: number): string {
+  const w = workspaces.value.find((x: any) => Number(x.id) === pid);
+  if (w && w.name) return String(w.name);
+  const kb = kbLibraries.value.find((x: any) => Number(x.id) === pid);
+  if (kb && kb.name) return String(kb.name);
+  return '项目 ' + pid;
+}
+
 const filteredSessions = computed(() => {
   const kw = keyword.value.trim().toLowerCase();
   return [...sessions.value]
     .filter((s) => !kw || String(s.title || '').toLowerCase().includes(kw) || String(s.last_message || '').toLowerCase().includes(kw))
     .sort((a, b) => sessionTime(b) - sessionTime(a));
+});
+
+interface ChatGroup { key: string; label: string; icon: string; latest: number; sessions: any[] }
+const groupedSessions = computed<ChatGroup[]>(() => {
+  const map = new Map<string, ChatGroup>();
+  for (const s of filteredSessions.value) {
+    const key = groupKeyOf(s);
+    let g = map.get(key);
+    if (!g) {
+      const isNotes = key === LIST_GROUP_NOTES;
+      const pid = isNotes ? 0 : Number(key.slice(2));
+      g = {
+        key,
+        label: isNotes ? '笔记库' : projectNameOfId(pid),
+        icon: isNotes ? 'library' : 'folder',
+        latest: 0,
+        sessions: [],
+      };
+      map.set(key, g);
+    }
+    g.sessions.push(s);
+    g.latest = Math.max(g.latest, sessionTime(s));
+  }
+  // 组内按最近活跃倒序；组间按组内最新一条倒序（笔记库无对话时不显示）
+  const groups = [...map.values()];
+  groups.forEach((g) => g.sessions.sort((a, b) => sessionTime(b) - sessionTime(a)));
+  return groups.sort((a, b) => b.latest - a.latest);
 });
 
 async function openSession(s: any) {
@@ -163,13 +327,17 @@ async function loadTasks() {
 
 async function loadChatTree() {
   try {
-    const [ui, feishu, mobile] = await Promise.all([
+    const [ui, feishu, mobile, wsRes, kbRes] = await Promise.all([
       API.chat.getSessionsBySource('ui'),
       API.chat.getSessionsBySource('feishu'),
       API.chat.getSessionsBySource('mobile'),
+      API.project.workspaces().catch(() => null),
+      API.kb.list().catch(() => []),
     ]);
-    // 统一收件箱：UI（含项目对话与自动任务会话）+ 飞书 + 移动端全部展示，项目对话排在列表里可继续对话
+    // 统一收件箱：UI（含项目对话与自动任务会话）+ 飞书 + 移动端全部展示，按项目分组
     sessions.value = [...(ui || []), ...(feishu || []), ...(mobile || [])];
+    workspaces.value = (wsRes && (wsRes as any).workspaces) || [];
+    kbLibraries.value = Array.isArray(kbRes) ? kbRes : ((kbRes as any)?.libraries || []);
   } catch { sessions.value = []; }
 }
 
@@ -182,6 +350,7 @@ onMounted(() => {
   loadCurrentSid();
   loadChatTree();
   loadTasks();
+  if (dispatchMode.value) void dispatchStore.load(true);
   // ChatView 选定会话后广播，同步树上的当前会话高亮
   window.addEventListener('chat-state-changed', onChatStateChanged);
   API.on('task:changed', onTaskChanged);
@@ -338,7 +507,24 @@ onUnmounted(() => {
 }
 .prj-row:hover { background: var(--hover); color: var(--text-primary); }
 .prj-row .f-ic { color: var(--text-muted); flex-shrink: 0; }
-.prj-row .nm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prj-row .nm { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; }
+.prj-row .grp-count {
+  font-size: 10.5px;
+  font-family: var(--font-mono);
+  color: var(--text-muted);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0 5px;
+  line-height: 15px;
+  flex-shrink: 0;
+}
+.prj-row .grp-arrow {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  transition: transform 0.15s;
+}
+.prj-row.closed .grp-arrow { transform: rotate(-90deg); }
 
 .leaf {
   display: flex;
@@ -423,4 +609,89 @@ onUnmounted(() => {
   padding: 4px 8px;
   font-size: 11.5px;
 }
+
+/* ===== 模式切换：对话 / 派发任务 ===== */
+.clp-tabs {
+  display: flex;
+  gap: 3px;
+  padding: 3px;
+  margin-top: 8px;
+  border-radius: 9px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.clp-tab {
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 5px 4px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s, color 0.15s;
+}
+.clp-tab:hover { color: var(--text-primary); }
+.clp-tab.on { background: var(--primary-soft); color: var(--primary); }
+.clp-tab-badge {
+  font-style: normal;
+  font-size: 9.5px;
+  line-height: 1;
+  padding: 1px 4px;
+  border-radius: 999px;
+  background: var(--primary);
+  color: #fff;
+  flex-shrink: 0;
+}
+.dsp-side-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 0 6px;
+}
+.dsp-side-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.dsp-side-item:hover { background: var(--hover); color: var(--text-primary); }
+.dsp-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-top: 5px;
+  flex-shrink: 0;
+  background: var(--text-muted);
+}
+.dsp-dot.run { background: var(--primary); animation: clp-pulse 1.4s ease-in-out infinite; }
+.dsp-dot.wait { background: var(--warning, #f59e0b); }
+.dsp-dot.ok { background: #22c55e; }
+.dsp-dot.err { background: var(--danger, #ef4444); }
+.dsp-dot.warn { background: #94a3b8; }
+@keyframes clp-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+.dsp-side-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.dsp-side-title { font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dsp-side-sub { font-size: 10.5px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 </style>

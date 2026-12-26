@@ -2192,6 +2192,7 @@ ipcMain.handle('approver:history', (_, limit: number) => approver.history(Number
 ipcMain.handle('approver:decide', (_, id: string, decision: string) =>
   approver.decide(String(id || ''), String(decision || '')),
 );
+
 // pi-approver-gate 扩展手动重新部署（UI「重新部署」按钮）；启动时已自动部署一次
 ipcMain.handle('approver:deployGate', () => {
   const result = approver.deployGate();
@@ -2407,7 +2408,7 @@ ipcMain.handle('project:memory:save', (_, { workspaceId, sessionId, messageId })
 // 项目对话回答 → 整理任务上下文摘要 → 派发给其他智能体（Claude Code / DSH ACP）执行
 ipcMain.handle('project:dispatch:prepare', (_, { workspaceId, sessionId, messageId }) =>
   workspace.buildDispatchSummary(workspaceId, sessionId, messageId));
-ipcMain.handle('project:dispatch:start', async (_, { workspaceId, agent, title, summary, mode }) => {
+ipcMain.handle('project:dispatch:start', async (_, { workspaceId, agent, title, summary, mode, permissionMode }) => {
   const target = workspace.resolveChatProject(workspaceId);
   if (!target || !target.ok || !target.cwd || !target.workspace) {
     return { ok: false, error: (target && target.error) || '本机没有这个项目的目录，无法派发任务' };
@@ -2420,10 +2421,13 @@ ipcMain.handle('project:dispatch:start', async (_, { workspaceId, agent, title, 
     title: String(title || '').trim() || `项目派发：${target.workspace.name}`,
     prompt: text,
     mode,
+    permissionMode,
   });
 });
 ipcMain.handle('project:dispatch:status', (_, { sessionId }) => approver.taskStatus(sessionId));
 ipcMain.handle('project:dispatch:abort', (_, { sessionId }) => approver.abortTask(sessionId));
+// 对话页「派发任务」：汇总各项目雷达采集到的派发会话
+ipcMain.handle('project:dispatch:list', () => workspace.dispatchTasks());
 
 // --- Agent Status ---
 ipcMain.handle('agent:status', async () => {

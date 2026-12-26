@@ -6,8 +6,11 @@
     <ChatListPanel />
     <!-- ========== 对话区 ========== -->
     <div class="chat-main">
+      <!-- 对话页「派发任务」：派给 Claude Code / DSH 的任务汇总（项目对话仍在上方「对话」列表） -->
+      <DispatchTasksPanel v-if="isDispatchView" />
+
       <!-- 未添加项目：AI 功能门禁（项目对话自带工作目录，不受笔记库门禁限制） -->
-      <NotesGate v-if="kbLoaded && !kbLibraries.length && !currentProject" @ready="onGateReady" />
+      <NotesGate v-else-if="kbLoaded && !kbLibraries.length && !currentProject" @ready="onGateReady" />
 
       <!-- 有会话：对话详情 -->
       <template v-else-if="currentSessionId">
@@ -29,7 +32,7 @@
             >📁 {{ currentProject.name }}</span>
           </div>
           <div class="chat-header-right">
-            <button v-if="!currentTask" class="btn btn-secondary btn-sm task-open-btn" title="把当前对话设为按周期运行的自动任务，结果自动输出到笔记库" @click="openTaskModal()">⏱ 自动任务</button>
+            <button v-if="!currentTask" class="btn btn-secondary btn-sm task-open-btn" title="把当前对话设为按周期运行的自动任务，每次结果自动存为笔记" @click="openTaskModal()">⏱ 自动任务</button>
             <span class="agent-status-dot" :class="isStreaming ? 'busy' : 'ready'"></span>
             <span class="agent-state">{{ isStreaming ? '生成中' : '空闲' }}</span>
           </div>
@@ -52,7 +55,7 @@
           <div v-if="feishuHint" class="feishu-hint">📩 飞书新消息：{{ feishuHint }}</div>
         </transition>
         <div v-if="savedNoteHint" class="saved-note-hint">
-          📄 已输出到笔记库：<a href="javascript:void(0)" @click="openNoteRel(savedNoteHint)">{{ savedNoteHint }}</a>
+          📄 回答已另存为笔记：<a href="javascript:void(0)" @click="openNoteRel(savedNoteHint)">{{ savedNoteHint }}</a>
         </div>
 
         <div class="chat-messages" ref="messagesContainer">
@@ -85,6 +88,19 @@
               <div v-if="msg.images?.length" class="msg-images">
                 <img v-for="(img, i) in msg.images" :key="i" :src="`data:${img.mimeType};base64,${img.data}`" class="msg-image" />
               </div>
+              <div v-if="currentProject && msg.role === 'assistant' && msg.id && String(msg.content || '').trim() && !msg.live && !msg.status" class="msg-proj-actions">
+                <button
+                  class="msg-proj-btn"
+                  :class="{ done: memoryState[msg.id] === 'done' }"
+                  :disabled="memoryState[msg.id] === 'saving' || memoryState[msg.id] === 'done'"
+                  title="把这条结论写进笔记库的项目记忆，下次在项目里对话会自动带上"
+                  @click="saveProjectMemory(msg)"
+                >{{ memoryState[msg.id] === 'saving' ? '沉淀中…' : memoryState[msg.id] === 'done' ? '✓ 已沉淀到项目记忆' : '沉淀到项目记忆' }}</button>
+                <button class="msg-proj-btn" title="把这条线索整理成任务上下文摘要，派发给 Claude Code / DSH 等智能体执行" @click="dispatchMsg = msg">
+                  <AppIcon name="send" :size="12" /> 派发给其他智能体
+                </button>
+                <span v-if="memoryNote[msg.id]" class="msg-proj-note" :class="memoryState[msg.id]">{{ memoryNote[msg.id] }}</span>
+              </div>
             </div>
           </div>
 
@@ -97,17 +113,18 @@
           <!-- 输出模式：纯对话 / 输出结果到笔记库（输入框旁切换，每轮可切） -->
           <div class="out-mode-bar">
             <div class="out-mode-seg">
-              <button type="button" :class="{ on: outputMode === 'chat' }" @click="setOutputMode('chat')">💬 纯对话</button>
-              <button type="button" :class="{ on: outputMode === 'notes' }" @click="setOutputMode('notes')">📝 输出到笔记库</button>
+              <button type="button" :class="{ on: outputMode === 'chat' }" title="只在当前对话里回答，不生成笔记文件" @click="setOutputMode('chat')">💬 普通对话</button>
+              <button type="button" :class="{ on: outputMode === 'notes' }" title="把这一轮 AI 的回答另外保存成笔记库里的 Markdown 笔记" @click="setOutputMode('notes')">📝 回答存为笔记</button>
             </div>
             <template v-if="outputMode === 'notes'">
               <input
                 v-model="outputTarget"
                 class="out-path-input"
                 type="text"
-                placeholder="保存路径（相对笔记库，留空自动：qihang-work/输出/…）"
+                placeholder="保存到哪（相对笔记库，留空 → qihang-work/输出/）"
+                title="可以留空自动生成；也可以填相对笔记库的路径，例如 qihang-work/输出/周报.md"
               />
-              <span class="out-mode-hint text-muted">本轮结果自动写入笔记库</span>
+              <span class="out-mode-hint text-muted">本轮的 AI 回答会另存为笔记库里的 Markdown 笔记，对话照常保留；不保存就切回「普通对话」</span>
             </template>
           </div>
           <div class="input-wrapper">
@@ -139,13 +156,13 @@
                   </svg>
                 </button>
                 <input ref="fileInputRef" type="file" accept="image/*" multiple style="display:none" @change="handleImageUpload" />
-                <select class="model-selector" v-model="selectedModel" :disabled="isStreaming || modelsLoading" title="选择模型">
-                  <option value="">默认{{ piDefaultLabel ? '（' + piDefaultLabel + '）' : '（pi 默认模型）' }}</option>
-                  <option v-if="modelsLoading" value="" disabled>模型加载中…</option>
-                  <option v-for="m in piModels" :key="m.pattern" :value="m.pattern">
-                    {{ m.providerLabel }} · {{ m.name }}
-                  </option>
-                </select>
+                <ModelPicker
+                  v-model="selectedModel"
+                  :models="piModels"
+                  :default-label="piDefaultLabel"
+                  :loading="modelsLoading"
+                  :disabled="isStreaming"
+                />
                 <span class="input-hint">Enter 发送 · Shift+Enter 换行 · AI 驱动</span>
               </div>
               <div class="input-right">
@@ -189,7 +206,7 @@
         </div>
         <div class="cf-group">
           <label>任务诉求（AI 将据此执行）</label>
-          <textarea v-model="taskDraft.prompt" class="form-control" rows="4" placeholder="描述要让 AI 做什么，结果会自动追加到当前对话并输出到笔记库"></textarea>
+          <textarea v-model="taskDraft.prompt" class="form-control" rows="4" placeholder="描述要让 AI 做什么，结果会自动追加到当前对话并存为笔记库里的笔记"></textarea>
         </div>
         <div class="cf-group">
           <label>运行周期（按周期自动运行）</label>
@@ -228,7 +245,7 @@
             </select>
           </div>
           <div class="cf-group">
-            <label>输出位置（相对笔记库，留空自动）</label>
+            <label>保存为笔记的位置（相对笔记库，留空自动存到 qihang-work/输出/）</label>
             <input v-model="taskDraft.output_target" class="form-control" type="text" placeholder="如 qihang-work/输出/日报.md" />
           </div>
         </div>
@@ -241,6 +258,16 @@
     </div>
   </div>
   </div>
+
+  <!-- 派发给其他智能体：整理项目对话回答的上下文摘要，启动 Claude Code / DSH 托管或原生执行 -->
+  <DispatchAgentModal
+    v-if="dispatchMsg && dispatchMsg.id && currentProject && currentSessionId"
+    :key="dispatchMsg.id"
+    :project-id="currentProject.id"
+    :session-id="currentSessionId"
+    :message-id="dispatchMsg.id"
+    @close="dispatchMsg = null"
+  />
 </template>
 
 <script setup lang="ts">
@@ -250,6 +277,9 @@ import { marked } from 'marked';
 import NotesGate from '@/components/NotesGate.vue';
 import ChatListPanel from '@/components/ChatListPanel.vue';
 import AppIcon from '@/components/AppIcon.vue';
+import ModelPicker from '@/components/ModelPicker.vue';
+import DispatchTasksPanel from '@/components/DispatchTasksPanel.vue';
+import DispatchAgentModal from '@/components/DispatchAgentModal.vue';
 
 // 配置 marked 以启用换行和 GFM
 marked.setOptions({
@@ -260,6 +290,8 @@ marked.setOptions({
 const API = window.electronAPI;
 const route = useRoute();
 const router = useRouter();
+/** 对话页「派发任务」主视图（/chat?view=dispatch）：左侧 ChatListPanel 切换「对话 / 派发任务」 */
+const isDispatchView = computed(() => route.path === '/chat' && String(route.query.view || '') === 'dispatch');
 
 // ========== 状态 ==========
 const sessions = ref<any[]>([]);
@@ -278,6 +310,18 @@ async function openFromQuery(sid: string) {
 }
 watch(() => route.query.session, (v) => {
   if (typeof v === 'string' && v) void openFromQuery(v);
+});
+// 从「派发任务」视图切回对话（如点侧栏「对话」只到 /chat）：没带 session 时落到最近活跃会话
+watch(isDispatchView, async (on) => {
+  if (on) return;
+  if (typeof route.query.session === 'string' && route.query.session) return;
+  if (currentSessionId.value) return;
+  if (sessions.value.length) {
+    const latest = [...sessions.value].sort((a, b) => sessionTime(b) - sessionTime(a))[0];
+    await selectSession(latest);
+  } else {
+    router.replace({ path: '/new' });
+  }
 });
 const messages = ref<any[]>([]);
 const inputText = ref('');
@@ -521,6 +565,31 @@ const CHAT_MODEL_KEY = 'chat_home_model_pi';
 // 项目对话：会话的 project_id 指向 type='code' 工作区时，工作目录 / 提示词由主进程按 project_id 解析
 // （ChatView 只负责展示与把 projectDir 带上；主进程会以落库的 project_id 为准覆盖）。
 const currentProject = ref<any>(null);
+
+// ========== 项目对话回答操作：沉淀到项目记忆 / 派发给其他智能体（原先在项目页的 ProjectChatPanel 里） ==========
+const memoryState = ref<Record<number, 'saving' | 'done' | 'error'>>({});
+const memoryNote = ref<Record<number, string>>({});
+const dispatchMsg = ref<any>(null);
+async function saveProjectMemory(msg: any) {
+  const id = Number(msg?.id);
+  const wsId = Number(currentProject.value?.id);
+  if (!id || !wsId || !currentSessionId.value) return;
+  memoryState.value = { ...memoryState.value, [id]: 'saving' };
+  memoryNote.value = { ...memoryNote.value, [id]: '' };
+  try {
+    const res = await API.project.saveMemory({ workspaceId: wsId, sessionId: currentSessionId.value, messageId: id });
+    if (res?.ok) {
+      memoryState.value = { ...memoryState.value, [id]: 'done' };
+      memoryNote.value = { ...memoryNote.value, [id]: res.already ? '这条结论已经在项目记忆里了' : '' };
+    } else {
+      memoryState.value = { ...memoryState.value, [id]: 'error' };
+      memoryNote.value = { ...memoryNote.value, [id]: res?.error || '沉淀失败' };
+    }
+  } catch (e: any) {
+    memoryState.value = { ...memoryState.value, [id]: 'error' };
+    memoryNote.value = { ...memoryNote.value, [id]: e?.message || '沉淀失败' };
+  }
+}
 async function loadCurrentProject(session: any) {
   const pid = session && session.mode === 'project' ? Number(session.project_id) : NaN;
   if (!Number.isFinite(pid)) { currentProject.value = null; return; }
@@ -584,10 +653,13 @@ async function loadMessages(sessionId: string) {
     messages.value = msgs
       .filter((m: any) => m.role !== 'assistant' || String(m.content || '').trim())
       .map((m: any) => ({
+        id: m.id,
         role: m.role,
         content: m.content,
         images: m.images || undefined,
         thinking: m.thinking || '',
+        responses: m.responses,
+        refs: Array.isArray(m.refs) ? m.refs : [],
         time: m.created_at,
       }));
     for (const m of messages.value) {
@@ -612,6 +684,7 @@ async function selectSession(session: any) {
   currentSessionId.value = sid;
   currentSession.value = session;
   savedNoteHint.value = '';
+  dispatchMsg.value = null;
   await loadMessages(sid);
   await loadCurrentProject(session);
   saveState();
@@ -876,6 +949,19 @@ const autoResizeTextarea = () => {
 onMounted(async () => {
   await Promise.all([loadKbLibraries(), loadSessions(), loadPiModels(), loadTasks()]);
 
+  // 对话事件全程只绑这一次：桌面自己发的、移动端发的都走同一套缓冲
+  // （先绑定再分支：派发任务视图切到会话时不用重新挂载）
+  bindChatEvents();
+  API.on('chat:remote', onRemoteMessage);
+  API.on('feishu:message', onFeishuMessage);
+  API.on('chat:created', () => { void loadSessions(); });
+  API.on('nav:open-session', onOpenSession);
+  // 任务执行/变更（对话与任务合并）：刷新任务条与对话列表，当前会话是任务会话时刷新消息
+  API.on('task:changed', onTaskChanged);
+
+  // 派发任务视图：不自动选中/跳转会话
+  if (isDispatchView.value) return;
+
   const qs = typeof route.query.session === 'string' ? route.query.session : '';
   if (qs) {
     // 侧栏对话树点进来的：直达指定会话
@@ -899,19 +985,8 @@ onMounted(async () => {
     nextTick(() => inputRef.value?.focus());
   }
 
-  // 对话事件全程只绑这一次：桌面自己发的、移动端发的都走同一套缓冲
-  bindChatEvents();
-
   // 新建对话页交接的首条消息（监听已就绪，此时发出不丢流）
   consumeHandoff();
-
-  // 飞书发来的消息动态：全程挂着，不随切会话收放
-  API.on('chat:remote', onRemoteMessage);
-  API.on('feishu:message', onFeishuMessage);
-  API.on('chat:created', () => { void loadSessions(); });
-  API.on('nav:open-session', onOpenSession);
-  // 任务执行/变更（对话与任务合并）：刷新任务条与对话列表，当前会话是任务会话时刷新消息
-  API.on('task:changed', onTaskChanged);
 });
 
 async function onTaskChanged() {
@@ -1733,4 +1808,32 @@ onBeforeUnmount(() => {
 }
 .cf-chip:hover { border-color: var(--primary); color: var(--primary); }
 .cf-check { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-secondary); cursor: pointer; }
+
+/* ===== 项目对话消息操作：沉淀到项目记忆 / 派发给其他智能体 ===== */
+.msg-proj-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.msg-proj-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+}
+.msg-proj-btn:hover:not(:disabled) { border-color: var(--primary); color: var(--primary); background: var(--primary-soft); }
+.msg-proj-btn:disabled { cursor: default; opacity: 0.75; }
+.msg-proj-btn.done { border-color: transparent; background: rgba(34, 197, 94, 0.12); color: #15803d; opacity: 1; }
+.msg-proj-note { font-size: 11px; color: var(--text-muted); }
+.msg-proj-note.error { color: var(--danger); }
 </style>

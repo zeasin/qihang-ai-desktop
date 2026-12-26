@@ -22,8 +22,8 @@
         <div class="nc-composer">
           <div class="nc-mode-bar">
             <div class="nc-mode-seg">
-              <button type="button" :class="{ on: outputMode === 'chat' }" @click="setOutputMode('chat')">💬 纯对话</button>
-              <button type="button" :class="{ on: outputMode === 'notes' }" @click="setOutputMode('notes')">📝 输出到笔记库</button>
+              <button type="button" :class="{ on: outputMode === 'chat' }" title="只在当前对话里回答，不生成笔记文件" @click="setOutputMode('chat')">💬 普通对话</button>
+              <button type="button" :class="{ on: outputMode === 'notes' }" title="把这一轮 AI 的回答另外保存成笔记库里的 Markdown 笔记" @click="setOutputMode('notes')">📝 回答存为笔记</button>
             </div>
             <div ref="projPickRef" class="proj-pick" :class="{ open: projOpen, set: !!selectedWorkspaceId }">
               <button
@@ -83,7 +83,11 @@
                 </div>
               </Transition>
             </div>
-            <input v-if="outputMode === 'notes'" v-model="outputTarget" class="nc-out-path" type="text" placeholder="保存路径（相对笔记库，留空自动）" />
+            <input v-if="outputMode === 'notes'" v-model="outputTarget" class="nc-out-path" type="text" placeholder="保存到哪（相对笔记库，留空 → qihang-work/输出/）" title="可以留空自动生成；也可以填相对笔记库的路径，例如 qihang-work/输出/周报.md" />
+          </div>
+          <div v-if="outputMode === 'notes'" class="nc-out-tip">
+            <AppIcon name="info" :size="13" />
+            <span>开启后，本轮 AI 的回答会另存为笔记库里的 Markdown 笔记（默认 <code>qihang-work/输出/</code>）；对话本身照常保留。只想问问题、不生成文件就选「普通对话」。</span>
           </div>
           <div v-if="pendingImages.length" class="nc-images">
             <div v-for="(img, i) in pendingImages" :key="i" class="nc-img">
@@ -96,21 +100,22 @@
             v-model="inputText"
             class="nc-input"
             rows="3"
-            placeholder="向笔记库提问，或描述想查的内容，Enter 发送…"
+            :placeholder="inputPlaceholder"
             @keydown.enter.exact.prevent="sendMessage()"
             @paste="handlePaste"
           ></textarea>
           <div class="nc-bar">
             <input ref="fileInputRef" type="file" accept="image/*" multiple style="display:none" @change="handleImageUpload" />
             <button class="nc-tool" title="添加图片" @click="handleImageClick()"><AppIcon name="paperclip" :size="15" /></button>
-            <span class="model-pick" title="选择模型">
-              <select class="nc-model" v-model="selectedModel" :disabled="modelsLoading">
-                <option value="">默认{{ piDefaultLabel ? '（' + piDefaultLabel + '）' : '（pi 默认模型）' }}</option>
-                <option v-if="modelsLoading" value="" disabled>模型加载中…</option>
-                <option v-for="m in piModels" :key="m.pattern" :value="m.pattern">{{ m.providerLabel }} · {{ m.name }}</option>
-              </select>
-              <AppIcon name="chevron-down" :size="12" />
-            </span>
+            <ModelPicker
+              v-model="selectedModel"
+              :models="piModels"
+              :default-label="piDefaultLabel"
+              :loading="modelsLoading"
+              :disabled="sending"
+              size="sm"
+              class="nc-model-picker"
+            />
             <span class="nc-sp"></span>
             <button class="nc-send" :disabled="(!inputText.trim() && !pendingImages.length) || sending" title="发送" @click="sendMessage()">
               <AppIcon name="arrow-up" :size="16" />
@@ -124,13 +129,15 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onBeforeUnmount, nextTick } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import NotesGate from '@/components/NotesGate.vue';
 import ChatListPanel from '@/components/ChatListPanel.vue';
 import AppIcon from '@/components/AppIcon.vue';
+import ModelPicker from '@/components/ModelPicker.vue';
 
 const API = window.electronAPI;
 const router = useRouter();
+const route = useRoute();
 
 // ========== 门禁与数据（默认笔记库上下文；可选「项目」页已登记的代码工作区） ==========
 const kbLibraries = ref<any[]>([]);
@@ -141,6 +148,9 @@ const selectedWorkspaceId = ref('');
 const projOpen = ref(false);
 const projPickRef = ref<HTMLElement | null>(null);
 const selectedWorkspace = computed(() => chatWorkspaces.value.find((w) => String(w.id) === selectedWorkspaceId.value) || null);
+const inputPlaceholder = computed(() => selectedWorkspace.value
+  ? `在项目「${selectedWorkspace.value.name}」里查历史 / 理线索（只读，不改代码），Enter 发送…`
+  : '向笔记库提问，或描述想查的内容，Enter 发送…');
 function pickWorkspace(id: string) {
   selectedWorkspaceId.value = id;
   projOpen.value = false;
@@ -307,6 +317,9 @@ onMounted(async () => {
   document.addEventListener('click', onProjDocClick);
   document.addEventListener('keydown', onProjDocKeydown);
   await Promise.all([loadKbLibraries(), loadPiModels(), loadChatWorkspaces()]);
+  // 项目页「项目对话」带 ?project=ID 过来：预选该项目（仍可在下拉里切换）
+  const qp = String(route.query.project || '');
+  if (qp && chatWorkspaces.value.some((w) => String(w.id) === qp)) selectedWorkspaceId.value = qp;
   nextTick(() => ncInputRef.value?.focus());
 });
 onBeforeUnmount(() => {
@@ -548,6 +561,27 @@ html[data-theme="dark"] .proj-pick.set .proj-trigger { color: var(--primary-ligh
   outline: none;
 }
 .nc-out-path:focus { border-color: var(--primary); }
+.nc-out-tip {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 7px 14px 0;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: var(--primary-soft);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+.nc-out-tip svg { color: var(--primary); flex-shrink: 0; margin-top: 1px; }
+.nc-out-tip code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--text-primary);
+}
 .nc-images {
   display: flex;
   gap: 8px;

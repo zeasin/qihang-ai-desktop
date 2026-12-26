@@ -7,7 +7,7 @@ const routes = [
     redirect: '/query'
   },
   {
-    // 对话中心（2026-12-18 对话与任务合并）：纯对话或输出到笔记库，定时/循环任务也挂在这里
+    // 对话中心：纯对话 / 回答存为笔记 / 项目对话（按项目分组）/ 派发任务（?view=dispatch）/ 自动任务
     path: '/chat',
     name: 'Chat',
     component: () => import('@/views/ChatView.vue')
@@ -39,6 +39,16 @@ const routes = [
     path: '/project/:id',
     name: 'ProjectDetail',
     component: () => import('@/views/ProjectDetailView.vue')
+  },
+  {
+    // 远程开发并入「对话」页的「派发任务」（不再单独占页面）；旧路径重定向过去
+    path: '/dev',
+    redirect: (to) => ({ path: '/chat', query: { ...to.query, view: 'dispatch' } })
+  },
+  {
+    // 审批并入「事项」页（不做独立菜单）；旧路径重定向到事项页审核区
+    path: '/approvals',
+    redirect: '/items'
   },
   {
     // 知识库：笔记 + AI 会话 + 问雷达 + 项目记忆 + 统一检索（原「笔记」菜单升级）
