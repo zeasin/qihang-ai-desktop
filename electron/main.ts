@@ -411,6 +411,8 @@ function listDir(dirPath) {
   if (!fs.existsSync(dirPath)) return [];
   const items: any[] = [];
   for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
+    // 隐藏以 . 开头的目录/文件（.obsidian、.git、.DS_Store 等）：笔记浏览树与移动端保持一致
+    if (entry.name.startsWith('.')) continue;
     const full = path.join(dirPath, entry.name);
     if (entry.isDirectory()) {
       items.push({ name: entry.name, path: full, type: 'folder' });
