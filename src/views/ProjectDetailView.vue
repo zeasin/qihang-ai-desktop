@@ -47,6 +47,9 @@
         </div>
       </div>
       <div class="pj-actions">
+        <button class="btn btn-primary btn-sm" :disabled="!canChat" :title="canChat ? '不经过项目对话，直接派 Claude Code / DSH 在项目目录里开发' : '这台电脑上没有该项目的目录'" @click="devDialogVisible = true">
+          <AppIcon name="terminal" :size="13" />直接开发
+        </button>
         <button class="btn btn-secondary btn-sm" @click="dialogVisible = true"><AppIcon name="pencil" :size="13" />编辑</button>
         <button class="btn btn-secondary btn-sm" :disabled="busy" @click="unregister">解除登记</button>
       </div>
@@ -224,6 +227,13 @@
 
     </template>
 
+    <DirectDevModal
+      v-if="devDialogVisible && w"
+      :workspace-id="w.id"
+      :workspace-name="w.name"
+      :cwd="w.localDirs[0] || w.dirs[0] || ''"
+      @close="devDialogVisible = false"
+    />
     <WorkspaceDialog :visible="dialogVisible" :workspace="w" @close="dialogVisible = false" @saved="onSaved" />
   </div>
 
@@ -246,6 +256,7 @@ import { useRoute, useRouter } from 'vue-router';
 import AppIcon from '@/components/AppIcon.vue';
 import WorkspaceDialog from '@/components/WorkspaceDialog.vue';
 import ProjectChatPanel from '@/components/ProjectChatPanel.vue';
+import DirectDevModal from '@/components/DirectDevModal.vue';
 import { toolLabel, shortPath, fmtTime, firstLine } from '@/utils/workspace';
 import { isLiveAgentStatus, useAgentRunsStore } from '@/stores/agent-runs';
 import type { AgentRunSession } from '@/stores/agent-runs';
@@ -269,6 +280,7 @@ const loading = ref(false);
 const error = ref('');
 const busy = ref(false);
 const dialogVisible = ref(false);
+const devDialogVisible = ref(false);
 const wsId = computed(() => Number(props.workspaceId ?? route.params.id) || 0);
 /** 首次进入项目时若「派发任务」为空，自动切到有内容的分区（每换一个项目重置） */
 const autoPick = ref(true);
@@ -592,6 +604,7 @@ watch(wsId, () => {
   error.value = '';
   activeSessions.value = {};
   activeChat.value = null;
+  devDialogVisible.value = false;
   pendingPrompt.value = '';
   chatStack.value = [];
   fetchPage(0);
