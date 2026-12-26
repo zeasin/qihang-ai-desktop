@@ -45,11 +45,11 @@ import { startApproverServer } from './server';
 import { scanLocalSessions, readLocalTranscript } from './local-sessions';
 import { DECISIONS } from './types';
 import type { Decision, AgentSession, TranscriptEntry } from './types';
-import { deployPiGate, piGateTargetDir, PI_GATE_FILENAME } from './pi-gate-deploy';
+import { deployPiGate, removePiGate, piGateTargetDir, PI_GATE_FILENAME } from './pi-gate-deploy';
 import type { PiGateDeployResult } from './pi-gate-deploy';
-import { deployOpenCodeGate, openCodeGateTargetDir, OPENCODE_GATE_FILENAME } from './opencode-gate-deploy';
+import { deployOpenCodeGate, removeOpenCodeGate, openCodeGateTargetDir, OPENCODE_GATE_FILENAME } from './opencode-gate-deploy';
 import type { OpenCodeGateDeployResult } from './opencode-gate-deploy';
-import { deployClaudeHooks } from './claude-hook-deploy';
+import { deployClaudeHooks, removeClaudeHooks } from './claude-hook-deploy';
 import type { ClaudeHookDeployResult } from './claude-hook-deploy';
 import * as feishu from '../services/feishu';
 import * as appConfig from '../services/app-config';
@@ -484,10 +484,41 @@ class ApproverService {
     return String(appConfig.getConfig('approverEnabled') || '') === '1';
   }
 
+  /** 外部会话接入开关（claude hooks / pi / opencode 插件自动部署与 hook 端点）；默认关闭 */
+  externalHooksEnabled(): boolean {
+    return String(appConfig.getConfig('externalSessionHooksEnabled') || '') === '1';
+  }
+
+  /** 关闭外部会话接入：撤掉之前部署的 hooks/插件，并清掉部署状态 */
+  private disableExternalHooks(): void {
+    this.lastPiGateDeploy = removePiGate();
+    this.lastOpenCodeGateDeploy = removeOpenCodeGate();
+    this.lastClaudeHookDeploy = removeClaudeHooks();
+  }
+
+  /**
+   * 按当前「外部会话接入」开关同步已部署的 hooks/插件：
+   * 关闭 → 立即移除（不依赖审批通道是否启动）；开启且审批通道运行中 → 立即部署。
+   * 应用启动与保存配置时都会调用，保证开关与实际磁盘状态一致。
+   */
+  applyExternalHooksSetting(): void {
+    if (!this.externalHooksEnabled()) {
+      this.disableExternalHooks();
+      return;
+    }
+    if (this.runningFlag) {
+      const port = Number(appConfig.getConfig('approverPort')) || 8790;
+      this.lastPiGateDeploy = deployPiGate(port);
+      this.lastOpenCodeGateDeploy = deployOpenCodeGate(port);
+      this.lastClaudeHookDeploy = deployClaudeHooks(port, quickWindowSec());
+    }
+  }
+
   status(): any {
     const port = Number(appConfig.getConfig('approverPort')) || 8790;
     return {
       enabled: this.isEnabled(),
+      externalHooksEnabled: this.externalHooksEnabled(),
       running: this.runningFlag,
       port,
       pending: this.center ? this.center.pendingCount() : 0,
@@ -513,8 +544,12 @@ class ApproverService {
     };
   }
 
-  /** 手动重新部署 pi 扩展 + OpenCode 插件 + Claude hooks（UI「重新部署」按钮）；端口取当前配置 */
+  /** 手动重新部署（或关闭时移除）pi 扩展 + OpenCode 插件 + Claude hooks；按外部会话接入开关执行 */
   deployGate(): PiGateDeployResult & { opencode: OpenCodeGateDeployResult; claude: ClaudeHookDeployResult } {
+    if (!this.externalHooksEnabled()) {
+      this.disableExternalHooks();
+      return { ...(this.lastPiGateDeploy as PiGateDeployResult), opencode: this.lastOpenCodeGateDeploy!, claude: this.lastClaudeHookDeploy! };
+    }
     const port = Number(appConfig.getConfig('approverPort')) || 8790;
     this.lastPiGateDeploy = deployPiGate(port);
     this.lastOpenCodeGateDeploy = deployOpenCodeGate(port);
@@ -744,16 +779,15 @@ class ApproverService {
     });
 
     const port = Number(appConfig.getConfig('approverPort')) || 8790;
-    // 自动部署 pi-approver-gate 扩展到 ~/.pi/agent/extensions/：外部 pi 终端的回合上报/接着问依赖它。
-    // 失败不阻断启动，下次启动重试。
-    this.lastPiGateDeploy = deployPiGate(port);
-    // 自动部署 qihang-gate 插件到 ~/.config/opencode/plugins/：外部 opencode 会话的
-    // 回合上报/审批/接着问依赖它。失败不阻断启动，下次启动重试。
-    this.lastOpenCodeGateDeploy = deployOpenCodeGate(port);
-    // 自愈部署 Claude Code hooks 到 ~/.claude/settings.json：外部 claude 会话的
-    // 审批/完成通知/继续对话依赖它；settings.json 被整体替换（切模型）后 hooks 会丢。
-    // 只合并我们的条目、不动其余字段；失败不阻断启动，下次启动重试。
-    this.lastClaudeHookDeploy = deployClaudeHooks(port, quickWindowSec());
+    if (this.externalHooksEnabled()) {
+      // 外部会话接入开启：自动部署 pi / opencode 插件与 Claude hooks（失败不阻断启动，下次重试）
+      this.lastPiGateDeploy = deployPiGate(port);
+      this.lastOpenCodeGateDeploy = deployOpenCodeGate(port);
+      this.lastClaudeHookDeploy = deployClaudeHooks(port, quickWindowSec());
+    } else {
+      // 默认关闭：不部署，并撤掉以前自动装进用户配置里的 hooks/插件（外部会话不再回传审批/通知）
+      this.disableExternalHooks();
+    }
     this.server = await startApproverServer({
       port,
       health: () => ({
@@ -784,6 +818,7 @@ class ApproverService {
       listLocalSessions: () => scanLocalSessions(),
       localTranscript: (id) => readLocalTranscript(id),
       hookPermissionRequest: async (body) => {
+        if (!this.externalHooksEnabled()) return {};
         // 非法/不完整输入：返回空对象（2xx 无决策），Claude Code 回落正常权限提示
         const toolName = body?.tool_name;
         if (!body || typeof toolName !== 'string' || !toolName) return {};
@@ -810,6 +845,7 @@ class ApproverService {
         return out;
       },
       dshApprovalRequest: async (body) => {
+        if (!this.externalHooksEnabled()) return {};
         // 非法/不完整输入：返回空对象（2xx 无决策），DSH 插件回落原生 terminal 审批
         const toolName = body?.toolName;
         if (!body || typeof toolName !== 'string' || !toolName) return {};
@@ -828,15 +864,19 @@ class ApproverService {
         });
         return { decision };
       },
-      opencodePolicy: () => ({
+      opencodePolicy: () => {
+        if (!this.externalHooksEnabled()) return { escalate: [] };
         // 额外加严的动作名（逗号分隔，如 shell,edit）。
         // 默认空 = 不加严：只有 opencode 自己判为 ask 的动作才进飞书审批。
-        escalate: String(appConfig.getConfig('opencodeEscalateActions') || '')
-          .split(',')
-          .map((s) => s.trim())
-          .filter(Boolean),
-      }),
+        return {
+          escalate: String(appConfig.getConfig('opencodeEscalateActions') || '')
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean),
+        };
+      },
       opencodeApprovalRequest: async (body) => {
+        if (!this.externalHooksEnabled()) return {};
         // 只处理 opencode 真的发起权限请求（permission.asked）的镜像。
         // 非法/不完整输入：返回空对象（无决策），opencode 终端照常弹原生提示。
         const tool = String(body?.tool || '');
@@ -879,6 +919,7 @@ class ApproverService {
         return { approvalId };
       },
       opencodeDecisionPoll: async (body) => {
+        if (!this.externalHooksEnabled()) return {};
         // 插件轮询取决策：最多等 waitMs（超过就返回空，插件下一轮再来）
         const sessionId = String(body?.sessionId || '');
         const requestId = String(body?.requestId || '');
@@ -897,6 +938,7 @@ class ApproverService {
         return { decision };
       },
       opencodeApprovalCancel: async (body) => {
+        if (!this.externalHooksEnabled()) return { ok: true };
         // opencode 终端自己答复了 → 把飞书那张镜像卡撤掉（避免重复决策）
         const sessionId = String(body?.sessionId || '');
         const requestId = String(body?.requestId || '');
@@ -911,6 +953,7 @@ class ApproverService {
         return { ok: true };
       },
       taskDone: async (body) => {
+        if (!this.externalHooksEnabled()) return;
         try {
           notifyTask(await normalizeTaskDone(body));
         } catch (e: any) {
@@ -918,19 +961,24 @@ class ApproverService {
         }
       },
       claudeStop: async (body) => {
+        if (!this.externalHooksEnabled()) return {};
         return claudeTurnEnded(body, 'claude-stop');
       },
       claudeStopFailure: async (body) => {
+        if (!this.externalHooksEnabled()) return {};
         // 回合异常终止：只通知，立即返回。详见 claudeStopFailureNotifyOnly 的注释。
         return claudeStopFailureNotifyOnly(body);
       },
       dshFollowupPoll: async (sessionId) => {
+        if (!this.externalHooksEnabled()) return {};
         const text = await takeFollowup(sessionId, 25_000);
         // 取走留痕：排查「追问提交了但终端没收到」时的关键证据（扩展侧是否还在轮询）
         if (text) logger.info('[Approver] 追问已取走: session=%s %s字', String(sessionId || '').slice(0, 24), text.length);
         return text ? { text } : {};
       },
-      stashDshFollowup: (sessionId, text) => stashFollowup(sessionId, text),
+      stashDshFollowup: (sessionId, text) => {
+        if (this.externalHooksEnabled()) stashFollowup(sessionId, text);
+      },
       subscribe: (fn) => bus.subscribe(fn),
     });
     this.runningFlag = true;

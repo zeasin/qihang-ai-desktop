@@ -34,7 +34,7 @@ const PERM_TIMEOUT_SEC = 600;
 
 export interface ClaudeHookDeployResult {
   ok: boolean;
-  action: 'skipped' | 'installed' | 'updated' | 'failed';
+  action: 'skipped' | 'installed' | 'updated' | 'removed' | 'failed';
   target: string;
   error?: string;
 }
@@ -148,6 +148,73 @@ export function deployClaudeHooks(port: number, quickWindowSec: number): ClaudeH
   } catch (e: any) {
     const error = String(e?.message || e);
     logger.warn('[Approver] Claude hooks 部署失败（下次启动重试）：%s', error);
+    return { ok: false, action: 'failed', target, error };
+  }
+}
+
+function isOurHook(hook: any): boolean {
+  if (typeof hook?.url !== 'string') return false;
+  return [PERM_PATH, STOP_PATH, STOP_FAILURE_PATH].some((p) => hook.url.includes(p));
+}
+
+/**
+ * 外部会话接入关闭时：从 ~/.claude/settings.json 里摘掉我们合并进去的 hooks
+ * （只删 url 指向本工作台的条目，用户其它 hooks 与字段原样保留；改前留 .bak-qihang）。
+ */
+export function removeClaudeHooks(): ClaudeHookDeployResult {
+  const target = claudeSettingsPath();
+  try {
+    let raw: string;
+    try {
+      raw = fs.readFileSync(target, 'utf8');
+    } catch (e: any) {
+      if (e?.code === 'ENOENT') return { ok: true, action: 'skipped', target };
+      throw e;
+    }
+    let settings: any;
+    try {
+      settings = JSON.parse(raw);
+    } catch (e: any) {
+      return { ok: false, action: 'failed', target, error: `settings.json 解析失败，放弃修改：${e?.message || e}` };
+    }
+    if (!settings || typeof settings !== 'object' || Array.isArray(settings)) {
+      return { ok: false, action: 'failed', target, error: 'settings.json 顶层不是对象，放弃修改' };
+    }
+    const hooks = settings.hooks;
+    if (!hooks || typeof hooks !== 'object') return { ok: true, action: 'skipped', target };
+    let changed = false;
+    for (const event of ['PermissionRequest', 'Stop', 'StopFailure']) {
+      const groups = hooks[event];
+      if (!Array.isArray(groups)) continue;
+      let eventChanged = false;
+      const nextGroups: any[] = [];
+      for (const group of groups) {
+        if (!Array.isArray(group?.hooks)) {
+          nextGroups.push(group);
+          continue;
+        }
+        const kept = group.hooks.filter((h: any) => {
+          if (isOurHook(h)) { eventChanged = true; return false; }
+          return true;
+        });
+        if (kept.length === 0 && eventChanged) continue;
+        nextGroups.push(kept.length === group.hooks.length ? group : { ...group, hooks: kept });
+      }
+      if (eventChanged) {
+        changed = true;
+        if (nextGroups.length === 0) delete hooks[event];
+        else hooks[event] = nextGroups;
+      }
+    }
+    if (!changed) return { ok: true, action: 'skipped', target };
+    try { fs.copyFileSync(target, `${target}.bak-qihang`); } catch { /* 备份失败不阻断 */ }
+    settings.hooks = hooks;
+    fs.writeFileSync(target, JSON.stringify(settings, null, 2) + '\n', 'utf8');
+    logger.info('[Approver] Claude hooks 已移除（外部会话接入关闭）：%s', target);
+    return { ok: true, action: 'removed', target };
+  } catch (e: any) {
+    const error = String(e?.message || e);
+    logger.warn('[Approver] 移除 Claude hooks 失败：%s', error);
     return { ok: false, action: 'failed', target, error };
   }
 }

@@ -645,6 +645,17 @@
           </label>
         </div>
 
+        <div class="form-row" style="gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px;">
+          <label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer;">
+            <input v-model="externalSessionHooksEnabled" type="checkbox"> 外部会话接入（Claude Code hooks / DSH / pi / OpenCode 插件）
+          </label>
+        </div>
+        <div class="text-muted" style="font-size:12px;margin-top:4px;line-height:1.6;">
+          默认关闭。关闭时不会往 <code>~/.claude/settings.json</code>、<code>~/.pi/agent/extensions/</code>、<code>~/.config/opencode/plugins/</code> 写入任何 hook/插件，之前自动部署的 Claude hooks / pi 扩展 / OpenCode 插件会被移除；
+          DSH 的 dsh-approver 插件由 DSH 自带、不由本应用部署，但外部 DSH 会话发来的审批/上报请求同样会被忽略。
+          你在终端 / Claude Code app / DSH / pi / opencode 里自己跑的会话不再把审批和完成通知发到飞书。飞书 <code>/开发</code>、桌面项目页派发、运行窗口等受管会话不受影响。
+        </div>
+
         <div class="form-row" style="gap:8px;flex-wrap:wrap;align-items:end;margin-top:10px;">
           <div class="form-group" style="flex:1;min-width:120px;">
             <label style="font-size:12px;">本地端口（外部会话 hook 指向它）</label>
@@ -686,6 +697,7 @@
             <template v-else-if="piGateStatus.action === 'failed'">
               <span style="color:var(--red);">● 部署失败</span>：{{ piGateStatus.error }}
             </template>
+            <template v-else-if="piGateStatus.action === 'removed'">○ 已移除（外部会话接入关闭）</template>
             <template v-else>○ 未检测（审批通道未启动或未运行）</template>
             <template v-if="piGateStatus.target"> ｜ 路径：<code>{{ piGateStatus.target }}</code></template>
           </div>
@@ -721,6 +733,7 @@
             <template v-else-if="openCodeGateStatus.action === 'failed'">
               <span style="color:var(--red);">● 部署失败</span>：{{ openCodeGateStatus.error }}
             </template>
+            <template v-else-if="openCodeGateStatus.action === 'removed'">○ 已移除（外部会话接入关闭）</template>
             <template v-else>○ 未检测（审批通道未启动或未运行）</template>
             <template v-if="openCodeGateStatus.target"> ｜ 路径：<code>{{ openCodeGateStatus.target }}</code></template>
           </div>
@@ -1247,6 +1260,7 @@ const frpcMsg = ref('');
 // 智能体审批与雷达通知
 const feishuChatId = ref('');
 const approverEnabled = ref(false);
+const externalSessionHooksEnabled = ref(false);
 const approverPort = ref('8790');
 const dshPath = ref('');
 const claudePath = ref('');
@@ -1872,6 +1886,7 @@ async function loadConfig() {
     feishuModel.value = cfg.feishuModel || '';
     feishuChatId.value = cfg.feishuChatId || '';
     approverEnabled.value = cfg.approverEnabled === '1';
+    externalSessionHooksEnabled.value = cfg.externalSessionHooksEnabled === '1';
     approverPort.value = cfg.approverPort || '8790';
     dshPath.value = cfg.dshPath || '';
     claudePath.value = cfg.claudePath || '';
@@ -1895,6 +1910,7 @@ async function saveApproverConfig() {
     await API.config.set({
       feishuChatId: feishuChatId.value.trim(),
       approverEnabled: approverEnabled.value ? '1' : '0',
+      externalSessionHooksEnabled: externalSessionHooksEnabled.value ? '1' : '0',
       approverPort: approverPort.value.trim() || '8790',
       dshPath: dshPath.value.trim(),
       claudePath: claudePath.value.trim(),
@@ -1940,6 +1956,7 @@ function actionLabel(action: string): string {
     case 'installed': return '本次安装';
     case 'updated': return '已更新到新版';
     case 'skipped': return '已是最新（跳过）';
+    case 'removed': return '移除（外部会话接入已关闭）';
     case 'failed': return '失败';
     default: return '未检测';
   }

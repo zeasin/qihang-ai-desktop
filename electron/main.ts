@@ -2171,6 +2171,8 @@ ipcMain.handle('approver:apply', async () => {
     } else {
       await approver.stop();
     }
+    // 开关变化即时同步磁盘上的 hooks/插件（关闭时即使审批通道没启动也移除旧部署）
+    approver.applyExternalHooksSetting();
     return { ok: true, ...approver.status() };
   } catch (e: any) {
     return { ok: false, error: e?.message || String(e), ...approver.status() };
@@ -2757,6 +2759,7 @@ ipcMain.handle('config:get', () => {
     emailImapMaxMessages: appConfig.getConfig('emailImapMaxMessages') || '20',
 
     approverEnabled: appConfig.getConfig('approverEnabled') || '0',
+    externalSessionHooksEnabled: appConfig.getConfig('externalSessionHooksEnabled') || '0',
     approverPort: appConfig.getConfig('approverPort') || '8790',
     dshPath: appConfig.getConfig('dshPath') || '',
     claudePath: appConfig.getConfig('claudePath') || '',
@@ -2966,6 +2969,8 @@ app.whenReady().then(async () => {
     logger.error('DB init error: %s', e);
   }
   startupElapsed('db loaded');
+  // 外部会话接入开关（默认关闭）：启动即同步磁盘上的 hooks/插件，关闭时移除之前自动部署的条目
+  try { approver.applyExternalHooksSetting(); } catch (e: any) { logger.warn('[Approver] 同步外部会话接入开关失败: %s', e?.message || e); }
   // Agent 偏好记忆：确保笔记库根目录有 Agent偏好.md（首次自动建模板；无笔记库则跳过）
   try { agentPrefs.ensurePrefsFile(); } catch (e: any) { logger.warn('[AgentPrefs] 初始化失败: %s', e?.message || e); }
   // 工单联动：工单承诺时间 → 一次性提醒（挂在 tickets.onSave 上，覆盖所有写入路径）

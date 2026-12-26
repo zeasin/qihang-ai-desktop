@@ -84,7 +84,7 @@ function injectEndpoint(source: string, port: number): string {
 
 export interface OpenCodeGateDeployResult {
   ok: boolean;
-  action: 'skipped' | 'installed' | 'updated' | 'failed';
+  action: 'skipped' | 'installed' | 'updated' | 'removed' | 'failed';
   target: string;
   error?: string;
 }
@@ -120,6 +120,23 @@ export function deployOpenCodeGate(port: number): OpenCodeGateDeployResult {
     // 部署失败不阻断启动：外部 opencode 会话暂时不通，下次启动重试
     const error = String(e?.message || e);
     logger.warn('[Approver] qihang-gate 插件部署失败（下次启动重试）：%s', error);
+    return { ok: false, action: 'failed', target, error };
+  }
+}
+
+/** 外部会话接入关闭时：移除工作台自动部署的 opencode 插件（只删我们托管的那份文件） */
+export function removeOpenCodeGate(): OpenCodeGateDeployResult {
+  const target = path.join(openCodeGateTargetDir(), OPENCODE_GATE_FILENAME);
+  try {
+    const existing = fs.readFileSync(target, 'utf8');
+    if (!existing.includes('qihang-gate')) return { ok: true, action: 'skipped', target };
+    fs.unlinkSync(target);
+    logger.info('[Approver] qihang-gate 插件已移除（外部会话接入关闭）：%s', target);
+    return { ok: true, action: 'removed', target };
+  } catch (e: any) {
+    if (e?.code === 'ENOENT') return { ok: true, action: 'skipped', target };
+    const error = String(e?.message || e);
+    logger.warn('[Approver] 移除 qihang-gate 插件失败：%s', error);
     return { ok: false, action: 'failed', target, error };
   }
 }

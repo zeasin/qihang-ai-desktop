@@ -66,7 +66,7 @@ function injectEnvOverrides(source: string, port: number): string {
 
 export interface PiGateDeployResult {
   ok: boolean;
-  action: 'skipped' | 'installed' | 'updated' | 'failed';
+  action: 'skipped' | 'installed' | 'updated' | 'removed' | 'failed';
   target: string;
   error?: string;
 }
@@ -102,6 +102,25 @@ export function deployPiGate(port: number): PiGateDeployResult {
     // 部署失败不阻断启动：外部 pi 会话暂时走不拦截，下次启动重试
     const error = String(e?.message || e);
     logger.warn('[Approver] pi-approver-gate 扩展部署失败（下次启动重试）：%s', error);
+    return { ok: false, action: 'failed', target, error };
+  }
+}
+
+/** 外部会话接入关闭时：移除工作台自动部署的 pi 扩展（只删我们托管的那份文件） */
+export function removePiGate(): PiGateDeployResult {
+  const target = path.join(piGateTargetDir(), PI_GATE_FILENAME);
+  try {
+    const existing = fs.readFileSync(target, 'utf8');
+    if (!existing.includes('pi-approver-gate') && !existing.includes('PI_APPROVER_URL')) {
+      return { ok: true, action: 'skipped', target };
+    }
+    fs.unlinkSync(target);
+    logger.info('[Approver] pi-approver-gate 扩展已移除（外部会话接入关闭）：%s', target);
+    return { ok: true, action: 'removed', target };
+  } catch (e: any) {
+    if (e?.code === 'ENOENT') return { ok: true, action: 'skipped', target };
+    const error = String(e?.message || e);
+    logger.warn('[Approver] 移除 pi-approver-gate 扩展失败：%s', error);
     return { ok: false, action: 'failed', target, error };
   }
 }
