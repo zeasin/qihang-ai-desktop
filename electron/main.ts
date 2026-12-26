@@ -90,10 +90,13 @@ import { syncCheckedDone, checkDigestTodo, checkDigestFollowup } from './service
 import { notify } from './services/notify';
 import { createTrayIcon, getWindowIcon } from './icon';
 
+// 统一用「进程启动以来的耗时」记启动日志：原先从模块加载完成后才开始计时，
+// 顶层 require/import 的耗时会漏掉，导致日志看起来很快、用户实际启动很慢。
 const START_UPTIME = process.uptime();
 function startupElapsed(label: string) {
-  logger.info('[Startup] ' + label + ': +' + Math.round((process.uptime() - START_UPTIME) * 1000) + 'ms');
+  logger.info('[Startup] ' + label + ': +' + Math.round(process.uptime() * 1000) + 'ms');
 }
+logger.info('[Startup] main module loaded: +%dms', Math.round(START_UPTIME * 1000));
 
 let mainWindow: Electron.BrowserWindow | null = null;
 let tray: Electron.Tray | null = null;
@@ -235,7 +238,7 @@ function showWindow() {
 
 function createWindow() {
   windowReadyPromise = new Promise<void>((resolve) => { resolveWindowReady = resolve; });
-  mainWindow = new BrowserWindow({
+  const win = new BrowserWindow({
     width: 1400,
     height: 900,
     minWidth: 1000,
@@ -253,8 +256,96 @@ function createWindow() {
     backgroundColor: '#f8fafc',
     show: false,
   });
-
+  mainWindow = win;
+  const wc = win.webContents;
   const isDev = process.argv.includes('--dev');
+  let shown = false;
+  let painted = false;
+
+  const showNow = (reason: string) => {
+    if (shown || win.isDestroyed()) return;
+    shown = true;
+    logger.info('[Startup] window shown (%s): +%dms', reason, Math.round(process.uptime() * 1000));
+    win.show();
+    resolveWindowReady?.();
+    resolveWindowReady = null;
+  };
+
+  // 渲染层故障观测与自愈：白屏的根因几乎都在这里（渲染进程崩溃 / chunk 加载失败）。
+  // 这些事件不进 console，必须显式监听，否则日志里永远看不到白屏原因。
+  // 注意：所有监听器必须在 loadFile/loadURL 之前注册，避免首帧事件先于监听器到达。
+  win.once('ready-to-show', () => {
+    painted = true;
+    startupElapsed('window ready-to-show');
+    showNow('ready-to-show');
+  });
+  wc.once('dom-ready', () => startupElapsed('renderer dom-ready'));
+  wc.once('did-finish-load', () => {
+    painted = true;
+    startupElapsed('renderer did-finish-load');
+    // 极少数情况下 ready-to-show 不触发；页面加载完成即显示，避免窗口一直隐藏/白屏
+    if (!shown) showNow('did-finish-load');
+  });
+  wc.once('did-start-loading', () => startupElapsed('renderer did-start-loading'));
+  wc.on('render-process-gone', (_e, details) => {
+    logger.error('[Renderer] render-process-gone: reason=%s exitCode=%s', details.reason, details.exitCode);
+    // 崩溃后白屏不会自愈，自动重载恢复（killed/clean-exit 除外）
+    if (details.reason !== 'killed' && details.reason !== 'clean-exit' && !win.isDestroyed()) {
+      win.webContents.reload();
+    }
+  });
+  wc.on('unresponsive', () => {
+    logger.error('[Renderer] 页面无响应（可能卡死）');
+  });
+  wc.on('responsive', () => {
+    logger.info('[Renderer] 页面恢复响应');
+  });
+  let failRetries = 0;
+  wc.on('did-fail-load', (_e, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    logger.error('[Renderer] did-fail-load: %s %s (%s, mainFrame=%s)', errorCode, errorDescription, validatedURL, isMainFrame);
+    // 主框架加载失败（资源短暂不可读/缓存问题）时自动重试，最多 2 次
+    if (isMainFrame !== false && failRetries < 2 && !win.isDestroyed()) {
+      failRetries++;
+      setTimeout(() => {
+        if (!win.isDestroyed()) win.webContents.reload();
+      }, 800 * failRetries);
+    }
+  });
+  wc.on('console-message', (details: any) => {
+    // Electron 新版为单参数 details（level 为字符串）；只记 error 级（动态 import 失败、未捕获异常），避免刷屏
+    const level = details?.level;
+    if (level === 'error' || level === 3) logger.error('[Renderer console] %s', details?.message);
+  });
+  // 超时兜底：ready-to-show 偶发不触发时，窗口不能永远藏着；先显示出来，再给一次自愈重载。
+  const fallbackMs = isDev ? 8000 : 3000;
+  const showFallbackTimer = setTimeout(() => {
+    if (shown || win.isDestroyed()) return;
+    logger.warn('[Startup] ready-to-show 超时（%dms），强制显示窗口（loading=%s）', fallbackMs, wc.isLoading());
+    showNow('fallback-timeout');
+  }, fallbackMs);
+  let reloadedSlow = false;
+  const slowTimer = setTimeout(() => {
+    if (painted || win.isDestroyed() || reloadedSlow) return;
+    reloadedSlow = true;
+    logger.error('[Startup] 窗口 %dms 仍未首帧（loading=%s），触发一次重载自愈', fallbackMs + 5000, wc.isLoading());
+    try { wc.reload(); } catch { /* 忽略 */ }
+  }, fallbackMs + 5000);
+
+  // 无边框窗口：把最大化状态推给前端标题栏按钮（切换 □ / ❐ 图标）
+  win.on('maximize', () => win.webContents.send('win:maximized', true));
+  win.on('unmaximize', () => win.webContents.send('win:maximized', false));
+  win.on('close', (event) => {
+    if (!(app as any).isQuitting) {
+      event.preventDefault();
+      win.hide();
+    }
+  });
+  win.on('closed', () => {
+    clearTimeout(showFallbackTimer);
+    clearTimeout(slowTimer);
+    mainWindow = null;
+  });
+
   if (isDev) {
     // dev 资源来自 vite 预构建产物（带 immutable 强缓存），用户资料目录里的磁盘缓存
     // 条目一旦损坏就会 ERR_CACHE_READ_FAILURE → 动态 import 失败 → 路由起不来 → 整个窗口白屏。
@@ -263,52 +354,16 @@ function createWindow() {
       .clearCache()
       .catch((e) => logger.warn('[Startup] clearCache failed: %s', e?.message || e))
       .finally(() => {
-        mainWindow!.loadURL('http://localhost:15174');
-        mainWindow!.webContents.once('did-finish-load', () => {
-          mainWindow!.webContents.openDevTools({ mode: 'detach' });
+        if (win.isDestroyed()) return;
+        win.loadURL('http://localhost:15174');
+        wc.once('did-finish-load', () => {
+          if (!win.isDestroyed()) wc.openDevTools({ mode: 'detach' });
         });
       });
   } else {
     // dist-electron/electron -> 项目根目录 dist/，需要向上两级
-    mainWindow!.loadFile(path.join(__dirname, '../../dist/index.html'));
+    win.loadFile(path.join(__dirname, '../../dist/index.html'));
   }
-
-  mainWindow!.once('ready-to-show', () => {
-    startupElapsed('window ready-to-show');
-    mainWindow!.show();
-    resolveWindowReady?.();
-    resolveWindowReady = null;
-  });
-  // 渲染层故障观测与自愈：白屏的根因几乎都在这里（渲染进程崩溃 / chunk 加载失败）。
-  // 这些事件不进 console，必须显式监听，否则日志里永远看不到白屏原因。
-  mainWindow!.webContents.on('render-process-gone', (_e, details) => {
-    logger.error('[Renderer] render-process-gone: reason=%s exitCode=%s', details.reason, details.exitCode);
-    // 崩溃后白屏不会自愈，自动重载恢复（killed/clean-exit 除外）
-    if (details.reason !== 'killed' && details.reason !== 'clean-exit' && mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.reload();
-    }
-  });
-  mainWindow!.webContents.on('unresponsive', () => {
-    logger.error('[Renderer] 页面无响应（可能卡死）');
-  });
-  mainWindow!.webContents.on('did-fail-load', (_e, errorCode, errorDescription, validatedURL) => {
-    logger.error('[Renderer] did-fail-load: %s %s (%s)', errorCode, errorDescription, validatedURL);
-  });
-  mainWindow!.webContents.on('console-message', (details: any) => {
-    // Electron 新版为单参数 details（level 为字符串）；只记 error 级（动态 import 失败、未捕获异常），避免刷屏
-    const level = details?.level;
-    if (level === 'error' || level === 3) logger.error('[Renderer console] %s', details?.message);
-  });
-  // 无边框窗口：把最大化状态推给前端标题栏按钮（切换 □ / ❐ 图标）
-  mainWindow.on('maximize', () => mainWindow?.webContents.send('win:maximized', true));
-  mainWindow.on('unmaximize', () => mainWindow?.webContents.send('win:maximized', false));
-  mainWindow!.on('close', (event) => {
-    if (!(app as any).isQuitting) {
-      event.preventDefault();
-      mainWindow!.hide();
-    }
-  });
-  mainWindow.on('closed', () => { mainWindow = null; });
 }
 
 /** 非关键后台服务等窗口可显示后再启动，避免 SDK 冷加载拖慢首屏。 */

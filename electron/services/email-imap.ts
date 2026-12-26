@@ -16,8 +16,7 @@
  *  - 只输出「时间 / 发件人 / 主题 / 正文摘要（截断 300 字）/ 附件名」，正文喂给 AI 前做凭据脱敏；
  *  - 失败只返回错误信息，不抛异常，不阻塞简报生成。
  */
-import { ImapFlow } from 'imapflow';
-import { simpleParser } from 'mailparser';
+import type { ImapFlow as ImapFlowClient } from 'imapflow';
 import * as appConfig from './app-config';
 import logger from './logger';
 import { redactInline } from './sensitive-text';
@@ -55,7 +54,25 @@ export function readEmailImapConfig(): EmailImapConfig {
   };
 }
 
-function makeClient(cfg: EmailImapConfig): ImapFlow {
+type ImapDeps = {
+  ImapFlow: typeof import('imapflow').ImapFlow;
+  simpleParser: typeof import('mailparser').simpleParser;
+};
+
+// imapflow / mailparser 依赖链较重（冷启动 require 可达数秒），只在真正拉取/测试邮箱时按需加载，
+// 避免拖慢主进程启动。
+let depsPromise: Promise<ImapDeps> | null = null;
+function loadDeps(): Promise<ImapDeps> {
+  if (!depsPromise) {
+    depsPromise = Promise.all([import('imapflow'), import('mailparser')])
+      .then(([imap, mail]) => ({ ImapFlow: imap.ImapFlow, simpleParser: mail.simpleParser }))
+      .catch((e) => { depsPromise = null; throw e; });
+  }
+  return depsPromise;
+}
+
+function makeClient(deps: ImapDeps, cfg: EmailImapConfig): ImapFlowClient {
+  const ImapFlow = deps.ImapFlow;
   return new ImapFlow({
     host: cfg.host,
     port: cfg.port,
@@ -114,12 +131,12 @@ function formatAddress(a: any): string {
 }
 
 /** 解析单封邮件为收件箱消息；失败时用信封兜底 */
-async function parseMessage(msg: any, cfg: EmailImapConfig, start: number, end: number): Promise<InboxMessage | null> {
+async function parseMessage(deps: ImapDeps, msg: any, cfg: EmailImapConfig, start: number, end: number): Promise<InboxMessage | null> {
   const env: any = msg.envelope || {};
   const internalDate = msg.internalDate ? new Date(msg.internalDate) : null;
   let parsed: any = null;
   if (msg.source) {
-    try { parsed = await simpleParser(msg.source); } catch { parsed = null; }
+    try { parsed = await deps.simpleParser(msg.source); } catch { parsed = null; }
   }
   const dateObj: Date | null = (parsed?.date instanceof Date && !isNaN(parsed.date.getTime()))
     ? parsed.date
@@ -172,8 +189,10 @@ export async function fetchEmailsInRange(
   if (!cfg.host || !cfg.user || !cfg.pass) return { ok: false, error: '未配置邮箱 IMAP', messages: [] };
   if (!cfg.enabled) return { ok: false, error: '邮箱 IMAP 已停用', messages: [] };
   const limit = Math.min(100, Math.max(1, Math.round(Number(opts.limit) || cfg.maxMessages)));
-  const client = makeClient(cfg);
+  let client: ImapFlowClient | null = null;
   try {
+    const deps = await loadDeps();
+    client = makeClient(deps, cfg);
     await client.connect();
     const lock = await client.getMailboxLock(cfg.folder, { readOnly: true });
     const out: InboxMessage[] = [];
@@ -188,7 +207,7 @@ export async function fetchEmailsInRange(
       const picked = uids.slice(-limit);
       for await (const msg of client.fetch(picked, { uid: true, envelope: true, source: { maxLength: 256 * 1024 }, internalDate: true }, { uid: true })) {
         try {
-          const m = await parseMessage(msg, cfg, start, end);
+          const m = await parseMessage(deps, msg, cfg, start, end);
           if (m) out.push(m);
         } catch (e: any) {
           logger.warn('[EmailImap] 解析邮件失败（uid=%s）: %s', msg?.uid, e?.message || e);
@@ -204,7 +223,9 @@ export async function fetchEmailsInRange(
     logger.warn('[EmailImap] 拉取邮件失败: %s', err);
     return { ok: false, error: err, messages: [] };
   } finally {
-    try { await client.logout(); } catch { try { client.close(); } catch { /* 忽略 */ } }
+    if (client) {
+      try { await client.logout(); } catch { try { client.close(); } catch { /* 忽略 */ } }
+    }
   }
 }
 
@@ -223,8 +244,10 @@ export async function testEmailImap(override: Partial<EmailImapConfig> = {}): Pr
     folder: String(override.folder ?? base.folder ?? 'INBOX').trim() || 'INBOX',
   };
   if (!cfg.host || !cfg.user || !cfg.pass) return { ok: false, error: '请填写 IMAP 服务器、邮箱账号和授权码/密码' };
-  const client = makeClient(cfg);
+  let client: ImapFlowClient | null = null;
   try {
+    const deps = await loadDeps();
+    client = makeClient(deps, cfg);
     await client.connect();
     const lock = await client.getMailboxLock(cfg.folder, { readOnly: true });
     try {
@@ -236,6 +259,8 @@ export async function testEmailImap(override: Partial<EmailImapConfig> = {}): Pr
   } catch (e: any) {
     return { ok: false, error: friendlyError(e) };
   } finally {
-    try { await client.logout(); } catch { try { client.close(); } catch { /* 忽略 */ } }
+    if (client) {
+      try { await client.logout(); } catch { try { client.close(); } catch { /* 忽略 */ } }
+    }
   }
 }
