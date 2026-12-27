@@ -2,62 +2,18 @@
   <div class="page items-page" @click="closeStatusMenu">
     <header class="page-head">
       <div>
-        <h1 class="page-title">事项</h1>
-        <p class="page-sub">待办与工单同表存储、分开显示：要动手的是待办，要跟进的是工单，到点的都会提醒你；智能体的权限审批也在这里处理。</p>
+        <h1 class="page-title">工单与审批</h1>
+        <p class="page-sub">工单独立成表，流转状态、处理人与提醒属性都在工单表单里设置；智能体权限审批也在这里处理。待办已移到「待办清单」（笔记库 Markdown 复选框），可一键转为工单。</p>
       </div>
       <div class="page-actions">
-        <button class="btn btn-sm btn-secondary" title="独立待办页：本地待办 + 笔记库提炼的待办 / 循环待办" @click="router.push('/todos')"><AppIcon name="check-square" :size="13" />待办清单</button>
-        <button class="btn btn-sm btn-secondary" @click="showDone = !showDone">{{ showDone ? '隐藏已完成' : '显示已完成' }}</button>
         <button class="btn btn-sm btn-secondary" title="智能体权限审批：待审批请求与最近已处理" @click="scrollToApprovals">
           <AppIcon name="key" :size="13" />审批
           <span v-if="approvalsPending.length" class="apr-btn-badge">{{ approvalsPending.length }}</span>
         </button>
         <button class="btn btn-sm btn-secondary" title="工单设置（类型/来源/状态枚举与自定义字段）" @click="showTicketSettings = true"><AppIcon name="settings" :size="13" />工单设置</button>
         <button class="btn btn-sm btn-secondary" title="新建工单；类型选「需求」即为原始需求（可在工单里 AI 整理并拆成工单）" @click="openTicketCreate"><AppIcon name="clipboard-list" :size="13" />新建工单</button>
-        <button class="btn btn-primary btn-sm" @click="createReminder()"><AppIcon name="bell" :size="13" />新建提醒</button>
       </div>
     </header>
-
-    <!-- ========== 快速添加待办 ========== -->
-    <div class="quick-add panel">
-      <AppIcon name="plus" :size="14" />
-      <input
-        v-model="newTodoTitle"
-        class="quick-input"
-        type="text"
-        placeholder="添加待办，回车确认（会同步写入笔记）"
-        @keyup.enter="addTodo"
-      >
-      <input v-model="newTodoDate" class="quick-date" type="date" title="截止日期（可选）">
-      <button class="btn btn-primary btn-sm" :disabled="!newTodoTitle.trim()" @click="addTodo">添加</button>
-    </div>
-
-    <!-- ========== 待办 ========== -->
-    <div class="sec-label"><AppIcon name="check-square" :size="13" />待办<em>{{ visibleTodos.length }} 项</em></div>
-    <div class="tl-grid" v-if="visibleTodos.length">
-        <!-- 待办卡 -->
-        <div
-          v-for="t in visibleTodos" :key="'todo-' + t.id"
-          class="item-card todo-card"
-          :class="{ done: t.status === 'done', overdue: isTodoOverdue(t) }"
-        >
-          <div class="item-head">
-            <button class="todo-box" :title="t.status === 'done' ? '标记为未完成' : '标记完成'" @click="toggleTodo(t)">
-              <AppIcon v-if="t.status === 'done'" name="check" :size="11" />
-            </button>
-            <span class="prio" :class="t.priority"></span>
-            <span class="item-title">{{ t.title }}</span>
-            <button class="row-del" title="删除待办" @click="removeTodo(t)"><AppIcon name="trash-2" :size="13" /></button>
-          </div>
-          <div class="item-foot">
-            <span class="kind-tag">待办</span>
-            <span class="todo-dt" :class="{ warm: isTodoOverdue(t) }">
-              <AppIcon v-if="todoDue(t)" name="calendar" :size="11" />{{ todoDue(t) || '无截止日期' }}
-            </span>
-          </div>
-        </div>
-    </div>
-    <div v-else class="empty-row">没有待办，用上方输入框添加</div>
 
     <!-- ========== 工单 ========== -->
     <div id="items-tickets" ref="ticketsEl" class="sec-label"><AppIcon name="clipboard-list" :size="13" />工单<em>{{ openTicketCount }} 件未关闭 · {{ ticketHistoryCount }} 件历史</em>
@@ -96,24 +52,6 @@
             <span class="kind-tag kind-tag-dim" v-if="t.来源">{{ t.来源 }}</span>
             <span class="kind-tag kind-tag-dim" v-if="t.项目"><AppIcon name="folder" :size="10" />{{ t.项目 }}</span>
             <span class="kind-tag kind-tag-dim" v-if="t.处理人"><AppIcon name="user" :size="10" />{{ t.处理人 }}</span>
-            <button
-              v-if="linkedCount(t.id)"
-              class="kind-tag kind-tag-dim link-btn"
-              title="查看关联待办"
-              @click.stop="toggleExpand(t.id)"
-            ><AppIcon name="link" :size="10" />{{ linkedCount(t.id) }}</button>
-          </div>
-          <!-- 关联待办（点 🔗 展开） -->
-          <div class="card-todos" v-if="linkedCount(t.id) && expandedTodos.has(t.id)">
-            <div class="card-todo" v-for="td in linkedTodos" :key="'ct-' + td.id">
-              <button
-                class="mini-box"
-                :class="{ done: td.status === 'done' }"
-                :title="td.status === 'done' ? '恢复待办' : '标记完成'"
-                @click.stop="flipLinkedTodo(ticketRef(t.id), td)"
-              ><AppIcon v-if="td.status === 'done'" name="check" :size="10" /></button>
-              <span :class="{ through: td.status === 'done' }">{{ td.title }}</span>
-            </div>
           </div>
           <div class="item-desc" v-if="t.内容 || t.备注">{{ truncate(t.内容 || t.备注, 90) }}</div>
           <div class="item-foot">
@@ -121,49 +59,15 @@
             <span class="todo-dt" :class="{ warm: isDueSoon(t) }">
               <AppIcon v-if="promiseOf(t)" name="clock" :size="11" />{{ promiseOf(t) ? fmtPromise(t) : '无承诺时间' }}
             </span>
+            <span v-if="!isClosed(t['状态']) && reminderIsActive(reminderOf(t))" class="rem-badge" :title="'提醒：' + reminderSummaryText(reminderOf(t))">
+              <AppIcon name="bell" :size="10" />{{ reminderSummaryText(reminderOf(t)) }}
+            </span>
           </div>
         </div>
     </div>
     <div v-else class="empty-row">没有匹配的工单</div>
 
-    <!-- ========== 定时提醒 ========== -->
-    <div id="items-reminders" ref="remindersEl" class="sec-label"><AppIcon name="bell" :size="13" />定时提醒<em>已启用 {{ enabledCount }} / {{ reminders.length }} 条</em></div>
-    <section class="reminder-grid-wrap">
-      <div v-if="reminders.length === 0" class="panel empty-panel">
-        <AppIcon name="bell" :size="26" />
-        <p>还没有提醒。新建一条，到点会通过系统通知和飞书提醒你。</p>
-      </div>
-      <div v-else class="reminder-grid">
-        <div
-          v-for="reminder in reminders"
-          :key="reminder.id"
-          class="panel reminder-card"
-          :class="{ disabled: !reminder.enabled }"
-          @click="editReminder(reminder)"
-        >
-          <div class="reminder-header">
-            <span class="reminder-name">{{ reminder.name }}</span>
-            <div
-              class="reminder-toggle"
-              :class="{ on: reminder.enabled }"
-              title="启用 / 停用"
-              @click.stop="toggleReminder(reminder)"
-            ></div>
-          </div>
-          <div class="reminder-message">{{ reminder.message || '（无备注）' }}</div>
-          <div class="reminder-schedule">
-            <AppIcon name="clock" :size="12" />{{ getScheduleText(reminder) }}
-          </div>
-          <div class="reminder-ops">
-            <button class="btn btn-secondary btn-xs test-btn" @click.stop="testReminder(reminder)">测试触发</button>
-            <span v-if="reminder.notify_feishu" class="badge badge-blue reminder-feishu" title="到点后推送飞书">飞书</span>
-            <button class="row-del" title="删除提醒" @click.stop="openDeleteModal(reminder.id)"><AppIcon name="trash-2" :size="13" /></button>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- ========== 审批（智能体敏感权限请求；并入事项页，不单独占侧栏菜单） ========== -->
+    <!-- ========== 审批（智能体敏感权限请求；并入工单与审批页，不单独占侧栏菜单） ========== -->
     <div ref="approvalsEl" id="items-approvals" class="sec-label">
       <AppIcon name="key" :size="13" />审批
       <em>{{ approvalsOn ? (approvalsPending.length ? '待审批 ' + approvalsPending.length + ' 个' : '暂无待审批') : '审批通道未开启' }}</em>
@@ -221,104 +125,6 @@
         </template>
       </template>
     </section>
-
-    <!-- 提醒编辑模态框 -->
-    <div v-if="showReminderModal" class="modal-overlay" @click="showReminderModal = false">
-      <div class="modal-box" @click.stop>
-        <div class="modal-header">
-          <h3>{{ isEditingReminder ? '编辑提醒' : '新建提醒' }}</h3>
-          <button class="icon-btn" @click="showReminderModal = false"><AppIcon name="x" :size="14" /></button>
-        </div>
-        <div class="modal-body">
-          <div class="form-group">
-            <label>提醒名称 *</label>
-            <input type="text" class="form-control" v-model="editingReminder.name" placeholder="例如：下班日报提醒">
-          </div>
-          <div class="form-group">
-            <label>提醒消息</label>
-            <textarea class="form-control" v-model="editingReminder.message" rows="3" placeholder="提醒内容（可选）"></textarea>
-          </div>
-          <div class="form-group">
-            <label>提醒类型 *</label>
-            <select class="form-control" v-model="editingReminder.type">
-              <option value="daily">每天 - 每天定时提醒</option>
-              <option value="once">一次 - 指定日期提醒</option>
-              <option value="weekly">每周 - 每周特定星期几提醒</option>
-              <option value="monthly">每月 - 每月特定几号提醒</option>
-              <option value="quarterly">每季度 - 1/4/7/10 月的特定几号提醒</option>
-              <option value="yearly">每年 - 每年特定日期提醒</option>
-            </select>
-          </div>
-          <div class="form-row">
-            <div class="form-group">
-              <label>提醒时间 *</label>
-              <input type="time" class="form-control" v-model="editingReminder.time" value="09:00">
-            </div>
-            <div class="form-group" v-if="editingReminder.type === 'weekly'">
-              <label>星期几</label>
-              <select class="form-control" v-model.number="editingReminder.day_of_week">
-                <option :value="1">周一</option>
-                <option :value="2">周二</option>
-                <option :value="3">周三</option>
-                <option :value="4">周四</option>
-                <option :value="5">周五</option>
-                <option :value="6">周六</option>
-                <option :value="7">周日</option>
-              </select>
-            </div>
-            <div class="form-group" v-if="editingReminder.type === 'once'">
-              <label>日期</label>
-              <input type="date" class="form-control" v-model="editingReminder.date">
-            </div>
-            <div class="form-group" v-if="editingReminder.type === 'yearly'">
-              <label>几月</label>
-              <select class="form-control" v-model.number="yearlyMonth">
-                <option v-for="m in 12" :key="m" :value="m">{{ m }} 月</option>
-              </select>
-            </div>
-            <div class="form-group" v-if="editingReminder.type === 'monthly' || editingReminder.type === 'quarterly' || editingReminder.type === 'yearly'">
-              <label>几号</label>
-              <input type="number" class="form-control" v-model.number="editingReminder.day_of_month" min="1" max="31" placeholder="1-31">
-            </div>
-          </div>
-          <p class="reminder-preview" v-if="editingReminder.type === 'quarterly' && quarterlyDates">
-            将于每年 {{ quarterlyDates }} {{ editingReminder.time || '09:00' }} 提醒
-          </p>
-          <p class="reminder-preview" v-if="editingReminder.type === 'yearly' && yearlyDate">
-            将于每年 {{ yearlyDate }} {{ editingReminder.time || '09:00' }} 提醒
-          </p>
-          <div class="reminder-notify">
-            <label class="reminder-check">
-              <input type="checkbox" v-model="editingReminder.notify_feishu">
-              到点后推送飞书
-            </label>
-            <span v-if="editingReminder.notify_feishu && !feishuReady" class="reminder-check-note">尚未配置飞书机器人 Webhook，勾选后也不会推送，请先到「设置」里配置</span>
-          </div>
-        </div>
-        <div class="modal-footer">
-          <button class="btn btn-secondary" @click="showReminderModal = false">取消</button>
-          <button class="btn btn-danger" v-if="isEditingReminder" @click="openDeleteModal(editingReminder.id)">删除</button>
-          <button class="btn btn-primary" @click="saveReminder">保存</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- 删除确认模态框 -->
-    <div v-if="showDeleteModal" class="modal-overlay" @click="showDeleteModal = false">
-      <div class="modal-box" style="width:400px;" @click.stop>
-        <div class="modal-header">
-          <h3>确认删除</h3>
-          <button class="icon-btn" @click="showDeleteModal = false"><AppIcon name="x" :size="14" /></button>
-        </div>
-        <div class="modal-body">
-          <p class="del-tip">确定要删除吗？此操作不可撤销。</p>
-        </div>
-        <div class="modal-footer">
-          <button class="btn btn-secondary" @click="showDeleteModal = false">取消</button>
-          <button class="btn btn-danger" @click="confirmDelete">删除</button>
-        </div>
-      </div>
-    </div>
 
     <!-- 工单表单弹窗 -->
     <TicketFormModal
@@ -389,26 +195,22 @@
 
 <script setup lang="ts">
 /**
- * 事项页（ItemsView）：待办 + 工单 + 定时提醒三合一。
- *
- * 布局（2026-11-21）：时间线日期分组移除，页面平铺「待办」「工单」两个区块——
- * 待办=类型'待办'的工单（复选框卡），工单=其余类型（状态徽章卡），工单支持按项目筛选；
- * 逾期信息不再靠分组表达，改为卡片上的红色逾期标记。定时提醒保持卡片网格收在页尾。
+ * 工单与审批页（ItemsView）：工单（tickets 表）+ 审批二合一。
+ * 待办已移到独立「待办清单」页（/todos，笔记库 md 复选框），本页不再展示待办。
  */
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import AppIcon from '@/components/AppIcon.vue';
 import TicketFormModal from '@/components/TicketFormModal.vue';
 import TicketSettingsModal from '@/components/TicketSettingsModal.vue';
-import { useTickets, isClosed, promiseOf, promiseDateOf, todayStr } from '@/composables/useTickets';
+import { useTickets, isClosed, promiseOf, promiseDateOf, todayStr, ticketReminderOf, reminderSummaryText, reminderIsActive, type TicketReminder } from '@/composables/useTickets';
 
 const API = window.electronAPI;
 const router = useRouter();
 const route = useRoute();
-const remindersEl = ref<HTMLElement | null>(null);
 const ticketsEl = ref<HTMLElement | null>(null);
 
-// ========== 审批（并入事项页；审批通道默认关闭时只给引导） ==========
+// ========== 审批（并入工单与审批页；审批通道默认关闭时只给引导） ==========
 const approvalsEl = ref<HTMLElement | null>(null);
 const approvalsOn = ref(false);
 const approvalsLoading = ref(false);
@@ -473,78 +275,12 @@ function onApprovalEvent(e: any) {
   approvalsDebounce = window.setTimeout(() => { approvalsDebounce = undefined; void loadApprovals(true); }, 300);
 }
 
-// ========== 待办 ==========
-interface Todo {
-  id: number;
-  title: string;
-  status: string;
-  priority: string;
-  due_date?: string;
-  scheduled_start?: string;
-}
-const todos = ref<Todo[]>([]);
-const newTodoTitle = ref('');
-const newTodoDate = ref('');
-const showDone = ref(false);
-const today = todayStr();
-
-function todoDue(t: Todo): string {
-  return (t.due_date || (t.scheduled_start || '').slice(0, 10) || '').trim();
-}
-
-async function loadTodos() {
-  // 2026-11-21 待办并入工单：待办 = 类型'待办'的 tickets，映射回待办形状（status: done/pending）
-  try {
-    const rows = await API.ticket.data.list();
-    todos.value = (rows || [])
-      .filter((t: any) => t['类型'] === '待办')
-      .map((t: any) => ({
-        id: t.id,
-        title: t['标题'] || '',
-        status: isClosed(t['状态']) ? 'done' : 'pending',
-        priority: 'mid',
-        scheduled_start: t['承诺时间'] || '',
-        description: t['内容'] || '',
-        created_at: t.created_at,
-      }));
-  } catch { todos.value = []; }
-}
-
-async function addTodo() {
-  const title = newTodoTitle.value.trim();
-  if (!title) return;
-  try {
-    await API.ticket.data.create({
-      '标题': title,
-      '类型': '待办',
-      '状态': '待处理',
-      '承诺时间': newTodoDate.value ? newTodoDate.value + ' 09:00' : '',
-    });
-    newTodoTitle.value = '';
-    newTodoDate.value = '';
-    await loadTodos();
-  } catch (e: any) { alert('添加失败: ' + (e?.message || e)); }
-}
-
-async function toggleTodo(t: Todo) {
-  const done = t.status === 'done';
-  const nextStatus = done ? '待处理' : '已完成';
-  try {
-    await API.ticket.data.update(t.id, { '状态': nextStatus });
-    t.status = done ? 'pending' : 'done';
-  } catch {}
-}
-
-async function removeTodo(t: Todo) {
-  if (!confirm('删除待办「' + t.title + '」？（待办本身也是一条工单）')) return;
-  try {
-    await API.ticket.data.remove(t.id);
-    await loadTodos();
-  } catch {}
-}
-
 // ========== 工单（数据在 useTickets 单例里） ==========
-const { tickets, init: initTickets, remove: removeTicketById, setStatus, statusOptions, projectOptions, handlers, loadHandlers, linkedCountsMap, linkedTodos, loadLinkedTodos, toggleTodo: toggleLinkedTodo } = useTickets();
+const { tickets, init: initTickets, reload: reloadTickets, remove: removeTicketById, setStatus, statusOptions, projectOptions, handlers, loadHandlers } = useTickets();
+const today = todayStr();
+function reminderOf(t: any): TicketReminder {
+  return ticketReminderOf(t);
+}
 
 
 const showTicketModal = ref(false);
@@ -554,11 +290,11 @@ const editingTicketInitial = ref<Record<string, any> | null>(null);
 
 const openTicketCount = computed(() => tickets.value.filter(t => ticketPoolPred(t)).length);
 /** 历史工单（已完成/已关闭）：默认就在列表里，不再被「显示已完成」藏起来 */
-const ticketHistoryCount = computed(() => tickets.value.filter(t => String(t['类型'] || '') !== '待办' && matchProject(t) && isClosed(t['状态'])).length);
+const ticketHistoryCount = computed(() => tickets.value.filter(t => matchProject(t) && isClosed(t['状态'])).length);
 /** 工单状态范围：默认全部（历史看得见）；可切只看未关闭 / 只看历史 */
 const ticketScope = ref<'all' | 'open' | 'done'>('all');
 
-// ========== 项目筛选（只作用于工单卡；待办不受影响） ==========
+// ========== 项目筛选（只作用于工单卡） ==========
 /** '' = 全部项目；'__none__' = 未指定项目 */
 const projectFilter = ref('');
 function matchProject(t: any): boolean {
@@ -566,9 +302,9 @@ function matchProject(t: any): boolean {
   const p = String(t['项目'] || '').trim();
   return projectFilter.value === '__none__' ? !p : p === projectFilter.value;
 }
-/** 未关闭的非待办工单（含项目筛选，头部统计与时间线共用同一口径） */
+/** 未关闭工单（含项目筛选，头部统计与时间线共用同一口径） */
 function ticketPoolPred(t: any): boolean {
-  return String(t['类型'] || '') !== '待办' && !isClosed(t['状态']) && matchProject(t);
+  return !isClosed(t['状态']) && matchProject(t);
 }
 
 function openTicketCreate(): void {
@@ -582,11 +318,6 @@ function openTicketEdit(t: any): void {
   showTicketModal.value = true;
 }
 function removeTicket(t: any): void { void removeTicketById(t); }
-
-/** 工单关联的待办数（卡片上显示 🔗 N） */
-function linkedCount(id: number): number {
-  return Number(linkedCountsMap.value[String(id)] || 0);
-}
 
 // ========== 状态快捷切换 ==========
 const statusMenu = ref<{ open: boolean; ticket: any; x: number; y: number }>({ open: false, ticket: null, x: 0, y: 0 });
@@ -672,19 +403,6 @@ async function confirmHandlerPick(): Promise<void> {
   await setStatus(t, status, { handler: name || undefined, result: res || undefined });
 }
 
-/** 卡片上的关联待办（点 🔗 展开勾选） */
-const expandedTodos = ref<Set<number>>(new Set());
-function toggleExpand(id: number): void {
-  const s = new Set(expandedTodos.value);
-  if (s.has(id)) s.delete(id); else s.add(id);
-  expandedTodos.value = s;
-  if (s.has(id)) void loadLinkedTodos({ id } as any);
-}
-/** 模板里给 expand 用的对象包装（避免每行拼对象） */
-function ticketRef(id: number): any { return { id }; }
-async function flipLinkedTodo(t: any, td: any): Promise<void> {
-  await toggleLinkedTodo(t, td.id, td.status !== 'done');
-}
 function onKeydown(e: KeyboardEvent): void {
   if (e.key === 'Escape') { closeStatusMenu(); closeHandlerPick(); }
 }
@@ -711,18 +429,10 @@ function truncate(s: any, n: number): string {
   return v.length > n ? v.slice(0, n) + '…' : v;
 }
 
-// ========== 待办 / 工单 平铺列表（2026-11-21：时间线日期分组移除） ==========
-const openTodos = computed(() => todos.value.filter(t => t.status !== 'done'));
-
-/** 待办列表：未完成在前、已完成在后（显示已完成时划线可见） */
-const visibleTodos = computed<Todo[]>(() => {
-  const pool = showDone.value ? todos.value : openTodos.value;
-  return [...pool.filter(t => t.status !== 'done'), ...pool.filter(t => t.status === 'done')];
-});
-
-/** 工单列表：默认含历史（完成后仍可回看），未关闭在前、历史在后；叠加项目/状态范围筛选；待办工单不在此列（已在待办区） */
+// ========== 工单 平铺列表 ==========
+/** 工单列表：默认含历史（完成后仍可回看），未关闭在前、历史在后；叠加项目/状态范围筛选 */
 const visibleTickets = computed<any[]>(() => {
-  const base = tickets.value.filter(t => String(t['类型'] || '') !== '待办' && matchProject(t));
+  const base = tickets.value.filter(t => matchProject(t));
   const byIdDesc = (a: any, b: any) => Number(b.id) - Number(a.id);
   const open = base.filter(t => !isClosed(t['状态']));
   const closed = base.filter(t => isClosed(t['状态'])).sort(byIdDesc);
@@ -731,197 +441,35 @@ const visibleTickets = computed<any[]>(() => {
   return [...open, ...closed];
 });
 
-/** 待办卡逾期标记（截止日早于今天且未完成） */
-function isTodoOverdue(t: Todo): boolean {
-  const due = todoDue(t);
-  return !!due && due < today && t.status !== 'done';
-}
 /** 工单卡逾期标记（承诺日早于今天且未关闭） */
 function isTicketOverdue(t: any): boolean {
   const due = promiseDateOf(t);
   return !!due && due < today && !isClosed(t['状态']);
 }
 
-// ========== 提醒 ==========
-interface Reminder {
-  id: string; name: string; message: string; type: string; time: string; date: string;
-  day_of_week: number; day_of_month: number; month_day: string; enabled: boolean; created_at: string;
-  notify_feishu: boolean;
-}
-const reminders = ref<Reminder[]>([]);
-const enabledCount = computed(() => reminders.value.filter(r => r.enabled).length);
-
-async function loadReminders() {
-  try {
-    reminders.value = (await API.reminder.list()).map((r: Reminder) => ({ ...r, notify_feishu: !!r.notify_feishu }));
-  } catch { reminders.value = []; }
-}
-
-const showReminderModal = ref(false);
-const isEditingReminder = ref(false);
-const editingReminder = ref<Reminder>({
-  id: '', name: '', message: '', type: 'daily', time: '09:00',
-  date: '', day_of_week: 1, day_of_month: 1,
-  month_day: '', enabled: true, created_at: '', notify_feishu: true
-});
-
-// 飞书机器人 Webhook 是否已配置：没配时在弹窗里提示「勾了也不会推送」
-const feishuReady = ref(false);
-async function loadFeishuReady() {
-  try { const cfg = await API.config.get(); feishuReady.value = !!cfg.feishuWebhookUrl; } catch { feishuReady.value = false; }
-}
-
-function createReminder(presetName = '') {
-  isEditingReminder.value = false;
-  editingReminder.value = {
-    id: '', name: String(presetName || ''), message: '', type: 'daily', time: '09:00',
-    date: '', day_of_week: 1, day_of_month: 1,
-    month_day: '', enabled: true, created_at: '', notify_feishu: true
-  };
-  loadFeishuReady();
-  showReminderModal.value = true;
-}
-
-function editReminder(reminder: Reminder) {
-  isEditingReminder.value = true;
-  const r = { ...reminder };
-  // 每年提醒的「几号」存在 month_day（"M-D"）里，回填到表单的几号输入框
-  if (r.type === 'yearly') r.day_of_month = Number(String(r.month_day || '').split('-')[1]) || 1;
-  editingReminder.value = r;
-  loadFeishuReady();
-  showReminderModal.value = true;
-}
-
-// 季度提醒：固定自然季度月份 1/4/7/10；该月没有这一号就不触发（如 31 号不含 4 月）
-const quarterlyDates = computed(() => {
-  const day = Number(editingReminder.value.day_of_month);
-  if (!(Number.isInteger(day) && day >= 1 && day <= 31)) return '';
-  const daysInMonth = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-  return [1, 4, 7, 10]
-    .filter(m => day <= daysInMonth[m - 1])
-    .map(m => `${m}月${day}日`)
-    .join('、');
-});
-
-// 每年提醒：月份存 month_day 的月位（"M-D"，调度器和今天页都按这个格式解析），日期沿用几号输入框
-const yearlyMonth = computed({
-  get: () => {
-    const m = Number(String(editingReminder.value.month_day || '').split('-')[0]);
-    return m >= 1 && m <= 12 ? m : 1;
-  },
-  set: (m: number) => {
-    editingReminder.value.month_day = `${m}-${Number(editingReminder.value.day_of_month) || 1}`;
-  },
-});
-// 各月允许的最大号（2 月按闰年 29 天算）；该月没有这一号就不让存
-const DAYS_IN_MONTH = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-const yearlyDate = computed(() => {
-  const day = Number(editingReminder.value.day_of_month);
-  if (!(Number.isInteger(day) && day >= 1 && day <= DAYS_IN_MONTH[yearlyMonth.value - 1])) return '';
-  return `${yearlyMonth.value}月${day}日`;
-});
-
-async function saveReminder() {
-  if (!editingReminder.value.name.trim()) { alert('请输入提醒名称'); return; }
-  const d = editingReminder.value;
-  const isByDay = d.type === 'monthly' || d.type === 'quarterly';
-  const day = Number(d.day_of_month);
-  if ((isByDay || d.type === 'yearly') && !(Number.isInteger(day) && day >= 1 && day <= 31)) { alert('几号需为 1-31 的整数'); return; }
-  if (d.type === 'yearly' && !yearlyDate.value) { alert(`${yearlyMonth.value} 月没有 ${day} 号，请换个日期`); return; }
-  const data = {
-    name: d.name, message: d.message, type: d.type, time: d.time,
-    day_of_week: d.type === 'weekly' ? d.day_of_week : 0,
-    day_of_month: isByDay ? d.day_of_month : 1,
-    month_day: d.type === 'yearly' ? `${yearlyMonth.value}-${day}` : '',
-    date: d.type === 'once' ? d.date : '',
-    notify_feishu: d.notify_feishu ? 1 : 0,
-  };
-  try {
-    if (isEditingReminder.value) await API.reminder.update(d.id, data);
-    else await API.reminder.add(data);
-    showReminderModal.value = false;
-    await loadReminders();
-  } catch (e: any) { alert('操作失败: ' + (e.message || e)); }
-}
-
-async function toggleReminder(reminder: Reminder) {
-  try {
-    await API.reminder.setEnabled(reminder.id, !reminder.enabled);
-    reminder.enabled = !reminder.enabled;
-  } catch {}
-}
-
-async function testReminder(reminder: Reminder) {
-  try {
-    await API.reminder.test(reminder.id);
-    alert('已触发「' + reminder.name + '」通知（系统通知' + (reminder.notify_feishu ? ' + 飞书' : '') + '）');
-  } catch (e: any) { alert('触发失败: ' + (e.message || e)); }
-}
-
-const showDeleteModal = ref(false);
-const deleteId = ref('');
-function openDeleteModal(id: string) { deleteId.value = id; showDeleteModal.value = true; }
-async function confirmDelete() {
-  try {
-    await API.reminder.remove(deleteId.value);
-    await loadReminders();
-  } catch {}
-  showDeleteModal.value = false;
-}
-
-/** "M-D" → "M月D日"；空值或格式不对（旧数据默认 1 月 1 日）返回空串 */
-function yearlyLabel(monthDay: string): string {
-  const parts = String(monthDay || '').split('-').map(x => Number(x));
-  return parts.length === 2 && parts[0] >= 1 && parts[0] <= 12 && parts[1] >= 1 && parts[1] <= 31
-    ? `${parts[0]}月${parts[1]}日` : '';
-}
-
-function getScheduleText(reminder: Reminder): string {
-  const time = reminder.time || '09:00';
-  switch (reminder.type) {
-    case 'daily': return '每天 ' + time;
-    case 'once': return '一次 ' + (reminder.date || '') + ' ' + time;
-    case 'weekly': {
-      const days = ['', '周一', '周二', '周三', '周四', '周五', '周六', '周日'];
-      return '每周' + (days[reminder.day_of_week] || '周一') + ' ' + time;
-    }
-    case 'monthly': return '每月' + (reminder.day_of_month || 1) + '号 ' + time;
-    case 'quarterly': return '每季度（1/4/7/10月）' + (reminder.day_of_month || 1) + '号 ' + time;
-    case 'yearly': return '每年 ' + (yearlyLabel(reminder.month_day) || '1月1日') + ' ' + time;
-    default: return time;
-  }
-}
-
 function scrollBySectionQuery() {
   const section = String(route.query.section || '');
   if (!section) return;
-  const target = section === 'reminders' ? remindersEl : section === 'tickets' ? ticketsEl : section === 'approvals' ? approvalsEl : null;
+  const target = section === 'tickets' ? ticketsEl : section === 'approvals' ? approvalsEl : null;
   if (!target) return;
   window.setTimeout(() => target.value?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 180);
 }
 watch(() => route.query.section, () => scrollBySectionQuery());
 
 onMounted(() => {
-  loadTodos();
-  loadReminders();
   initTickets();
   loadHandlers();   // 处理人必选弹窗的快选项
-  loadApprovals();  // 审批：待审批 + 最近已处理（并入事项页）
+  loadApprovals();  // 审批：待审批 + 最近已处理（并入工单与审批页）
   offApprovalEvent = API.on('approver:event', onApprovalEvent);
   approvalsTimer = window.setInterval(() => { if (!document.hidden) void loadApprovals(true); }, 8000);
   window.addEventListener('keydown', onKeydown);
-  // 首页快速入口进入：定位到定时提醒 / 工单 / 审批分区
+  // 首页快速入口进入：定位到工单 / 审批分区
   scrollBySectionQuery();
-  // 今天页快捷入口：直接打开新建工单 / 新建提醒
+  // 今天页快捷入口：直接打开新建工单
   if (route.query.action === 'new-ticket') {
     window.setTimeout(() => openTicketCreate(), 120);
-  } else if (route.query.action === 'new-reminder') {
-    const presetName = Array.isArray(route.query.name) ? String(route.query.name[0] || '') : String(route.query.name || '');
-    window.setTimeout(() => createReminder(presetName), 120);
   }
 });
-// 工单表一变（含外部写入：AI/飞书/移动端）→ 待办映射跟着重建
-watch(tickets, () => { void loadTodos(); });
 onUnmounted(() => {
   window.removeEventListener('keydown', onKeydown);
   if (approvalsTimer) window.clearInterval(approvalsTimer);
@@ -960,6 +508,33 @@ onUnmounted(() => {
   font-size: 12px;
   padding: 5px 8px;
 }
+.quick-remind {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 12px; color: var(--text-secondary); cursor: pointer; white-space: nowrap;
+}
+.quick-remind.disabled { opacity: 0.45; cursor: not-allowed; }
+.quick-remind input { width: 14px; height: 14px; margin: 0; accent-color: var(--primary); }
+.item-title[role], .todo-card .item-title { cursor: pointer; }
+.rem-badge {
+  display: inline-flex; align-items: center; gap: 4px;
+  font-size: 11px; line-height: 1.4; padding: 1px 7px; border-radius: 999px;
+  color: var(--primary); background: var(--primary-soft); white-space: nowrap;
+}
+.item-foot .rem-badge { margin-left: auto; }
+.row-edit {
+  width: 24px; height: 24px; border: none; background: none; border-radius: 6px;
+  color: var(--text-muted); cursor: pointer; display: flex; align-items: center;
+  justify-content: center; flex-shrink: 0; opacity: 0; transition: opacity 0.15s;
+}
+.item-card:hover .row-edit { opacity: 1; }
+.row-edit:hover { color: var(--primary); background: var(--primary-soft); }
+.row-convert {
+  flex-shrink: 0; height: 22px; padding: 0 8px; border: 1px dashed var(--border);
+  background: none; border-radius: 6px; color: var(--text-muted); cursor: pointer;
+  font: inherit; font-size: 11px; white-space: nowrap; opacity: 0; transition: opacity 0.15s, color 0.15s, border-color 0.15s;
+}
+.item-card:hover .row-convert { opacity: 1; }
+.row-convert:hover { color: var(--primary); border-color: var(--primary); background: var(--primary-soft); }
 
 /* ========== 统一时间线 ========== */
 /* ========== 时间线卡片（与提醒卡同一套视觉语言） ========== */
@@ -1065,39 +640,6 @@ onUnmounted(() => {
   transition: color 0.15s, border-color 0.15s, background 0.15s;
 }
 .advance-btn:hover { color: var(--primary); border-color: var(--primary); background: var(--primary-soft); }
-/* 🔗 关联数可点 → 展开卡片上的关联待办 */
-.link-btn { cursor: pointer; border: none; font-family: inherit; }
-.link-btn:hover { color: var(--primary); }
-.card-todos {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: 7px 9px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface-2);
-}
-.card-todo {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 12px;
-  color: var(--text-secondary);
-  min-width: 0;
-}
-.card-todo > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.card-todo .through { color: var(--text-muted); text-decoration: line-through; }
-.mini-box {
-  width: 13px; height: 13px;
-  border: 1.5px solid var(--text-muted);
-  border-radius: 4px;
-  background: none;
-  cursor: pointer;
-  display: flex; align-items: center; justify-content: center;
-  color: #fff; flex-shrink: 0; padding: 0;
-}
-.mini-box:hover { border-color: var(--primary); }
-.mini-box.done { background: var(--primary); border-color: var(--primary); }
 .status-pop {
   position: fixed;
   z-index: 1200;
@@ -1369,7 +911,7 @@ textarea.form-control { resize: vertical; min-height: 80px; }
 select.form-control { cursor: pointer; }
 .icon-btn { background: none; border: none; color: var(--text-secondary); cursor: pointer; padding: 4px; }
 
-/* ========== 审批区（并入事项页） ========== */
+/* ========== 审批区（并入工单与审批页） ========== */
 .apr-btn-badge {
   display: inline-flex;
   align-items: center;

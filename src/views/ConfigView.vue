@@ -27,6 +27,12 @@
           <button class="btn" :disabled="kbLayoutBusy" @click="ensureLayout" title="在笔记库下创建 qihang-work/ AI 工作区：目录树 + README + AGENTS 规则文件，并把旧版 AI活动/、日报/AI活动/ 的存量文件迁入（幂等，可重复执行）">{{ kbLayoutBusy ? '初始化中…' : '初始化 AI 工作区' }}</button>
           <span v-if="notesDirStatus" class="text-muted" :style="{ color: notesDirStatus.startsWith('✅') ? 'var(--success)' : 'var(--danger)' }">{{ notesDirStatus }}</span>
         </div>
+        <div style="margin-top:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <span class="text-muted" style="font-size:13px;">待办文件（相对笔记库）：</span>
+          <input v-model="todoFilePath" class="form-control" style="max-width:280px;" placeholder="qihang-work/待办.md" title="应用把本文件里的 - [ ] 当待办（勾选回写 [x]）；行内可写 @提醒 标记">
+          <button class="btn btn-sm btn-secondary" @click="saveTodoFilePath">保存待办文件路径</button>
+          <span v-if="todoFilePathStatus" class="text-muted" :style="{ color: todoFilePathStatus.startsWith('✅') ? 'var(--success)' : 'var(--danger)' }">{{ todoFilePathStatus }}</span>
+        </div>
         <div v-if="kbLayoutResult" class="kb-layout-result">
           <div class="kb-layout-summary">
             {{ kbLayoutResult.ok
@@ -1308,6 +1314,23 @@ interface LlmProviderRow {
 const llmProviders = ref<LlmProviderRow[]>([]);
 const llmStatus = ref('');
 const notesDirStatus = ref('');
+const todoFilePath = ref('qihang-work/待办.md');
+const todoFilePathStatus = ref('');
+async function saveTodoFilePath() {
+  const v = String(todoFilePath.value || '').trim().replace(/\\/g, '/').replace(/^\.?\//, '');
+  if (!v || !/\.md$/i.test(v) || v.includes('..')) {
+    todoFilePathStatus.value = '❌ 请填写相对笔记库的 .md 路径（如 qihang-work/待办.md）';
+    return;
+  }
+  try {
+    await API.config.set({ todoFilePath: v });
+    todoFilePath.value = v;
+    todoFilePathStatus.value = '✅ 已保存，下次扫描生效';
+    setTimeout(() => { todoFilePathStatus.value = ''; }, 3000);
+  } catch (e: any) {
+    todoFilePathStatus.value = '❌ ' + (e?.message || '保存失败');
+  }
+}
 
 // AI 引擎版本（应用内置 SDK vs 本机安装 CLI）
 const agentVersions = ref<{
@@ -1881,6 +1904,7 @@ async function loadConfig() {
   try {
     const cfg = await API.config.get();
     webhookUrl.value = cfg.feishuWebhookUrl || '';
+    todoFilePath.value = cfg.todoFilePath || 'qihang-work/待办.md';
     feishuAppId.value = cfg.feishuAppId || '';
     feishuAppSecret.value = cfg.feishuAppSecret || '';
     feishuModel.value = cfg.feishuModel || '';

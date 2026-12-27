@@ -27,7 +27,6 @@ export function startBackgroundWarmup(API: any): void {
   add('ticket.list', () => API.ticket.data.list());
   add('reminder.list', () => API.reminder.list());
   add('ticket.handlers', () => API.ticket.handler.list());
-  add('ticket.todoCounts', () => API.ticket.todoCounts());
   // 任务页
   add('task.list', () => API.task.list());
   add('chat.sessions.ui', () => API.chat.getSessionsBySource('ui'));

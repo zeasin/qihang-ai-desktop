@@ -4,7 +4,7 @@
     1. 顶部：日期问候 + 今日概况 + 全局入口（Ctrl+K）
     2. 统一输入：一句话查历史 / 找笔记会话项目 / 问问题（内联 AI 回答 + 来源），或「记待办：…」
     3. 今天重点：审批 / 运行中的智能体 / 临期工单 / 今日提醒 / 紧急待办，按优先级排好并给出下一步动作
-    4. 昨天回顾（AI 昨日简报 + 昨天会话/笔记更新）与 待你处理（本地待办 + 笔记待办 + 工单 + 提醒）
+    4. 昨天回顾（AI 昨日简报 + 昨天会话/笔记更新）与 待你处理（本地待办 + 笔记待办 + 工单）
     5. 需要时再打开：笔记库 / 知识库 / AI 会话 / 项目 / 完整速查（历史类页面不再占主导航）
 -->
 <template>
@@ -40,7 +40,7 @@
     <NotesGate
       v-if="notesLoaded && !kbCount"
       compact
-      desc="昨日回顾由笔记库生成，待办清单也依赖笔记库提炼；添加至少一个笔记库后自动可用，工单与提醒不受影响。"
+      desc="昨日回顾由笔记库生成，待办也来自笔记库 Markdown 复选框（默认 qihang-work/待办.md）；添加至少一个笔记库后自动可用，工单不受影响。"
       @ready="onGateReady"
     />
 
@@ -333,11 +333,11 @@
           </template>
         </div>
         <div v-else-if="todoMode" class="dev-mode-hint">
-          <AppIcon name="info" :size="12" /><span>输入待办标题，回车直接记入待办；也支持在速查框输入「记待办：…」</span>
+          <AppIcon name="info" :size="12" /><span>输入待办标题，回车直接写入笔记库待办文件；也支持在速查框输入「记待办：…」</span>
         </div>
         <div v-else-if="reminderMode" class="dev-mode-hint">
-          <AppIcon name="info" :size="12" /><span>输入提醒名称，回车直接创建（默认每天 09:00）；需要改时间 / 重复规则请到事务页提醒里调整；也支持输入「提醒：…」</span>
-          <button class="dev-menu-link" type="button" @click="goItemsReminders">去提醒页调整 →</button>
+          <AppIcon name="info" :size="12" /><span>输入提醒名称，回车往笔记库待办文件写一行带行内 @提醒 的待办（默认每天 09:00，同时推飞书）；要改时间 / 重复规则到待办页编辑该行；也支持输入「提醒：…」</span>
+          <button class="dev-menu-link" type="button" @click="goItems">去工单与审批页调整 →</button>
         </div>
         <div v-else-if="chatMode" class="dev-mode-hint">
           <template v-if="chatOptionParse.state === 'matched' && chatOptionParse.ws">
@@ -446,11 +446,6 @@
           <span class="ts-label">审批</span>
           <span class="ts-num" :class="{ zero: !approvalsPending.length, danger: approvalsPending.length }">{{ approvalsPending.length }}</span>
         </button>
-        <button class="ts-chip" type="button" :title="'查看定时提醒（启用 ' + activeReminderCount + ' 条）'" @click="goReminders">
-          <span class="ts-ic"><AppIcon name="bell-ring" :size="15" /></span>
-          <span class="ts-label">提醒</span>
-          <span class="ts-num" :class="{ zero: !activeReminderCount }">{{ activeReminderCount }}</span>
-        </button>
         <button class="ts-chip" type="button" :title="'笔记库：' + (stats.notesFileCount || 0) + ' 个文件' + (stats.todayModified ? ' · 今日更新 ' + stats.todayModified : '')" @click="openNotes">
           <span class="ts-ic"><AppIcon name="book-open" :size="15" /></span>
           <span class="ts-label">笔记</span>
@@ -472,7 +467,7 @@
       <footer class="today-more">
         <span class="tm-label">需要时再打开</span>
         <button class="tm-link" type="button" @click="goChatCenter"><AppIcon name="message-square" :size="13" />对话中心</button>
-        <button class="tm-link" type="button" @click="goItems"><AppIcon name="clipboard-list" :size="13" />事务与审批</button>
+        <button class="tm-link" type="button" @click="goItems"><AppIcon name="clipboard-list" :size="13" />工单与审批</button>
         <button class="tm-link" type="button" @click="goTodos"><AppIcon name="list-checks" :size="13" />待办清单</button>
         <button class="tm-link" type="button" @click="openNotes"><AppIcon name="book-open" :size="13" />笔记库</button>
         <button class="tm-link" type="button" @click="goKnowledge"><AppIcon name="library" :size="13" />知识库概览</button>
@@ -558,7 +553,6 @@ const goItems = () => router.push('/items');
 const goItemsTickets = () => router.push({ path: '/items', query: { section: 'tickets' } });
 const goItemsApprovals = () => router.push({ path: '/items', query: { section: 'approvals' } });
 const goChatCenter = () => router.push('/chat');
-const goReminders = () => router.push({ path: '/items', query: { section: 'reminders' } });
 const goKnowledge = () => router.push('/knowledge/overview');
 const goSessions = () => router.push('/knowledge/sessions');
 const goMemory = () => router.push('/knowledge/memory');
@@ -566,15 +560,13 @@ const goProjects = () => router.push('/project');
 const goFullQuery = () => router.push('/query');
 const goTodos = () => router.push('/todos');
 const goNewTicket = () => router.push({ path: '/items', query: { action: 'new-ticket' } });
-const goItemsReminders = () => router.push({ path: '/items', query: { section: 'reminders' } });
+const goItemsReminders = goItems;
 
 const stats = ref({
   fileCount: 0, notesFileCount: 0, chunkCount: 0, todayModified: 0, projectCount: 0, totalChats: 0, todoPending: 0, todoOverdue: 0, remindersActive: 0, radarSessions: 0, todayDataRecords: 0
 });
 
-const todos = ref<any[]>([]);
 const todayStr = ref('');
-
 // ========== 页头日期与问候 ==========
 const pageDateStr = computed(() => {
   const d = new Date();
@@ -756,13 +748,6 @@ async function goBriefHistory() {
   } catch { /* 忽略 */ }
 }
 
-// ========== 提醒日程 ==========
-const reminders = ref<any[]>([]);
-
-const activeReminderCount = computed(() =>
-  reminders.value.filter((r: any) => r && r.enabled !== 0 && r.enabled !== false && String(r.enabled) !== '0').length
-);
-
 // ========== 未处理工单（非「待办」类型、未完结） ==========
 const openTickets = ref<any[]>([]);
 const openTicketsTotal = ref(0);
@@ -797,17 +782,6 @@ function openAiSession(s: any) {
 function openSessionRef(r: any) {
   if (r?.tool && r?.sessionId) openAiSession(r);
 }
-async function toggleTodo(t: any) {
-  const done = t.status === 'done';
-  const nextStatus = done ? '待处理' : '已完成';
-  try {
-    await API.ticket.data.update(t.id, { '状态': nextStatus });
-    t.status = done ? 'pending' : 'done';
-  } catch (e: any) {
-    alert('操作失败: ' + (e?.message || e));
-  }
-}
-
 // ========== 审批（待你审批的权限请求） ==========
 const approvalsPending = ref<ApprovalRequest[]>([]);
 async function loadApprovals() {
@@ -824,7 +798,7 @@ function onApprovalEvent(e: any) {
   approvalDebounce = window.setTimeout(() => { approvalDebounce = undefined; void loadApprovals(); }, 250);
 }
 
-// ========== 待办统计（本地实时 + 笔记库提炼缓存） ==========
+// ========== 待办统计（唯一来源：笔记库 md 复选框，经 digest 缓存） ==========
 // 不阻塞首屏：先读上次缓存立即展示，再在后台刷新（不 await）；今天页本身不等待笔记库扫描
 const TODO_STATS_KEY = 'today_todo_stats_v1';
 function readTodoStatsCache(): number | null {
@@ -854,9 +828,8 @@ async function loadTodoStatsSilent() {
   finally { noteTodoLoading.value = false; }
 }
 const todoStats = computed(() => {
-  const local = todos.value.length;
-  const note = noteTodoCount.value;
-  return { local, note, total: local + (note ?? 0) };
+  const note = noteTodoCount.value ?? 0;
+  return { note, total: note };
 });
 
 const focusSummary = computed(() => {
@@ -877,8 +850,8 @@ const SLASH_COMMANDS: { cmd: SlashCmd; icon: string; desc: string }[] = [
   { cmd: 'coding', icon: 'terminal', desc: '项目名 + 空格 + 问题，用 Claude Code 开工' },
   { cmd: 'find', icon: 'search', desc: '本地查找笔记文件 / 资料 / 会话 / 工单' },
   { cmd: 'ticket', icon: 'clipboard-list', desc: '项目名 + 空格 + 标题，快速创建工单' },
-  { cmd: 'todo', icon: 'check-square', desc: '记一条本地待办' },
-  { cmd: 'remind', icon: 'bell-ring', desc: '新建定时提醒（默认每天 09:00）' },
+  { cmd: 'todo', icon: 'check-square', desc: '记一条笔记待办' },
+  { cmd: 'remind', icon: 'bell-ring', desc: '新建笔记提醒（默认每天 09:00）' },
 ];
 const askInput = ref<HTMLInputElement | null>(null);
 const askText = ref('');
@@ -981,9 +954,9 @@ const askModeMeta = computed(() => {
     case 'dev':
       return { icon: 'terminal', title: 'coding', sub: '输入「项目名 + 空格 + 问题」实时匹配项目并由 Claude Code 开工（也支持「@项目名 任务」）；也可在输入框内选好项目后直接输入任务正文' };
     case 'reminder':
-      return { icon: 'bell-ring', title: '新建提醒', sub: '输入提醒名称回车直接创建（默认每天 09:00，可在事务页调整时间 / 重复规则）；也支持在速查框输入「提醒：…」' };
+      return { icon: 'bell-ring', title: '新建提醒', sub: '输入提醒名称回车，往笔记库待办文件写一行带行内 @提醒 的待办（默认每天 09:00，同时推飞书）；也支持在速查框输入「提醒：…」' };
     case 'todo':
-      return { icon: 'check-square', title: '记待办', sub: '输入标题回车直接记入待办，不用再写前缀；也支持在速查框输入「记待办：…」' };
+      return { icon: 'check-square', title: '记待办', sub: '输入标题回车写入笔记库待办文件（- [ ] 标题），不用再写前缀；也支持在速查框输入「记待办：…」' };
     case 'ticket':
       return { icon: 'clipboard-list', title: '快速建工单', sub: '输入「项目名 + 空格 + 工单标题」实时匹配项目，回车直接创建（类型默认需求）；也可在输入框内选好项目后直接输入标题' };
     case 'find':
@@ -1600,10 +1573,11 @@ async function quickAddTodo(title: string) {
   askLoading.value = true;
   askError.value = '';
   try {
-    await API.ticket.data.create({ '标题': title, '类型': '待办', '状态': '待处理', '承诺时间': '' });
+    const r = await API.noteTodo.add({ title });
+    if (!r?.ok) throw new Error(r?.error || '写入笔记库待办失败');
     askText.value = '';
-    showNotice(`已记入事务：${title}`);
-    await loadOverviewData();
+    showNotice(`已写入笔记库待办：${title}`);
+    void loadTodoStatsSilent();
   } catch (e: any) {
     askError.value = e?.message || '添加待办失败';
     showNotice('添加待办失败：' + askError.value, true);
@@ -1622,20 +1596,15 @@ async function quickAddReminder(title: string) {
   askLoading.value = true;
   askError.value = '';
   try {
-    await API.reminder.add({
-      name,
-      message: '',
-      type: 'daily',
-      time: '09:00',
-      day_of_week: 0,
-      day_of_month: 1,
-      month_day: '',
-      date: '',
-      notify_feishu: 1,
+    // 提醒写在笔记待办行内：@每天09:00（到点系统通知 + 推飞书）
+    const r = await API.noteTodo.add({
+      title: name,
+      reminder: { type: 'daily', time: '09:00', date: '', day_of_week: 1, day_of_month: 1, month_day: '1-1' },
     });
+    if (!r?.ok) throw new Error(r?.error || '写入笔记库待办失败');
     askText.value = '';
-    showNotice(`已创建提醒：${name}（每天 09:00）`);
-    await loadOverviewData();
+    showNotice(`已写入笔记库提醒待办：${name}（每天 09:00）`);
+    void loadTodoStatsSilent();
   } catch (e: any) {
     askError.value = e?.message || '创建提醒失败';
     showNotice('创建提醒失败：' + askError.value, true);
@@ -1915,7 +1884,7 @@ async function submitAsk() {
     await runFindQuery(findCmd);
     return;
   }
-  // 轻量命令：提醒：内容 → 直接创建提醒（每天 09:00，可到事务页调整）
+  // 轻量命令：提醒：内容 → 直接创建带提醒的待办（每天 09:00，可在待办页调整）
   const reminderCmd = matchReminderCommand(text);
   if (reminderCmd) {
     await quickAddReminder(reminderCmd);
@@ -1991,17 +1960,13 @@ async function loadOverviewData() {
   try {
     const all = (await API.ticket.data.list()) || [];
     const isClosed = (t: any) => ['已完成', '已关闭'].includes(String(t['状态'] || ''));
-    todos.value = all
-      .filter((t: any) => t['类型'] === '待办' && !isClosed(t))
-      .map((t: any) => ({ id: t.id, title: t['标题'], status: 'pending' }))
-      .slice(0, 8);
     const ts = (v: any): number => {
       const s = String(v || '').trim().replace(' ', 'T');
       const d = new Date(s);
       return isNaN(d.getTime()) ? Number.MAX_SAFE_INTEGER : d.getTime();
     };
     const openList = all
-      .filter((t: any) => t['类型'] !== '待办' && !isClosed(t))
+      .filter((t: any) => !isClosed(t))
       .map((t: any) => {
         const pinfo = ticketPromiseInfo(String(t['承诺时间'] || ''));
         return {
@@ -2020,7 +1985,6 @@ async function loadOverviewData() {
     openTicketsTotal.value = openList.length;
     openTickets.value = openList.slice(0, 5);
   } catch {}
-  try { reminders.value = (await API.reminder.list()) || []; } catch { reminders.value = []; }
 }
 
 async function loadKbCount() {

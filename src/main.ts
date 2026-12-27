@@ -289,8 +289,6 @@ if (import.meta.env.DEV && !(window as any).electronAPI) {
     ticket: {
       data: (() => {
         const tickets: any[] = [
-          { id: 101, '标题': '给孟总回电话确认合同回签', '类型': '待办', '状态': '待处理', '承诺时间': '', '处理人': '', '内容': '', created_at: iso(1) },
-          { id: 102, '标题': '核对本周竞品价格表', '类型': '待办', '状态': '待处理', '承诺时间': '', '处理人': '', '内容': '', created_at: iso(0) },
           { id: 201, '标题': '供应商后台登录报错', '类型': '问题', '状态': '处理中', '承诺时间': iso(0).slice(0, 10), '处理人': 'richie', '内容': '', created_at: iso(2) },
           { id: 202, '标题': '订单导出超时优化', '类型': '需求', '状态': '待处理', '承诺时间': iso(-2).slice(0, 10), '处理人': '', '内容': '', created_at: iso(3) },
         ];
@@ -314,7 +312,13 @@ if (import.meta.env.DEV && !(window as any).electronAPI) {
         };
       })(),
       settings: { get: async () => ({}), save: async () => true },
-      todoCounts: async () => ({}),
+    },
+    noteTodo: {
+      info: async () => ({ file: 'qihang-work/待办.md' }),
+      add: async () => ({ ok: true, rel: 'qihang-work/待办.md' }),
+      update: async () => ({ ok: true }),
+      remove: async () => ({ ok: true }),
+      toTicket: async () => ({ ok: true, id: 999 }),
     },
     reminder: {
       list: async () => [
@@ -334,8 +338,8 @@ if (import.meta.env.DEV && !(window as any).electronAPI) {
     noteDigest: {
       extract: async () => {
         const todos = [
-          { project_id: 1, project: '旗舰店运营', file: '1015 运营记录.md', line: 12, text: '跟进孟总 ERP 源码合同回签与首付款', done: false },
-          { project_id: 1, project: '旗舰店运营', file: '1015 运营记录.md', line: 15, text: 'CRM #131 状态改回跟进中', done: false },
+          { project_id: 1, project: '旗舰店运营', file: 'qihang-work/待办.md', line: 5, text: '给孟总回电话确认合同回签', done: false, due: '2026-12-28', dueTime: '', reminder: { type: 'once', time: '09:00', date: '2026-12-28', day_of_week: 1, day_of_month: 1, month_day: '1-1' }, key: 'demo-key-1', source: 'list' },
+          { project_id: 1, project: '旗舰店运营', file: 'qihang-work/待办.md', line: 6, text: '核对本周竞品价格表', done: false, due: '', dueTime: '', reminder: null, key: 'demo-key-2', source: 'list' },
         ];
         return {
           todos,

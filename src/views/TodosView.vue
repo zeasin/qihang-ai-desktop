@@ -1,7 +1,7 @@
 <!--
   TodosView —— 独立「待办」页（/todos）
-  从「今天」页拆出：今天的重点与昨日回顾不再等待笔记库扫描；待办（本地待办 + 笔记库提炼的待办 / 循环待办）集中到这里，
-  仍然保留勾选回写、稍后、忽略、恢复、同步完成项与重新扫描。
+  2026-12：待办唯一事实源是笔记库 Markdown 的 `- [ ]` 行（默认 qihang-work/待办.md + 循环待办.md），
+  不再有本地待办工单；这里集中展示未勾待办，勾选回写笔记，稍后 / 忽略可恢复。
 -->
 <template>
   <div class="page todos-view">
@@ -10,13 +10,16 @@
       <div class="th-main">
         <h1 class="th-title"><span class="th-icon"><AppIcon name="list-checks" :size="18" /></span>待办</h1>
         <p class="th-sub">
-          本地待办与笔记库提炼的待办集中在这里；勾选完成会回写笔记，稍后 / 忽略的条目可随时恢复
+          待办直接读写笔记库 Markdown 里的 <code>- [ ]</code> 复选框，勾选完成会回写笔记，稍后 / 忽略的条目可随时恢复
           <span v-if="digestMeta" class="th-meta"><AppIcon name="file-text" :size="11" />{{ digestMeta }}</span>
         </p>
       </div>
       <div class="page-actions">
         <button class="btn btn-sm btn-secondary" type="button" title="返回首页" @click="router.push('/overview')">
           <AppIcon name="home" :size="13" />首页
+        </button>
+        <button class="btn btn-sm btn-primary" type="button" title="往笔记库待办文件追加一行（可带到期 / 行内 @提醒）" @click="openCreateTodo">
+          <AppIcon name="plus" :size="13" />新建待办
         </button>
         <button class="btn btn-sm btn-secondary" type="button" :disabled="refreshing" @click="refreshAll">
           <AppIcon name="refresh-cw" :size="13" :class="{ spin: refreshing }" />{{ refreshing ? '刷新中…' : '刷新' }}
@@ -33,61 +36,22 @@
       </div>
     </header>
 
-    <!-- 一个笔记库都没有：笔记待办不可用，本地待办仍可用 -->
+    <!-- 一个笔记库都没有：笔记待办不可用 -->
     <NotesGate
       v-if="notesLoaded && !kbCount"
       compact
-      desc="笔记库提炼的待办需要至少一个笔记库；本地待办不受影响，添加笔记库后这里会自动出现笔记里的待办与循环待办。"
+      desc="待办来自笔记库里的 Markdown 复选框，需要先添加一个笔记库；添加后这里会自动出现笔记里的待办与循环待办。"
       @ready="onGateReady"
     />
 
-    <div class="todos-grid" :class="{ single: notesLoaded && !kbCount }">
-      <!-- ========== 本地待办 ========== -->
-      <section class="today-card local-card">
-        <div class="card-head">
-          <span class="card-icon icon-primary"><AppIcon name="list-checks" :size="15" /></span>
-          <div class="card-head-text">
-            <h2 class="card-title">本地待办</h2>
-            <p class="card-sub">来自事务页的待办工单，勾选即完成</p>
-          </div>
-          <span class="count-pill accent">{{ localTodos.length }}</span>
-        </div>
-        <div class="todo-list">
-          <div
-            v-for="t in localTodos"
-            :key="'lt' + t.id"
-            class="todo-row"
-            :class="{ done: t.status === 'done', overdue: t.due_date && t.due_date < todayStr && t.status !== 'done' }"
-          >
-            <button class="todo-check" type="button" :title="t.status === 'done' ? '标记为未完成' : '标记完成'" @click="toggleTodo(t)">
-              <AppIcon v-if="t.status === 'done'" name="check" :size="11" />
-            </button>
-            <div class="todo-main">
-              <div class="todo-title">{{ t.title }}</div>
-              <div class="todo-meta">
-                <span class="todo-badge badge-local">本地待办</span>
-                <span
-                  v-if="t.due_date"
-                  class="todo-badge"
-                  :class="{ 'badge-warn': t.due_date < todayStr && t.status !== 'done' }"
-                >到期 {{ t.due_date }}</span>
-              </div>
-            </div>
-          </div>
-          <div v-if="!localTodos.length" class="todo-empty">
-            <span class="todo-empty-icon"><AppIcon name="check" :size="16" /></span>
-            <span>{{ localLoading ? '正在读取…' : '本地没有待处理的待办' }}</span>
-          </div>
-        </div>
-      </section>
-
-      <!-- ========== 笔记库提炼 ========== -->
+    <div class="todos-grid single" :class="{ hidden: notesLoaded && !kbCount }">
+      <!-- ========== 笔记库待办 ========== -->
       <section v-if="notesLoaded && kbCount" class="today-card note-card">
         <div class="card-head">
           <span class="card-icon icon-muted"><AppIcon name="file-text" :size="15" /></span>
           <div class="card-head-text">
-            <h2 class="card-title">笔记库提炼</h2>
-            <p class="card-sub">笔记里写下的未勾待办与循环待办（按项目 + 文件分组）</p>
+            <h2 class="card-title">笔记库待办</h2>
+            <p class="card-sub">笔记里的未勾 <code>- [ ]</code> 待办与循环待办（默认 qihang-work/待办.md，按项目 + 文件分组）</p>
           </div>
           <span class="count-pill">{{ digestPending.length }}</span>
           <button class="tool-pill" type="button" :disabled="digestLoading" title="重新扫描笔记库中的待办" @click="loadNoteDigest(true)">
@@ -132,11 +96,24 @@
                       <span class="todo-meta-text">{{ t.project }}</span>
                     </template>
                     <template v-else>
+                      <span
+                        v-if="t.due"
+                        class="todo-badge"
+                        :class="t.due < todayStr ? 'badge-warn' : 'badge-due'"
+                      >到期 {{ t.due }}{{ t.dueTime ? ' ' + t.dueTime : '' }}</span>
+                      <span v-if="isNoteReminderActive(t.reminder)" class="todo-badge badge-remind" :title="'提醒：' + noteReminderSummary(t.reminder)">
+                        <AppIcon name="bell" :size="10" />{{ noteReminderSummary(t.reminder) }}
+                      </span>
                       <span class="todo-meta-text">第 {{ t.line }} 行</span>
                     </template>
                   </div>
                 </div>
                 <span class="todo-acts">
+                  <template v-if="!t.recurring">
+                    <button class="todo-act" type="button" title="编辑待办 / 设置行内提醒" @click.stop="openEditTodo(t)">编辑</button>
+                    <button class="todo-act" type="button" title="转为工单（原待办行勾掉）" @click.stop="toTicket(t)">转工单</button>
+                    <button class="todo-act" type="button" title="从笔记库删除这一行" @click.stop="removeTodo(t)">删除</button>
+                  </template>
                   <button class="todo-act" type="button" title="稍后：明天 09:00 再提醒" @click.stop="snoozeDigestTodo(t)">稍后</button>
                   <button class="todo-act" type="button" title="忽略：不再出现在待办（可从下方折叠区恢复）" @click.stop="ignoreDigestTodo(t)">忽略</button>
                 </span>
@@ -174,6 +151,14 @@
         </div>
       </section>
     </div>
+
+    <NoteTodoFormModal
+      :show="showTodoModal"
+      :item="editingTodo"
+      :preset="todoPreset"
+      @close="showTodoModal = false"
+      @saved="loadNoteDigest(true)"
+    />
   </div>
 </template>
 
@@ -182,6 +167,7 @@ import { ref, computed, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import NotesGate from '@/components/NotesGate.vue';
 import AppIcon from '@/components/AppIcon.vue';
+import NoteTodoFormModal from '@/components/NoteTodoFormModal.vue';
 
 const API: any = window.electronAPI;
 const router = useRouter();
@@ -191,38 +177,60 @@ const notesLoaded = ref(false);
 const todayStr = ref('');
 const refreshing = ref(false);
 
-// ========== 本地待办（类型 = 待办的未完结工单） ==========
-const localTodos = ref<any[]>([]);
-const localLoading = ref(false);
-
-async function loadLocalTodos() {
-  localLoading.value = true;
-  try {
-    const all = (await API.ticket.data.list()) || [];
-    const isClosed = (t: any) => ['已完成', '已关闭'].includes(String(t['状态'] || ''));
-    localTodos.value = all
-      .filter((t: any) => t['类型'] === '待办' && !isClosed(t))
-      .map((t: any) => ({
-        id: t.id,
-        title: String(t['标题'] || '(无标题)'),
-        status: 'pending',
-        due_date: String(t['承诺时间'] || '').slice(0, 10),
-      }));
-  } catch {
-    localTodos.value = [];
-  } finally {
-    localLoading.value = false;
-  }
+// ========== 笔记待办编辑弹窗 ==========
+const showTodoModal = ref(false);
+const editingTodo = ref<any | null>(null);
+const todoPreset = ref<{ title?: string; reminder?: boolean } | null>(null);
+function openCreateTodo(): void {
+  editingTodo.value = null;
+  todoPreset.value = { title: '' };
+  showTodoModal.value = true;
 }
-
-async function toggleTodo(t: any) {
-  const done = t.status === 'done';
-  const nextStatus = done ? '待处理' : '已完成';
+function openEditTodo(t: any): void {
+  editingTodo.value = t;
+  todoPreset.value = null;
+  showTodoModal.value = true;
+}
+async function toTicket(t: any): Promise<void> {
   try {
-    await API.ticket.data.update(t.id, { '状态': nextStatus });
-    t.status = done ? 'pending' : 'done';
-  } catch (e: any) {
-    alert('操作失败: ' + (e?.message || e));
+    const r = await API.noteTodo.toTicket({
+      project_id: t.project_id, file: t.file, line: t.line, text: t.text,
+      due: t.due || '', dueTime: t.dueTime || '', reminder: t.reminder || null,
+    });
+    if (!r?.ok) { alert(r?.error || '转为工单失败'); return; }
+    await loadNoteDigest(true);
+  } catch (e: any) { alert('转为工单失败: ' + (e?.message || e)); }
+}
+async function removeTodo(t: any): Promise<void> {
+  if (!confirm(`从笔记库删除待办「${t.text}」？\n将删除 ${t.file}:${t.line} 这一行，无法撤销。`)) return;
+  try {
+    const r = await API.noteTodo.remove({ file: t.file, line: t.line, text: t.text });
+    if (!r?.ok) { alert(r?.error || '删除失败'); return; }
+    await loadNoteDigest(true);
+  } catch (e: any) { alert('删除失败: ' + (e?.message || e)); }
+}
+function isNoteReminderActive(r: any): boolean {
+  if (!r || !r.type) return false;
+  if (r.type === 'once') {
+    if (!r.date) return false;
+    const ts = Date.parse(`${r.date}T${r.time || '09:00'}:00`);
+    return !isNaN(ts) && ts >= Date.now() - 60000;
+  }
+  return true;
+}
+function noteReminderSummary(r: any): string {
+  if (!r || !r.type) return '';
+  const hm = r.time || '09:00';
+  const days = ['', '一', '二', '三', '四', '五', '六', '日'];
+  switch (r.type) {
+    case 'daily': return `每天 ${hm}`;
+    case 'weekly': return `每周${days[Number(r.day_of_week) || 1] || '一'} ${hm}`;
+    case 'monthly': return `每月 ${Number(r.day_of_month) || 1} 日 ${hm}`;
+    case 'yearly': {
+      const [m, d] = String(r.month_day || '1-1').split('-');
+      return `每年 ${Number(m) || 1} 月 ${Number(d) || 1} 日 ${hm}`;
+    }
+    default: return r.date ? `一次 ${r.date} ${hm}` : `一次 ${hm}`;
   }
 }
 
@@ -387,7 +395,6 @@ async function syncDone() {
   syncing.value = true;
   try {
     const r = await API.noteDigest.syncDone();
-    if (r?.touched) await loadLocalTodos();
     await loadNoteDigest();
     alert(r?.touched ? `已将 ${r.touched} 个勾选完成的任务标记为 done` : '没有匹配的已勾选待办可回写');
   } catch (e: any) {
@@ -405,7 +412,7 @@ async function refreshAll() {
   if (refreshing.value) return;
   refreshing.value = true;
   try {
-    await Promise.all([loadLocalTodos(), loadKbCount(), kbCount.value ? loadNoteDigest(false) : Promise.resolve()]);
+    await Promise.all([loadKbCount(), kbCount.value ? loadNoteDigest(false) : Promise.resolve()]);
   } finally {
     refreshing.value = false;
   }
@@ -419,7 +426,6 @@ async function onGateReady() {
 onMounted(async () => {
   const d = new Date();
   todayStr.value = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
-  void loadLocalTodos();
   await loadKbCount();
   if (kbCount.value) await loadNoteDigest(false);
 });
@@ -443,8 +449,8 @@ onMounted(async () => {
 .th-meta { display: inline-flex; align-items: center; gap: 4px; }
 
 /* ========== 主体 ========== */
-.todos-grid { display: grid; grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.4fr); gap: 16px; align-items: start; }
-.todos-grid.single { grid-template-columns: minmax(0, 1fr); }
+.todos-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+.todos-grid.hidden { display: none; }
 
 /* ========== 卡片通用 ========== */
 .today-card {
@@ -539,6 +545,8 @@ onMounted(async () => {
 .badge-cycle { background: var(--primary-soft); color: var(--primary-dark, var(--primary)); font-weight: 600; }
 .badge-due { background: var(--hover); color: var(--text-secondary); }
 .badge-warn { background: var(--warning-soft); color: var(--warning); font-weight: 600; }
+.badge-remind { background: var(--primary-soft); color: var(--primary); }
+.badge-remind :deep(svg) { margin-right: 3px; vertical-align: -1px; }
 .todo-acts { display: flex; gap: 3px; flex-shrink: 0; margin-top: 1px; opacity: 0.45; transition: opacity 0.15s; }
 .todo-row:hover .todo-acts, .todo-row:focus-within .todo-acts { opacity: 1; }
 .todo-act {

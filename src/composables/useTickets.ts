@@ -5,8 +5,7 @@
  * 模块级状态 = 单例：多个组件引用同一份 tickets / 枚举，避免重复加载。
  *
  * 存储（2026-11-21）：tickets 专表（中文列名 + extra_json 自定义字段），
- * 枚举/字段定义存 ticket_settings。待办已并入工单（类型='待办'），
- * data_center 通用层与独立待办表已退役。
+ * 枚举/字段定义存 ticket_settings。2026-12 起应用只保留工单，待办改由笔记库 md 复选框承担。
  *
  * 状态模型（2026-11-20 定稿）：
  *   保留状态（不可删除）待处理 → 处理中 → 已完成 → 已关闭，各挂一条流转规则；
@@ -31,7 +30,7 @@ const CORE_FIELDS = [
   { name: '处理时间', type: 'datetime' },
   { name: '完结时间', type: 'datetime' },
 ];
-const DEFAULT_TYPES = ['待办', '需求', '问题', '咨询', '跟进'];
+const DEFAULT_TYPES = ['需求', '问题', '咨询', '跟进'];
 const DEFAULT_SOURCES = ['微信', '电话', '官网', '邮件', '会议', '其他'];
 const DEFAULT_PROJECTS = ['金箔雲'];
 
@@ -70,10 +69,6 @@ const typeOptions = ref<string[]>([...DEFAULT_TYPES]);
 const sourceOptions = ref<string[]>([...DEFAULT_SOURCES]);
 /** 项目枚举（与类型/来源同机制：ticket_settings.projectOptions，工单设置页管理） */
 const projectOptions = ref<string[]>([...DEFAULT_PROJECTS]);
-/** 关联待办（ticket_todos 联查出来的，待办本身是类型'待办'的工单） */
-const linkedTodos = ref<any[]>([]);
-/** 各工单关联的待办数量（卡片上显示 🔗 N） */
-const linkedCountsMap = ref<Record<string, number>>({});
 /** 处理记录流水 */
 const ticketLogs = ref<any[]>([]);
 /** 流转节点时间轴（ticket_flow_nodes 查出的有序行） */
@@ -166,7 +161,7 @@ function syncSchema(schema: any): void {
     for (const s of (stored || [])) if (!out.includes(s)) out.push(s);
     return out;
   };
-  typeOptions.value = mergedEnums(schema.typeOptions, DEFAULT_TYPES);
+  typeOptions.value = mergedEnums(schema.typeOptions, DEFAULT_TYPES).filter(t => t !== '待办');
   sourceOptions.value = mergedEnums(schema.sourceOptions, DEFAULT_SOURCES);
   projectOptions.value = mergedEnums(schema.projectOptions, DEFAULT_PROJECTS);
 
@@ -201,7 +196,6 @@ async function reload(): Promise<void> {
     tickets.value = (await API.ticket.data.list()) || [];
   } catch { tickets.value = []; }
   loading.value = false;
-  await loadLinkedCounts();
 }
 
 /** 初始化：同步枚举设置并加载工单。事项页 onMounted 调用，每次进入都拉最新数据。 */
@@ -250,11 +244,108 @@ async function remove(t: Ticket): Promise<void> {
   await reload();
 }
 
+
+// ========== 事项提醒属性（提醒 = 待办/工单的可选属性） ==========
+export interface TicketReminder {
+  enabled: boolean;
+  type: 'once' | 'daily' | 'weekly' | 'monthly' | 'quarterly' | 'yearly';
+  time: string;
+  date: string;
+  day_of_week: number;
+  day_of_month: number;
+  month_day: string;
+  notify_feishu: boolean;
+}
+export const REMINDER_TYPE_OPTIONS: Array<{ value: TicketReminder['type']; label: string }> = [
+  { value: 'once', label: '仅一次（按承诺时间）' },
+  { value: 'daily', label: '每天' },
+  { value: 'weekly', label: '每周' },
+  { value: 'monthly', label: '每月' },
+  { value: 'quarterly', label: '每季度（1/4/7/10 月）' },
+  { value: 'yearly', label: '每年' },
+];
+function remTruthy(v: any): boolean {
+  if (v === undefined || v === null) return false;
+  if (typeof v === 'boolean') return v;
+  if (typeof v === 'number') return v !== 0;
+  const s = String(v).trim().toLowerCase();
+  return !(s === '' || s === '0' || s === 'false' || s === 'no' || s === 'off' || s === '否');
+}
+function remPad2(n: number): string { return String(n).padStart(2, '0'); }
+function remNormalizeTime(v: any, fallback = '09:00'): string {
+  const m = String(v || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return fallback;
+  const hh = Number(m[1]); const mm = Number(m[2]);
+  if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return fallback;
+  return `${remPad2(hh)}:${remPad2(mm)}`;
+}
+function remParsePromise(raw: any): { date: string; time: string } | null {
+  const s = String(raw || '').trim();
+  if (!s) return null;
+  let m = s.match(/(\d{4})-(\d{2})-(\d{2})[T\s]+(\d{1,2}):(\d{2})/);
+  if (m) return { date: `${m[1]}-${m[2]}-${m[3]}`, time: `${remPad2(Number(m[4]))}:${m[5]}` };
+  m = s.match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (m) return { date: `${m[1]}-${remPad2(Number(m[2]))}-${remPad2(Number(m[3]))}`, time: '09:00' };
+  return null;
+}
+/** 读取事项提醒属性（与主进程 ticket-link.readTicketReminder 同一口径） */
+export function ticketReminderOf(t: any): TicketReminder {
+  const hasExplicit = t && Object.prototype.hasOwnProperty.call(t, '提醒') && t['提醒'] !== undefined && t['提醒'] !== null && String(t['提醒']).trim() !== '';
+  const promise = remParsePromise(t && t['承诺时间']);
+  const rawType = hasExplicit ? String(t['提醒周期'] || 'once') : 'once';
+  const type = (['once', 'daily', 'weekly', 'monthly', 'quarterly', 'yearly'].includes(rawType) ? rawType : 'once') as TicketReminder['type'];
+  const enabled = hasExplicit ? remTruthy(t['提醒']) : !!promise;
+  let time = remNormalizeTime(t && t['提醒时间'], promise ? promise.time : '09:00');
+  let date = String(t && t['提醒日期'] || '').trim().slice(0, 10);
+  if (type === 'once' && promise) { date = promise.date; time = promise.time; }
+  const md = String(t && t['提醒月日'] || '').trim().match(/^(\d{1,2})[-/](\d{1,2})$/);
+  return {
+    enabled,
+    type,
+    time,
+    date,
+    day_of_week: Math.min(7, Math.max(1, Number(t && t['提醒星期']) || 1)),
+    day_of_month: Math.min(31, Math.max(1, Number(t && t['提醒日期号']) || 1)),
+    month_day: md ? `${Math.min(12, Math.max(1, Number(md[1]) || 1))}-${Math.min(31, Math.max(1, Number(md[2]) || 1))}` : '1-1',
+    notify_feishu: t && Object.prototype.hasOwnProperty.call(t, '飞书通知') && String(t['飞书通知'] ?? '').trim() !== '' ? remTruthy(t['飞书通知']) : true,
+  };
+}
+/** 当前是否会真的触发（与主进程 getActiveTicketReminder 同口径：一次性提醒过了时间不算） */
+export function reminderIsActive(r: TicketReminder): boolean {
+  if (!r || !r.enabled) return false;
+  if (r.type === 'once') {
+    if (!r.date) return false;
+    const ts = Date.parse(`${r.date}T${r.time || '09:00'}:00`);
+    if (isNaN(ts) || ts < Date.now() - 60000) return false;
+  }
+  return true;
+}
+/** 提醒设置一行摘要（卡片/详情展示用） */
+export function reminderSummaryText(r: TicketReminder): string {
+  if (!r || !r.enabled) return '未设置提醒';
+  const hm = r.time || '09:00';
+  switch (r.type) {
+    case 'daily': return `每天 ${hm}`;
+    case 'weekly': {
+      const days = ['', '周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+      return `每周${days[r.day_of_week] || '周一'} ${hm}`;
+    }
+    case 'monthly': return `每月 ${r.day_of_month} 号 ${hm}`;
+    case 'quarterly': return `每季 ${r.day_of_month} 号 ${hm}`;
+    case 'yearly': {
+      const [m, d] = String(r.month_day || '1-1').split('-');
+      return `每年 ${Number(m) || 1} 月 ${Number(d) || 1} 日 ${hm}`;
+    }
+    default: return r.date ? `一次 ${r.date} ${hm}` : `一次 ${hm}`;
+  }
+}
+
 /** 空白表单（含全部核心字段 + 自定义字段） */
 function blankForm(): Record<string, any> {
   const f: Record<string, any> = {
     标题: '', 类型: '', 来源: '', 项目: '', 新建人: '', 处理人: '',
     内容: '', 备注: '', 状态: '待处理', 承诺时间: '', 处理时间: '', 完结时间: '',
+    提醒: false, 提醒周期: 'once', 提醒时间: '09:00', 提醒星期: 1, 提醒日期号: 1, 提醒月日: '1-1', 飞书通知: true,
   };
   for (const cf of customFields.value) f[cf.name] = '';
   return f;
@@ -368,13 +459,7 @@ async function setStatus(ticket: Ticket, status: string, extra?: { handler?: str
   await save(f, ticket.id);
 }
 
-// ========== 处理记录 / 关联待办 ==========
-
-/** 载入关联数量（卡片上显示 🔗 N） */
-async function loadLinkedCounts(): Promise<void> {
-  try { linkedCountsMap.value = (await API.ticket.todoCounts()) || {}; }
-  catch { linkedCountsMap.value = {}; }
-}
+// ========== 处理记录 ==========
 
 /** 载入某工单的处理记录 */
 async function loadLogs(ticket: Ticket | null): Promise<void> {
@@ -383,50 +468,12 @@ async function loadLogs(ticket: Ticket | null): Promise<void> {
   catch { ticketLogs.value = []; }
 }
 
-/** 载入某工单关联的待办 */
-async function loadLinkedTodos(ticket: Ticket | null): Promise<void> {
-  if (!ticket) { linkedTodos.value = []; return; }
-  try { linkedTodos.value = await API.ticket.todoList(ticket.id); }
-  catch { linkedTodos.value = []; }
-}
-
 /** 手工补一条处理记录 */
 async function addLogNote(ticket: Ticket | null, note: string): Promise<boolean> {
   if (!ticket) return false;
   const ok = await API.ticket.logAdd(ticket.id, note);
   await loadLogs(ticket);
   return !!ok;
-}
-
-/** 由工单拆一条待办并关联 */
-async function createTodo(ticket: Ticket | null, title: string, opts?: { priority?: string; scheduled_start?: string }): Promise<any> {
-  if (!ticket) return null;
-  const created = await API.ticket.todoCreate(ticket.id, { title, ...(opts || {}) });
-  await loadLinkedTodos(ticket);
-  await loadLinkedCounts();
-  return created;
-}
-
-/** 关联一条已有待办 */
-async function linkTodo(ticket: Ticket | null, todoId: number): Promise<void> {
-  if (!ticket) return;
-  await API.ticket.todoLink(ticket.id, todoId);
-  await loadLinkedTodos(ticket);
-  await loadLinkedCounts();
-}
-
-/** 解除关联 */
-async function unlinkTodo(ticket: Ticket | null, todoId: number): Promise<void> {
-  if (!ticket) return;
-  await API.ticket.todoUnlink(ticket.id, todoId);
-  await loadLinkedTodos(ticket);
-  await loadLinkedCounts();
-}
-
-/** 勾掉 / 恢复关联待办 */
-async function toggleTodo(ticket: Ticket | null, todoId: number, done: boolean): Promise<void> {
-  await API.ticket.todoToggle(todoId, done);
-  await loadLinkedTodos(ticket);
 }
 
 // ========== 流转：处理人节点 + 节点时间轴 ==========
@@ -463,9 +510,9 @@ async function removeHandler(id: number): Promise<void> {
 export function useTickets() {
   return {
     tickets, loading, customFields, statusOptions, terminalStatuses, typeOptions, sourceOptions, projectOptions,
-    linkedTodos, ticketLogs, linkedCountsMap, flowNodes, handlers,
+    ticketLogs, flowNodes, handlers,
     init, reload, save, remove, blankForm, setStatus,
-    loadLogs, loadLinkedTodos, loadLinkedCounts, addLogNote, createTodo, linkTodo, unlinkTodo, toggleTodo,
+    loadLogs, addLogNote,
     loadFlowNodes, loadHandlers, addHandler, updateHandler, removeHandler,
     addCustomField, removeCustomField, addEnumOption, removeEnumOption,
     toggleTerminalStatus, isTerminalStatus,

@@ -352,6 +352,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('noteDigest:recurringDone', item),
   },
 
+  // 笔记库待办（qihang-work/待办.md 的 - [ ] 行）：待办唯一事实源
+  noteTodo: {
+    info: () => ipcRenderer.invoke('noteTodo:info'),
+    add: (input: Record<string, any>) => ipcRenderer.invoke('noteTodo:add', input),
+    update: (input: Record<string, any>) => ipcRenderer.invoke('noteTodo:update', input),
+    remove: (input: Record<string, any>) => ipcRenderer.invoke('noteTodo:remove', input),
+    toTicket: (input: Record<string, any>) => ipcRenderer.invoke('noteTodo:toTicket', input),
+  },
+
   // AI 自执行任务
   task: {
     list: () => ipcRenderer.invoke('task:list'),

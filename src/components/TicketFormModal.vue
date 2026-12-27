@@ -78,9 +78,51 @@
             </select>
           </div>
           <div class="form-group">
-            <label>承诺时间 <em class="hint">到点自动提醒</em></label>
+            <label>承诺时间 <em class="hint">截止日期，也用于一次性提醒</em></label>
             <input v-model="form.承诺时间" class="form-control" type="datetime-local">
           </div>
+        </div>
+        <!-- 提醒设置：提醒是工单的可选属性；到点系统通知 + 可选飞书 -->
+        <div class="form-group reminder-setup">
+          <label>提醒设置 <em class="hint">可不开；到点系统通知，勾飞书则同时推送飞书</em></label>
+          <div class="reminder-enable-row">
+            <label class="reminder-check"><input v-model="form.提醒" type="checkbox"> 到点提醒</label>
+            <label class="reminder-check" v-if="form.提醒"><input v-model="form.飞书通知" type="checkbox"> 同时推送飞书</label>
+          </div>
+          <template v-if="form.提醒">
+            <div class="form-row reminder-row">
+              <div class="form-group">
+                <label>重复规则</label>
+                <select v-model="form.提醒周期" class="form-control">
+                  <option v-for="r in REMINDER_TYPE_OPTIONS" :key="r.value" :value="r.value">{{ r.label }}</option>
+                </select>
+              </div>
+              <div class="form-group" v-if="form.提醒周期 !== 'once'">
+                <label>提醒时间</label>
+                <input v-model="form.提醒时间" class="form-control" type="time">
+              </div>
+              <div class="form-group" v-if="form.提醒周期 === 'weekly'">
+                <label>星期几</label>
+                <select v-model.number="form.提醒星期" class="form-control">
+                  <option v-for="(d, i) in ['一', '二', '三', '四', '五', '六', '日']" :key="i" :value="i + 1">周{{ d }}</option>
+                </select>
+              </div>
+              <div class="form-group" v-if="form.提醒周期 === 'monthly' || form.提醒周期 === 'quarterly' || form.提醒周期 === 'yearly'">
+                <label>{{ form.提醒周期 === 'yearly' ? '几号' : '每月几号' }}</label>
+                <input v-model.number="form.提醒日期号" class="form-control" type="number" min="1" max="31">
+              </div>
+              <div class="form-group" v-if="form.提醒周期 === 'yearly'">
+                <label>月份</label>
+                <select v-model.number="yearlyMonthValue" class="form-control">
+                  <option v-for="m in 12" :key="m" :value="m">{{ m }} 月</option>
+                </select>
+              </div>
+            </div>
+            <p class="reminder-hint" v-if="form.提醒周期 === 'once'">一次性提醒按上方「承诺时间」触发；未填写承诺时间则不会提醒。</p>
+            <p class="reminder-hint" v-else-if="form.提醒周期 === 'weekly'">每周{{ ['一','二','三','四','五','六','日'][(Number(form.提醒星期) || 1) - 1] }} {{ form.提醒时间 || '09:00' }} 提醒</p>
+            <p class="reminder-hint" v-else-if="form.提醒周期 === 'yearly'">每年 {{ yearlyMonthValue }} 月 {{ Number(form.提醒日期号) || 1 }} 日 {{ form.提醒时间 || '09:00' }} 提醒（该月没有这一天则跳过）</p>
+            <p class="reminder-hint" v-if="form.飞书通知 && !feishuReady">尚未配置飞书机器人 Webhook：到点仍会发系统通知，但不会推送飞书；请先到「设置」里配置。</p>
+          </template>
         </div>
         <div class="form-group">
           <label>备注</label>
@@ -90,35 +132,6 @@
         <div class="form-group" v-if="editingId && statusChanged">
           <label>处理结果 <em class="hint">随状态变化记入流转账，会随通知一起发出</em></label>
           <input v-model="flowResult" class="form-control" type="text" placeholder="这一步做了什么、结论是什么（可留空）">
-        </div>
-
-        <!-- 关联待办（工单 ↔ 待办联动） -->
-        <div class="form-group" v-if="editingId">
-          <label>关联待办 <em class="hint">工单进入终态时自动收尾；退回流转态自动复活</em></label>
-          <div class="linked-list" v-if="linkedTodos.length">
-            <div class="linked-item" v-for="td in linkedTodos" :key="td.id">
-              <button
-                class="todo-box"
-                :class="{ done: td.status === 'done' }"
-                :title="td.status === 'done' ? '标记为未完成' : '标记完成'"
-                @click="toggleLinkedTodo(td)"
-              >
-                <AppIcon v-if="td.status === 'done'" name="check" :size="11" />
-              </button>
-              <span class="linked-title" :class="{ through: td.status === 'done' }">{{ td.title }}</span>
-              <button class="linked-x" title="解除关联" @click="unlinkLinkedTodo(td)"><AppIcon name="x" :size="11" /></button>
-            </div>
-          </div>
-          <div class="linked-add">
-            <input
-              v-model="newTodoTitle"
-              class="form-control"
-              type="text"
-              placeholder="拆一条待办（回车新增）…"
-              @keyup.enter="addLinkedTodo"
-            >
-            <button class="btn btn-secondary btn-sm" :disabled="!newTodoTitle.trim()" @click="addLinkedTodo">新增待办</button>
-          </div>
         </div>
 
         <!-- 处理记录（新建/状态变化/流转自动留痕；默认收起，点标题展开） -->
@@ -249,7 +262,7 @@
 import { ref, watch, computed } from 'vue';
 import AppIcon from '@/components/AppIcon.vue';
 import MarkdownEditor from '@/components/MarkdownEditor.vue';
-import { useTickets } from '@/composables/useTickets';
+import { useTickets, ticketReminderOf, REMINDER_TYPE_OPTIONS } from '@/composables/useTickets';
 
 const props = defineProps<{ show: boolean; editingId: number | null; initial?: Record<string, any> | null }>();
 const emit = defineEmits<{ (e: 'close'): void }>();
@@ -257,14 +270,32 @@ const emit = defineEmits<{ (e: 'close'): void }>();
 const {
   customFields, statusOptions, typeOptions, sourceOptions, projectOptions,
   save: saveTicket, blankForm,
-  ticketLogs, linkedTodos, loadLogs, loadLinkedTodos,
+  ticketLogs, loadLogs,
   flowNodes, loadFlowNodes, handlers, loadHandlers,
-  addLogNote: addLogNoteApi, createTodo, unlinkTodo, toggleTodo,
+  addLogNote: addLogNoteApi,
 } = useTickets();
 
 const form = ref<Record<string, any>>(blankForm());
+const feishuReady = ref(false);
+const REMINDER_FORM_KEYS = new Set(['提醒', '提醒周期', '提醒时间', '提醒星期', '提醒日期号', '提醒月日', '飞书通知']);
+const yearlyMonthValue = computed({
+  get: () => {
+    const m = Number(String(form.value.提醒月日 || '1-1').split('-')[0]);
+    return m >= 1 && m <= 12 ? m : 1;
+  },
+  set: (m: number) => {
+    const d = Number(String(form.value.提醒日期号) || 1) || 1;
+    form.value.提醒月日 = `${Number(m) || 1}-${d}`;
+  },
+});
+watch(() => form.value.提醒日期号, (d) => {
+  if (form.value.提醒周期 !== 'yearly') return;
+  form.value.提醒月日 = `${yearlyMonthValue.value}-${Number(d) || 1}`;
+});
+async function loadFeishuReady(): Promise<void> {
+  try { const cfg = await API.config.get(); feishuReady.value = !!cfg.feishuWebhookUrl; } catch { feishuReady.value = false; }
+}
 const newLogNote = ref('');
-const newTodoTitle = ref('');
 /** 追溯区折叠：处理记录 / 流转历史默认收起，点标题展开（弹窗太挤时先收掉这两块） */
 const showLogs = ref(false);
 const showFlow = ref(false);
@@ -411,7 +442,7 @@ async function doUndoTickets(): Promise<void> {
   }
 }
 
-/** 当前编辑的工单（日志/关联待办都挂在它身上） */
+/** 当前编辑的工单（处理记录挂在它身上） */
 function currentTicket(): any {
   return props.initial ? { id: props.editingId, ...props.initial } : null;
 }
@@ -425,8 +456,6 @@ function logText(lg: any): string {
     case 'delete': return from ? `删除工单（原「${from}」）` : '删除工单';
     case 'status': return `状态变化：${from || '（空）'} → ${to}`;
     case 'note': return String(lg.note || '备注');
-    case 'link_todo': return `关联待办：${to}`;
-    case 'unlink_todo': return `解除关联待办：${from}`;
     default: return lg.field ? `${lg.field}变更：${from || '（空）'} → ${to}` : String(lg.note || '更新');
   }
 }
@@ -442,23 +471,35 @@ function durationText(m: number): string {
   return Math.round(h / 24) + ' 天';
 }
 
-// 打开时同步表单：editingId 为空 → 空白新建；有 initial → 复制编辑 + 载入日志/关联待办
+// 打开时同步表单：editingId 为空 → 空白新建；有 initial → 复制编辑 + 载入日志
 watch(() => props.show, async (v) => {
   if (!v) return;
   showLogs.value = false;
   showFlow.value = false;
   const base = blankForm();
   if (props.initial) {
-    for (const k of Object.keys(base)) base[k] = props.initial[k] != null ? String(props.initial[k]) : '';
+    for (const k of Object.keys(base)) {
+      if (REMINDER_FORM_KEYS.has(k)) continue;
+      if (props.initial[k] != null) base[k] = String(props.initial[k]);
+    }
+    const rem = ticketReminderOf(props.initial);
+    base['提醒'] = rem.enabled;
+    base['提醒周期'] = rem.type;
+    base['提醒时间'] = rem.time;
+    base['提醒星期'] = rem.day_of_week;
+    base['提醒日期号'] = rem.day_of_month;
+    base['提醒月日'] = rem.month_day;
+    base['飞书通知'] = rem.notify_feishu;
   }
   form.value = base;
+  void loadFeishuReady();
   // 草稿恢复：上次编辑没保存（闪退/误关）→ 询问是否找回
   draftSavedAt.value = '';
   const draft = loadDraft();
   if (draft && JSON.stringify(draft.form) !== JSON.stringify(base)) {
     if (window.confirm(`检测到上次未保存的编辑内容（${fmtDraftTime(draft.savedAt)} 存的草稿），是否恢复？\n点「取消」则丢弃草稿，从当前内容开始。`)) {
       for (const k of Object.keys(base)) {
-        if (draft.form[k] != null) base[k] = String(draft.form[k]);
+        if (draft.form[k] != null) base[k] = REMINDER_FORM_KEYS.has(k) ? draft.form[k] : String(draft.form[k]);
       }
       form.value = { ...base };
       draftSavedAt.value = fmtDraftTime(draft.savedAt);
@@ -469,7 +510,6 @@ watch(() => props.show, async (v) => {
   // 记下装载快照（含恢复的草稿）：之后只有用户真正改动过才存草稿
   try { loadedSnapshot.value = JSON.stringify(form.value); } catch { loadedSnapshot.value = ''; }
   newLogNote.value = '';
-  newTodoTitle.value = '';
   flowResult.value = '';
   // 原状态取工单真实状态（不能取草稿的，否则草稿改过状态时「处理结果」检测失真）
   origStatus.value = String(props.initial?.['状态'] || '').trim();
@@ -485,7 +525,6 @@ watch(() => props.show, async (v) => {
   if (props.editingId) {
     const t = currentTicket();
     void loadLogs(t);
-    void loadLinkedTodos(t);
     void loadFlowNodes(t);
     try { noteFilePath.value = await API.ticket.noteFile(props.editingId); } catch { noteFilePath.value = ''; }
   }
@@ -495,6 +534,12 @@ function close(): void { emit('close'); }
 
 async function save(): Promise<void> {
   if (!form.value.标题?.trim()) return;
+  // 提醒属性归一成稳定类型（复选框布尔 / 数字 / 每年月日）
+  form.value.提醒 = !!form.value.提醒;
+  form.value.飞书通知 = !!form.value.飞书通知;
+  form.value.提醒星期 = Math.min(7, Math.max(1, Number(form.value.提醒星期) || 1));
+  form.value.提醒日期号 = Math.min(31, Math.max(1, Number(form.value.提醒日期号) || 1));
+  if (form.value.提醒周期 === 'yearly') form.value.提醒月日 = `${yearlyMonthValue.value}-${form.value.提醒日期号}`;
   // 状态变了 → 把「处理结果」并进备注尾部，供流转引擎写节点账 + 随通知发出
   if (props.editingId && statusChanged.value && flowResult.value.trim()) {
     const remark = String(form.value.备注 || '').trim();
@@ -512,22 +557,6 @@ async function addLogNote(): Promise<void> {
   const ok = await addLogNoteApi(t, note);
   if (!ok) { alert('记录失败'); return; }
   newLogNote.value = '';
-}
-
-async function addLinkedTodo(): Promise<void> {
-  const t = currentTicket();
-  const title = newTodoTitle.value.trim();
-  if (!t || !title) return;
-  await createTodo(t, title, { priority: 'mid' });
-  newTodoTitle.value = '';
-}
-
-async function unlinkLinkedTodo(td: any): Promise<void> {
-  await unlinkTodo(currentTicket(), td.id);
-}
-
-async function toggleLinkedTodo(td: any): Promise<void> {
-  await toggleTodo(currentTicket(), td.id, td.status !== 'done');
 }
 </script>
 
@@ -658,27 +687,6 @@ textarea.form-control { resize: vertical; }
 .custom-fields { border-top: 1px dashed var(--border); padding-top: 10px; margin-top: 6px; }
 .cf-label { font-size: 12px; color: var(--text-tertiary); margin-bottom: 8px; }
 
-/* ========== 关联待办 ========== */
-.linked-list { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
-.linked-item { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); }
-.linked-title { flex: 1; min-width: 0; font-size: 12.5px; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.linked-title.through { color: var(--text-muted); text-decoration: line-through; }
-.linked-x { background: none; border: none; color: var(--text-muted); cursor: pointer; padding: 2px; flex-shrink: 0; }
-.linked-x:hover { color: var(--danger); }
-.linked-add { display: flex; gap: 8px; }
-.linked-add .form-control { flex: 1; }
-.todo-box {
-  width: 15px; height: 15px;
-  border: 1.5px solid var(--text-muted);
-  border-radius: 5px;
-  background: none;
-  cursor: pointer;
-  display: flex; align-items: center; justify-content: center;
-  color: #fff; flex-shrink: 0; padding: 0;
-}
-.todo-box:hover { border-color: var(--primary); }
-.todo-box.done { background: var(--primary); border-color: var(--primary); }
-
 /* ========== 处理记录（日志流） ========== */
 .log-add { display: flex; gap: 8px; margin-bottom: 8px; }
 .log-add .form-control { flex: 1; }
@@ -699,8 +707,6 @@ textarea.form-control { resize: vertical; }
 .log-dot.log-create { background: var(--primary); }
 .log-dot.log-status { background: var(--warning); }
 .log-dot.log-note { background: var(--success, #16a34a); }
-.log-dot.log-link_todo { background: var(--primary); }
-.log-dot.log-unlink_todo { background: var(--text-muted); }
 .log-dot.log-delete { background: var(--danger); }
 .log-main { flex: 1; min-width: 0; }
 .log-title { font-size: 12px; color: var(--text-primary); line-height: 1.45; word-break: break-all; }
@@ -768,4 +774,9 @@ textarea.form-control { resize: vertical; }
 .req-child:last-child { border-bottom: none; }
 .req-child-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .req-child-status { font-size: 10.5px; color: var(--text-muted); background: var(--surface-2); border-radius: 8px; padding: 0 6px; }
+.reminder-enable-row { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; margin-top: 2px; }
+.reminder-check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-secondary); cursor: pointer; font-weight: 400; }
+.reminder-check input { width: 15px; height: 15px; margin: 0; accent-color: var(--primary); }
+.reminder-row { margin-top: 8px; }
+.reminder-hint { margin: 6px 0 0; font-size: 12px; line-height: 1.6; color: var(--text-muted); }
 </style>

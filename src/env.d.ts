@@ -619,6 +619,14 @@ interface ElectronAPI {
     restore: (key: string, occurrence?: string) => Promise<{ ok: boolean; error?: string }>;
     recurringDone: (item: { key: string; occurrence: string; text?: string }) => Promise<{ ok: boolean; error?: string }>;
   };
+  /** 笔记库待办（qihang-work/待办.md 的 - [ ] 行）：新增 / 编辑 / 删除 / 转为工单 */
+  noteTodo: {
+    info: () => Promise<{ file: string }>;
+    add: (input: { title: string; due?: string; dueTime?: string; reminder?: any }) => Promise<{ ok: boolean; rel?: string; line?: string; error?: string }>;
+    update: (input: { file: string; line: number; text: string; title?: string; due?: string | null; dueTime?: string | null; reminder?: any }) => Promise<{ ok: boolean; line?: number; error?: string }>;
+    remove: (input: { file: string; line: number; text: string }) => Promise<{ ok: boolean; error?: string }>;
+    toTicket: (input: { project_id?: number; file: string; line: number; text: string; due?: string; dueTime?: string; reminder?: any }) => Promise<{ ok: boolean; id?: number; error?: string }>;
+  };
   reminder: {
     list: () => Promise<any[]>;
     add: (data: any) => Promise<{ id: string }>;
