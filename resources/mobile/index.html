@@ -1858,6 +1858,13 @@
   .todo-acts { display: flex; gap: 2px; flex-shrink: 0; margin-top: 1px; }
   .todo-act { padding: 2px 6px; border: 1px solid transparent; border-radius: 999px; background: transparent; color: var(--text-muted); font-size: 10.5px; }
   .todo-act:active { color: var(--primary); background: var(--primary-soft); }
+  .todo-more {
+    width: 30px; height: 30px; margin: -4px -4px 0 0; padding: 0; flex-shrink: 0;
+    border: 0; border-radius: 9px; background: transparent; color: var(--text-muted);
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  .todo-more svg { width: 18px; height: 18px; }
+  .todo-more:active { color: var(--primary); background: var(--primary-soft); }
   .todo-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 24px 12px; color: var(--text-muted); font-size: 12px; text-align: center; line-height: 1.6; }
   .todo-empty-icon { width: 28px; height: 28px; border-radius: 50%; background: var(--primary-soft); color: var(--primary); display: inline-flex; align-items: center; justify-content: center; }
   .hidden-toggle {
@@ -6440,41 +6447,28 @@
           }
           main.appendChild(title);
           main.appendChild(m);
-          var acts = document.createElement('div');
-          acts.className = 'todo-acts';
-          if (!t.recurring) {
-            var bTicket = document.createElement('button');
-            bTicket.type = 'button';
-            bTicket.className = 'todo-act';
-            bTicket.textContent = '转工单';
-            bTicket.title = '转为工单（原待办行勾掉）';
-            bTicket.addEventListener('click', function (e) { e.stopPropagation(); todoToTicket(t); });
-            var bDel = document.createElement('button');
-            bDel.type = 'button';
-            bDel.className = 'todo-act';
-            bDel.textContent = '删除';
-            bDel.title = '从笔记库删除这一行';
-            bDel.addEventListener('click', function (e) { e.stopPropagation(); removeTodosTodo(t); });
-            acts.appendChild(bTicket);
-            acts.appendChild(bDel);
-          }
-          var bSnooze = document.createElement('button');
-          bSnooze.type = 'button';
-          bSnooze.className = 'todo-act';
-          bSnooze.textContent = '稍后';
-          bSnooze.title = '稍后：明天 09:00 再提醒';
-          bSnooze.addEventListener('click', function (e) { e.stopPropagation(); digestTodosState(t, '/api/todos/snooze', '已稍后，明天 09:00 再提醒'); });
-          var bIgnore = document.createElement('button');
-          bIgnore.type = 'button';
-          bIgnore.className = 'todo-act';
-          bIgnore.textContent = '忽略';
-          bIgnore.title = '忽略：不再出现在待办（可从下方折叠区恢复）';
-          bIgnore.addEventListener('click', function (e) { e.stopPropagation(); digestTodosState(t, '/api/todos/ignore', '已忽略'); });
-          acts.appendChild(bSnooze);
-          acts.appendChild(bIgnore);
+          var moreBtn = document.createElement('button');
+          moreBtn.type = 'button';
+          moreBtn.className = 'todo-more';
+          moreBtn.title = '更多操作（转工单 / 稍后 / 忽略 / 删除）';
+          moreBtn.setAttribute('aria-label', '更多操作');
+          moreBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>';
+          moreBtn.addEventListener('click', function (e) {
+            e.stopPropagation();
+            var actions = [];
+            if (!t.recurring) {
+              actions.push({ label: '转为工单（原待办行勾掉）', onClick: function () { todoToTicket(t); } });
+            }
+            actions.push({ label: '稍后（明天 09:00 再提醒）', onClick: function () { digestTodosState(t, '/api/todos/snooze', '已稍后，明天 09:00 再提醒'); } });
+            actions.push({ label: '忽略（可从下方折叠区恢复）', onClick: function () { digestTodosState(t, '/api/todos/ignore', '已忽略'); } });
+            if (!t.recurring) {
+              actions.push({ label: '删除（从笔记库移除这一行）', danger: true, onClick: function () { removeTodosTodo(t); } });
+            }
+            openActionSheet('待办操作', actions);
+          });
           row.appendChild(cb);
           row.appendChild(main);
-          row.appendChild(acts);
+          row.appendChild(moreBtn);
           row.addEventListener('click', function () {
             openHomeDoc({ projectId: t.project_id, rel: t.file, projectName: t.project || '' });
           });
