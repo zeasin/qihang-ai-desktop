@@ -190,30 +190,11 @@ function createTray() {
   tray.on('double-click', () => showWindow());
 }
 
-/** 托盘上的飞书状态：运行中 ≠ 连接通着，重连 / 断开都要如实显示 */
-function feishuTrayLabel() {
-  const conn = feishu.getConnectionInfo();
-  if (!conn.running) return '○ 已停止';
-  if (conn.state === 'connected') return '● 运行中';
-  if (conn.state === 'failed') return '○ 连接断开，自动重建中';
-  return '◐ 连接中';
-}
-
-function updateTrayMenu(servicesStatus?) {
-  const s = servicesStatus || {};
+function updateTrayMenu(_servicesStatus?) {
   const contextMenu = Menu.buildFromTemplate([
     {
       label: '显示窗口',
       click: () => showWindow(),
-    },
-    { type: 'separator' },
-    {
-      label: `飞书机器人: ${feishuTrayLabel()}`,
-      click: () => mainWindow?.webContents.send('service:toggle', 'feishu'),
-    },
-    {
-      label: `定时任务: ${s.scheduler ? '● 运行中' : '○ 已停止'}`,
-      click: () => mainWindow?.webContents.send('service:toggle', 'scheduler'),
     },
     { type: 'separator' },
     {
