@@ -1,5 +1,5 @@
 import type { AgentAdapter } from './agents/base';
-import type { AgentKind, AgentSession, TranscriptEntry } from './types';
+import type { AgentKind, AgentSession, ImageAttachment, TranscriptEntry } from './types';
 import type { Bus } from './bus';
 
 const TRANSCRIPT_CAP = 500;
@@ -33,6 +33,13 @@ export class SessionManager {
 
   transcript(id: string): TranscriptEntry[] {
     return this.transcripts.get(id) || [];
+  }
+
+  /** 回填历史转录（应用重启后恢复会话用）：不广播，避免把旧记录再推一遍给已加载的渲染层 */
+  seedTranscript(sessionId: string, entries: TranscriptEntry[]): void {
+    const list = (entries || []).map((e) => ({ ...e }));
+    if (list.length > TRANSCRIPT_CAP) list.splice(0, list.length - TRANSCRIPT_CAP);
+    this.transcripts.set(sessionId, list);
   }
 
   /**
@@ -94,16 +101,20 @@ export class SessionManager {
     return session;
   }
 
-  async prompt(id: string, text: string, prefix = '任务'): Promise<void> {
+  async prompt(id: string, text: string, prefix = '任务', images?: ImageAttachment[]): Promise<void> {
     const session = this.sessions.get(id);
     if (!session) throw new Error(`会话不存在: ${id}`);
-    if (!text.trim()) throw new Error('任务内容为空');
-    this.addTranscript(id, { ts: new Date().toISOString(), kind: 'system', text: `${prefix}：${text}` });
+    const imgs = Array.isArray(images) ? images.filter((i) => i && i.data && i.mimeType) : [];
+    if (!text.trim() && !imgs.length) throw new Error('任务内容为空');
+    this.addTranscript(id, {
+      ts: new Date().toISOString(), kind: 'system', text: `${prefix}：${text}`,
+      ...(imgs.length ? { images: imgs } : {}),
+    });
     // 本轮起点：之后新增的 text 转录就是这轮的 AI 回复正文
     const turnStart = this.transcripts.get(id)?.length ?? 0;
     const startedAt = Date.now();
     try {
-      await this.adapterOf(session.agent).prompt(id, text);
+      await this.adapterOf(session.agent).prompt(id, text, imgs.length ? imgs : undefined);
     } finally {
       // aborted 是用户主动中止，不通知；idle/failed 都通知
       if (session.status === 'idle' || session.status === 'failed') {

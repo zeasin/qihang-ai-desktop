@@ -455,6 +455,8 @@ function initSchema() {
   // ai_analysis 表已废弃（2026-12-18）：写入方全部下线（综合日报 2026-11-24 下线、模块分析下线、
   // 周报改走 radar-weekly 落盘笔记库 qihang-work/周报/），死代码一并清除，存量表直接 DROP。
   try { getDb().exec('DROP TABLE IF EXISTS ai_analysis'); } catch (e) {}
+  // 托管会话权限模式持久化（应用重启后恢复历史会话按原权限模式 --resume）
+  try { getDb().exec("ALTER TABLE agent_run_sessions ADD COLUMN permission_mode TEXT DEFAULT ''"); } catch (e) {}
   try { getDb().exec("ALTER TABLE plan_tasks ADD COLUMN task_type TEXT DEFAULT ''"); } catch (e) {}
   try { getDb().exec("ALTER TABLE plan_tasks ADD COLUMN output_type TEXT DEFAULT ''"); } catch (e) {}
   try { getDb().exec("ALTER TABLE plan_tasks ADD COLUMN dataset_id TEXT DEFAULT ''"); } catch (e) {}

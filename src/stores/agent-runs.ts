@@ -3,12 +3,13 @@
  * 在主进程里跑，事件经 approver:event 实时推来，这里汇成前端可见的会话表：
  *   - sessions：会话状态（启动中 / 执行中 / 已完成 / 失败 / 已中止）
  *   - transcripts：转录（文本流、思考、结构化工具调用、系统消息）
- *   - approvals：该会话挂起的审批（飞书 / 桌面通知之外，运行窗口里也能直接决策）
- * 运行窗口（AgentSessionWindow）与侧栏徽标、项目页运行列表都读这一份状态；
- * 窗口关掉不影响会话继续执行，事件照常累积，再打开即可看到完整过程。
+ *   - approvals：该会话挂起的审批（飞书 / 桌面通知之外，开发对话里也能直接决策）
+ * 项目页内嵌开发对话（AgentRunPanel，/project?run=<会话 id>）与全局悬浮入口、今天页重点、项目页开发对话列表都读这一份状态；
+ * 离开开发对话不影响会话继续执行，事件照常累积，再打开即可看到完整过程。
  */
 import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
+import router from '@/router';
 
 export type AgentRunStatus = 'starting' | 'running' | 'idle' | 'failed' | 'aborted';
 
@@ -34,12 +35,18 @@ export interface AgentRunTool {
   status: 'running' | 'done' | 'error';
 }
 
+export interface AgentRunImage {
+  mimeType: string;
+  data: string;
+}
+
 export interface AgentRunEntry {
   ts: string;
   kind: 'text' | 'thinking' | 'tool' | 'system';
   text: string;
   id?: string;
   tool?: AgentRunTool;
+  images?: AgentRunImage[];
 }
 
 export interface AgentRunApproval {
@@ -67,9 +74,8 @@ export const useAgentRunsStore = defineStore('agent-runs', () => {
   const approvals = ref<Record<string, AgentRunApproval[]>>({});
   /** 会话进入终态的时刻：用于在窗口里定格显示耗时 */
   const endedAt = ref<Record<string, number>>({});
-  /** 运行窗口当前打开的会话 */
+  /** 当前打开的会话（项目页内嵌开发对话 /project?run=<会话 id> 读取） */
   const openId = ref('');
-  const windowOpen = ref(false);
   const hydrated = ref(false);
 
   let bound = false;
@@ -133,7 +139,7 @@ export const useAgentRunsStore = defineStore('agent-runs', () => {
           return;
         }
       }
-      arr.push({ ts: String(entry.ts || new Date().toISOString()), kind: kind as AgentRunEntry['kind'], text: String(entry.text || ''), id });
+      arr.push({ ts: String(entry.ts || new Date().toISOString()), kind: kind as AgentRunEntry['kind'], text: String(entry.text || ''), id, images: Array.isArray(entry.images) ? entry.images : undefined });
       trim(arr);
       return;
     }
@@ -158,6 +164,7 @@ export const useAgentRunsStore = defineStore('agent-runs', () => {
       text: String(entry.text || ''),
       id: id || undefined,
       tool: entry.tool,
+      images: Array.isArray(entry.images) ? entry.images : undefined,
     });
     trim(arr);
   }
@@ -220,7 +227,7 @@ export const useAgentRunsStore = defineStore('agent-runs', () => {
         break;
       }
       case 'open-session': {
-        // 点击桌面完成通知：直接打开运行窗口并聚焦到该会话（历史会话也能从 DB 补单后打开）
+        // 点击桌面完成通知：直接打开项目页开发对话并聚焦到该会话（历史会话也能从 DB 补单后打开）
         const sid = String(e.sessionId || '');
         if (!sid) break;
         if (sessions.value[sid]) openSession(sid);
@@ -276,6 +283,7 @@ export const useAgentRunsStore = defineStore('agent-runs', () => {
           text: String(en.text || ''),
           id: en.id || undefined,
           tool: en.tool,
+          images: Array.isArray(en.images) ? en.images : undefined,
         }));
       }
     } catch { /* 忽略 */ }
@@ -297,23 +305,22 @@ export const useAgentRunsStore = defineStore('agent-runs', () => {
     } catch { /* 忽略 */ }
   }
 
-  /** 打开运行窗口并聚焦到某条会话（派发成功后 / 项目页运行列表点入） */
-  function openSession(sessionId: string, session?: any): void {
+  /** 在项目页打开某条开发对话（/project?run=<id>；项目开发不再弹窗，也不单独开页面） */
+  function openSession(sessionId: string, session?: any, opts?: { navigate?: boolean }): void {
     if (!sessionId) return;
     if (session) upsertSession(session);
     openId.value = sessionId;
-    windowOpen.value = true;
     void loadTranscript(sessionId);
+    if (opts?.navigate === false) return;
+    const cur = router.currentRoute.value;
+    if (cur.path === '/project' && String(cur.query.run || '') === sessionId) return;
+    void router.push({ path: '/project', query: { ...(cur.path === '/project' ? cur.query : {}), run: sessionId } }).catch(() => {});
   }
 
   /** 打开最近一条运行中（或等审批）的会话；没有运行中的就打开最近一条（全局悬浮入口用） */
   function openLatestRunning(): void {
     const target = list.value.find((s) => isLiveAgentStatus(s.status) || (approvals.value[s.id]?.length || 0) > 0) || list.value[0];
     if (target) openSession(target.id);
-  }
-
-  function closeWindow(): void {
-    windowOpen.value = false;
   }
 
   async function abort(sessionId: string): Promise<{ ok: boolean; error?: string }> {
@@ -326,13 +333,36 @@ export const useAgentRunsStore = defineStore('agent-runs', () => {
     }
   }
 
-  /** 在受管会话里继续追问（仅当前进程内存里的会话可追问） */
-  async function sendPrompt(sessionId: string, text: string): Promise<{ ok: boolean; error?: string }> {
+  /** 重启历史会话：后端用 --resume 拉起原 Claude 会话后切回可追问 */
+  async function restartSession(sessionId: string): Promise<{ ok: boolean; error?: string }> {
+    const API: any = (window as any).electronAPI;
+    if (!sessionId) return { ok: false, error: '缺少会话 ID' };
+    try {
+      const res = await API.approver?.restart?.(sessionId);
+      if (!res) return { ok: false, error: '当前环境不支持重启会话' };
+      if (res.ok) {
+        const prev = sessions.value[sessionId];
+        upsertSession({ ...(prev || {}), ...(res.session || { id: sessionId }), resumable: true });
+      }
+      return res;
+    } catch (e: any) {
+      return { ok: false, error: e?.message || '重启会话失败' };
+    }
+  }
+
+  /** 在受管会话里继续追问（仅当前进程内存里的会话可追问）；可附带图片 */
+  async function sendPrompt(sessionId: string, text: string, images?: AgentRunImage[]): Promise<{ ok: boolean; error?: string }> {
     const API: any = (window as any).electronAPI;
     const body = String(text || '').trim();
-    if (!sessionId || !body) return { ok: false, error: '追问内容为空' };
+    // 转成纯对象再走 IPC：Vue ref 里的图片是响应式 Proxy，Electron 结构化克隆无法序列化（An object could not be cloned）
+    const imgs: AgentRunImage[] = Array.isArray(images)
+      ? images
+          .filter((i) => i && i.data && i.mimeType)
+          .map((i) => ({ mimeType: String(i.mimeType), data: String(i.data) }))
+      : [];
+    if (!sessionId || (!body && !imgs.length)) return { ok: false, error: '追问内容为空' };
     try {
-      const res = await API.approver.prompt(sessionId, body);
+      const res = await API.approver.prompt(sessionId, body, imgs.length ? imgs : undefined);
       if (res?.ok) {
         // 乐观切到执行中，避免输入框在首个事件回来前还能重复发送；随后 session.updated 校正真实状态
         const s = sessions.value[sessionId];
@@ -360,8 +390,8 @@ export const useAgentRunsStore = defineStore('agent-runs', () => {
   }
 
   return {
-    sessions, transcripts, approvals, endedAt, openId, windowOpen, hydrated,
+    sessions, transcripts, approvals, endedAt, openId, hydrated,
     list, runningIds, runningCount, current, currentEntries, currentApprovals, currentRunning,
-    bind, hydrate, loadTranscript, openSession, openLatestRunning, closeWindow, abort, decide, sendPrompt, endedAtOf,
+    bind, hydrate, loadTranscript, openSession, openLatestRunning, abort, decide, restartSession, sendPrompt, endedAtOf,
   };
 });

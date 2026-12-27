@@ -1,4 +1,4 @@
-import type { AgentKind, AgentSession, Decision, TranscriptEntry } from '../types';
+import type { AgentKind, AgentSession, Decision, ImageAttachment, TranscriptEntry } from '../types';
 
 /** adapter 与审批中心之间的接缝（从 qihang-code-approver 移植）：adapter 只负责「问要决策」，不认识飞书/HTTP */
 export interface AgentDeps {
@@ -63,7 +63,7 @@ export interface CreateSessionOpts {
 export interface AgentAdapter {
   readonly kind: AgentKind;
   createSession(opts: CreateSessionOpts): Promise<AgentSession>;
-  prompt(sessionId: string, text: string): Promise<void>;
+  prompt(sessionId: string, text: string, images?: ImageAttachment[]): Promise<void>;
   abort(sessionId: string): Promise<void>;
   disposeAll(): Promise<void>;
 }

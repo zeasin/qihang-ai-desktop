@@ -1,15 +1,14 @@
 <!--
-  AgentSessionWindow —— 智能体运行窗口（全局挂载，App.vue 里一份）
+  AgentRunPanel —— 项目页内嵌的智能体开发对话面板（右侧详情区）
   派发给 Claude Code / DSH 的托管会话在主进程里跑，这里按 approver:event 实时呈现：
   - 顶部：状态（启动中/执行中/等待审批/已完成/失败/已中止）、标题、Agent、耗时、工作目录
-  - 会话切换：同时派发过多个任务时，在标签条里切换
-  - 转录：流式文本（Markdown）、思考过程、结构化工具调用（运行中/完成/失败，参数与结果可展开）、系统消息
-  - 挂起审批：内联在窗口中，直接「允许一次 / 本会话放行 / 拒绝」，与飞书卡片、桌面通知走同一审批中心
-  - 底部：停止任务 / 关闭窗口（关闭窗口不中止任务，后台继续执行，完成/失败照常通知）
+  - 会话切换：同时派发过多个任务时，在标签条里切换（切换即更新 /project?run=id）
+  - 转录：流式文本（Markdown）、思考过程、结构化工具调用（运行中/完成/失败，参数与结果可展开）、系统消息、图片
+  - 挂起审批：内联在面板里，直接「允许一次 / 本会话放行 / 拒绝」
+  - 底部：停止任务 / 返回项目；支持粘贴截图与复制图片
 -->
 <template>
-  <div v-if="showWindow" class="as-mask" @click.self="runs.closeWindow()">
-    <div class="as-window" role="dialog" aria-label="智能体运行窗口">
+  <div class="run-panel">
       <div class="as-head">
         <div class="as-head-main">
           <span class="as-status" :class="statusKey">{{ statusText }}</span>
@@ -17,9 +16,14 @@
           <span class="as-tag">{{ agentLabel }}</span>
           <span v-if="durationText" class="as-dur" title="从启动到结束的耗时">⏱ {{ durationText }}</span>
         </div>
-        <button class="as-x" title="关闭窗口（任务继续在后台执行）" @click="runs.closeWindow()">
-          <AppIcon name="x" :size="15" />
-        </button>
+        <div class="as-head-actions">
+          <button class="as-new" title="新建开发对话任务" @click="$emit('new')">
+            <AppIcon name="plus" :size="12" />新建开发对话
+          </button>
+          <button class="as-back" title="返回项目时间线" @click="$emit('close')">
+            <AppIcon name="chevron-left" :size="14" />返回项目
+          </button>
+        </div>
       </div>
 
       <div class="as-sub">
@@ -45,7 +49,7 @@
 
       <div ref="scrollEl" class="as-body" @scroll="onScroll">
         <div v-if="!runs.currentEntries.length" class="as-empty">
-          {{ runs.currentRunning ? '等待智能体输出…' : '没有输出记录' }}
+          {{ !current ? '正在读取运行记录…' : runs.currentRunning ? '等待智能体输出…' : '没有输出记录' }}
         </div>
         <template v-for="(e, i) in runs.currentEntries" :key="(e.id || 'e') + ':' + i">
           <!-- 工具调用：结构化卡片，running → done/error 原地更新 -->
@@ -78,9 +82,23 @@
               <pre>{{ e.text }}</pre>
             </details>
             <template v-else>{{ e.text }}</template>
+            <div v-if="e.images?.length" class="as-user-images">
+              <div v-for="(img, ii) in e.images" :key="ii" class="as-user-image">
+                <img
+                  :src="imgSrc(img)"
+                  class="as-user-image-thumb"
+                  title="点击复制图片"
+                  @click="copyImage(img, entryImgKey(e, ii))"
+                />
+                <button class="as-copy-img" type="button" :title="'复制这张图片到剪贴板'" @click="copyImage(img, entryImgKey(e, ii))">
+                  <AppIcon :name="copiedImageKey === entryImgKey(e, ii) ? 'check' : 'copy'" :size="11" />
+                  {{ copiedImageKey === entryImgKey(e, ii) ? '已复制' : '复制图片' }}
+                </button>
+              </div>
+            </div>
           </div>
 
-          <div v-else class="as-text markdown-body" v-html="renderMd(e.text)"></div>
+          <div v-else class="as-text markdown-body" v-html="renderMd(e.text)" @click="onTextClick"></div>
         </template>
 
         <div v-if="runs.currentRunning" class="as-typing">
@@ -108,36 +126,57 @@
 
       <!-- 继续追问：受管会话在当前进程内存里，一轮结束后可接着派活；重启前的历史会话只读 -->
       <div v-if="current && current.resumable !== false" class="as-composer">
-        <textarea
-          v-model="followText"
-          class="as-composer-input"
-          rows="2"
-          :disabled="currentRunning || sending"
-          :placeholder="currentRunning ? '当前任务执行中，结束后可继续追问…' : '继续追问这个会话：Enter 发送，Shift+Enter 换行…'"
-          @keydown.enter.exact.prevent="sendFollow"
-        ></textarea>
-        <button class="btn btn-primary btn-sm" :disabled="currentRunning || sending || !followText.trim()" @click="sendFollow">
-          {{ sending ? '发送中…' : '继续追问' }}
+        <div
+          class="as-composer-box"
+          :class="{ focus: composerFocus, disabled: currentRunning || sending }"
+          @dragover.prevent
+          @drop.prevent="onDropFiles"
+        >
+          <div v-if="pendingImages.length" class="as-pending-images">
+            <div v-for="(img, i) in pendingImages" :key="i" class="as-pending-item">
+              <img :src="imgSrc(img)" class="as-pending-thumb" />
+              <button class="as-pending-remove" type="button" title="移除图片" :disabled="sending" @click="removePendingImage(i)">×</button>
+            </div>
+            <span class="as-pending-count">{{ pendingImages.length }} 张图片待发送</span>
+          </div>
+          <textarea
+            v-model="followText"
+            class="as-composer-input"
+            rows="2"
+            :disabled="currentRunning || sending"
+            :placeholder="currentRunning ? '当前任务执行中，结束后可继续追问…' : '继续追问这个会话：可 Ctrl+V 粘贴截图，Enter 发送，Shift+Enter 换行…'"
+            @focus="composerFocus = true"
+            @blur="composerFocus = false"
+            @paste="handlePaste"
+            @keydown.enter.exact.prevent="sendFollow"
+          ></textarea>
+          <div class="as-composer-bar">
+            <button class="as-tool-btn" type="button" title="添加图片（也可以直接 Ctrl+V 粘贴截图 / 复制的图片）" :disabled="currentRunning || sending" @click="pickImageFile">
+              <AppIcon name="image" :size="13" /><span>添加图片</span>
+            </button>
+            <input ref="fileInputEl" type="file" accept="image/*" multiple style="display:none" @change="onFilePick" />
+            <span class="as-composer-tip">支持 Ctrl+V 粘贴截图或复制图片</span>
+            <button class="btn btn-primary btn-sm" :disabled="currentRunning || sending || (!followText.trim() && !pendingImages.length)" @click="sendFollow">
+              {{ sending ? '发送中…' : '继续追问' }}
+            </button>
+          </div>
+        </div>
+      </div>
+      <div v-else-if="current" class="as-history-note">
+        <span>历史会话（应用重启前的运行记录，仅可回看，不能继续追问）</span>
+        <button class="btn btn-primary btn-sm" type="button" :disabled="restarting || !(current.agent === 'claude' && current.externalId)" :title="restartTip" @click="restartSession">
+          {{ restarting ? '重启中…' : '重启会话' }}
         </button>
       </div>
-      <div v-else-if="current" class="as-history-note">历史会话（应用重启前的运行记录，仅可回看，不能继续追问）</div>
 
       <div class="as-foot">
-        <span class="as-foot-hint">关闭窗口不会中止智能体，它会继续在后台执行；完成或失败后会发飞书结果卡片和桌面通知。</span>
+        <span class="as-foot-hint">返回项目不会中止智能体，它会继续在后台执行；完成或失败后会发飞书结果卡片和桌面通知。</span>
         <button v-if="runs.currentRunning" class="btn btn-secondary btn-sm" :disabled="aborting" @click="stopTask">
           {{ aborting ? '停止中…' : '停止任务' }}
         </button>
-        <button class="btn btn-primary btn-sm" @click="runs.closeWindow()">关闭</button>
+        <button class="btn btn-primary btn-sm" @click="$emit('close')">返回项目</button>
       </div>
-    </div>
   </div>
-
-  <!-- 全局悬浮入口：窗口关着、还有智能体在跑（或等审批）时固定右下角，点开回到运行窗口 -->
-  <button v-if="!showWindow && runs.runningCount > 0" class="as-dock" title="打开智能体运行窗口" @click="runs.openLatestRunning()">
-    <i class="as-dock-dot"></i>
-    <span>智能体运行中</span>
-    <b>{{ runs.runningCount }}</b>
-  </button>
 </template>
 
 <script setup lang="ts">
@@ -145,24 +184,61 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import AppIcon from '@/components/AppIcon.vue';
 import { renderMarkdown } from '@/utils/md-render';
 import { isLiveAgentStatus, useAgentRunsStore } from '@/stores/agent-runs';
-import type { AgentRunSession } from '@/stores/agent-runs';
+import type { AgentRunEntry, AgentRunImage, AgentRunSession } from '@/stores/agent-runs';
 
+const API: any = (window as any).electronAPI;
+const props = defineProps<{ sessionId: string }>();
+const emit = defineEmits<{ (e: 'close'): void; (e: 'new'): void }>();
 const runs = useAgentRunsStore();
 
 const scrollEl = ref<HTMLElement | null>(null);
 const stickBottom = ref(true);
 const decidingId = ref('');
 const aborting = ref(false);
+const restarting = ref(false);
 const actionError = ref('');
 const now = ref(Date.now());
 const followText = ref('');
 const sending = ref(false);
+const composerFocus = ref(false);
+const pendingImages = ref<AgentRunImage[]>([]);
+const fileInputEl = ref<HTMLInputElement | null>(null);
+const copiedImageKey = ref('');
+const MAX_PENDING_IMAGES = 6;
 
 const current = computed(() => runs.current);
 const currentRunning = computed(() => runs.currentRunning);
-const showWindow = computed(() => runs.windowOpen && !!runs.openId);
+const restartTip = computed(() =>
+  current.value?.agent === 'claude' && current.value?.externalId
+    ? '用原 Claude 会话 ID 重新拉起进程，重启后可继续追问'
+    : '该会话缺少可恢复的会话 ID，无法重启',
+);
+
+// 传入的会话变化（进入面板 / 标签切换）→ 聚焦并加载对应转录
+watch(
+  () => props.sessionId,
+  (id) => {
+    if (!id) return;
+    if (runs.openId !== id) runs.openSession(id, undefined, { navigate: false });
+    actionError.value = '';
+    followText.value = '';
+    nextTick(() => scrollDown(true));
+  },
+  { immediate: true },
+);
 
 const agentLabel = computed(() => (current.value?.agent === 'dsh' ? 'DSH · ACP' : 'Claude Code'));
+
+async function restartSession() {
+  const id = current.value?.id;
+  if (!id || restarting.value) return;
+  restarting.value = true;
+  actionError.value = '';
+  const res = await runs.restartSession(id);
+  if (!res.ok) actionError.value = res.error || '重启会话失败';
+  restarting.value = false;
+  if (res.ok) nextTick(() => scrollDown(true));
+}
 
 const statusKey = computed(() => {
   if (runs.currentApprovals.length && currentRunning.value) return 'wait';
@@ -261,7 +337,6 @@ watch(
   () => scrollDown(),
 );
 watch(() => runs.openId, () => { actionError.value = ''; scrollDown(true); });
-watch(() => runs.windowOpen, (open) => { if (open) scrollDown(true); });
 
 async function decide(id: string, decision: 'allow_once' | 'allow_session' | 'deny') {
   if (!id || decidingId.value) return;
@@ -289,16 +364,142 @@ async function stopTask() {
   }
 }
 
+// ========== 图片：粘贴截图 / 添加图片 / 复制图片 ==========
+function imgSrc(img: AgentRunImage): string {
+  return `data:${img.mimeType};base64,${img.data}`;
+}
+function entryImgKey(e: AgentRunEntry, idx: number): string {
+  return `${e.ts}|${idx}|${(e.images?.[idx]?.data || '').length}`;
+}
+function readImageFile(file: File): Promise<AgentRunImage | null> {
+  return new Promise((resolve) => {
+    if (!file.type.startsWith('image/')) { resolve(null); return; }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      const comma = dataUrl.indexOf(',');
+      if (comma < 0) { resolve(null); return; }
+      resolve({ mimeType: file.type || 'image/png', data: dataUrl.slice(comma + 1) });
+    };
+    reader.onerror = () => resolve(null);
+    reader.readAsDataURL(file);
+  });
+}
+async function addImageFiles(files: File[]) {
+  const room = MAX_PENDING_IMAGES - pendingImages.value.length;
+  if (room <= 0) { actionError.value = `一次最多附带 ${MAX_PENDING_IMAGES} 张图片`; return; }
+  const picked = files.filter((f) => f.type.startsWith('image/')).slice(0, room);
+  if (!picked.length) return;
+  const imgs = (await Promise.all(picked.map(readImageFile))).filter(Boolean) as AgentRunImage[];
+  if (imgs.length) pendingImages.value.push(...imgs);
+  if (files.filter((f) => f.type.startsWith('image/')).length > room) {
+    actionError.value = `一次最多附带 ${MAX_PENDING_IMAGES} 张图片，多余的已忽略`;
+  }
+}
+function handlePaste(event: ClipboardEvent) {
+  const items = event.clipboardData?.items;
+  if (!items || currentRunning.value || sending.value) return;
+  const files: File[] = [];
+  for (const item of items) {
+    if (item.type.startsWith('image/')) {
+      const f = item.getAsFile();
+      if (f) files.push(f);
+    }
+  }
+  if (files.length) {
+    event.preventDefault();
+    void addImageFiles(files);
+  }
+}
+function onDropFiles(event: DragEvent) {
+  if (currentRunning.value || sending.value) return;
+  const files = Array.from(event.dataTransfer?.files || []);
+  if (files.some((f) => f.type.startsWith('image/'))) void addImageFiles(files);
+}
+function pickImageFile() {
+  if (currentRunning.value || sending.value) return;
+  fileInputEl.value?.click();
+}
+function onFilePick(event: Event) {
+  const input = event.target as HTMLInputElement;
+  if (input.files?.length) void addImageFiles(Array.from(input.files));
+  input.value = '';
+}
+function removePendingImage(index: number) {
+  pendingImages.value.splice(index, 1);
+}
+async function blobToPng(blob: Blob): Promise<Blob> {
+  if (blob.type === 'image/png') return blob;
+  const bitmap = await createImageBitmap(blob);
+  const canvas = document.createElement('canvas');
+  canvas.width = bitmap.width;
+  canvas.height = bitmap.height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return blob;
+  ctx.drawImage(bitmap, 0, 0);
+  return await new Promise<Blob>((resolve) => canvas.toBlob((b) => resolve(b || blob), 'image/png'));
+}
+async function writeImageToClipboard(img: AgentRunImage): Promise<boolean> {
+  // 桌面端优先走主进程 Electron clipboard（file:// 下也可靠）
+  try {
+    if (API?.app?.copyImage) {
+      const res = await API.app.copyImage({ mimeType: img.mimeType, data: img.data });
+      if (res?.ok) return true;
+    }
+  } catch { /* 回退到浏览器 Clipboard API */ }
+  try {
+    if (typeof ClipboardItem === 'undefined' || !navigator.clipboard?.write) return false;
+    const bytes = Uint8Array.from(atob(img.data), (c) => c.charCodeAt(0));
+    const png = await blobToPng(new Blob([bytes], { type: img.mimeType }));
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+async function copyImage(img: AgentRunImage, key: string) {
+  actionError.value = '';
+  const ok = await writeImageToClipboard(img);
+  if (!ok) { actionError.value = '复制图片失败：系统剪贴板不可用'; return; }
+  copiedImageKey.value = key;
+  window.setTimeout(() => { if (copiedImageKey.value === key) copiedImageKey.value = ''; }, 1800);
+}
+/** 点击 AI 内容里的图片也可以复制（支持 data URL；外链图片尝试拉取转 PNG） */
+async function onTextClick(event: MouseEvent) {
+  const el = (event.target as HTMLElement | null)?.closest?.('img') as HTMLImageElement | null;
+  if (!el?.src) return;
+  if (el.src.startsWith('data:')) {
+    const m = el.src.match(/^data:([^;]+);base64,(.*)$/);
+    if (m) {
+      const ok = await writeImageToClipboard({ mimeType: m[1], data: m[2] });
+      if (!ok) actionError.value = '复制图片失败';
+      return;
+    }
+  }
+  try {
+    const resp = await fetch(el.src);
+    const blob = await resp.blob();
+    if (!blob.type.startsWith('image/')) return;
+    const png = await blobToPng(blob);
+    if (typeof ClipboardItem === 'undefined' || !navigator.clipboard?.write) { actionError.value = '复制图片失败'; return; }
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+  } catch {
+    actionError.value = '复制图片失败';
+  }
+}
+
 async function sendFollow() {
   const s = current.value;
   const text = followText.value.trim();
-  if (!s || !text || currentRunning.value || sending.value) return;
+  const imgs = pendingImages.value.slice();
+  if (!s || (!text && !imgs.length) || currentRunning.value || sending.value) return;
   sending.value = true;
   actionError.value = '';
   try {
-    const res = await runs.sendPrompt(s.id, text);
+    const res = await runs.sendPrompt(s.id, text, imgs);
     if (res?.ok) {
       followText.value = '';
+      pendingImages.value = [];
       scrollDown(true);
     } else {
       actionError.value = res?.error || '发送失败';
@@ -308,48 +509,51 @@ async function sendFollow() {
   }
 }
 
-function onKeydown(e: KeyboardEvent) {
-  if (e.key === 'Escape' && runs.windowOpen) runs.closeWindow();
-}
-
 let tickTimer: number | undefined;
 
 onMounted(() => {
-  document.addEventListener('keydown', onKeydown);
   tickTimer = window.setInterval(() => {
-    if (runs.windowOpen && runs.currentRunning) now.value = Date.now();
+    if (currentRunning.value) now.value = Date.now();
   }, 1000);
 });
 
 onUnmounted(() => {
-  document.removeEventListener('keydown', onKeydown);
   if (tickTimer) window.clearInterval(tickTimer);
 });
 </script>
 
 <style scoped>
-.as-mask {
-  position: fixed; inset: 0; z-index: 215;
-  background: rgba(0, 0, 0, 0.42);
-  display: flex; align-items: center; justify-content: center;
-}
-.as-window {
-  width: min(920px, calc(100vw - 40px));
-  height: min(780px, calc(100vh - 64px));
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.22);
-  display: flex; flex-direction: column; min-height: 0; overflow: hidden;
+.run-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg-main);
 }
 .as-head {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
-  padding: 12px 16px 6px; flex-shrink: 0;
+  padding: 10px 20px 6px; flex-shrink: 0;
+  background: var(--surface); border-bottom: 1px solid var(--border);
+  padding-bottom: 8px;
 }
 .as-head-main { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
-.as-title { font-size: 14px; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 460px; }
-.as-x { border: none; background: none; cursor: pointer; color: var(--text-muted); display: flex; padding: 2px; flex-shrink: 0; }
-.as-x:hover { color: var(--text-primary); }
+.as-title { font-size: 13.5px; font-weight: 600; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 720px; }
+.as-head-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.as-new {
+  display: inline-flex; align-items: center; gap: 3px; flex-shrink: 0;
+  border: 1px solid var(--border); background: var(--surface); color: var(--text-secondary);
+  border-radius: 8px; padding: 4px 9px; font: inherit; font-size: 12px; cursor: pointer;
+  transition: all 0.15s;
+}
+.as-new:hover { border-color: var(--primary); color: var(--primary); background: var(--primary-soft); }
+.as-back {
+  display: inline-flex; align-items: center; gap: 3px; flex-shrink: 0;
+  border: 1px solid var(--border); background: var(--surface); color: var(--text-secondary);
+  border-radius: 8px; padding: 4px 9px 4px 6px; font: inherit; font-size: 12px; cursor: pointer;
+  transition: all 0.15s;
+}
+.as-back:hover { border-color: var(--primary); color: var(--primary); background: var(--primary-soft); }
 .as-status { font-size: 11px; padding: 2px 8px; border-radius: 999px; font-weight: 600; flex-shrink: 0; }
 .as-status.run { color: var(--primary); background: var(--primary-soft); }
 .as-status.ok { color: var(--success); background: var(--success-soft); }
@@ -439,30 +643,60 @@ onUnmounted(() => {
 .as-approval-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 
 .as-error { padding: 6px 16px 0; font-size: 12px; color: var(--danger); flex-shrink: 0; }
-.as-composer { display: flex; align-items: flex-end; gap: 8px; padding: 10px 16px 0; flex-shrink: 0; }
-.as-composer-input {
-  flex: 1; min-width: 0; resize: vertical; max-height: 140px;
-  border: 1px solid var(--border); border-radius: 7px; background: var(--bg-main); color: var(--text-primary);
-  font: inherit; font-size: 12.5px; line-height: 1.55; padding: 7px 10px; outline: none;
+.as-composer { flex-shrink: 0; padding: 10px 20px 0; }
+.as-composer-box {
+  display: flex; flex-direction: column; gap: 6px;
+  padding: 8px 10px 7px; border: 1px solid var(--border); border-radius: 10px;
+  background: var(--surface); transition: border-color 0.15s, box-shadow 0.15s;
 }
-.as-composer-input:focus { border-color: var(--primary); }
-.as-composer-input:disabled { opacity: 0.6; cursor: not-allowed; }
-.as-history-note { padding: 10px 16px 0; font-size: 11.5px; color: var(--text-muted); flex-shrink: 0; }
+.as-composer-box.focus { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); }
+.as-composer-box.disabled { opacity: 0.75; }
+.as-composer-input {
+  width: 100%; box-sizing: border-box; flex: none; resize: vertical; max-height: 140px;
+  border: none; background: transparent; color: var(--text-primary);
+  font: inherit; font-size: 12.5px; line-height: 1.6; padding: 2px; outline: none;
+}
+.as-composer-input::placeholder { color: var(--text-muted); }
+.as-composer-input:disabled { cursor: not-allowed; }
+.as-composer-bar { display: flex; align-items: center; gap: 8px; }
+.as-tool-btn {
+  display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 8px;
+  border: 1px solid var(--border); border-radius: 7px; background: var(--bg-main);
+  color: var(--text-secondary); font: inherit; font-size: 11.5px; cursor: pointer; transition: all 0.15s;
+}
+.as-tool-btn:hover:not(:disabled) { border-color: var(--primary); color: var(--primary); background: var(--primary-soft); }
+.as-tool-btn:disabled { opacity: 0.55; cursor: default; }
+.as-composer-tip { margin-right: auto; font-size: 11px; color: var(--text-muted); }
+.as-pending-images { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.as-pending-item {
+  position: relative; width: 52px; height: 52px; border-radius: 8px; overflow: hidden;
+  border: 1px solid var(--border); background: var(--bg-main); flex-shrink: 0;
+}
+.as-pending-thumb { width: 100%; height: 100%; object-fit: cover; display: block; }
+.as-pending-remove {
+  position: absolute; top: 2px; right: 2px; width: 16px; height: 16px; border: none; border-radius: 50%;
+  background: rgba(15, 23, 42, 0.65); color: #fff; font-size: 11px; line-height: 1; cursor: pointer;
+  display: flex; align-items: center; justify-content: center; padding: 0;
+}
+.as-pending-remove:disabled { opacity: 0.5; cursor: default; }
+.as-pending-count { font-size: 11px; color: var(--text-muted); }
+.as-user-images { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.as-user-image { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 3px; }
+.as-user-image-thumb {
+  max-width: 260px; max-height: 200px; border-radius: 8px; border: 1px solid var(--border);
+  cursor: pointer; display: block; object-fit: contain; background: var(--surface); transition: border-color 0.15s;
+}
+.as-user-image-thumb:hover { border-color: var(--primary); }
+.as-copy-img {
+  display: inline-flex; align-items: center; gap: 3px; border: none; background: transparent; padding: 0 2px;
+  color: var(--text-muted); font: inherit; font-size: 10.5px; cursor: pointer;
+}
+.as-copy-img:hover { color: var(--primary); }
+.as-text :deep(img) { max-width: 100%; border-radius: 8px; cursor: pointer; }
+.as-history-note { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 20px 0; font-size: 11.5px; color: var(--text-muted); flex-shrink: 0; }
 .as-foot {
   display: flex; align-items: center; justify-content: flex-end; gap: 8px;
-  padding: 10px 16px 12px; flex-shrink: 0;
+  padding: 10px 20px 12px; flex-shrink: 0;
 }
 .as-foot-hint { margin-right: auto; font-size: 11.5px; color: var(--text-muted); line-height: 1.45; }
-
-.as-dock {
-  position: fixed; right: 18px; bottom: 18px; z-index: 180;
-  display: inline-flex; align-items: center; gap: 6px;
-  padding: 7px 12px; border-radius: 999px; cursor: pointer;
-  border: 1px solid var(--border); background: var(--surface); color: var(--text-primary);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.16);
-  font-size: 12px;
-}
-.as-dock:hover { border-color: var(--primary); background: var(--primary-soft); }
-.as-dock b { font-size: 11px; padding: 0 5px; border-radius: 999px; background: var(--primary); color: #fff; }
-.as-dock-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warning); animation: as-pulse 1.4s ease-in-out infinite; }
 </style>

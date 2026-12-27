@@ -20,28 +20,64 @@
       <span v-else-if="error" class="pj-tip">{{ error }}</span>
 
       <div class="pj-side-scroll">
-        <!-- 已登记项目 -->
+        <!-- 已登记项目（项目记忆对话树：展开看项目记忆 / 蒸馏档案 / 开发对话） -->
         <div v-if="workspaces.length" class="pj-side-list">
-          <button
-            v-for="w in workspaces"
-            :key="w.id"
-            class="pj-side-item"
-            :class="{ active: w.id === selectedId, missing: !w.localDirs.length }"
-            @click="select(w.id)"
-          >
-            <div class="pj-side-item-top">
-              <span class="pj-side-icon"><AppIcon name="folder" :size="14" /></span>
-              <b class="pj-side-name">{{ w.name }}</b>
-              <i v-if="w.running" class="pj-dot run" title="有对话进行中"></i>
+          <div v-for="w in workspaces" :key="w.id" class="pj-side-node">
+            <button
+              class="pj-side-item"
+              :class="{ active: w.id === selectedId, missing: !w.localDirs.length }"
+              @click="select(w.id)"
+            >
+              <div class="pj-side-item-top">
+                <span class="pj-side-icon"><AppIcon name="folder" :size="14" /></span>
+                <b class="pj-side-name">{{ w.name }}</b>
+                <i v-if="w.running" class="pj-dot run" title="有对话进行中"></i>
+                <AppIcon :name="w.id === selectedId ? 'chevron-down' : 'chevron-right'" :size="12" class="pj-side-caret" />
+              </div>
+              <div class="pj-side-meta">
+                <span>{{ w.sessions }} 对话</span>
+                <span v-if="w.openTickets">工单 {{ w.openTickets }}</span>
+                <span v-if="!w.localDirs.length" class="pj-warn">本机无目录</span>
+              </div>
+              <div v-if="w.lastTitle" class="pj-side-last" :title="w.lastTitle">{{ w.lastTitle }}</div>
+              <div v-else class="pj-side-last pj-dim">还没有对话</div>
+            </button>
+
+            <!-- 选中项目的记忆 / 对话树 -->
+            <div v-if="w.id === selectedId" class="pj-tree">
+              <button v-if="w.memory" class="pj-tree-leaf" title="在笔记中打开项目记忆" @click="openMemory(w)">
+                <AppIcon name="brain" :size="12" /><span class="nm">项目记忆</span><i>{{ w.memory.entries }}</i>
+              </button>
+              <button v-if="w.archive" class="pj-tree-leaf" title="在笔记中打开蒸馏档案" @click="openArchive(w)">
+                <AppIcon name="archive" :size="12" /><span class="nm">蒸馏档案</span><i>{{ w.archive.rounds }}</i>
+              </button>
+              <div class="pj-tree-label">
+                <AppIcon name="terminal" :size="12" /><span>开发对话</span><i>{{ runsOf(w).length }}</i>
+              </div>
+              <button
+                class="pj-tree-leaf new"
+                :class="{ cur: activeNewDev && w.id === selectedId }"
+                :disabled="!w.localDirs.length"
+                :title="w.localDirs.length ? '新建一条开发对话任务' : '这台电脑上没有该项目的目录'"
+                @click="openNewDev(w)"
+              >
+                <AppIcon name="plus" :size="12" /><span class="nm">新建开发对话</span>
+              </button>
+              <button
+                v-for="r in runsOf(w)"
+                :key="r.id"
+                class="pj-tree-leaf run"
+                :class="{ cur: activeRunId === r.id }"
+                :title="r.title"
+                @click="openRun(w, r)"
+              >
+                <i class="pj-dot" :class="{ run: isRunLive(r) }"></i>
+                <span class="nm">{{ r.title || '项目派发任务' }}</span>
+              </button>
+              <div v-if="!runsOf(w).length" class="pj-tree-empty">还没有开发对话，点上面「新建开发对话」开一个</div>
+              <button class="pj-tree-more" type="button" @click="select(w.id)">打开项目时间线 ›</button>
             </div>
-            <div class="pj-side-meta">
-              <span>{{ w.sessions }} 对话</span>
-              <span v-if="w.openTickets">工单 {{ w.openTickets }}</span>
-              <span v-if="!w.localDirs.length" class="pj-warn">本机无目录</span>
-            </div>
-            <div v-if="w.lastTitle" class="pj-side-last" :title="w.lastTitle">{{ w.lastTitle }}</div>
-            <div v-else class="pj-side-last pj-dim">还没有对话</div>
-          </button>
+          </div>
         </div>
         <div v-else-if="loaded && !error" class="pj-side-empty">
           <p>还没有登记项目</p>
@@ -105,17 +141,20 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import AppIcon from '@/components/AppIcon.vue';
 import WorkspaceDialog from '@/components/WorkspaceDialog.vue';
 import ProjectDetailView from '@/views/ProjectDetailView.vue';
 import { shortPath, fmtRel } from '@/utils/workspace';
+import { isLiveAgentStatus, useAgentRunsStore } from '@/stores/agent-runs';
+import type { AgentRunSession } from '@/stores/agent-runs';
 import '@/styles/project.css';
 
 const API = window.electronAPI;
 const router = useRouter();
 const route = useRoute();
+const agentRuns = useAgentRunsStore();
 
 const workspaces = ref<WorkspaceOverview[]>([]);
 const candidates = ref<WorkspaceCandidate[]>([]);
@@ -124,6 +163,68 @@ const error = ref('');
 const tip = ref('');
 const tipOk = ref(false);
 const selectedId = ref(Number(route.query.id) || 0);
+const activeRunId = computed(() => String(route.query.run || ''));
+const activeNewDev = computed(() => String(route.query.new || '') === 'dev' && !activeRunId.value);
+
+function normDir(p: string): string {
+  return String(p || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+}
+function workspaceDirs(w: WorkspaceOverview): string[] {
+  return [...(w.localDirs || []), ...(w.dirs || [])].map(normDir).filter(Boolean);
+}
+/** 某个项目的开发对话（受管 Claude Code / DSH 会话，cwd 落在项目目录内） */
+function runsOf(w: WorkspaceOverview): AgentRunSession[] {
+  const dirs = workspaceDirs(w);
+  if (!dirs.length) return [];
+  return agentRuns.list.filter((r) => {
+    const cwd = normDir(r.cwd);
+    return !!cwd && dirs.some((d) => cwd === d || cwd.startsWith(d + '/'));
+  });
+}
+function isRunLive(r: AgentRunSession): boolean {
+  return isLiveAgentStatus(r.status) || (agentRuns.approvals[r.id]?.length || 0) > 0;
+}
+/** 根据开发对话的 cwd 反查它属于哪个项目 */
+function workspaceIdOfRun(runId: string): number {
+  if (!runId) return 0;
+  const run = agentRuns.sessions[runId];
+  const cwd = normDir(run?.cwd || '');
+  if (!cwd) return 0;
+  const hit = workspaces.value.find((w) => workspaceDirs(w).some((d) => cwd === d || cwd.startsWith(d + '/')));
+  return hit ? hit.id : 0;
+}
+function syncSelectionFromRoute(): void {
+  const rid = activeRunId.value;
+  const wid = rid ? workspaceIdOfRun(rid) : 0;
+  if (wid && wid !== selectedId.value) {
+    selectedId.value = wid;
+    return;
+  }
+  const fromQuery = Number(route.query.id) || 0;
+  if (!selectedId.value && fromQuery) selectedId.value = fromQuery;
+}
+/** 左侧记忆树：打开项目记忆 / 蒸馏档案（在笔记页查看） */
+function openMemory(w: WorkspaceOverview) {
+  if (w.libId != null && w.memory) router.push({ path: '/knowledge/notes', query: { lib: String(w.libId), file: w.memory.rel } });
+  else router.push('/knowledge/memory');
+}
+function openArchive(w: WorkspaceOverview) {
+  if (w.libId != null && w.archive) router.push({ path: '/knowledge/notes', query: { lib: String(w.libId), file: w.archive.rel } });
+  else router.push('/knowledge/memory');
+}
+/** 在项目页右侧打开一条开发对话（不跳独立页面） */
+function openRun(w: WorkspaceOverview, r: AgentRunSession) {
+  selectedId.value = w.id;
+  agentRuns.openSession(r.id, undefined, { navigate: false });
+  void router.push({ path: '/project', query: { id: String(w.id), run: r.id } });
+}
+/** 在项目页右侧打开「新建开发对话」输入区 */
+function openNewDev(w: WorkspaceOverview) {
+  selectedId.value = w.id;
+  void router.push({ path: '/project', query: { id: String(w.id), new: 'dev' } });
+}
+watch(activeRunId, () => syncSelectionFromRoute());
+watch(() => agentRuns.list, () => { if (activeRunId.value && !workspaceIdOfRun(activeRunId.value)) return; syncSelectionFromRoute(); });
 
 // 候选项可能很多（在任何目录里开过 AI 都会算）：折叠 + 默认只列最近 8 个
 const CANDIDATE_PREVIEW = 8;
@@ -143,8 +244,19 @@ async function load(syncSelection = true) {
     candidates.value = c?.candidates || [];
     error.value = w?.error || c?.error || '';
     if (syncSelection) {
-      const exists = workspaces.value.some(x => x.id === selectedId.value);
-      if (!exists) selectedId.value = workspaces.value[0]?.id || 0;
+      if (activeRunId.value) {
+        const ridWid = workspaceIdOfRun(activeRunId.value);
+        if (ridWid && workspaces.value.some((x) => x.id === ridWid)) {
+          selectedId.value = ridWid;
+          loaded.value = true;
+          return;
+        }
+      }
+      const fromQuery = Number(route.query.id) || 0;
+      const preferred = selectedId.value || fromQuery;
+      const exists = workspaces.value.some(x => x.id === preferred);
+      if (exists) selectedId.value = preferred;
+      else selectedId.value = workspaces.value[0]?.id || 0;
     }
   } catch (e: any) {
     workspaces.value = [];
@@ -156,7 +268,7 @@ async function load(syncSelection = true) {
 }
 
 function select(id: number) {
-  if (selectedId.value === id) return;
+  if (selectedId.value === id && !activeRunId.value && !activeNewDev.value) return;
   selectedId.value = id;
   router.replace({ path: '/project', query: { id: String(id) } }).catch(() => {});
 }

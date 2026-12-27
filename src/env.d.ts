@@ -248,6 +248,8 @@ interface ElectronAPI {
     firstRunDone: () => Promise<boolean>;
     /** 用系统默认浏览器打开外部链接（仅 http/https） */
     openExternal: (url: string) => Promise<{ ok: boolean; error?: string }>;
+    /** 把 base64 图片写入系统剪贴板（开发对话里复制图片用） */
+    copyImage?: (payload: { mimeType: string; data: string }) => Promise<{ ok: boolean; error?: string }>;
     startupGet: () => Promise<{ enabled: boolean }>;
     startupSet: (enabled: boolean) => Promise<{ ok: boolean; enabled: boolean }>;
   };
@@ -465,6 +467,9 @@ interface ElectronAPI {
     }>;
     chats: () => Promise<{ ok: boolean; error?: string; chats: { chatId: string; name: string }[] }>;
     apply: () => Promise<{ ok: boolean; error?: string }>;
+    restart?: (sessionId: string) => Promise<{ ok: boolean; session?: any; error?: string }>;
+    sessions?: () => Promise<{ ok: boolean; sessions: any[] }>;
+    prompt?: (sessionId: string, text: string, images?: Array<{ mimeType: string; data: string }>) => Promise<{ ok: boolean; error?: string }>;
     pending: () => Promise<ApprovalRequest[]>;
     history: (limit?: number) => Promise<ApprovalRequest[]>;
     decide: (id: string, decision: 'allow_once' | 'allow_session' | 'deny') => Promise<{ ok: boolean; error?: string }>;

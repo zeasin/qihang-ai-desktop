@@ -8,9 +8,27 @@
 -->
 <template>
   <div v-if="w" class="page pj-view pj-detail" :class="{ 'pj-embedded': embedded }">
+    <!-- 项目开发对话（受管 Claude Code / DSH 会话）：在项目页右侧详情区直接展示，不跳独立页面 -->
+    <AgentRunPanel
+      v-if="activeRunId"
+      :key="activeRunId"
+      :session-id="activeRunId"
+      @close="closeRun"
+      @new="openNewDev"
+    />
+    <!-- 新建开发对话：项目固定当前工作区，写任务（可粘贴截图）后启动 Claude Code 并进入右侧开发对话 -->
+    <NewDevTask
+      v-else-if="newDevMode && w"
+      :workspace-id="w.id"
+      :workspace-name="w.name"
+      :cwd="w.localDirs[0] || w.dirs[0] || ''"
+      :can-start="canChat"
+      @cancel="closeNewDev"
+      @started="onDevStarted"
+    />
     <!-- 项目对话：内嵌在本项目页里展示与续聊，不跳转到知识库 / 通用对话页 -->
     <ProjectChatPanel
-      v-if="activeChat"
+      v-else-if="activeChat"
       :key="activeChat.mode + ':' + activeChat.tool + ':' + activeChat.sessionId"
       :mode="activeChat.mode"
       :session-id="activeChat.sessionId"
@@ -47,7 +65,7 @@
         </div>
       </div>
       <div class="pj-actions">
-        <button class="btn btn-primary btn-sm" :disabled="!canChat" :title="canChat ? '不经过项目对话，直接派 Claude Code / DSH 在项目目录里开发' : '这台电脑上没有该项目的目录'" @click="devDialogVisible = true">
+        <button class="btn btn-primary btn-sm" :disabled="!canChat" :title="canChat ? '新建一条开发对话，把任务直接派给 Claude Code 在项目目录里开工' : '这台电脑上没有该项目的目录'" @click="openNewDev">
           <AppIcon name="terminal" :size="13" />直接开发
         </button>
         <button class="btn btn-secondary btn-sm" @click="dialogVisible = true"><AppIcon name="pencil" :size="13" />编辑</button>
@@ -91,10 +109,10 @@
       </button>
     </div>
 
-    <!-- 派发任务：派给 Claude Code / DSH 去干的任务（受管会话点开运行窗口，原生界面运行的点开采集记录） -->
+    <!-- 派发任务：派给 Claude Code / DSH 去干的任务（受管会话点开在项目页右侧打开开发对话，原生界面运行的点开采集记录） -->
     <div v-if="tab === 'dispatch'" class="pj-pane">
       <div class="pj-pane-hint">
-        从项目对话派发给 Claude Code / DSH 的任务。受管任务点开在「智能体运行窗口」看实时过程、工具调用与审批；在原生界面 / 终端里运行的任务点开看采集到的记录。
+        从项目对话派发给 Claude Code / DSH 的任务。受管任务点开在右侧「开发对话」看实时过程、工具调用与审批（支持粘贴截图与复制图片）；在原生界面 / 终端里运行的任务点开看采集到的记录。
       </div>
       <div v-if="dispatchItems.length" class="pj-tasks">
         <template v-for="it in dispatchItems" :key="it.key">
@@ -107,10 +125,10 @@
                 <span>受管会话 · {{ fmtRunTime(it.run.createdAt) }}</span>
                 <span v-if="it.run.lastError" class="pj-task-err">错误：{{ it.run.lastError }}</span>
                 <span v-else-if="it.run.resumable === false" class="pj-dim">应用重启前的历史记录，可回看</span>
-                <span v-else class="pj-dim">可打开运行窗口看过程 / 审批 / 追问</span>
+                <span v-else class="pj-dim">可打开开发对话看过程 / 审批 / 追问</span>
               </div>
             </div>
-            <span class="pj-task-go">打开运行窗口 ›</span>
+            <span class="pj-task-go">打开开发对话 ›</span>
           </div>
           <div v-else-if="it.row" class="pj-task" :class="{ live: it.live }" @click="openSession(it.row)">
             <span class="pj-task-state" :class="it.live ? 'run' : 'ok'">{{ it.live ? '进行中' : '已记录' }}</span>
@@ -227,13 +245,6 @@
 
     </template>
 
-    <DirectDevModal
-      v-if="devDialogVisible && w"
-      :workspace-id="w.id"
-      :workspace-name="w.name"
-      :cwd="w.localDirs[0] || w.dirs[0] || ''"
-      @close="devDialogVisible = false"
-    />
     <WorkspaceDialog :visible="dialogVisible" :workspace="w" @close="dialogVisible = false" @saved="onSaved" />
   </div>
 
@@ -256,7 +267,8 @@ import { useRoute, useRouter } from 'vue-router';
 import AppIcon from '@/components/AppIcon.vue';
 import WorkspaceDialog from '@/components/WorkspaceDialog.vue';
 import ProjectChatPanel from '@/components/ProjectChatPanel.vue';
-import DirectDevModal from '@/components/DirectDevModal.vue';
+import AgentRunPanel from '@/components/AgentRunPanel.vue';
+import NewDevTask from '@/components/NewDevTask.vue';
 import { toolLabel, shortPath, fmtTime, firstLine } from '@/utils/workspace';
 import { isLiveAgentStatus, useAgentRunsStore } from '@/stores/agent-runs';
 import type { AgentRunSession } from '@/stores/agent-runs';
@@ -280,8 +292,24 @@ const loading = ref(false);
 const error = ref('');
 const busy = ref(false);
 const dialogVisible = ref(false);
-const devDialogVisible = ref(false);
 const wsId = computed(() => Number(props.workspaceId ?? route.params.id) || 0);
+/** 当前在项目页里查看的受管开发会话（?run=<sessionId>） */
+const activeRunId = computed(() => String(route.query.run || ''));
+/** 正在新建开发对话（?new=dev） */
+const newDevMode = computed(() => String(route.query.new || '') === 'dev' && !activeRunId.value);
+function closeRun() {
+  void router.replace({ path: '/project', query: { id: String(wsId.value) } });
+}
+function openNewDev() {
+  void router.push({ path: '/project', query: { id: String(wsId.value), new: 'dev' } });
+}
+function closeNewDev() {
+  void router.replace({ path: '/project', query: { id: String(wsId.value) } });
+}
+function onDevStarted(payload: { sessionId: string; session?: any }) {
+  agentRuns.openSession(payload.sessionId, payload.session, { navigate: false });
+  void router.replace({ path: '/project', query: { id: String(wsId.value), run: payload.sessionId } });
+}
 /** 首次进入项目时若「派发任务」为空，自动切到有内容的分区（每换一个项目重置） */
 const autoPick = ref(true);
 
@@ -496,7 +524,7 @@ interface DispatchItem {
   row?: WorkspaceSession;
 }
 
-/** 「派发任务」分区：本机受管会话（可开运行窗口）+ 雷达采集到的派发任务（原生界面 / 终端运行） */
+/** 「派发任务」分区：本机受管会话（可开开发对话）+ 雷达采集到的派发任务（原生界面 / 终端运行） */
 const dispatchItems = computed<DispatchItem[]>(() => {
   const items: DispatchItem[] = [];
   for (const r of projectRuns.value) {
@@ -604,7 +632,6 @@ watch(wsId, () => {
   error.value = '';
   activeSessions.value = {};
   activeChat.value = null;
-  devDialogVisible.value = false;
   pendingPrompt.value = '';
   chatStack.value = [];
   fetchPage(0);

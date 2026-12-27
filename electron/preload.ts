@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     firstRun: () => ipcRenderer.invoke('app:firstRun'),
     firstRunDone: () => ipcRenderer.invoke('app:firstRun:done'),
     openExternal: (url: string) => ipcRenderer.invoke('app:openExternal', url),
+    copyImage: (payload: { mimeType: string; data: string }) => ipcRenderer.invoke('app:copyImage', payload),
     startupGet: () => ipcRenderer.invoke('app:startup:get'),
     startupSet: (enabled: boolean) => ipcRenderer.invoke('app:startup:set', { enabled }),
   },
@@ -198,8 +199,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('project:memory:save', payload),
     dispatchPrepare: (payload: { workspaceId: number; sessionId: string; messageId?: number }) =>
       ipcRenderer.invoke('project:dispatch:prepare', payload),
-    dispatchStart: (payload: { workspaceId: number; agent: 'claude' | 'dsh'; title?: string; summary: string; mode?: 'managed' | 'terminal'; permissionMode?: 'acceptEdits' | 'default' | 'plan' }) =>
-      ipcRenderer.invoke('project:dispatch:start', payload),
+    dispatchStart: (payload: { workspaceId: number; agent: 'claude' | 'dsh'; title?: string; summary: string; mode?: 'managed' | 'terminal'; permissionMode?: 'acceptEdits' | 'default' | 'plan'; images?: Array<{ mimeType: string; data: string }> }) =>
+      ipcRenderer.invoke('project:dispatch:start', {
+        ...payload,
+        images: Array.isArray(payload?.images)
+          ? payload.images.filter((i) => i && typeof i.mimeType === 'string' && typeof i.data === 'string').map((i) => ({ mimeType: i.mimeType, data: i.data }))
+          : undefined,
+      }),
     dispatchList: () => ipcRenderer.invoke('project:dispatch:list'),
     dispatchStatus: (sessionId: string) => ipcRenderer.invoke('project:dispatch:status', { sessionId }),
     dispatchAbort: (sessionId: string) => ipcRenderer.invoke('project:dispatch:abort', { sessionId }),
@@ -243,7 +249,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
     apply: () => ipcRenderer.invoke('approver:apply'),
     pending: () => ipcRenderer.invoke('approver:pending'),
     sessions: () => ipcRenderer.invoke('approver:sessions'),
-    prompt: (sessionId: string, text: string) => ipcRenderer.invoke('approver:session:prompt', { sessionId, text }),
+    prompt: (sessionId: string, text: string, images?: Array<{ mimeType: string; data: string }>) => {
+      // 只传纯对象，避免渲染层传入 Proxy / 非可克隆值导致 IPC 报 An object could not be cloned
+      const plainImages = Array.isArray(images)
+        ? images
+            .filter((i) => i && typeof i.mimeType === 'string' && typeof i.data === 'string')
+            .map((i) => ({ mimeType: i.mimeType, data: i.data }))
+        : undefined;
+      return ipcRenderer.invoke('approver:session:prompt', { sessionId: String(sessionId || ''), text: String(text || ''), images: plainImages });
+    },
+    restart: (sessionId: string) => ipcRenderer.invoke('approver:session:restart', String(sessionId || '')),
     history: (limit?: number) => ipcRenderer.invoke('approver:history', limit ?? 20),
     decide: (id: string, decision: string) => ipcRenderer.invoke('approver:decide', id, decision),
     deployGate: () => ipcRenderer.invoke('approver:deployGate'),

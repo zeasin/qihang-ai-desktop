@@ -40,8 +40,6 @@
     </div>
     <WelcomeGuide v-if="showWelcome" @close="showWelcome = false" />
     <PromptDialog />
-    <!-- 智能体运行窗口：派发给 Claude Code / DSH 的托管会话实时运行情况（全局一份） -->
-    <AgentSessionWindow />
   </div>
 </template>
 
@@ -51,7 +49,6 @@ import AppSidebar from './components/AppSidebar.vue';
 import AppIcon from './components/AppIcon.vue';
 import WelcomeGuide from './components/WelcomeGuide.vue';
 import PromptDialog from './components/PromptDialog.vue';
-import AgentSessionWindow from './components/AgentSessionWindow.vue';
 import { initTheme } from './composables/theme';
 import { startBackgroundWarmup } from './composables/warmup';
 import { useAgentRunsStore } from './stores/agent-runs';

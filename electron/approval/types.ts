@@ -61,6 +61,12 @@ export interface ToolTranscriptInfo {
   status: 'running' | 'done' | 'error';
 }
 
+/** 用户附带图片：base64 数据（不含 data: 前缀）与 MIME 类型 */
+export interface ImageAttachment {
+  mimeType: string;
+  data: string;
+}
+
 export interface TranscriptEntry {
   ts: string;
   kind: 'text' | 'thinking' | 'tool' | 'system';
@@ -69,6 +75,8 @@ export interface TranscriptEntry {
   id?: string;
   /** 结构化工具信息（kind=tool 时由适配器填充；渲染层据此画工具卡片） */
   tool?: ToolTranscriptInfo;
+  /** 用户随消息附带的图片（系统消息承载，渲染层显示缩略图并支持复制） */
+  images?: ImageAttachment[];
   /** 流式增量：text 是追加片段，渲染层拼到同 id 已有条目末尾 */
   delta?: boolean;
   /** 整体替换：同 id 的已有条目用本条覆盖（工具 running → done/error） */

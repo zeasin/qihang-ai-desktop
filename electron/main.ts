@@ -1,4 +1,4 @@
-﻿import { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, dialog, shell, session } from 'electron';
+﻿import { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, dialog, shell, session, clipboard } from 'electron';
 import * as path from 'path';
 import * as fs from 'fs';
 
@@ -2185,8 +2185,12 @@ ipcMain.handle('approver:apply', async () => {
 // 手机端只收审批与回合收口通知，转录增量不广播（避免高频刷 SSE）
 ipcMain.handle('approver:pending', () => approver.listPending());
 ipcMain.handle('approver:sessions', () => approver.listSessions());
-ipcMain.handle('approver:session:prompt', (_, { sessionId, text }: { sessionId?: string; text?: string }) =>
-  approver.promptSession(String(sessionId || ''), String(text || '')),
+ipcMain.handle('approver:session:prompt', (_, { sessionId, text, images }: { sessionId?: string; text?: string; images?: Array<{ mimeType: string; data: string }> }) =>
+  approver.promptSession(String(sessionId || ''), String(text || ''), Array.isArray(images) ? images : undefined),
+);
+// 重启历史会话（应用重启前的 Claude 会话用 --resume 重新拉起，恢复可继续追问）
+ipcMain.handle('approver:session:restart', (_, sessionId: string) =>
+  approver.restartSession(String(sessionId || '')),
 );
 ipcMain.handle('approver:history', (_, limit: number) => approver.history(Number(limit) || 20));
 ipcMain.handle('approver:decide', (_, id: string, decision: string) =>
@@ -2408,7 +2412,7 @@ ipcMain.handle('project:memory:save', (_, { workspaceId, sessionId, messageId })
 // 项目对话回答 → 整理任务上下文摘要 → 派发给其他智能体（Claude Code / DSH ACP）执行
 ipcMain.handle('project:dispatch:prepare', (_, { workspaceId, sessionId, messageId }) =>
   workspace.buildDispatchSummary(workspaceId, sessionId, messageId));
-ipcMain.handle('project:dispatch:start', async (_, { workspaceId, agent, title, summary, mode, permissionMode }) => {
+ipcMain.handle('project:dispatch:start', async (_, { workspaceId, agent, title, summary, mode, permissionMode, images }) => {
   const target = workspace.resolveChatProject(workspaceId);
   if (!target || !target.ok || !target.cwd || !target.workspace) {
     return { ok: false, error: (target && target.error) || '本机没有这个项目的目录，无法派发任务' };
@@ -2422,6 +2426,7 @@ ipcMain.handle('project:dispatch:start', async (_, { workspaceId, agent, title, 
     prompt: text,
     mode,
     permissionMode,
+    images: Array.isArray(images) ? images : undefined,
   });
 });
 ipcMain.handle('project:dispatch:status', (_, { sessionId }) => approver.taskStatus(sessionId));
@@ -2613,6 +2618,18 @@ ipcMain.handle('app:openExternal', (_, url: string) => {
   const u = String(url || '');
   if (!/^https?:\/\//i.test(u)) return { error: '仅支持 http(s) 链接' };
   return shell.openExternal(u).then(() => ({ ok: true }), (e: any) => ({ error: e?.message || String(e) }));
+});
+ipcMain.handle('app:copyImage', (_, { data, mimeType }: { data?: string; mimeType?: string }) => {
+  try {
+    const b64 = String(data || '');
+    if (!b64) return { ok: false, error: '图片为空' };
+    const img = nativeImage.createFromBuffer(Buffer.from(b64, 'base64'));
+    if (img.isEmpty()) return { ok: false, error: '无法解析图片' };
+    clipboard.writeImage(img);
+    return { ok: true };
+  } catch (e: any) {
+    return { ok: false, error: e?.message || String(e) };
+  }
 });
 ipcMain.handle('app:firstRun', () => {
   return { firstRun: !appConfig.hasConfigKey('firstRunWelcomeSeen') };

@@ -4,7 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import * as crypto from "node:crypto";
 import type { AgentAdapter, AgentDeps, CreateSessionOpts } from "./base";
-import type { AgentKind, AgentSession, Decision, TranscriptEntry } from "../types";
+import type { AgentKind, AgentSession, Decision, ImageAttachment, TranscriptEntry } from "../types";
 import logger from "../../services/logger";
 
 /**
@@ -564,7 +564,7 @@ export class ClaudeAdapter implements AgentAdapter {
     }
   }
 
-  async prompt(sessionId: string, text: string): Promise<void> {
+  async prompt(sessionId: string, text: string, images?: ImageAttachment[]): Promise<void> {
     const cs = this.entry(sessionId);
     if (cs.busy) throw new Error("该会话已有任务在跑，先等完成或中止");
 
@@ -582,11 +582,19 @@ export class ClaudeAdapter implements AgentAdapter {
 
     try {
       this.ensureProcess(cs);
+      // 文本 + 图片 content blocks（Claude Code stream-json 接受 Anthropic 格式：image base64 块）
+      const content: any[] = [];
+      for (const img of images || []) {
+        if (!img?.mimeType || !img?.data) continue;
+        content.push({ type: "image", source: { type: "base64", media_type: img.mimeType, data: img.data } });
+      }
+      if (text) content.push({ type: "text", text });
+      if (!content.length) content.push({ type: "text", text: "" });
       // 发起本轮（进程尚未就绪时写入由管道缓冲，CLI 启动后即读）
       const ok = this.writeLine(cs, {
         type: "user",
         session_id: "",
-        message: { role: "user", content: [{ type: "text", text }] },
+        message: { role: "user", content },
         parent_tool_use_id: null,
       });
       if (!ok) {

@@ -44,7 +44,7 @@ import { syncDevSessionToClaudeDesktop } from './claude-desktop-sync';
 import { startApproverServer } from './server';
 import { scanLocalSessions, readLocalTranscript } from './local-sessions';
 import { DECISIONS } from './types';
-import type { Decision, AgentSession, TranscriptEntry } from './types';
+import type { Decision, AgentSession, ImageAttachment, TranscriptEntry } from './types';
 import { deployPiGate, removePiGate, piGateTargetDir, PI_GATE_FILENAME } from './pi-gate-deploy';
 import type { PiGateDeployResult } from './pi-gate-deploy';
 import { deployOpenCodeGate, removeOpenCodeGate, openCodeGateTargetDir, OPENCODE_GATE_FILENAME } from './opencode-gate-deploy';
@@ -230,12 +230,16 @@ class ApproverService {
    * 审批通道尚未启动时按需启动（即使设置里没开审批通道，也能派发并走通知审批）。
    */
   async dispatchTask(input: {
-    agent?: string; cwd?: string; title?: string; prompt?: string; mode?: string; permissionMode?: string;
+    agent?: string; cwd?: string; title?: string; prompt?: string; mode?: string; permissionMode?: string; images?: ImageAttachment[];
   }): Promise<{ ok: boolean; sessionId?: string; session?: AgentSession; terminal?: boolean; native?: 'dsh-app' | 'dsh-web'; taskFile?: string; error?: string }> {
     try {
       const agent = input?.agent === 'dsh' ? 'dsh' : 'claude';
       const cwd = String(input?.cwd || '').trim();
       const prompt = String(input?.prompt || '').trim();
+      const imgs: ImageAttachment[] = (Array.isArray(input?.images) ? input.images : [])
+        .filter((i: any) => i && typeof i.data === 'string' && i.data && typeof i.mimeType === 'string' && /^image\//.test(i.mimeType))
+        .slice(0, 8)
+        .map((i: ImageAttachment) => ({ mimeType: i.mimeType, data: i.data }));
       if (!cwd) return { ok: false, error: '缺少项目工作目录' };
       if (!fs.existsSync(cwd)) return { ok: false, error: `项目目录不存在: ${cwd}` };
       if (!prompt) return { ok: false, error: '缺少任务上下文摘要' };
@@ -256,9 +260,26 @@ class ApproverService {
         undefined,
         permissionMode ? { permissionMode } : undefined,
       );
-      logger.info('[Approver] 派发任务: agent=%s session=%s cwd=%s', agent, session.id, cwd);
+      logger.info('[Approver] 派发任务: agent=%s session=%s cwd=%s%s', agent, session.id, cwd, imgs.length ? ` + ${imgs.length}张图` : '');
+      // 非 Claude（DSH）无法直接吃 base64 图片块：落临时文件并在正文附路径；Claude 走图片内容块
+      let promptBody = prompt;
+      if (imgs.length && agent !== 'claude') {
+        try {
+          const dir = path.join(os.tmpdir(), 'qihang-ai-desktop', 'prompt-images');
+          fs.mkdirSync(dir, { recursive: true });
+          const paths = imgs.map((img, idx) => {
+            const ext = img.mimeType === 'image/jpeg' ? 'jpg' : img.mimeType === 'image/webp' ? 'webp' : img.mimeType === 'image/gif' ? 'gif' : 'png';
+            const file = path.join(dir, `img-${Date.now()}-${idx}.${ext}`);
+            fs.writeFileSync(file, Buffer.from(img.data, 'base64'));
+            return file;
+          });
+          promptBody = [prompt, ...paths.map((p) => `[附带图片：${p}]`)].filter(Boolean).join('\n');
+        } catch (e: any) {
+          logger.warn('[Approver] 保存派发任务图片失败: %s', e?.message || e);
+        }
+      }
       // 异步执行，不阻塞 IPC；完成后由既有 task-done 通知链路回飞书卡 / 桌面通知
-      void this.manager.prompt(session.id, prompt).catch((e: any) => {
+      void this.manager.prompt(session.id, promptBody, '任务', (agent === 'claude' && imgs.length) ? imgs : undefined).catch((e: any) => {
         logger.error('[Approver] 派发任务执行失败: %s', e?.message || e);
       });
       return { ok: true, sessionId: session.id, session: { ...session } };
@@ -419,27 +440,110 @@ class ApproverService {
     return { ok: true, sessions: all };
   }
 
+  /** 用 --resume 把 DB 里的历史 Claude 会话重新拉起到当前进程（应用重启后恢复可追问） */
+  private async reviveStoredSession(id: string): Promise<{ ok: boolean; session?: any; error?: string }> {
+    if (!this.manager) return { ok: false, error: '智能体会话运行时未就绪' };
+    const dev = devStore.getDevSession(id);
+    const stored = runStore.getStoredSession(id);
+    if (!dev && !stored) return { ok: false, error: '会话不存在' };
+    const agent = dev ? 'claude' : stored!.agent;
+    if (agent !== 'claude') return { ok: false, error: '目前只支持重启 Claude Code 历史会话' };
+    const resumeId = dev?.claudeSessionId || stored?.externalId || '';
+    const cwd = dev?.cwd || stored?.cwd || '';
+    const title = dev?.title || stored?.title || '项目派发任务';
+    if (!resumeId) return { ok: false, error: '该会话没有保存可续接的 Claude 会话 ID（可能上次还没真正启动）' };
+    if (!cwd || !fs.existsSync(cwd)) return { ok: false, error: `项目目录不存在: ${cwd || '(空)'}` };
+    const s = await this.manager.createSession('claude', cwd, title, resumeId, {
+      id,
+      permissionMode: dev?.permissionMode || stored?.permissionMode || undefined,
+      model: dev?.model || stored?.model || undefined,
+    });
+    // 回填历史转录：继续追问后新转录落盘时不会把重启前的记录覆盖掉
+    const seed = runStore.getStoredTranscript(id);
+    if (seed.length) this.manager.seedTranscript(id, seed);
+    // session.started 时不带 resumable，这里补发一次让渲染层切回可追问
+    this.manager.updateSession({ ...s, resumable: true } as any);
+    logger.info('[Approver] 历史会话重启: session=%s resume=%s', id, resumeId.slice(0, 12));
+    return { ok: true, session: { ...s, resumable: true } };
+  }
+
+  /** 重启历史会话：重新拉起 Claude 进程（--resume 原会话），成功后可在运行窗口继续追问 */
+  async restartSession(sessionId: string): Promise<{ ok: boolean; session?: any; error?: string }> {
+    try {
+      const id = String(sessionId || '').trim();
+      if (!id) return { ok: false, error: '缺少会话 ID' };
+      await this.ensureStarted();
+      if (!this.manager) return { ok: false, error: '智能体会话运行时未就绪' };
+      const live = this.manager.get(id);
+      if (live) {
+        if (live.status === 'running' || live.status === 'starting') {
+          return { ok: false, error: '会话正在执行中，请先停止再重启' };
+        }
+        return { ok: true, session: { ...live, resumable: true } };
+      }
+      return await this.reviveStoredSession(id);
+    } catch (e: any) {
+      return { ok: false, error: e?.message || String(e) };
+    }
+  }
+
   /**
    * 在受管会话里继续追问（应用内运行窗口）：仅对当前进程内存里的托管会话可用；
    * 执行中拒绝（等本轮结束），完成后复用同一会话上下文再跑一轮，完成通知照常发送。
    */
-  async promptSession(sessionId: string, text: string): Promise<{ ok: boolean; error?: string }> {
+  async promptSession(sessionId: string, text: string, images?: ImageAttachment[]): Promise<{ ok: boolean; error?: string }> {
     try {
       const id = String(sessionId || '').trim();
       const body = String(text || '').trim();
+      const imgs: ImageAttachment[] = (Array.isArray(images) ? images : [])
+        .filter((i: any) => i && typeof i.data === 'string' && i.data && typeof i.mimeType === 'string' && /^image\//.test(i.mimeType))
+        .slice(0, 8)
+        .map((i: ImageAttachment) => ({ mimeType: i.mimeType, data: i.data }));
       if (!id) return { ok: false, error: '缺少会话 ID' };
-      if (!body) return { ok: false, error: '追问内容为空' };
+      if (!body && !imgs.length) return { ok: false, error: '追问内容为空' };
+      // 非 Claude 路径（飞书远程开发续聊 / DSH）：把图片落到临时文件，在正文后附上路径
+      const bodyWithImagePaths = (): string => {
+        if (!imgs.length) return body;
+        try {
+          const dir = path.join(os.tmpdir(), 'qihang-ai-desktop', 'prompt-images');
+          fs.mkdirSync(dir, { recursive: true });
+          const paths = imgs.map((img, idx) => {
+            const ext = img.mimeType === 'image/jpeg' ? 'jpg' : img.mimeType === 'image/webp' ? 'webp' : img.mimeType === 'image/gif' ? 'gif' : 'png';
+            const file = path.join(dir, `img-${Date.now()}-${idx}.${ext}`);
+            fs.writeFileSync(file, Buffer.from(img.data, 'base64'));
+            return file;
+          });
+          return [body, ...paths.map((p) => `[附带图片：${p}]`)].filter(Boolean).join('\n');
+        } catch (e: any) {
+          logger.warn('[Approver] 保存追问图片失败: %s', e?.message || e);
+          return [body, '（用户附带了图片，但保存失败）'].filter(Boolean).join('\n');
+        }
+      };
       // 飞书远程开发会话：走续聊管线（置回合状态/刷新进度卡/审批卡发回来源私聊/完成发结果卡）
       const devRec = devStore.getDevSession(id);
-      if (devRec) return this.continueDevSession(id, body);
+      if (devRec) return this.continueDevSession(id, imgs.length ? bodyWithImagePaths() : body);
       if (!this.manager) return { ok: false, error: '智能体会话运行时未启动' };
-      const s = this.manager.get(id);
+      let s = this.manager.get(id);
+      if (!s) {
+        // 应用重启前的历史会话：先按原 Claude 会话 ID --resume 拉起，再继续追问
+        const rv = await this.reviveStoredSession(id);
+        if (!rv.ok) return { ok: false, error: rv.error || '该会话已不在当前运行中（应用重启前的历史会话只能回看，不能继续追问）' };
+        s = this.manager.get(id);
+      }
       if (!s) return { ok: false, error: '该会话已不在当前运行中（应用重启前的历史会话只能回看，不能继续追问）' };
       if (s.status === 'running' || s.status === 'starting') {
         return { ok: false, error: '当前任务还在执行，请等它结束后再追问' };
       }
-      logger.info('[Approver] 受管会话追问: session=%s %s字', id, body.length);
-      void this.manager.prompt(id, body, '追问').catch((e: any) => {
+      if (imgs.length && s.agent !== 'claude') {
+        const withPaths = bodyWithImagePaths();
+        logger.info('[Approver] 受管会话追问: session=%s %s字 + %s张图（转临时文件）', id, body.length, imgs.length);
+        void this.manager.prompt(id, withPaths, '追问').catch((e: any) => {
+          logger.error('[Approver] 追问执行失败: %s', e?.message || e);
+        });
+        return { ok: true };
+      }
+      logger.info('[Approver] 受管会话追问: session=%s %s字%s', id, body.length, imgs.length ? ` + ${imgs.length}张图` : '');
+      void this.manager.prompt(id, body, '追问', imgs.length ? imgs : undefined).catch((e: any) => {
         logger.error('[Approver] 追问执行失败: %s', e?.message || e);
       });
       return { ok: true };

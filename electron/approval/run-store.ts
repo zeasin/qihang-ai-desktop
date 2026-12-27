@@ -28,8 +28,8 @@ export function upsertSession(s: AgentSession): void {
     const terminal = TERMINAL.has(String(s.status || ''));
     db.run(
       `INSERT INTO agent_run_sessions
-         (id, agent, cwd, title, status, created_at, updated_at, ended_at, external_id, model, last_error)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         (id, agent, cwd, title, status, created_at, updated_at, ended_at, external_id, model, last_error, permission_mode)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          agent = excluded.agent,
          cwd = excluded.cwd,
@@ -39,7 +39,8 @@ export function upsertSession(s: AgentSession): void {
          ended_at = excluded.ended_at,
          external_id = excluded.external_id,
          model = excluded.model,
-         last_error = excluded.last_error`,
+         last_error = excluded.last_error,
+         permission_mode = excluded.permission_mode`,
       String(s.id),
       String(s.agent || ''),
       String(s.cwd || ''),
@@ -51,6 +52,7 @@ export function upsertSession(s: AgentSession): void {
       String(s.externalId || ''),
       String(s.model || ''),
       String(s.lastError || ''),
+      String(s.permissionMode || ''),
     );
   } catch (e: any) {
     logger.warn('[RunStore] 保存会话失败: %s', e?.message || e);
@@ -109,6 +111,7 @@ function rowToSession(r: any): StoredSession {
     createdAt: String(r.created_at || ''),
     externalId: r.external_id ? String(r.external_id) : undefined,
     model: r.model ? String(r.model) : undefined,
+    permissionMode: r.permission_mode ? String(r.permission_mode) : undefined,
     lastError: r.last_error ? String(r.last_error) : undefined,
     resumable: false,
     endedAt: endedAt || undefined,
