@@ -123,7 +123,7 @@ const routes = [
     redirect: '/chat'
   },
   {
-    // 事项页：待办与提醒 + 工单合并为一个入口（旧路由重定向过来）
+    // 工单与审批页：只保留工单与智能体审批（待办移到独立待办清单页 /todos）
     path: '/items',
     name: 'Items',
     component: () => import('@/views/ItemsView.vue')
