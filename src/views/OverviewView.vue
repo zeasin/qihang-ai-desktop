@@ -1,28 +1,43 @@
+<!--
+  今天页（首页）—— 「打开就知道昨天干了什么、今天从哪开始」
+  结构：
+    1. 顶部：日期问候 + 今日概况 + 全局入口（Ctrl+K）
+    2. 统一输入：一句话查历史 / 找笔记会话项目 / 问问题（内联 AI 回答 + 来源），或「记待办：…」
+    3. 今天重点：审批 / 运行中的智能体 / 临期工单 / 今日提醒 / 紧急待办，按优先级排好并给出下一步动作
+    4. 昨天回顾（AI 昨日简报 + 昨天会话/笔记更新）与 待你处理（本地待办 + 笔记待办 + 工单 + 提醒）
+    5. 需要时再打开：笔记库 / 知识库 / AI 会话 / 项目 / 完整速查（历史类页面不再占主导航）
+-->
 <template>
   <div class="page today-view">
     <!-- ========== 页头 ========== -->
-    <header class="today-hero">
-      <div class="hero-main">
-        <div class="hero-date">
-          <h1 class="hero-day">{{ pageDateStr }}</h1>
-          <span class="hero-week">{{ pageWeekStr }}</span>
+    <header class="today-top">
+      <div class="tt-main">
+        <div class="tt-date-row">
+          <span class="tt-date">{{ pageDateStr }}</span>
+          <span class="tt-week">{{ pageWeekStr }}</span>
         </div>
-        <p class="hero-sub">
-          <span>{{ greeting }}</span>
-          <span v-if="digestMeta" class="hero-meta"><AppIcon name="file-text" :size="12" />{{ digestMeta }}</span>
-        </p>
+        <h1 class="tt-greet">
+          {{ greeting }}<span class="tt-comma">，</span><span class="tt-summary">{{ focusSummary }}</span>
+        </h1>
       </div>
-      <div class="page-actions">
-        <button class="btn btn-sm btn-secondary" :disabled="digestLoading" @click="loadNoteDigest(true)">
-          <AppIcon name="refresh-cw" :size="13" />{{ digestLoading ? '扫描中…' : '重新扫描' }}
+      <div class="tt-actions">
+        <button class="tt-entry" type="button" title="打开全局入口（Ctrl+K）：页面 / 笔记 / 会话 / 项目 / 问 AI" @click="openCommandPalette()">
+          <AppIcon name="search" :size="13" />
+          <span>全部入口</span>
+          <kbd>Ctrl K</kbd>
         </button>
-        <button class="btn btn-sm btn-secondary" :disabled="syncing" @click="syncDone" title="把笔记里已勾选的 - [x] 对应任务标记完成">
-          <AppIcon name="check" :size="13" />同步完成项
+        <button class="tt-entry tt-remind" type="button" :title="reminderTitle" @click="goReminders">
+          <AppIcon name="bell-ring" :size="13" />
+          <span>提醒</span>
+          <span v-if="upcomingReminders.length" class="tt-badge">{{ upcomingReminders.length }}</span>
         </button>
-        <button class="btn btn-sm btn-secondary" @click="openNotes">
-          <AppIcon name="book-open" :size="13" />浏览笔记
+        <button class="tt-icon" type="button" :disabled="refreshing" :title="refreshing ? '刷新中…' : '刷新今天'" @click="refreshToday">
+          <AppIcon name="refresh-cw" :size="14" :class="{ spin: refreshing }" />
         </button>
-        <button class="icon-btn" @click="openConfig" title="管理项目"><AppIcon name="settings" :size="14" /></button>
+        <button class="tt-icon" type="button" :title="isDark ? '切换到浅色模式' : '切换到暗色模式'" @click="toggleTheme">
+          <AppIcon :name="isDark ? 'sun' : 'moon'" :size="14" />
+        </button>
+        <button class="tt-icon" type="button" title="设置" @click="openConfig"><AppIcon name="settings" :size="14" /></button>
       </div>
     </header>
 
@@ -30,76 +45,263 @@
     <NotesGate
       v-if="notesLoaded && !kbCount"
       compact
-      desc="今天的待办、跟进、工作日志全部由笔记库提炼，添加至少一个笔记库后自动可用；数据集、提醒不受影响。"
+      desc="昨日回顾由笔记库生成，待办清单也依赖笔记库提炼；添加至少一个笔记库后自动可用，工单与提醒不受影响。"
       @ready="onGateReady"
     />
 
     <template v-else>
-      <!-- ========== 指标卡片 ========== -->
-      <div v-if="notesLoaded && kbCount" class="kpi-grid">
-        <div class="kpi-card kpi-primary">
-          <span class="kpi-icon"><AppIcon name="list-checks" :size="17" /></span>
-          <div class="kpi-info">
-            <b class="kpi-value">{{ digestPending.length + todos.length }}</b>
-            <span class="kpi-label">待你处理</span>
+      <!-- ========== 统一输入 ========== -->
+      <section class="hero-ask">
+        <div class="ha-head">
+          <span class="ha-mark"><AppIcon :name="devMode ? 'rocket' : 'sparkles'" :size="16" /></span>
+          <div>
+            <h2 class="ha-title">{{ devMode ? '直接开发' : '今天想做点什么？' }}</h2>
+            <p v-if="devMode" class="ha-sub">和飞书「/开发」一样：选好项目（默认最近使用的），输入任务正文，Enter 即用 Claude Code 在项目目录里开工</p>
+            <p v-else class="ha-sub">一句话即可：回顾昨天、问一个具体问题、查笔记 / 会话 / 项目；也可以输入「记待办：…」直接落到事务，或点「直接开发」/ 输入「直接开发：…」指定项目用 Claude Code 开工</p>
           </div>
-          <span class="kpi-hint">本地 {{ todos.length }} · 笔记 {{ digestPending.length }}</span>
         </div>
-        <div class="kpi-card kpi-success">
-          <span class="kpi-icon"><AppIcon name="check" :size="17" /></span>
-          <div class="kpi-info">
-            <b class="kpi-value">{{ digestDoneCount }}</b>
-            <span class="kpi-label">笔记已勾</span>
-          </div>
-          <span class="kpi-hint">已完成条目</span>
+        <div class="ha-box" :class="{ focus: askFocused, 'dev-on': devMode }">
+          <AppIcon :name="devMode ? 'terminal' : 'search'" :size="17" class="ha-box-ic" />
+          <template v-if="devMode">
+            <span class="dev-prefix">项目:</span>
+            <div ref="devProjWrap" class="dev-proj-pick">
+              <button
+                class="dev-proj-btn"
+                type="button"
+                :disabled="devStarting"
+                title="切换项目（默认最近使用的项目）"
+                @click="devProjOpen = !devProjOpen"
+              >
+                <template v-if="devWorkspacesLoading && !devLocalWorkspaces.length">
+                  <AppIcon name="loader" :size="13" class="spin" /><span>读取项目…</span>
+                </template>
+                <template v-else-if="devSelected">
+                  <AppIcon name="folder" :size="13" /><b>{{ devSelected.name || ('项目 ' + devSelected.id) }}</b>
+                </template>
+                <template v-else>
+                  <span>选择项目</span>
+                </template>
+                <AppIcon name="chevrons-up-down" :size="12" class="dev-proj-caret" />
+              </button>
+              <div v-if="devProjOpen" class="dev-proj-menu" @mousedown.prevent>
+                <div v-if="!devLocalWorkspaces.length" class="dev-menu-empty">
+                  <span>还没有本机可用的代码项目</span>
+                  <button class="dev-menu-link" type="button" @click="devProjOpen = false; exitDevMode(); goProjects()">去项目页登记 →</button>
+                </div>
+                <button
+                  v-for="w in devLocalWorkspaces"
+                  :key="w.id"
+                  class="dev-menu-item"
+                  :class="{ on: devWorkspaceId === Number(w.id) }"
+                  type="button"
+                  @click="pickDevProject(w)"
+                >
+                  <AppIcon name="folder" :size="13" />
+                  <span class="dev-menu-main">
+                    <b>{{ w.name || ('项目 ' + w.id) }}</b>
+                    <small>{{ localDirOf(w) }}</small>
+                  </span>
+                  <span v-if="w.openTickets" class="dev-menu-tag">{{ w.openTickets }} 个工单</span>
+                  <AppIcon v-if="devWorkspaceId === Number(w.id)" name="check" :size="13" class="dev-menu-check" />
+                </button>
+              </div>
+            </div>
+          </template>
+          <input
+            ref="askInput"
+            v-model="askText"
+            class="ha-input"
+            type="text"
+            spellcheck="false"
+            :placeholder="devMode ? '输入要开发的任务正文，例如：修复供应商列表分页越界并补上单测' : '例如：昨天做了什么 / 供应商登录报错怎么修的 / 记待办：给孟总回电话 / 直接开发：修复分页越界'"
+            @focus="askFocused = true"
+            @blur="askFocused = false"
+            @keydown.enter.prevent="submitAsk"
+            @keydown.esc="devMode && exitDevMode()"
+          />
+          <button v-if="askText" class="ha-clear" type="button" title="清空" @click="askText = ''; askNotice = ''; devError = ''">
+            <AppIcon name="x" :size="13" />
+          </button>
+          <ModelPicker
+            v-if="!devMode"
+            v-model="askModel"
+            :models="askModels"
+            :default-label="askDefaultLabel"
+            :loading="askModelsLoading"
+            @open="ensureModels"
+            :disabled="askLoading"
+            size="sm"
+          />
+          <button
+            v-if="devMode"
+            class="btn btn-primary btn-sm ha-go"
+            type="button"
+            :disabled="devStarting || !askText.trim() || !devWorkspaceId"
+            @click="submitAsk"
+          >
+            <AppIcon v-if="devStarting" name="loader" :size="13" class="spin" />
+            <AppIcon v-else name="rocket" :size="13" />
+            {{ devStarting ? '启动中…' : '开始开发' }}
+          </button>
+          <button v-else class="btn btn-primary btn-sm ha-go" type="button" :disabled="askLoading || !askText.trim()" @click="submitAsk">
+            <AppIcon v-if="askLoading" name="loader" :size="13" class="spin" />
+            {{ askLoading ? '处理中…' : '开始' }}
+          </button>
         </div>
-        <div class="kpi-card kpi-warn">
-          <span class="kpi-icon"><AppIcon name="refresh-cw" :size="17" /></span>
-          <div class="kpi-info">
-            <b class="kpi-value">{{ stats.todayModified }}</b>
-            <span class="kpi-label">今日更新</span>
-          </div>
-          <span class="kpi-hint">篇笔记有改动</span>
+        <div v-if="devMode" class="dev-mode-hint">
+          <template v-if="devError">
+            <span class="dev-hint-err"><AppIcon name="alert-triangle" :size="12" />{{ devError }}</span>
+          </template>
+          <template v-else-if="devSelected">
+            <AppIcon name="info" :size="12" />
+            <span>将在 <code>{{ localDirOf(devSelected) }}</code> 用 Claude Code 执行，默认 acceptEdits（自动接受编辑，其它操作走审批）；启动后进入项目页右侧的开发对话。</span>
+          </template>
+          <template v-else-if="!devWorkspacesLoading">
+            <span class="dev-hint-err"><AppIcon name="alert-triangle" :size="12" />还没有本机可用的代码项目，请先到项目页登记工作区</span>
+          </template>
         </div>
-        <div class="kpi-card">
-          <span class="kpi-icon"><AppIcon name="file-text" :size="17" /></span>
-          <div class="kpi-info">
-            <b class="kpi-value">{{ stats.fileCount }}</b>
-            <span class="kpi-label">笔记文件</span>
-          </div>
-          <span class="kpi-hint">篇 Markdown</span>
+        <div class="ha-chips">
+          <span class="ha-chips-label">快捷</span>
+          <button class="ha-chip" type="button" @click="quickAsk('昨天做了什么')"><AppIcon name="history" :size="12" />昨天做了什么</button>
+          <button class="ha-chip" type="button" @click="scrollToFocus"><AppIcon name="zap" :size="12" />今天先做什么</button>
+          <button class="ha-chip" type="button" @click="startTodoCommand"><AppIcon name="check-square" :size="12" />记待办</button>
+          <button class="ha-chip" type="button" @click="goNewChat"><AppIcon name="plus" :size="12" />开一个新对话</button>
+          <button class="ha-chip ha-chip-dev" :class="{ active: devMode }" type="button" :title="devMode ? '退出直接开发' : '选项目、写正文，用 Claude Code 直接开工'" @click="startDevCommand"><AppIcon name="rocket" :size="12" />直接开发</button>
+          <button class="ha-chip" type="button" title="查看派给 Claude Code / DSH 的派发任务" @click="goDispatch"><AppIcon name="send" :size="12" />派发任务</button>
+          <button class="ha-chip" type="button" title="新建工单（需求 / 问题 / 优化）" @click="goNewTicket"><AppIcon name="clipboard-list" :size="12" />新建工单</button>
+          <button class="ha-chip" type="button" title="新建定时提醒" @click="goNewReminder"><AppIcon name="bell-ring" :size="12" />新建提醒</button>
+          <button class="ha-chip" type="button" title="打开独立待办页（本地待办 + 笔记库提炼）" @click="goTodos"><AppIcon name="list-checks" :size="12" />待办清单</button>
+          <button class="ha-chip" type="button" @click="openCommandPalette()"><AppIcon name="search" :size="12" />找笔记 / 会话 / 项目</button>
         </div>
-      </div>
+        <div v-if="askNotice" class="ask-notice"><AppIcon name="circle-check" :size="14" /><span>{{ askNotice }}</span></div>
 
-      <div class="today-grid" :class="{ single: !(notesLoaded && kbCount) }">
-        <!-- ========== 左栏：昨日简报 + 工作日志 ========== -->
+        <!-- 内联结果 -->
+        <div v-if="askAsked" class="ask-result">
+          <div class="ask-result-head">
+            <span class="ask-q"><AppIcon name="search" :size="12" />{{ askSubmitted }}</span>
+            <div class="ask-result-actions">
+              <button class="tool-pill" type="button" title="把这个话题带进对话里继续追问" @click="continueInChat">
+                <AppIcon name="message-square" :size="12" />在对话中继续
+              </button>
+              <button class="tool-pill" type="button" title="打开完整速查页（筛选范围、模型、更多结果）" @click="openFullQuery">
+                <AppIcon name="external-link" :size="12" />完整速查
+              </button>
+              <button class="tool-icon" type="button" title="收起" @click="closeAskResult"><AppIcon name="x" :size="12" /></button>
+            </div>
+          </div>
+          <div v-if="askLoading" class="ask-thinking">
+            <AppIcon name="loader" :size="14" class="spin" />
+            <span>正在检索笔记与 AI 会话，并汇总答案…</span>
+          </div>
+          <template v-else>
+            <div v-if="askError" class="ask-warn"><AppIcon name="alert-triangle" :size="13" /><span>AI 汇总失败：{{ askError }}（下方为本地检索结果）</span></div>
+            <div v-if="askAnswer" class="ask-answer brief-md" @click="onAskAnswerClick" v-html="askAnswerHtml"></div>
+            <div v-if="askRefs.length" class="ask-refs">
+              <span class="ask-refs-label">来源</span>
+              <button
+                v-for="(r, i) in askRefs.slice(0, 8)"
+                :key="i"
+                class="ask-ref"
+                type="button"
+                :title="r.title || ''"
+                @click="openSessionRef(r)"
+              >
+                S{{ i + 1 }} · {{ toolLabel(r.tool) }} · {{ r.title || '（无标题）' }}
+              </button>
+            </div>
+            <div v-if="askHits.length" class="ask-hits">
+              <button
+                v-for="h in askHits"
+                :key="h.key"
+                class="ask-hit"
+                type="button"
+                :title="h.title"
+                @click="openAskHit(h)"
+              >
+                <span class="ask-hit-tag" :class="'k-' + h.kind">{{ h.tag }}</span>
+                <span class="ask-hit-title">{{ h.title }}</span>
+                <span v-if="h.sub" class="ask-hit-sub">{{ h.sub }}</span>
+                <AppIcon name="chevron-right" :size="12" />
+              </button>
+            </div>
+            <div v-if="!askAnswer && !askError && !askHits.length" class="ask-empty">
+              <AppIcon name="circle-help" :size="16" />
+              <span>没有找到直接相关的内容。换个说法再试，或点「在对话中继续」直接问。</span>
+            </div>
+          </template>
+        </div>
+      </section>
+
+      <!-- ========== 需要时再打开 ========== -->
+      <footer class="today-more">
+        <span class="tm-label">需要时再打开</span>
+        <button class="tm-link" type="button" @click="goChatCenter"><AppIcon name="message-square" :size="13" />对话中心</button>
+        <button class="tm-link" type="button" @click="goItems"><AppIcon name="clipboard-list" :size="13" />事务与审批</button>
+        <button class="tm-link" type="button" @click="goTodos"><AppIcon name="list-checks" :size="13" />待办清单</button>
+        <button class="tm-link" type="button" @click="openNotes"><AppIcon name="book-open" :size="13" />笔记库</button>
+        <button class="tm-link" type="button" @click="goKnowledge"><AppIcon name="library" :size="13" />知识库概览</button>
+        <button class="tm-link" type="button" @click="goSessions"><AppIcon name="message-square" :size="13" />AI 会话档案</button>
+        <button class="tm-link" type="button" @click="goMemory"><AppIcon name="brain" :size="13" />项目记忆</button>
+        <button class="tm-link" type="button" @click="goProjects"><AppIcon name="folder" :size="13" />项目</button>
+        <button class="tm-link" type="button" @click="goFullQuery"><AppIcon name="search" :size="13" />完整速查</button>
+      </footer>
+
+      <!-- ========== 今天重点 ========== -->
+      <section ref="focusEl" class="focus-card">
+        <div class="fc-head">
+          <div class="fc-title-wrap">
+            <span class="fc-mark"><AppIcon name="zap" :size="14" /></span>
+            <h2 class="fc-title">今天重点</h2>
+            <span v-if="focusItems.length" class="count-pill accent">{{ focusItems.length }}</span>
+          </div>
+          <span class="fc-sub">按优先级排好，从哪里开始一眼看到</span>
+        </div>
+        <div v-if="focusItems.length" class="fc-list">
+          <div v-for="(f, idx) in focusItems" :key="f.key" class="fc-item" :class="'lv-' + f.level">
+            <span class="fc-rank">{{ idx + 1 }}</span>
+            <span class="fc-ic"><AppIcon :name="f.icon" :size="15" /></span>
+            <div class="fc-main" role="button" tabindex="0" @click="f.onRun()" @keydown.enter="f.onRun()">
+              <b>{{ f.title }}</b>
+              <small>{{ f.sub }}</small>
+            </div>
+            <button class="btn btn-secondary btn-xs fc-go" type="button" @click="f.onRun()">
+              {{ f.actionLabel }}<AppIcon name="arrow-right" :size="11" />
+            </button>
+          </div>
+        </div>
+        <div v-else class="fc-empty">
+          <AppIcon name="circle-check" :size="16" />
+          <span>今天没有紧要事项，可以从下面回顾昨天，或开一个新对话。</span>
+        </div>
+      </section>
+
+      <!-- ========== 主体：昨天回顾（工单、待办、提醒已在「今天重点」与页头展示，不再重复卡片） ========== -->
+      <div class="today-grid solo">
+        <!-- 左栏：昨天干了什么 -->
         <div class="today-main">
-          <!-- 昨日简报（AI 生成，昨日雷达动态 + 今日待办；失败回落原规则简报） -->
-          <div class="brief-slot">
-          <section class="today-card brief-card">
+          <section ref="briefEl" class="today-card brief-card">
             <div class="card-head">
-              <span class="card-icon icon-primary"><AppIcon name="sparkles" :size="15" /></span>
+              <span class="card-icon icon-primary"><AppIcon name="history" :size="15" /></span>
               <div class="card-head-text">
-                <h2 class="card-title">昨日简报</h2>
+                <h2 class="card-title">昨天干了什么</h2>
                 <p class="card-sub">{{ briefMetaText }}</p>
               </div>
               <div class="card-tools">
-                <button class="tool-pill" :disabled="briefLoading" title="查看历史简报（笔记库「日报/AI活动」目录，按日期逐份保存）" @click="goBriefHistory">
+                <button class="tool-pill" type="button" :disabled="briefLoading" title="查看历史简报（笔记库「日报/AI活动」目录）" @click="goBriefHistory">
                   <AppIcon name="history" :size="12" />历史
                 </button>
-                <button class="tool-icon" :disabled="briefLoading" :title="briefLoading ? '生成中…' : '重新生成（覆盖落盘文件，不重推飞书）'" @click="regenBrief">
+                <button class="tool-icon" type="button" :disabled="briefLoading" :title="briefLoading ? '生成中…' : '重新生成（覆盖落盘文件，不重推飞书）'" @click="regenBrief">
                   <AppIcon name="refresh-cw" :size="12" :class="{ spin: briefLoading }" />
                 </button>
               </div>
             </div>
             <div class="card-body">
-              <div v-if="briefLoading && !briefMd" class="brief-body"><p>正在汇总昨日 AI 工具动态（按项目）、用户笔记、官网数据与外部消息，生成昨日简报…（首次约十几秒）</p></div>
+              <div v-if="briefLoading && !briefMd" class="brief-body"><p>正在后台汇总昨日 AI 工具动态（按项目）、用户笔记、官网数据与外部消息，生成昨日简报…（首次约十几秒，不阻塞页面，可先做别的事）</p></div>
               <div v-else-if="briefMd" class="brief-body brief-md brief-scroll" v-html="briefHtml"></div>
               <div v-else-if="briefEmpty" class="brief-body"><p>昨天没有 AI 会话、用户笔记更新、官网数据或外部消息。开始工作后，明天早上这里会生成昨日简报。</p></div>
               <div v-else class="brief-body">
                 <p v-for="(line, i) in briefLines" :key="i" v-html="line"></p>
               </div>
-              <!-- 生成失败：完整显示错误，并允许切换大模型重试 -->
               <div v-if="briefError" class="brief-error">
                 <div class="brief-error-msg">❌ 昨日简报生成失败：{{ briefError }}</div>
                 <div class="brief-error-actions">
@@ -107,279 +309,55 @@
                     <option value="">默认{{ briefDefaultModelLabel || '（pi 默认模型）' }}</option>
                     <option v-for="m in briefModels" :key="m.pattern" :value="m.pattern">{{ m.providerLabel }} · {{ m.name }}</option>
                   </select>
-                  <button class="btn btn-sm btn-primary" :disabled="briefLoading" @click="regenBrief">{{ briefLoading ? '生成中…' : '用所选模型重试' }}</button>
+                  <button class="btn btn-sm btn-primary" type="button" :disabled="briefLoading" @click="regenBrief">{{ briefLoading ? '生成中…' : '用所选模型重试' }}</button>
                 </div>
               </div>
             </div>
           </section>
-          </div>
-
-          <!-- 工作日志（笔记库最近更新的文档，默认精简显示 5 条） -->
-          <section v-if="notesLoaded && kbCount" class="today-card worklog-card">
-            <div class="card-head">
-              <span class="card-icon icon-muted"><AppIcon name="history" :size="15" /></span>
-              <div class="card-head-text">
-                <h2 class="card-title">最近更新</h2>
-                <p class="card-sub">笔记库最近更新的文档</p>
-              </div>
-              <span class="count-pill">{{ recentFiles.length }}</span>
-            </div>
-            <div class="worklog-list">
-              <div
-                v-for="f in visibleRecentFiles"
-                :key="f.projectId + '/' + f.rel"
-                class="worklog-row"
-                :title="f.projectName + ' / ' + f.rel + '（点击在笔记中打开）'"
-                @click="openNoteFile(f)"
-              >
-                <span class="worklog-icon"><AppIcon name="file-text" :size="12" /></span>
-                <span class="worklog-text">
-                  <b>{{ f.rel.split('/').pop() }}</b>
-                  <em>{{ f.projectName }}{{ f.rel.includes('/') ? '/' + f.rel.split('/').slice(0, -1).join('/') : '' }}</em>
-                </span>
-                <span class="todo-dt">{{ fileTime(f.mtime) }}</span>
-              </div>
-              <div v-if="!recentFiles.length" class="empty-row">笔记库最近没有文件更新</div>
-              <button v-if="recentFiles.length > 5" class="worklog-more" @click="showAllFiles = !showAllFiles">
-                {{ showAllFiles ? '收起' : `展开全部 ${recentFiles.length} 篇` }}
-                <span class="hidden-caret">{{ showAllFiles ? '▴' : '▾' }}</span>
-              </button>
-            </div>
-          </section>
-
-          <!-- 提醒日程（来自事项页「提醒」，展示最近 3 条即将触发） -->
-          <section v-if="notesLoaded && kbCount" class="today-card reminder-card">
-            <div class="card-head">
-              <span class="card-icon icon-muted"><AppIcon name="bell-ring" :size="15" /></span>
-              <div class="card-head-text">
-                <h2 class="card-title">提醒日程</h2>
-                <p class="card-sub">即将到来的定时提醒</p>
-              </div>
-              <span class="count-pill">{{ upcomingReminders.length }}</span>
-            </div>
-            <div class="reminder-list">
-              <div
-                v-for="r in upcomingReminders"
-                :key="r.id"
-                class="reminder-row"
-                title="在事项页管理提醒"
-                @click="goItems"
-              >
-                <span class="reminder-when">{{ r.when }}</span>
-                <span class="reminder-name">{{ r.name }}</span>
-                <AppIcon name="chevron-right" :size="12" />
-              </div>
-              <div v-if="!upcomingReminders.length" class="empty-row reminder-empty" @click="goItems">
-                暂无启用的提醒，去事项页添加
-              </div>
-            </div>
-          </section>
         </div>
-
-        <!-- ========== 右栏：等你处理 ========== -->
-        <aside v-if="notesLoaded && kbCount" class="today-side">
-          <section class="today-card todo-card">
-            <div class="card-head">
-              <span class="card-icon icon-primary"><AppIcon name="list-checks" :size="15" /></span>
-              <div class="card-head-text">
-                <h2 class="card-title">等你处理</h2>
-                <p class="card-sub">本地待办 + 笔记库提炼</p>
-              </div>
-              <span class="count-pill accent">{{ digestPending.length + todos.length }}</span>
-            </div>
-            <div class="todo-list">
-        <!-- 本地待办（可勾选） -->
-        <template v-if="todos.length">
-          <div class="todo-group-head">
-            <span class="todo-group-name"><AppIcon name="list-checks" :size="12" />本地待办</span>
-            <span class="todo-group-count">{{ todos.length }}</span>
-          </div>
-          <div
-            v-for="t in todos"
-            :key="'lt' + t.id"
-            class="todo-row"
-            :class="{ done: t.status === 'done', overdue: t.due_date && t.due_date < todayStr && t.status !== 'done' }"
-          >
-            <button
-              class="todo-check"
-              :title="t.status === 'done' ? '标记为未完成' : '标记完成'"
-              @click="toggleTodo(t)"
-            >
-              <AppIcon v-if="t.status === 'done'" name="check" :size="11" />
-            </button>
-            <div class="todo-main">
-              <div class="todo-title">{{ t.title }}</div>
-              <div class="todo-meta">
-                <span class="todo-badge badge-local">本地待办</span>
-                <span
-                  v-if="t.due_date"
-                  class="todo-badge"
-                  :class="{ 'badge-warn': t.due_date < todayStr && t.status !== 'done' }"
-                >到期 {{ t.due_date }}</span>
-              </div>
-            </div>
-          </div>
-        </template>
-
-        <!-- 来自笔记的待办（循环待办 + 普通笔记待办，按 项目+文件 分组） -->
-        <template v-for="g in digestTodoGroups" :key="g.project + '/' + g.file">
-          <div class="todo-group-head" :title="g.project + ' / ' + g.file">
-            <span class="todo-group-name"><AppIcon name="file-text" :size="12" />{{ g.file }}</span>
-            <span class="todo-group-proj">{{ g.project }}</span>
-            <span class="todo-group-count">{{ g.items.length }}</span>
-          </div>
-          <div
-            v-for="t in g.items"
-            :key="g.project + '/' + g.file + ':' + t.line"
-            class="todo-row clickable"
-            :class="{ 'is-recurring': t.recurring }"
-            :title="g.project + ' / ' + g.file + ':' + t.line + (t.recurring ? ' · ' + t.schedule + ' · 本轮到期 ' + t.occurrence : '') + '（点击打开笔记编辑）'"
-            @click="openDigestTodoNote(t)"
-          >
-            <button
-              class="todo-check"
-              :disabled="checking === g.project + '/' + g.file + ':' + t.line"
-              :title="checking === g.project + '/' + g.file + ':' + t.line ? '正在处理…' : (t.recurring ? '标记本轮完成（下个周期自动重新出现）' : '勾选完成并回写笔记')"
-              @click.stop="checkDigestTodo(t, g.file)"
-            >
-              <AppIcon v-if="checking === g.project + '/' + g.file + ':' + t.line" name="loader" :size="11" />
-            </button>
-            <div class="todo-main">
-              <div class="todo-title">{{ t.text }}</div>
-              <div class="todo-meta">
-                <template v-if="t.recurring">
-                  <span class="todo-badge badge-cycle"><AppIcon name="refresh-cw" :size="10" />{{ t.recurrence }}</span>
-                  <span class="todo-badge" :class="occurrenceUrgent(t) ? 'badge-warn' : 'badge-due'">{{ occurrenceText(t) }}</span>
-                  <span class="todo-meta-text">{{ t.project }}</span>
-                </template>
-                <template v-else>
-                  <span class="todo-meta-text">第 {{ t.line }} 行</span>
-                </template>
-              </div>
-            </div>
-            <span class="todo-acts">
-              <button class="todo-act" title="稍后：明天 09:00 再提醒" @click.stop="snoozeDigestTodo(t)">稍后</button>
-              <button class="todo-act" title="忽略：不再出现在待办（可从下方折叠区恢复）" @click.stop="ignoreDigestTodo(t)">忽略</button>
-            </span>
-          </div>
-        </template>
-
-        <div v-if="digestHidden.length" class="hidden-toggle" @click="showHidden = !showHidden">
-          <AppIcon name="history" :size="11" />
-          <span>已忽略 / 稍后 / 本轮已完成 {{ digestHidden.length }} 条</span>
-          <span class="hidden-caret">{{ showHidden ? '▴' : '▾' }}</span>
-        </div>
-        <template v-if="showHidden">
-          <div
-            v-for="h in digestHidden"
-            :key="h.key"
-            class="todo-row hidden-row"
-            :title="h.project + ' / ' + h.file + ':' + h.line"
-          >
-            <span class="hidden-dot"></span>
-            <div class="todo-main">
-              <div class="todo-title">{{ h.text }}</div>
-              <div class="todo-meta">
-                <span class="todo-meta-text">{{ h.project }} · {{ hiddenStateLabel(h.state) }}</span>
-              </div>
-            </div>
-            <button class="todo-act" title="恢复显示到待办" @click="restoreDigestTodo(h)">恢复</button>
-          </div>
-        </template>
-        <div v-if="digestPending.length > shownTodoCount" class="empty-row">仅列出前 {{ shownTodoCount }} 条，共 {{ digestPending.length }} 条</div>
-        <div v-if="!digestPending.length && !todos.length && !digestHidden.length" class="todo-empty">
-          <span class="todo-empty-icon"><AppIcon name="check" :size="16" /></span>
-          <span>{{ digestLoading ? '正在扫描笔记…' : '暂时没有待办，好好休息一下' }}</span>
-        </div>
-            </div>
-          </section>
-
-          <!-- 未处理工单（进行中的需求 / BUG / 优化，不含「待办」类型，待办已在「等你处理」） -->
-          <section v-if="notesLoaded && kbCount" class="today-card ticket-card">
-            <div class="card-head">
-              <span class="card-icon icon-muted"><AppIcon name="clipboard-list" :size="15" /></span>
-              <div class="card-head-text">
-                <h2 class="card-title">未处理工单</h2>
-                <p class="card-sub">待处理 / 处理中的需求与问题</p>
-              </div>
-              <span class="count-pill">{{ openTickets.length }}</span>
-            </div>
-            <div class="ticket-list">
-              <div
-                v-for="t in openTickets"
-                :key="'tk' + t.id"
-                class="ticket-row"
-                :title="t.title + '（点击去事项页查看）'"
-                @click="goItems"
-              >
-                <div class="ticket-main">
-                  <div class="ticket-title">{{ t.title }}</div>
-                  <div class="ticket-meta">
-                    <span class="todo-badge badge-type">{{ t.type }}</span>
-                    <span class="todo-badge">{{ t.status }}</span>
-                    <span v-if="t.owner" class="todo-meta-text">{{ t.owner }}</span>
-                  </div>
-                </div>
-                <span
-                  v-if="t.promiseLabel"
-                  class="todo-badge"
-                  :class="t.promiseUrgent ? 'badge-warn' : 'badge-due'"
-                >{{ t.promiseLabel }}</span>
-              </div>
-              <div v-if="!openTickets.length" class="empty-row">暂无未处理工单</div>
-            </div>
-          </section>
-
-          <!-- 最近 AI 会话动态 -->
-          <section v-if="notesLoaded && kbCount" class="today-card ai-card">
-            <div class="card-head">
-              <span class="card-icon icon-primary"><AppIcon name="cpu" :size="15" /></span>
-              <div class="card-head-text">
-                <h2 class="card-title">AI 会话动态</h2>
-                <p class="card-sub">运行中 {{ aiStats.running }} 个 · 今日活跃 {{ aiStats.activeToday }} 个</p>
-              </div>
-              <span class="count-pill" :class="{ accent: aiStats.running > 0 }" title="运行中会话数">{{ aiStats.running }}</span>
-            </div>
-            <div class="ai-list">
-              <div
-                v-for="s in aiSessions"
-                :key="s.tool + '/' + s.sessionId"
-                class="ai-row"
-                :title="(s.title || '（无标题）') + ' · ' + toolLabel(s.tool) + '（点击查看会话）'"
-                @click="openAiSession(s)"
-              >
-                <i class="ai-dot" :class="{ run: s.state === 'running' }"></i>
-                <span class="ai-tool">{{ toolLabel(s.tool) }}</span>
-                <span class="ai-title">{{ s.title || '（无标题）' }}</span>
-                <span class="todo-dt">{{ s.sourceUpdatedAt ? relTime(Date.now() - s.sourceUpdatedAt) : '' }}</span>
-              </div>
-              <div v-if="!aiSessions.length" class="empty-row">暂无 AI 会话记录</div>
-              <button class="worklog-more" @click="router.push('/knowledge/sessions')">
-                查看全部会话 <AppIcon name="chevron-right" :size="11" />
-              </button>
-            </div>
-          </section>
-        </aside>
       </div>
+
     </template>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue';
+import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue';
 import { useRouter } from 'vue-router';
 import { marked } from 'marked';
 import NotesGate from '@/components/NotesGate.vue';
 import AppIcon from '@/components/AppIcon.vue';
+import ModelPicker from '@/components/ModelPicker.vue';
+import { renderMarkdown } from '@/utils/md-render';
+import { openCommandPalette } from '@/composables/command-palette';
+import { toggleTheme, useTheme } from '@/composables/theme';
+import { isLiveAgentStatus, useAgentRunsStore } from '@/stores/agent-runs';
 
-const API = window.electronAPI;
+const API: any = window.electronAPI;
 const router = useRouter();
+const agentRuns = useAgentRunsStore();
+const theme = useTheme();
+const isDark = computed(() => theme.value === 'dark');
 
 const kbCount = ref(0);
 const notesLoaded = ref(false);
+const refreshing = ref(false);
 
 const openNotes = () => router.push('/knowledge/notes');
 const openConfig = () => router.push('/config');
+const goItems = () => router.push('/items');
+const goChatCenter = () => router.push('/chat');
+const goReminders = () => router.push({ path: '/items', query: { section: 'reminders' } });
+const goKnowledge = () => router.push('/knowledge/overview');
+const goSessions = () => router.push('/knowledge/sessions');
+const goMemory = () => router.push('/knowledge/memory');
+const goProjects = () => router.push('/project');
+const goFullQuery = () => router.push('/query');
+const goNewChat = () => router.push('/new');
+const goTodos = () => router.push('/todos');
+const goDispatch = () => router.push({ path: '/chat', query: { view: 'dispatch' } });
+const goNewTicket = () => router.push({ path: '/items', query: { action: 'new-ticket' } });
+const goNewReminder = () => router.push({ path: '/items', query: { action: 'new-reminder' } });
 
 const stats = ref({
   fileCount: 0, notesFileCount: 0, chunkCount: 0, todayModified: 0, projectCount: 0, totalChats: 0, todoPending: 0, todoOverdue: 0, remindersActive: 0, todayDataRecords: 0
@@ -391,7 +369,7 @@ const todayStr = ref('');
 // ========== 页头日期与问候 ==========
 const pageDateStr = computed(() => {
   const d = new Date();
-  return `${d.getMonth() + 1}月${d.getDate()}日`;
+  return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
 });
 const pageWeekStr = computed(() => {
   const w = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
@@ -405,26 +383,21 @@ const greeting = computed(() => {
   if (h < 18) return '下午好';
   return '晚上好';
 });
+const tomorrowLabel = (() => {
+  const d = new Date();
+  d.setDate(d.getDate() + 1);
+  return `${d.getMonth() + 1}月${d.getDate()}日`;
+})();
 
 // ========== 引擎简报（由现有数据汇编，不额外调用 AI） ==========
-const briefLines = computed(() => {
-  const lines: string[] = [];
-  if (digest.value) {
-    const dp = digestPending.value.length;
-    if (dp) {
-      lines.push(`笔记库扫描 <b>${digest.value.scannedFiles ?? 0}</b> 个文件：发现未勾待办 <b>${dp}</b> 项。`);
-    }
-  }
-  return lines.slice(0, 4);
-});
+const briefLines = computed<string[]>(() => []);
 
-// ========== 昨日简报（AI 生成：AI 工具动态 + 笔记库动态；失败时展示错误并可换模型重试） ==========
+// ========== 昨日简报（AI 生成；失败时展示错误并可换模型重试） ==========
 const briefMd = ref('');
 const briefGeneratedAt = ref('');
 const briefLoading = ref(false);
 const briefEmpty = ref(false);
 const briefError = ref('');
-// 简报模型：空 = 设置页「昨日简报模型」，未设置则走 pi 默认模型（不回落到后台任务模型）
 const BRIEF_MODEL_KEY = 'brief_model_pi';
 const briefModel = ref(localStorage.getItem(BRIEF_MODEL_KEY) || '');
 const briefModels = ref<any[]>([]);
@@ -435,52 +408,102 @@ const briefDefaultModelLabel = computed(() => {
   return '（' + (hit ? hit.providerLabel + ' · ' + hit.name : briefDefaultModel.value) + '）';
 });
 const briefHtml = computed(() => {
-  try { return marked.parse(briefMd.value, { async: false }) as string; } catch { return briefMd.value; }
+  // 卡片标题已经是「昨天干了什么」，去掉 AI 简报自带的同义开头标题，避免重复
+  const src = String(briefMd.value || '').replace(/^\s*#{1,3}\s*(?:昨天|昨日)[^\n]*\n+/, '');
+  try { return marked.parse(src, { async: false }) as string; } catch { return src; }
 });
 const briefMetaText = computed(() => {
   if (briefLoading.value) return '生成中…';
-  if (briefGeneratedAt.value) return 'AI 生成 · ' + briefGeneratedAt.value;
-  return 'AI 汇总昨日动态与今日待办';
+  if (briefGeneratedAt.value) return `AI 生成的昨日回顾 · ${briefGeneratedAt.value}`;
+  return 'AI 汇总昨日动态与待办，帮你快速回顾';
 });
 
+let modelsRequested = false;
+/** 模型列表懒加载：不在今天页首屏拉（pi SDK 冷加载会占住主进程），点开模型下拉或需要重试时再加载 */
+function ensureModels() {
+  if (modelsRequested) return;
+  modelsRequested = true;
+  void loadBriefModels();
+}
 async function loadBriefModels() {
+  askModelsLoading.value = true;
   try {
     const [res, cfg] = await Promise.all([API.pi.models(), API.config.get()]);
-    briefModels.value = (res?.models || []).filter((m: any) => m.pattern);
-    // 默认项标签：优先显示设置页「昨日简报模型」，未单独设置时显示 pi 实际默认模型
+    const list = (res?.models || []).filter((m: any) => m.pattern);
+    briefModels.value = list;
+    askModels.value = list;
     briefDefaultModel.value = String(cfg?.briefModel || '').trim() || String(res?.defaultPattern || '').trim();
-  } catch { briefModels.value = []; }
+    const defaultPattern = String(res?.defaultPattern || '').trim();
+    const dm = list.find((m: any) => m.pattern === defaultPattern);
+    askDefaultLabel.value = dm ? `${dm.providerLabel || dm.provider || ''} · ${dm.name}`.replace(/^ · /, '') : defaultPattern;
+    const saved = localStorage.getItem(ASK_MODEL_KEY);
+    if (saved && list.some((m: any) => m.pattern === saved)) askModel.value = saved;
+  } catch {
+    briefModels.value = [];
+    askModels.value = [];
+    modelsRequested = false;
+  } finally {
+    askModelsLoading.value = false;
+  }
 }
 
+let briefPollTimer: number | undefined;
+function stopBriefPoll() {
+  if (briefPollTimer) { window.clearInterval(briefPollTimer); briefPollTimer = undefined; }
+}
+function applyBriefResult(r: any) {
+  briefLoading.value = false;
+  stopBriefPoll();
+  if (r?.ok && r.brief) {
+    briefMd.value = r.brief;
+    briefGeneratedAt.value = r.generatedAt || '';
+    briefEmpty.value = false;
+    briefError.value = '';
+    if (!r.fromCache) { if (briefModel.value) localStorage.setItem(BRIEF_MODEL_KEY, briefModel.value); else localStorage.removeItem(BRIEF_MODEL_KEY); }
+  } else if (r?.ok && r.empty) {
+    briefMd.value = '';
+    briefGeneratedAt.value = '';
+    briefEmpty.value = true;
+    briefError.value = '';
+  } else {
+    briefError.value = r?.error || '未知错误';
+    ensureModels();
+  }
+}
+function startBriefPoll() {
+  if (briefPollTimer) return;
+  briefPollTimer = window.setInterval(async () => {
+    try {
+      const s: any = await API.radar.briefStatus();
+      if (s?.pending || s?.running) return;
+      if (s?.idle) { stopBriefPoll(); await loadBrief(false); return; }
+      applyBriefResult(s);
+    } catch { /* 主进程忙 / 旧版本无此接口：下一轮再试 */ }
+  }, 2000);
+}
+function onBriefEvent(evt: any) {
+  if (!evt || evt.type === 'started') return;
+  if (evt.result) applyBriefResult(evt.result);
+}
 async function loadBrief(force = false) {
-  if (briefLoading.value) return;
+  if (briefLoading.value && !force) return;
   briefLoading.value = true;
   briefError.value = '';
   try {
     const r: any = await API.radar.brief(force, briefModel.value || undefined);
-    if (r?.ok && r.brief) {
-      briefMd.value = r.brief;
-      briefGeneratedAt.value = r.generatedAt || '';
-      briefEmpty.value = false;
-      briefError.value = '';
-      if (briefModel.value) localStorage.setItem(BRIEF_MODEL_KEY, briefModel.value);
-      else localStorage.removeItem(BRIEF_MODEL_KEY);
-    } else if (r?.ok && r.empty) {
-      briefMd.value = '';
-      briefGeneratedAt.value = '';
-      briefEmpty.value = true;
-      briefError.value = '';
-    } else {
-      // 生成失败：保留已有内容，错误单独醒目展示（可换模型重试）
-      briefError.value = r?.error || '未知错误';
+    if (r?.pending) {
+      // 后台生成中：首页不等长请求，保持「生成中」提示并先做别的事，完成由事件推送 / 轮询回填
+      if (briefLoading.value) startBriefPoll();
+      return;
     }
+    applyBriefResult(r);
   } catch (e: any) {
-    briefError.value = e?.message || String(e);
-  } finally {
+    stopBriefPoll();
     briefLoading.value = false;
+    briefError.value = e?.message || String(e);
   }
 }
-function regenBrief() { void loadBrief(true); }
+function regenBrief() { ensureModels(); void loadBrief(true); }
 
 /** 历史简报入口：跳笔记库默认库的昨日简报文件，文件树里可浏览「日报/AI活动」全部历史 */
 async function goBriefHistory() {
@@ -495,21 +518,7 @@ async function goBriefHistory() {
   } catch { /* 忽略 */ }
 }
 
-// ========== 智能体雷达：已整体搬进知识库概览页（/knowledge/overview），今天页不再嵌雷达 ==========
-
-function relTime(diff: number): string {
-  if (diff < 60_000) return '刚刚';
-  if (diff < 3600_000) return `${Math.floor(diff / 60_000)} 分钟前`;
-  if (diff < 86400_000) return `${Math.floor(diff / 3600_000)} 小时前`;
-  return `${Math.floor(diff / 86400_000)} 天前`;
-}
-
-// ========== 最近更新（笔记库按修改时间倒序；默认只展示前 5 条） ==========
-const recentFiles = ref<any[]>([]);
-const showAllFiles = ref(false);
-const visibleRecentFiles = computed(() => (showAllFiles.value ? recentFiles.value : recentFiles.value.slice(0, 5)));
-
-// ========== 提醒日程（事项页「提醒」里最近将触发的 3 条） ==========
+// ========== 提醒日程 ==========
 const reminders = ref<any[]>([]);
 
 function nextReminderTime(r: any, now: Date): number | null {
@@ -524,7 +533,7 @@ function nextReminderTime(r: any, now: Date): number | null {
       candidates.push(at(d.getFullYear(), d.getMonth(), d.getDate()));
     }
   } else if (type === 'weekly') {
-    const target = Number(r.day_of_week) || 1; // 1=周一 ... 7=周日
+    const target = Number(r.day_of_week) || 1;
     const jsTarget = target === 7 ? 0 : target;
     let diff = jsTarget - now.getDay();
     if (diff < 0) diff += 7;
@@ -540,7 +549,6 @@ function nextReminderTime(r: any, now: Date): number | null {
       candidates.push(at(first.getFullYear(), first.getMonth(), Math.min(day, lastDay)));
     }
   } else if (type === 'quarterly') {
-    // 固定自然季度月份 1/4/7/10；与 cron 一致，该月没有这一号就跳过（如 31 号不触发 4 月）
     const day = Math.max(1, Number(r.day_of_month) || 1);
     for (const y of [today.getFullYear(), today.getFullYear() + 1]) {
       for (const m of [0, 3, 6, 9]) {
@@ -590,7 +598,11 @@ const upcomingReminders = computed(() => {
   return list.sort((a, b) => a.ts - b.ts).slice(0, 3);
 });
 
-const goItems = () => router.push('/items');
+const reminderTitle = computed(() => {
+  const list = upcomingReminders.value;
+  if (!list.length) return '暂无启用的提醒，点击去事务页添加';
+  return '即将到来的提醒（点击去事务页查看全部）：\n' + list.map((r: any) => `${r.when}  ${r.name}`).join('\n');
+});
 
 // ========== 未处理工单（非「待办」类型、未完结） ==========
 const openTickets = ref<any[]>([]);
@@ -611,11 +623,6 @@ function ticketPromiseInfo(p: string): { label: string; urgent: boolean } | null
   return { label: md, urgent: false };
 }
 
-// ========== 最近 AI 会话动态 ==========
-const aiDashboard = ref<any>(null);
-const aiStats = computed(() => aiDashboard.value?.stats || { sessions: 0, messages: 0, running: 0, activeToday: 0 });
-const aiSessions = computed(() => (aiDashboard.value?.sessions || []).slice(0, 4));
-
 const TOOL_LABELS: Record<string, string> = {
   'claude-code': 'Claude Code', codex: 'Codex', trae: 'Trae', opencode: 'OpenCode',
   qoder: 'Qoder', zcode: 'ZCode', dsh: 'DSH', pi: 'Pi',
@@ -627,64 +634,560 @@ function toolLabel(tool: string): string {
 function openAiSession(s: any) {
   router.push({ path: `/radar/session/${encodeURIComponent(s.tool)}/${encodeURIComponent(s.sessionId)}` });
 }
-
-function fileTime(ts: number): string {
-  const d = new Date(ts);
-  const hm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
-  if (d.toDateString() === new Date().toDateString()) return hm;
-  return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${hm}`;
+function openSessionRef(r: any) {
+  if (r?.tool && r?.sessionId) openAiSession(r);
 }
-
-// 工作日志条目点击：打开笔记库里对应的最近更新文档
-function openNoteFile(f: any) {
-  router.push({ path: '/knowledge/notes', query: { lib: String(f.projectId), file: f.rel } });
-}
-
-// 笔记库待办点击：直接打开来源笔记并进入编辑态，光标定位到该条待办所在行
-function openDigestTodoNote(t: any) {
-  router.push({
-    path: '/knowledge/notes',
-    query: { lib: String(t.project_id), file: t.file, line: String(t.line || ''), edit: '1' },
-  });
-}
-
-/** 循环待办到期文案：12-20 · 3 天后 / 今天到期 / 明天到期 */
-function occurrenceText(t: any): string {
-  const m = String(t.occurrence || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (!m) return t.occurrence || '';
-  const due = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime();
-  const now = new Date();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const diff = Math.round((due - today) / 86_400_000);
-  const md = `${m[2]}-${m[3]}`;
-  if (diff < 0) return `${md} · 已过期`;
-  if (diff === 0) return `${md} · 今天到期`;
-  if (diff === 1) return `${md} · 明天到期`;
-  return `${md} · ${diff} 天后到期`;
-}
-
-function occurrenceUrgent(t: any): boolean {
-  const m = String(t.occurrence || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (!m) return false;
-  const due = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime();
-  const now = new Date();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  return Math.round((due - today) / 86_400_000) <= 1;
+function agentLabel(agent: string): string {
+  if (agent === 'claude') return 'Claude Code';
+  if (agent === 'dsh') return 'DSH';
+  return agent || '智能体';
 }
 
 async function toggleTodo(t: any) {
-  // 2026-11-21 待办并入工单：勾选 = 待办工单 状态流转（已完成/待处理）
   const done = t.status === 'done';
   const nextStatus = done ? '待处理' : '已完成';
-  await API.ticket.data.update(t.id, { '状态': nextStatus });
-  t.status = done ? 'pending' : 'done';
+  try {
+    await API.ticket.data.update(t.id, { '状态': nextStatus });
+    t.status = done ? 'pending' : 'done';
+  } catch (e: any) {
+    alert('操作失败: ' + (e?.message || e));
+  }
 }
 
+// ========== 审批（待你审批的权限请求） ==========
+const approvalsPending = ref<ApprovalRequest[]>([]);
+async function loadApprovals() {
+  try {
+    const p = await API.approver.pending();
+    approvalsPending.value = Array.isArray(p) ? p : [];
+  } catch { approvalsPending.value = []; }
+}
+let approvalDebounce: number | undefined;
+function onApprovalEvent(e: any) {
+  const t = String(e?.type || '');
+  if (!t.startsWith('approval.') && !t.startsWith('dev.')) return;
+  if (approvalDebounce) window.clearTimeout(approvalDebounce);
+  approvalDebounce = window.setTimeout(() => { approvalDebounce = undefined; void loadApprovals(); }, 250);
+}
+
+// ========== 待办统计（本地实时 + 笔记库提炼缓存） ==========
+// 不阻塞首屏：先读上次缓存立即展示，再在后台刷新（不 await）；今天页本身不等待笔记库扫描
+const TODO_STATS_KEY = 'today_todo_stats_v1';
+function readTodoStatsCache(): number | null {
+  try {
+    const raw = localStorage.getItem(TODO_STATS_KEY);
+    if (!raw) return null;
+    const obj = JSON.parse(raw);
+    return Number.isFinite(Number(obj?.note)) ? Number(obj.note) : null;
+  } catch { return null; }
+}
+function writeTodoStatsCache(note: number) {
+  try { localStorage.setItem(TODO_STATS_KEY, JSON.stringify({ note, at: Date.now() })); } catch {}
+}
+const noteTodoCount = ref<number | null>(readTodoStatsCache());
+const noteTodoLoading = ref(false);
+async function loadTodoStatsSilent() {
+  if (noteTodoLoading.value) return;
+  noteTodoLoading.value = true;
+  try {
+    const d: any = await API.noteDigest.extract(false);
+    const pending = Array.isArray(d?.todayTodos)
+      ? d.todayTodos.length
+      : (d?.todos || []).filter((t: any) => !t.done).length;
+    noteTodoCount.value = pending;
+    writeTodoStatsCache(pending);
+  } catch { /* 保持缓存值 */ }
+  finally { noteTodoLoading.value = false; }
+}
+const todoStats = computed(() => {
+  const local = todos.value.length;
+  const note = noteTodoCount.value;
+  return { local, note, total: local + (note ?? 0) };
+});
+
+// ========== 今天重点（按优先级合并） ==========
+const focusEl = ref<HTMLElement | null>(null);
+const briefEl = ref<HTMLElement | null>(null);
+
+function scrollToFocus() { focusEl.value?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+function scrollToBrief() { briefEl.value?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+
+const focusItems = computed<any[]>(() => {
+  const items: any[] = [];
+  // 1. 待审批
+  if (approvalsPending.value.length) {
+    const first: any = approvalsPending.value[0];
+    items.push({
+      key: 'approvals',
+      level: 'danger',
+      icon: 'alert-triangle',
+      title: `${approvalsPending.value.length} 个操作等你审批`,
+      sub: [agentLabel(first?.agent), first?.tool, first?.inputSummary].filter(Boolean).join(' · ') || '智能体请求了权限确认',
+      actionLabel: '去审批',
+      onRun: () => router.push('/items'),
+    });
+  }
+  // 2. 运行中的受管智能体（等待审批 / 执行中）
+  const liveSessions = agentRuns.list
+    .filter((s) => isLiveAgentStatus(s.status) || (agentRuns.approvals[s.id]?.length || 0) > 0)
+    .slice(0, 2);
+  for (const s of liveSessions) {
+    const waiting = (agentRuns.approvals[s.id]?.length || 0) > 0;
+    items.push({
+      key: 'run:' + s.id,
+      level: waiting ? 'warn' : 'run',
+      icon: 'cpu',
+      title: `${waiting ? '等待审批' : '运行中'}：${s.title || '项目派发任务'}`,
+      sub: [agentLabel(s.agent), s.cwd].filter(Boolean).join(' · '),
+      actionLabel: '查看过程',
+      onRun: () => agentRuns.openSession(s.id),
+    });
+  }
+  // 3. 工单：临期 / 逾期优先，其余未处理工单也纳入今天重点（不只看有没有承诺时间）
+  const urgentTickets = openTickets.value.filter((x) => x.promiseUrgent).slice(0, 2);
+  const urgentIds = new Set(urgentTickets.map((x) => x.id));
+  for (const t of urgentTickets) {
+    items.push({
+      key: 'ticket:' + t.id,
+      level: 'danger',
+      icon: 'clipboard-list',
+      title: `工单临期：${t.title}`,
+      sub: [t.type, t.status, t.promiseLabel, t.owner].filter(Boolean).join(' · '),
+      actionLabel: '去处理',
+      onRun: goItems,
+    });
+  }
+  for (const t of openTickets.value.filter((x) => !urgentIds.has(x.id)).slice(0, 4)) {
+    items.push({
+      key: 'ticket:' + t.id,
+      level: 'normal',
+      icon: 'clipboard-list',
+      title: `工单：${t.title}`,
+      sub: [t.type, t.status, t.promiseLabel, t.owner].filter(Boolean).join(' · '),
+      actionLabel: '去处理',
+      onRun: goItems,
+    });
+  }
+  // 4. 今天到期的提醒
+  const now = new Date();
+  for (const r of upcomingReminders.value.filter((x) => new Date(x.ts).toDateString() === now.toDateString()).slice(0, 1)) {
+    items.push({
+      key: 'reminder:' + r.id,
+      level: 'warn',
+      icon: 'bell-ring',
+      title: `今天提醒：${r.name}`,
+      sub: r.when,
+      actionLabel: '查看事务',
+      onRun: goItems,
+    });
+  }
+  // 5. 待办统计（始终展示，点击去独立待办页；笔记待办数量来自缓存 / 后台刷新，不阻塞首屏）
+  {
+    const local = todoStats.value.local;
+    const note = todoStats.value.note;
+    items.push({
+      key: 'todos',
+      level: 'normal',
+      icon: 'list-checks',
+      title: todoStats.value.total > 0 ? `还有 ${todoStats.value.total} 项待办待勾选` : '待办清单',
+      sub: note == null
+        ? `本地 ${local} 项 · 笔记待办${noteTodoLoading.value ? '扫描中…' : '打开待办页查看'}`
+        : `本地 ${local} 项 · 笔记 ${note} 项`,
+      actionLabel: '打开待办',
+      onRun: () => router.push('/todos'),
+    });
+  }
+  // 空态：给一个起点
+  if (!items.length) {
+    items.push({
+      key: 'start-brief',
+      level: 'normal',
+      icon: 'sparkles',
+      title: '先回顾昨天，再决定今天从哪开始',
+      sub: briefMd.value ? '昨日回顾已生成，往下看一眼' : '昨天没有活动时，可以先开一个新对话',
+      actionLabel: '看昨天回顾',
+      onRun: scrollToBrief,
+    });
+    items.push({
+      key: 'start-chat',
+      level: 'normal',
+      icon: 'plus',
+      title: '开一个新对话',
+      sub: '把今天要做的第一件事直接说出来',
+      actionLabel: '新对话',
+      onRun: goNewChat,
+    });
+  }
+  return items.slice(0, 8);
+});
+
+const focusSummary = computed(() => {
+  const parts: string[] = [];
+  if (approvalsPending.value.length) parts.push(`${approvalsPending.value.length} 个审批待处理`);
+  if (agentRuns.runningCount) parts.push(`${agentRuns.runningCount} 个智能体在跑`);
+  const urgent = openTickets.value.filter((t) => t.promiseUrgent).length;
+  if (urgent) parts.push(`${urgent} 个工单临期`);
+  if (todoStats.value.total) parts.push(`${todoStats.value.total} 项待办`);
+  return parts.length ? parts.join(' · ') : '今天暂时没有紧要事项';
+});
+
+// ========== 统一输入：本地检索 + AI 速查 + 记待办 ==========
+const askInput = ref<HTMLInputElement | null>(null);
+const askText = ref('');
+const askFocused = ref(false);
+const askAsked = ref(false);
+const askLoading = ref(false);
+const askSubmitted = ref('');
+const askAnswer = ref('');
+const askRefs = ref<any[]>([]);
+const askHits = ref<any[]>([]);
+const askError = ref('');
+const askNotice = ref('');
+let noticeTimer: number | undefined;
+
+// 统一输入的 AI 模型选择：记住上次选择，默认跟随 pi 默认模型
+const ASK_MODEL_KEY = 'today_ask_model_pi';
+const askModel = ref(localStorage.getItem(ASK_MODEL_KEY) || '');
+const askModels = ref<any[]>([]);
+const askDefaultLabel = ref('');
+const askModelsLoading = ref(false);
+watch(askModel, (v) => {
+  try {
+    if (v) localStorage.setItem(ASK_MODEL_KEY, v);
+    else localStorage.removeItem(ASK_MODEL_KEY);
+  } catch { /* ignore */ }
+});
+
+// 直接开发：借鉴飞书 /开发——输入框内「项目: [下拉，默认最近使用] + 任务正文」，Enter 即用 Claude Code 开工
+const DEV_PROJECT_KEY = 'today_dev_project';
+const devMode = ref(false);
+const devWorkspaces = ref<any[]>([]);
+const devWorkspacesLoading = ref(false);
+const devWorkspaceId = ref<number | null>(null);
+const devProjOpen = ref(false);
+const devProjWrap = ref<HTMLElement | null>(null);
+const devStarting = ref(false);
+const devError = ref('');
+const devLocalWorkspaces = computed(() => devWorkspaces.value.filter((w: any) => !!localDirOf(w)));
+const devSelected = computed(() => devLocalWorkspaces.value.find((w: any) => Number(w.id) === devWorkspaceId.value) || null);
+
+function localDirOf(w: any): string {
+  const arr = Array.isArray(w?.localDirs) ? w.localDirs : [];
+  return String(arr[0] || '').trim();
+}
+
+/** 读取本机可用的代码项目（按最近活跃倒序）；默认选中上次用过的，否则最近使用（lastAt 最大）的那个 */
+async function loadDevWorkspaces() {
+  if (devWorkspacesLoading.value) return;
+  devWorkspacesLoading.value = true;
+  try {
+    const res: any = await API.project.workspaces();
+    const list = Array.isArray(res?.workspaces) ? res.workspaces : (Array.isArray(res) ? res : []);
+    const locals = list
+      .filter((w: any) => !!localDirOf(w))
+      .sort((a: any, b: any) => Number(b.lastAt || 0) - Number(a.lastAt || 0));
+    devWorkspaces.value = locals;
+    if (!devWorkspaceId.value || !locals.some((w: any) => Number(w.id) === devWorkspaceId.value)) {
+      let saved = 0;
+      try { saved = Number(localStorage.getItem(DEV_PROJECT_KEY) || 0); } catch {}
+      if (saved && locals.some((w: any) => Number(w.id) === saved)) devWorkspaceId.value = saved;
+      else devWorkspaceId.value = locals.length ? Number(locals[0].id) : null;
+    }
+  } catch {
+    devWorkspaces.value = [];
+  } finally {
+    devWorkspacesLoading.value = false;
+  }
+}
+
+function focusAskInput() {
+  nextTick(() => {
+    const el = askInput.value;
+    if (!el) return;
+    el.focus();
+    try { const len = askText.value.length; el.setSelectionRange(len, len); } catch { /* ignore */ }
+  });
+}
+
+function enterDevMode(prefill = '') {
+  askNotice.value = '';
+  devError.value = '';
+  askAsked.value = false;
+  devProjOpen.value = false;
+  devMode.value = true;
+  if (prefill.trim()) askText.value = prefill.trim();
+  void loadDevWorkspaces();
+  focusAskInput();
+}
+
+function exitDevMode() {
+  if (devStarting.value) return;
+  devMode.value = false;
+  devProjOpen.value = false;
+  devError.value = '';
+  askText.value = '';
+  askNotice.value = '';
+}
+
+function pickDevProject(w: any) {
+  devWorkspaceId.value = Number(w.id);
+  devProjOpen.value = false;
+  try { localStorage.setItem(DEV_PROJECT_KEY, String(w.id)); } catch { /* ignore */ }
+  focusAskInput();
+}
+
+/** 快捷入口「直接开发」：切到开发模式（项目下拉 + 任务正文），再次点击或 Esc 退出 */
+function startDevCommand() {
+  if (devMode.value) { exitDevMode(); return; }
+  const raw = askText.value.trim();
+  const m = raw.match(/^(?:直接开发|项目开发|开发)\s*[:：]\s*([\s\S]*)$/);
+  if (m) { enterDevMode(m[1] || ''); return; }
+  if (/^(?:直接开发|项目开发)$/.test(raw)) { enterDevMode(); return; }
+  if (raw && !/^(?:记待办|记个待办|添加待办|待办)\s*[:：]?/.test(raw)) { enterDevMode(raw); return; }
+  enterDevMode();
+}
+
+/** 启动开发：固定 Claude Code + acceptEdits 托管执行，启动后进入项目页右侧的开发对话（/project?run=<会话 id>） */
+async function startDevInline() {
+  const prompt = askText.value.trim();
+  if (devStarting.value) return;
+  if (!devWorkspaceId.value || !devSelected.value) {
+    devError.value = '请先选择项目（还没有本机可用的代码项目就到项目页登记）';
+    return;
+  }
+  if (!prompt) {
+    devError.value = '请输入要开发的任务正文';
+    focusAskInput();
+    return;
+  }
+  devStarting.value = true;
+  devError.value = '';
+  try {
+    const res: any = await API.project.dispatchStart({
+      workspaceId: devWorkspaceId.value,
+      agent: 'claude',
+      mode: 'managed',
+      permissionMode: 'acceptEdits',
+      title: prompt.replace(/\s+/g, ' ').slice(0, 40),
+      summary: prompt,
+    });
+    if (res?.ok && res.sessionId) {
+      // 先按执行中登记，随后 session.updated 会校正真实状态（与项目页/派发任务同一套）
+      agentRuns.openSession(res.sessionId, res.session ? { ...res.session, status: 'running' } : undefined);
+      const name = String(devSelected.value.name || '项目');
+      devMode.value = false;
+      devProjOpen.value = false;
+      askText.value = '';
+      showNotice(`已启动 Claude Code：${name}`);
+    } else {
+      devError.value = res?.error || '启动失败';
+    }
+  } catch (e: any) {
+    devError.value = e?.message || '启动失败';
+  } finally {
+    devStarting.value = false;
+  }
+}
+
+type AskHit = {
+  key: string;
+  kind: 'note' | 'session' | 'round';
+  tag: string;
+  title: string;
+  sub?: string;
+  go: () => void;
+};
+
+function attrEsc(s: string) {
+  return s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+const askAnswerHtml = computed(() => {
+  const refs = askRefs.value;
+  const src = String(askAnswer.value || '').replace(/\[\s*S(\d+(?:\s*[,，、]\s*S?\d+)*)\s*\]/g, (m, list: string) => {
+    const nums = list.split(/\s*[,，、]\s*S?/).map((n) => Number(n.replace(/^S/, '')));
+    if (!nums.every((n) => refs[n - 1])) return m;
+    return nums.map((n) => `⟦CITE:${n}⟧`).join(' ');
+  });
+  return renderMarkdown(src).replace(/⟦CITE:(\d+)⟧/g, (_m, n) => {
+    const r = refs[Number(n) - 1];
+    return r ? `<span class="ask-cite" data-s="${n}" title="${attrEsc(String(r.title || ''))}">S${n}</span>` : '';
+  });
+});
+
+function onAskAnswerClick(e: MouseEvent) {
+  const el = (e.target as HTMLElement | null)?.closest?.('.ask-cite') as HTMLElement | null;
+  if (!el) return;
+  const r = askRefs.value[Number(el.dataset.s) - 1];
+  if (r) openSessionRef(r);
+}
+
+function noteWhere(rel: string): string {
+  const r = String(rel || '').replace(/\\/g, '/');
+  const i = r.lastIndexOf('/');
+  return i > 0 ? r.slice(0, i) : '';
+}
+function shortDir(p: string): string {
+  const parts = String(p || '').replace(/[\\/]+$/, '').split(/[\\/]/);
+  return parts.slice(-2).join('/');
+}
+
+function showNotice(msg: string) {
+  askNotice.value = msg;
+  if (noticeTimer) window.clearTimeout(noticeTimer);
+  noticeTimer = window.setTimeout(() => { askNotice.value = ''; }, 5000);
+}
+
+function quickAsk(text: string) {
+  devMode.value = false;
+  devProjOpen.value = false;
+  devError.value = '';
+  askText.value = text;
+  void submitAsk();
+}
+function startTodoCommand() {
+  devMode.value = false;
+  devProjOpen.value = false;
+  devError.value = '';
+  askText.value = '记待办：';
+  nextTick(() => askInput.value?.focus());
+}
+
+async function quickAddTodo(title: string) {
+  askLoading.value = true;
+  askError.value = '';
+  try {
+    await API.ticket.data.create({ '标题': title, '类型': '待办', '状态': '待处理', '承诺时间': '' });
+    askText.value = '';
+    showNotice(`已记入事务：${title}`);
+    await loadOverviewData();
+  } catch (e: any) {
+    askError.value = e?.message || '添加待办失败';
+  } finally {
+    askLoading.value = false;
+  }
+}
+
+async function submitAsk() {
+  const text = askText.value.trim();
+  if (askLoading.value) return;
+  askNotice.value = '';
+  // 已经在「直接开发」模式：选中的项目 + 输入框正文直接开工
+  if (devMode.value) {
+    await startDevInline();
+    return;
+  }
+  // 轻量命令：直接开发：xxx / 开发：xxx → 进入开发模式（项目下拉 + 预填正文），默认最近使用的项目
+  const devCmd = text.match(/^(?:直接开发|项目开发|开发)\s*[:：]\s*([\s\S]*)$/);
+  if (devCmd) {
+    enterDevMode(devCmd[1] || '');
+    return;
+  }
+  if (/^(?:直接开发|项目开发)$/.test(text)) {
+    enterDevMode();
+    return;
+  }
+  if (!text) return;
+  // 轻量命令：记待办 / 待办：xxx
+  const todoMatch = text.match(/^(?:记待办|记个待办|添加待办|待办)\s*[:：]\s*(.+)$/);
+  if (todoMatch) {
+    await quickAddTodo(todoMatch[1].trim());
+    return;
+  }
+  askSubmitted.value = text;
+  askAsked.value = true;
+  askLoading.value = true;
+  askError.value = '';
+  askAnswer.value = '';
+  askRefs.value = [];
+  askHits.value = [];
+  try {
+    const [lr, ar] = await Promise.all([
+      Promise.resolve(API?.knowledge?.search?.(text)).catch((e: any) => ({ ok: false, error: e?.message || String(e) })),
+      Promise.resolve(API?.radar?.ask?.(text, askModel.value || undefined)).catch((e: any) => ({ ok: false, error: e?.message || String(e) })),
+    ]);
+    const hits: AskHit[] = [];
+    for (const n of (lr?.notes || []).slice(0, 3)) {
+      hits.push({
+        key: 'note:' + (n.absPath || n.rel),
+        kind: 'note',
+        tag: '笔记',
+        title: String(n.title || n.rel || '（无标题）'),
+        sub: noteWhere(n.rel),
+        go: () => router.push({ path: '/knowledge/notes', query: { file: n.rel } }),
+      });
+    }
+    for (const s of (lr?.sessions || []).slice(0, 3)) {
+      hits.push({
+        key: 'session:' + s.tool + '/' + s.sessionId,
+        kind: 'session',
+        tag: toolLabel(s.tool),
+        title: String(s.title || '（无标题）'),
+        sub: s.projectDir ? shortDir(s.projectDir) : '',
+        go: () => openAiSession(s),
+      });
+    }
+    for (const r of (lr?.rounds || []).slice(0, 2)) {
+      hits.push({
+        key: 'round:' + r.tool + '/' + r.sessionId + '/' + r.roundNo,
+        kind: 'round',
+        tag: '轮次定稿',
+        title: String(r.title || '（无标题）'),
+        sub: `${toolLabel(r.tool)} · 第 ${r.roundNo} 轮`,
+        go: () => openAiSession(r),
+      });
+    }
+    askHits.value = hits.slice(0, 7);
+    if (ar?.ok) {
+      askAnswer.value = String(ar.answer || '');
+      askRefs.value = Array.isArray(ar.refs) ? ar.refs : [];
+    } else {
+      askError.value = String(ar?.error || lr?.error || 'AI 汇总失败');
+    }
+  } catch (e: any) {
+    askError.value = e?.message || String(e);
+  } finally {
+    askLoading.value = false;
+  }
+}
+
+function closeAskResult() {
+  askAsked.value = false;
+  askAnswer.value = '';
+  askRefs.value = [];
+  askHits.value = [];
+  askError.value = '';
+}
+
+function openAskHit(h: AskHit) {
+  h.go();
+}
+
+function openFullQuery() {
+  if (!askSubmitted.value) return;
+  router.push({ path: '/query', query: { q: askSubmitted.value } });
+}
+
+/** 把当前问题带进对话里继续 */
+async function continueInChat() {
+  const text = askSubmitted.value.trim();
+  if (!text) return;
+  try {
+    const id = 'session_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+    await API.chat.createSession(id, null, '新对话', 'general', 'general', 'ui');
+    sessionStorage.setItem('new_chat_handoff', JSON.stringify({
+      sessionId: id, text, images: [], outputMode: 'chat', outputTarget: '',
+    }));
+    router.push({ path: '/chat', query: { session: id } });
+  } catch (e: any) {
+    alert('创建对话失败: ' + (e?.message || e));
+  }
+}
+
+// ========== 数据加载 ==========
 async function loadOverviewData() {
   const d = new Date();
   todayStr.value = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
   try { stats.value = await API.insights.stats(); } catch {}
-  // 待办 = 类型'待办'的未完结工单（2026-11-21 待办并入工单）；其余未完结工单进「未处理工单」卡片
   try {
     const all = (await API.ticket.data.list()) || [];
     const isClosed = (t: any) => ['已完成', '已关闭'].includes(String(t['状态'] || ''));
@@ -710,16 +1213,13 @@ async function loadOverviewData() {
           promiseLabel: pinfo?.label || '',
           promiseUrgent: !!pinfo?.urgent,
           _sort: ts(t['承诺时间']),
-          _created: String(t['created_at'] || ''),
+          _created: String(t.created_at || ''),
         };
       })
       .sort((a: any, b: any) => (a._sort - b._sort) || b._created.localeCompare(a._created))
       .slice(0, 5);
   } catch {}
-  try { recentFiles.value = await API.insights.recentFiles(12); } catch {}
   try { reminders.value = (await API.reminder.list()) || []; } catch { reminders.value = []; }
-  try { aiDashboard.value = await API.radar.dashboard(); } catch { aiDashboard.value = null; }
-  // 数据页退役（本地数据集隐藏）：pendingRecords 不再加载
 }
 
 async function loadKbCount() {
@@ -727,249 +1227,304 @@ async function loadKbCount() {
   notesLoaded.value = true;
 }
 
-// ========== 来自笔记（规则提炼：待办/跟进/日志，出处到项目+文件+行） ==========
-const digest = ref<any>(null);
-const digestLoading = ref(false);
-const syncing = ref(false);
-const digestAt = ref('');
-
-// 今天页待办 = 过滤后的 todayTodos（清单文件 + 窗口期内的笔记；忽略/稍后已剔除）；旧版数据回落到原始 todos
-const digestPending = computed(() => {
-  const d = digest.value;
-  if (!d) return [];
-  if (Array.isArray(d.todayTodos)) return d.todayTodos;
-  return (d.todos || []).filter((t: any) => !t.done);
-});
-const digestHidden = computed(() => digest.value?.hiddenTodos || []);
-const showHidden = ref(false);
-const digestDoneCount = computed(() => (digest.value?.todos || []).filter((t: any) => t.done).length);
-const digestMeta = computed(() => {
-  if (digestLoading.value) return '扫描中…';
-  if (!digestAt.value) return '';
-  const filtered = Number(digest.value?.filteredTodos) || 0;
-  return `已扫描 ${digest.value?.scannedFiles ?? 0} 个文件${filtered ? `，已过滤 ${filtered} 条过时/已完成` : ''}`;
-});
-
-// 待办按 项目+来源文件 分组展示；一屏最多 40 条，多了不截断出处信息
-const shownTodoCount = 40;
-const digestTodoGroups = computed(() => {
-  const groups: { project: string; file: string; items: any[] }[] = [];
-  const byKey: Record<string, { project: string; file: string; items: any[] }> = {};
-  let n = 0;
-  for (const t of digestPending.value) {
-    if (n >= shownTodoCount) break;
-    n++;
-    const key = t.project_id + '|' + t.file;
-    let g = byKey[key];
-    if (!g) { g = byKey[key] = { project: t.project, file: t.file, items: [] }; groups.push(g); }
-    g.items.push(t);
+async function refreshToday() {
+  if (refreshing.value) return;
+  refreshing.value = true;
+  try {
+    void loadTodoStatsSilent();
+    await Promise.all([
+      loadOverviewData(),
+      loadApprovals(),
+      loadBrief(false),
+    ]);
+  } finally {
+    refreshing.value = false;
   }
-  return groups;
-});
-
-async function loadNoteDigest(force = false) {
-  digestLoading.value = true;
-  try {
-    const d = await API.noteDigest.extract(force);
-    digest.value = d;
-    const t = new Date(d.generated_at);
-    digestAt.value = `${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`;
-  } catch { digest.value = null; }
-  digestLoading.value = false;
-}
-
-/** 稍后 / 忽略 / 恢复 后静默刷新：原始扫描结果走缓存，只重新套一遍过滤层 */
-async function refreshDigestSilent() {
-  try {
-    const d = await API.noteDigest.extract(false);
-    digest.value = d;
-  } catch { /* 保持现有视图 */ }
-}
-
-async function snoozeDigestTodo(t: any) {
-  try {
-    const r = await API.noteDigest.snooze({ projectId: t.project_id, file: t.file, line: t.line, text: t.text });
-    if (r?.ok) await refreshDigestSilent();
-    else alert(r?.error || '操作失败');
-  } catch (e: any) {
-    alert('操作失败: ' + (e?.message || e));
-  }
-}
-
-async function ignoreDigestTodo(t: any) {
-  try {
-    const r = await API.noteDigest.ignore({ projectId: t.project_id, file: t.file, line: t.line, text: t.text });
-    if (r?.ok) await refreshDigestSilent();
-    else alert(r?.error || '操作失败');
-  } catch (e: any) {
-    alert('操作失败: ' + (e?.message || e));
-  }
-}
-
-async function restoreDigestTodo(h: any) {
-  try {
-    const r = await API.noteDigest.restore(h.key, h.occurrence);
-    if (r?.ok) await refreshDigestSilent();
-    else alert(r?.error || '恢复失败');
-  } catch (e: any) {
-    alert('恢复失败: ' + (e?.message || e));
-  }
-}
-
-// 来自笔记的待办：页内勾选，状态直接回写笔记文件里的复选框
-const checking = ref('');
-async function checkDigestTodo(t: any, file: string) {
-  const key = t.project + '/' + file + ':' + t.line;
-  if (checking.value) return;
-  checking.value = key;
-  try {
-    if (t.recurring) {
-      // 循环待办：只记录本轮（到期日）已完成，不改笔记复选框；下个周期自动重新出现
-      const r = await API.noteDigest.recurringDone({ key: t.key, occurrence: t.occurrence, text: t.text });
-      if (r?.ok) await refreshDigestSilent();
-      else alert(r?.error || '操作失败');
-    } else {
-      const r = await API.noteDigest.checkTodo(t.project_id, file, t.line, t.text, !t.done);
-      if (r?.ok) {
-        await loadNoteDigest();
-      } else {
-        alert(r?.error || '回写失败');
-      }
-    }
-  } catch (e: any) {
-    alert('操作失败: ' + (e?.message || e));
-  }
-  checking.value = '';
-}
-
-function hiddenStateLabel(state: string): string {
-  if (state === 'ignored') return '已忽略';
-  if (state === 'snoozed') return '稍后';
-  if (state === 'done') return '本轮已完成';
-  return state;
-}
-
-async function syncDone() {
-  syncing.value = true;
-  try {
-    const r = await API.noteDigest.syncDone();
-    if (r?.touched) await loadOverviewData();
-    await loadNoteDigest();
-    alert(r?.touched ? `已将 ${r.touched} 个勾选完成的任务标记为 done` : '没有匹配的已勾选待办可回写');
-  } catch (e: any) {
-    alert('同步失败: ' + (e?.message || e));
-  }
-  syncing.value = false;
 }
 
 async function onGateReady() {
   await loadKbCount();
   await loadOverviewData();
-  loadNoteDigest();
+  void loadTodoStatsSilent();
+  await Promise.all([loadApprovals(), loadBrief(false)]);
+}
+
+let offApprovalEvent: (() => void) | undefined;
+let offBriefEvent: (() => void) | undefined;
+function onVisibility() { if (!document.hidden) void loadApprovals(); }
+function onDocMousedown(e: MouseEvent) {
+  if (!devProjOpen.value) return;
+  const el = devProjWrap.value;
+  if (el && e.target instanceof Node && el.contains(e.target)) return;
+  devProjOpen.value = false;
 }
 
 onMounted(() => {
   loadOverviewData();
+  void loadTodoStatsSilent();
   loadKbCount();
-  loadNoteDigest();
-  // 模型列表只用于失败重试，后台加载即可，不能挡在简报生成前面（首次会加载 pi SDK）
-  void loadBriefModels();
+  loadApprovals();
   loadBrief();
+  offApprovalEvent = API?.on?.('approver:event', onApprovalEvent);
+  offBriefEvent = API?.on?.('radar:brief:event', onBriefEvent);
+  document.addEventListener('visibilitychange', onVisibility);
+  document.addEventListener('mousedown', onDocMousedown);
+});
+
+onUnmounted(() => {
+  offApprovalEvent?.();
+  offBriefEvent?.();
+  stopBriefPoll();
+  document.removeEventListener('visibilitychange', onVisibility);
+  document.removeEventListener('mousedown', onDocMousedown);
+  if (noticeTimer) window.clearTimeout(noticeTimer);
+  if (approvalDebounce) window.clearTimeout(approvalDebounce);
 });
 </script>
 
 <style scoped>
-.today-view { display: flex; flex-direction: column; }
-/* 根节点同时是 .page（视口高度 + overflow-y:auto）：内容超高时 flex 会把子项压扁，这里禁止压缩 */
+.today-view { display: flex; flex-direction: column; gap: 16px; }
 .today-view > * { flex-shrink: 0; }
+.spin { animation: today-spin 1s linear infinite; }
+@keyframes today-spin { to { transform: rotate(360deg); } }
 
 /* ========== 页头 ========== */
-.today-hero {
-  display: flex; align-items: flex-end; justify-content: space-between;
-  gap: 16px; flex-wrap: wrap; margin-bottom: 18px;
+.today-top { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.tt-main { min-width: 0; }
+.tt-date-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.tt-date { font-size: 12px; font-weight: 600; color: var(--primary); }
+.tt-week {
+  font-size: 11px; font-weight: 500; color: var(--primary);
+  background: var(--primary-soft); padding: 2px 8px; border-radius: 999px;
 }
-.hero-main { min-width: 0; }
-.hero-date { display: flex; align-items: baseline; gap: 10px; }
-.hero-day { font-size: 26px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.15; color: var(--text-primary); }
-.hero-week {
-  font-size: 12px; font-weight: 500; color: var(--primary);
-  background: var(--primary-soft); padding: 3px 10px; border-radius: 999px;
+.tt-meta { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--text-muted); }
+.tt-greet {
+  margin: 6px 0 0; font-size: 21px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.3;
+  color: var(--text-primary); display: flex; align-items: baseline; flex-wrap: wrap;
 }
-.hero-sub {
-  margin-top: 6px; font-size: 12.5px; color: var(--text-muted);
-  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+.tt-comma { color: var(--text-muted); font-weight: 400; }
+.tt-summary { font-size: 14px; font-weight: 500; color: var(--text-secondary); }
+.tt-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.tt-entry {
+  display: inline-flex; align-items: center; gap: 7px;
+  height: 32px; padding: 0 8px 0 11px;
+  border: 1px solid var(--border); border-radius: 9px;
+  background: var(--surface); color: var(--text-secondary);
+  font-size: 12px; cursor: pointer; transition: all 0.15s;
 }
-.hero-meta { display: inline-flex; align-items: center; gap: 4px; color: var(--text-muted); }
+.tt-entry:hover { border-color: var(--primary); color: var(--primary); background: var(--primary-soft); }
+.tt-entry kbd {
+  font-family: var(--font-mono); font-size: 10px; line-height: 1;
+  padding: 2px 5px; border-radius: 5px; border: 1px solid var(--border);
+  background: var(--bg-main); color: var(--text-muted);
+}
+.tt-icon {
+  width: 32px; height: 32px; border-radius: 9px;
+  border: 1px solid var(--border); background: var(--surface); color: var(--text-secondary);
+  display: inline-flex; align-items: center; justify-content: center;
+  cursor: pointer; transition: all 0.15s;
+}
+.tt-icon:hover:not(:disabled) { border-color: var(--primary); color: var(--primary); background: var(--primary-soft); }
+.tt-icon:disabled { opacity: 0.6; cursor: default; }
+.tt-badge {
+  min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--primary-soft); color: var(--primary);
+  font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums;
+}
 
-/* ========== 指标卡片 ========== */
-.kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
-.kpi-card {
-  display: flex; align-items: center; gap: 12px;
-  padding: 14px 16px; min-height: 72px;
-  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md);
+/* ========== 统一输入 ========== */
+.hero-ask {
+  position: relative;
+  padding: 20px 22px 18px;
+  border: 1px solid rgba(var(--primary-rgb), 0.28);
+  border-radius: var(--radius-lg);
+  background:
+    radial-gradient(600px 180px at 0% 0%, rgba(var(--primary-rgb), 0.13), transparent 70%),
+    var(--surface);
   box-shadow: var(--shadow-sm);
-  transition: box-shadow 0.18s, transform 0.18s, border-color 0.18s;
 }
-.kpi-card:hover { box-shadow: var(--shadow-md); transform: translateY(-1px); }
-.kpi-icon {
-  width: 38px; height: 38px; border-radius: 11px; flex-shrink: 0;
+.ha-head { display: flex; align-items: flex-start; gap: 11px; margin-bottom: 14px; }
+.ha-mark {
+  width: 34px; height: 34px; border-radius: 10px; flex-shrink: 0;
+  background: var(--primary); color: #fff;
   display: flex; align-items: center; justify-content: center;
+  box-shadow: 0 4px 12px rgba(var(--primary-rgb), 0.28);
+}
+.ha-title { margin: 0; font-size: 16px; font-weight: 700; color: var(--text-primary); line-height: 1.35; }
+.ha-sub { margin: 3px 0 0; font-size: 12px; color: var(--text-muted); line-height: 1.55; }
+.ha-box {
+  display: flex; align-items: center; gap: 9px;
+  padding: 7px 8px 7px 13px;
+  background: var(--surface); border: 1.5px solid var(--border);
+  border-radius: 12px; transition: border-color 0.15s, box-shadow 0.15s;
+  box-shadow: var(--shadow-sm);
+}
+.ha-box.focus { border-color: var(--primary); box-shadow: 0 0 0 4px var(--primary-soft); }
+.ha-box-ic { color: var(--primary); flex-shrink: 0; }
+.ha-input {
+  flex: 1; min-width: 0; height: 32px; border: none; outline: none; background: transparent;
+  color: var(--text-primary); font: inherit; font-size: 14px;
+}
+.ha-input::placeholder { color: var(--text-muted); }
+.ha-clear {
+  border: none; background: none; color: var(--text-muted); cursor: pointer;
+  display: inline-flex; padding: 4px; border-radius: 6px;
+}
+.ha-clear:hover { color: var(--text-primary); background: var(--hover); }
+.ha-go { flex-shrink: 0; min-width: 70px; justify-content: center; gap: 5px; }
+.ha-chips { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-top: 11px; }
+.ha-chips-label { font-size: 11px; color: var(--text-muted); margin-right: 1px; }
+.ha-chip {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 27px; padding: 0 10px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--surface);
+  color: var(--text-secondary); font-size: 11.5px; cursor: pointer; transition: all 0.15s;
+}
+.ha-chip:hover { border-color: var(--primary); color: var(--primary); background: var(--primary-soft); }
+
+.ask-notice {
+  margin-top: 11px; display: flex; align-items: center; gap: 6px;
+  padding: 8px 11px; border-radius: 9px;
+  background: var(--success-soft); color: var(--success);
+  font-size: 12.5px; font-weight: 500;
+}
+.ask-result {
+  margin-top: 14px; border-top: 1px dashed var(--border);
+  padding-top: 12px; display: flex; flex-direction: column; gap: 10px;
+}
+.ask-result-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ask-q {
+  flex: 1; min-width: 180px; display: inline-flex; align-items: center; gap: 6px;
+  font-size: 12.5px; font-weight: 600; color: var(--text-primary);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ask-q :deep(svg) { color: var(--primary); flex-shrink: 0; }
+.ask-result-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.ask-thinking {
+  display: flex; align-items: center; gap: 7px; padding: 10px 12px;
+  border-radius: 9px; background: var(--bg-main); color: var(--text-secondary); font-size: 12.5px;
+}
+.ask-warn {
+  display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-radius: 8px;
+  background: var(--warning-soft); color: var(--warning); font-size: 12px; line-height: 1.5;
+}
+.ask-answer {
+  padding: 12px 14px; border-radius: 10px;
+  background: var(--bg-main); border: 1px solid var(--border);
+  font-size: 13px; line-height: 1.75; color: var(--text-primary);
+}
+.ask-answer :deep(h1), .ask-answer :deep(h2) { font-size: 14px; margin: 14px 0 6px; font-weight: 600; }
+.ask-answer :deep(h1:first-child), .ask-answer :deep(h2:first-child), .ask-answer :deep(h3:first-child) { margin-top: 0; }
+.ask-answer :deep(h3) { font-size: 13.5px; margin: 12px 0 6px; font-weight: 600; }
+.ask-answer :deep(p) { margin: 0 0 8px; }
+.ask-answer :deep(p:last-child) { margin-bottom: 0; }
+.ask-answer :deep(ul), .ask-answer :deep(ol) { margin: 0 0 8px; padding-left: 18px; }
+.ask-answer :deep(li) { margin-bottom: 3px; }
+.ask-answer :deep(code) { font-size: 12px; background: var(--hover); border-radius: 4px; padding: 1px 5px; }
+.ask-answer :deep(.ask-cite) {
+  display: inline-block; min-width: 18px; padding: 0 4px; margin: 0 1px;
+  font-size: 10.5px; font-family: var(--font-mono); line-height: 16px; text-align: center;
+  border-radius: 5px; background: var(--primary-soft); color: var(--primary);
+  cursor: pointer; vertical-align: 1px;
+}
+.ask-answer :deep(.ask-cite:hover) { background: var(--primary); color: #fff; }
+.ask-refs { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ask-refs-label { font-size: 11px; color: var(--text-muted); }
+.ask-ref {
+  max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  height: 24px; padding: 0 9px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--surface);
+  color: var(--text-secondary); font-size: 11px; cursor: pointer; transition: all 0.15s;
+}
+.ask-ref:hover { border-color: var(--primary); color: var(--primary); background: var(--primary-soft); }
+.ask-hits { display: flex; flex-direction: column; gap: 2px; }
+.ask-hit {
+  display: flex; align-items: center; gap: 8px;
+  padding: 7px 9px; border: none; border-radius: 8px;
+  background: transparent; color: var(--text-primary); font: inherit; text-align: left; cursor: pointer;
+}
+.ask-hit:hover { background: var(--primary-soft); }
+.ask-hit-tag {
+  flex-shrink: 0; font-size: 10px; line-height: 1.6; padding: 0 6px; border-radius: 999px;
   background: var(--hover); color: var(--text-secondary);
 }
-.kpi-card.kpi-primary .kpi-icon { background: var(--primary-soft); color: var(--primary); }
-.kpi-card.kpi-success .kpi-icon { background: var(--success-soft); color: var(--success); }
-.kpi-card.kpi-warn .kpi-icon { background: var(--warning-soft); color: var(--warning); }
-.kpi-info { display: flex; flex-direction: column; min-width: 0; }
-.kpi-value {
-  font-size: 22px; font-weight: 700; line-height: 1.1; color: var(--text-primary);
-  font-variant-numeric: tabular-nums; letter-spacing: -0.02em;
+.ask-hit-tag.k-note { background: var(--warning-soft); color: var(--warning); }
+.ask-hit-tag.k-session { background: var(--primary-soft); color: var(--primary); }
+.ask-hit-title { font-size: 12.5px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ask-hit-sub { font-size: 11px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ask-hit > :deep(svg) { margin-left: auto; color: var(--text-muted); flex-shrink: 0; }
+.ask-empty {
+  display: flex; align-items: center; gap: 7px; padding: 10px 4px;
+  font-size: 12.5px; color: var(--text-muted);
 }
-.kpi-card.kpi-primary .kpi-value { color: var(--primary); }
-.kpi-label { font-size: 12px; color: var(--text-muted); margin-top: 3px; }
-.kpi-hint {
-  margin-left: auto; font-size: 10.5px; color: var(--text-muted);
-  text-align: right; line-height: 1.5; max-width: 100px; flex-shrink: 0;
-}
-.kpi-card.kpi-primary { border-color: rgba(var(--primary-rgb), 0.3); }
 
-/* ========== 主体网格：首行 昨日简报 / 等你处理 等高对齐，次行 工作日志 落在左栏 ========== */
+/* ========== 今天重点 ========== */
+.focus-card {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); overflow: hidden;
+}
+.fc-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 11px 16px; border-bottom: 1px solid var(--border); flex-wrap: wrap;
+}
+.fc-title-wrap { display: flex; align-items: center; gap: 8px; }
+.fc-mark {
+  width: 26px; height: 26px; border-radius: 8px; background: var(--warning-soft); color: var(--warning);
+  display: flex; align-items: center; justify-content: center;
+}
+.fc-title { margin: 0; font-size: 13.5px; font-weight: 600; color: var(--text-primary); }
+.fc-sub { font-size: 11px; color: var(--text-muted); }
+.fc-list { display: flex; flex-direction: column; }
+.fc-item {
+  position: relative; display: flex; align-items: center; gap: 10px;
+  padding: 10px 16px; border-top: 1px solid var(--border);
+  transition: background 0.15s;
+}
+.fc-item:first-child { border-top: none; }
+.fc-item:hover { background: var(--primary-soft); }
+.fc-item::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--border); }
+.fc-item.lv-danger::before { background: var(--danger); }
+.fc-item.lv-warn::before { background: var(--warning); }
+.fc-item.lv-run::before { background: var(--primary); }
+.fc-rank {
+  width: 20px; height: 20px; border-radius: 50%; flex-shrink: 0;
+  background: var(--hover); color: var(--text-secondary);
+  font-family: var(--font-mono); font-size: 11px; font-weight: 600;
+  display: flex; align-items: center; justify-content: center;
+}
+.fc-item.lv-danger .fc-rank { background: var(--danger-soft, rgba(239, 68, 68, 0.12)); color: var(--danger); }
+.fc-item.lv-warn .fc-rank { background: var(--warning-soft); color: var(--warning); }
+.fc-item.lv-run .fc-rank { background: var(--primary-soft); color: var(--primary); }
+.fc-ic { color: var(--text-muted); display: inline-flex; flex-shrink: 0; }
+.fc-item.lv-danger .fc-ic { color: var(--danger); }
+.fc-item.lv-warn .fc-ic { color: var(--warning); }
+.fc-item.lv-run .fc-ic { color: var(--primary); }
+.fc-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; cursor: pointer; }
+.fc-main b { font-size: 13px; font-weight: 500; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fc-main small { font-size: 11.5px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fc-go { flex-shrink: 0; display: inline-flex; align-items: center; gap: 3px; }
+.fc-empty {
+  display: flex; align-items: center; justify-content: center; gap: 7px;
+  padding: 20px 16px; font-size: 12.5px; color: var(--text-muted);
+}
+
+/* ========== 主体网格 ========== */
 .today-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
-  grid-template-areas:
-    "brief todo"
-    "worklog tickets"
-    "reminders ai";
-  gap: 16px;
-  align-items: stretch;
+  display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  gap: 16px; align-items: start;
 }
-.today-grid.single {
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-areas: "brief";
-}
-/* 两栏包装只负责 DOM 分组：用 display:contents 让卡片直接参与网格布局 */
-.today-main, .today-side { display: contents; }
-.brief-slot { grid-area: brief; min-width: 0; }
-.worklog-card { grid-area: worklog; }
-.reminder-card { grid-area: reminders; }
-.ticket-card { grid-area: tickets; }
-.ai-card { grid-area: ai; }
-.todo-card { grid-area: todo; }
-/* 宽屏双栏：首行高度以右侧「等你处理」为主（min 440 / max 620），
-   左侧简报脱离文档流铺满同一行高，内容多时内部滚动，不反过来撑高整行 */
-@media (min-width: 1181px) {
-  .today-grid:not(.single) .brief-slot { position: relative; min-height: 0; }
-  .today-grid:not(.single) .brief-slot .brief-card { position: absolute; inset: 0; max-height: none; }
-}
+.today-grid.solo { grid-template-columns: minmax(0, 1fr); }
+.today-main, .today-side { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 
 /* ========== 卡片通用 ========== */
 .today-card {
   background: var(--surface); border: 1px solid var(--border);
-  border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); overflow: hidden;
+  border-radius: var(--radius-lg); box-shadow: var(--shadow-sm); overflow: hidden; min-width: 0;
 }
 .card-head {
   display: flex; align-items: center; gap: 10px;
-  padding: 13px 16px; border-bottom: 1px solid var(--border);
+  padding: 12px 15px; border-bottom: 1px solid var(--border);
 }
 .card-icon {
   width: 30px; height: 30px; border-radius: 9px; flex-shrink: 0;
@@ -979,10 +1534,7 @@ onMounted(() => {
 .card-icon.icon-muted { background: var(--hover); color: var(--text-secondary); }
 .card-head-text { flex: 1; min-width: 0; }
 .card-title { font-size: 13.5px; font-weight: 600; color: var(--text-primary); line-height: 1.3; margin: 0; }
-.card-sub {
-  font-size: 11px; color: var(--text-muted); margin-top: 2px;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
+.card-sub { font-size: 11px; color: var(--text-muted); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-tools { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .count-pill {
   min-width: 24px; height: 24px; padding: 0 8px; border-radius: 999px;
@@ -994,25 +1546,21 @@ onMounted(() => {
 .tool-pill {
   display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 10px;
   border: 1px solid var(--border); border-radius: 999px; background: var(--surface);
-  color: var(--text-secondary); font-size: 11.5px; cursor: pointer; transition: all 0.15s;
+  color: var(--text-secondary); font-size: 11.5px; cursor: pointer; transition: all 0.15s; flex-shrink: 0;
 }
 .tool-pill:hover:not(:disabled) { color: var(--primary); border-color: var(--primary); background: var(--primary-soft); }
 .tool-icon {
   width: 26px; height: 26px; border-radius: 50%;
   border: 1px solid var(--border); background: var(--surface); color: var(--text-muted);
-  cursor: pointer; display: inline-flex; align-items: center; justify-content: center; transition: all 0.15s;
+  cursor: pointer; display: inline-flex; align-items: center; justify-content: center; transition: all 0.15s; flex-shrink: 0;
 }
 .tool-icon:hover:not(:disabled) { color: var(--primary); border-color: var(--primary); background: var(--primary-soft); }
 .tool-pill:disabled, .tool-icon:disabled { opacity: 0.5; cursor: default; }
-.spin { animation: today-spin 1s linear infinite; }
-@keyframes today-spin { to { transform: rotate(360deg); } }
 
-/* ========== 昨日简报 ========== */
-/* 限高 + 内部滚动，避免简报/待办把首行拉得过高；待办卡片最少 440px，内容少时不塌 */
-.brief-card { display: flex; flex-direction: column; min-width: 0; max-height: 620px; }
-.todo-card { display: flex; flex-direction: column; min-width: 0; min-height: 440px; max-height: 620px; }
+/* ========== 昨天干了什么（简报） ========== */
+.brief-card { display: flex; flex-direction: column; }
 .brief-card .card-body { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 14px 18px 16px; }
-.brief-scroll { flex: 1; min-height: 0; overflow-y: auto; padding-right: 6px; }
+.brief-scroll { flex: 1; min-height: 0; overflow: visible; }
 .brief-body { display: flex; flex-direction: column; gap: 5px; }
 .brief-body p { font-size: 12.5px; line-height: 1.75; color: var(--text-secondary); }
 .brief-body p :deep(b) {
@@ -1029,12 +1577,10 @@ onMounted(() => {
 .brief-md :deep(li) { margin-bottom: 3px; color: var(--text-primary); }
 .brief-md :deep(strong) { font-weight: 600; }
 .brief-md :deep(code) { font-size: 12px; background: var(--hover); border-radius: 4px; padding: 1px 5px; }
-/* 生成失败：错误醒目展示 + 换模型重试 */
 .brief-error {
   margin-top: 10px; padding: 10px 12px;
   border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--danger) 8%, transparent);
+  border-radius: 8px; background: color-mix(in srgb, var(--danger) 8%, transparent);
   display: flex; flex-direction: column; gap: 8px;
 }
 .brief-error-msg { font-size: 12.5px; line-height: 1.6; color: var(--danger); word-break: break-all; }
@@ -1045,121 +1591,67 @@ onMounted(() => {
   background: var(--surface); color: var(--text-primary); outline: none;
 }
 
-/* ========== 最近更新（精简单行，默认 5 条） ========== */
-.worklog-list, .reminder-list, .ticket-list, .ai-list { display: flex; flex-direction: column; flex: 1; }
-.worklog-row {
-  display: flex; align-items: center; gap: 9px;
-  padding: 7px 16px; border-top: 1px solid var(--border);
+/* ========== 昨天还有这些 ========== */
+.yday-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.yday-col { min-width: 0; }
+.yday-grid.single { grid-template-columns: minmax(0, 1fr); }
+.yday-grid.single .yday-col + .yday-col { border-left: none; }
+.yday-col + .yday-col { border-left: 1px solid var(--border); }
+.yday-col-head {
+  display: flex; align-items: center; gap: 5px; padding: 8px 14px 6px;
+  background: var(--surface-2); font-size: 11px; font-weight: 600; color: var(--text-secondary);
+  border-bottom: 1px solid var(--border);
+}
+.yday-col-head span { margin-left: auto; font-family: var(--font-mono); color: var(--text-muted); font-weight: 400; }
+.ai-row {
+  display: flex; align-items: center; gap: 7px;
+  padding: 8px 14px; border-top: 1px solid var(--border);
   cursor: pointer; transition: background 0.15s;
 }
-.worklog-row:first-child { border-top: none; }
+.yday-col .ai-row:first-of-type { border-top: none; }
+.ai-row:hover { background: var(--primary-soft); }
+.ai-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; background: var(--text-muted); opacity: 0.5; }
+.ai-dot.run { background: var(--success); opacity: 1; box-shadow: 0 0 0 3px var(--success-soft); }
+.ai-tool {
+  font-size: 10px; color: var(--primary); background: var(--primary-soft);
+  padding: 1px 6px; border-radius: 999px; flex-shrink: 0; white-space: nowrap;
+}
+.ai-title { flex: 1; min-width: 0; font-size: 12px; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.worklog-row {
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 14px; border-top: 1px solid var(--border);
+  cursor: pointer; transition: background 0.15s;
+}
+.yday-col .worklog-row:first-of-type { border-top: none; }
 .worklog-row:hover { background: var(--primary-soft); }
 .worklog-icon {
-  width: 24px; height: 24px; border-radius: 7px; flex-shrink: 0;
+  width: 22px; height: 22px; border-radius: 6px; flex-shrink: 0;
   background: var(--primary-soft); color: var(--primary);
   display: flex; align-items: center; justify-content: center;
 }
-.worklog-text { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; overflow: hidden; }
-.worklog-text b {
-  font-size: 12px; font-weight: 500; color: var(--text-primary);
-  flex-shrink: 0; max-width: 62%;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.worklog-text em {
-  font-style: normal; font-size: 10.5px; color: var(--text-muted);
-  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.worklog-more {
-  display: flex; align-items: center; justify-content: center; gap: 4px;
-  width: 100%; border: none; border-top: 1px solid var(--border);
-  background: var(--surface-2); color: var(--text-muted);
-  font-size: 11px; padding: 7px 12px; cursor: pointer; transition: all 0.15s;
-  margin-top: auto;
-}
-.worklog-more:hover { color: var(--primary); background: var(--primary-soft); }
-
-/* ========== 未处理工单 ========== */
-.ticket-row {
-  display: flex; align-items: center; gap: 10px;
-  padding: 9px 16px; border-top: 1px solid var(--border);
-  cursor: pointer; transition: background 0.15s;
-}
-.ticket-row:first-child { border-top: none; }
-.ticket-row:hover { background: var(--primary-soft); }
-.ticket-main { flex: 1; min-width: 0; }
-.ticket-title {
-  font-size: 12.5px; font-weight: 500; color: var(--text-primary);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.ticket-meta { display: flex; align-items: center; gap: 6px; margin-top: 4px; flex-wrap: wrap; }
-.badge-type { background: var(--primary-soft); color: var(--primary); font-weight: 500; }
-
-/* ========== AI 会话动态 ========== */
-.ai-row {
-  display: flex; align-items: center; gap: 8px;
-  padding: 8px 16px; border-top: 1px solid var(--border);
-  cursor: pointer; transition: background 0.15s;
-}
-.ai-row:first-child { border-top: none; }
-.ai-row:hover { background: var(--primary-soft); }
-.ai-dot {
-  width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0;
-  background: var(--text-muted); opacity: 0.5;
-}
-.ai-dot.run { background: var(--success); opacity: 1; box-shadow: 0 0 0 3px var(--success-soft); }
-.ai-tool {
-  font-size: 10.5px; color: var(--primary); background: var(--primary-soft);
-  padding: 1px 6px; border-radius: 999px; flex-shrink: 0; white-space: nowrap;
-}
-.ai-title {
-  flex: 1; min-width: 0; font-size: 12px; color: var(--text-primary);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-
-/* ========== 提醒日程 ========== */
-.reminder-list { display: flex; flex-direction: column; }
-.reminder-row {
-  display: flex; align-items: center; gap: 10px;
-  padding: 8px 16px; border-top: 1px solid var(--border);
-  cursor: pointer; transition: background 0.15s;
-}
-.reminder-row:first-child { border-top: none; }
-.reminder-row:hover { background: var(--primary-soft); }
-.reminder-when {
-  font-size: 11px; font-family: var(--font-mono); color: var(--primary);
-  background: var(--primary-soft); padding: 2px 8px; border-radius: 999px;
-  flex-shrink: 0; white-space: nowrap;
-}
-.reminder-name {
-  flex: 1; min-width: 0; font-size: 12.5px; color: var(--text-primary);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.reminder-row :deep(svg) { color: var(--text-muted); flex-shrink: 0; }
-.reminder-empty { cursor: pointer; }
-.reminder-empty:hover { color: var(--primary); }
-.todo-dt { font-family: var(--font-mono); font-size: 11px; color: var(--text-muted); flex-shrink: 0; }
+.worklog-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; overflow: hidden; }
+.worklog-text b { font-size: 12px; font-weight: 500; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.worklog-text em { font-style: normal; font-size: 10.5px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.todo-dt { font-family: var(--font-mono); font-size: 10.5px; color: var(--text-muted); flex-shrink: 0; }
 .empty-row { font-size: 12px; color: var(--text-muted); padding: 18px 14px; text-align: center; }
 
-/* ========== 等你处理 ========== */
+/* ========== 待你处理 ========== */
+.todo-card { display: flex; flex-direction: column; max-height: 560px; }
 .todo-list { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow-y: auto; }
 .todo-group-head {
-  display: flex; align-items: center; gap: 7px;
-  padding: 8px 14px 6px;
-  background: var(--surface-2);
-  border-top: 1px solid var(--border);
+  display: flex; align-items: center; gap: 7px; padding: 8px 14px 6px;
+  background: var(--surface-2); border-top: 1px solid var(--border);
   font-size: 11.5px; color: var(--text-secondary);
 }
 .todo-group-head:first-child { border-top: none; }
 .todo-group-name {
-  display: inline-flex; align-items: center; gap: 5px;
-  font-weight: 600; color: var(--text-secondary);
+  display: inline-flex; align-items: center; gap: 5px; font-weight: 600; color: var(--text-secondary);
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .todo-group-name :deep(svg) { color: var(--primary); flex-shrink: 0; }
 .todo-group-proj {
-  font-size: 10.5px; color: var(--text-muted);
-  padding: 1px 6px; border-radius: 999px; background: var(--hover);
-  flex-shrink: 0; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 10.5px; color: var(--text-muted); padding: 1px 6px; border-radius: 999px;
+  background: var(--hover); flex-shrink: 0; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .todo-group-count {
   margin-left: auto; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px;
@@ -1168,11 +1660,8 @@ onMounted(() => {
   background: var(--hover); flex-shrink: 0;
 }
 .todo-row {
-  position: relative;
-  display: flex; align-items: flex-start; gap: 10px;
-  padding: 10px 14px;
-  border-top: 1px solid var(--border);
-  transition: background 0.15s;
+  position: relative; display: flex; align-items: flex-start; gap: 10px;
+  padding: 10px 14px; border-top: 1px solid var(--border); transition: background 0.15s;
 }
 .todo-row:first-child { border-top: none; }
 .todo-row:hover { background: var(--primary-soft); }
@@ -1180,8 +1669,7 @@ onMounted(() => {
 .todo-row.done .todo-title { color: var(--text-muted); text-decoration: line-through; }
 .todo-row.overdue { background: var(--danger-soft); }
 .todo-row.is-recurring::before {
-  content: '';
-  position: absolute; left: 0; top: 9px; bottom: 9px; width: 2.5px;
+  content: ''; position: absolute; left: 0; top: 9px; bottom: 9px; width: 2.5px;
   border-radius: 0 2px 2px 0; background: var(--primary); opacity: 0.65;
 }
 .todo-check {
@@ -1215,42 +1703,135 @@ onMounted(() => {
 .todo-acts { display: flex; gap: 3px; flex-shrink: 0; margin-top: 1px; opacity: 0.45; transition: opacity 0.15s; }
 .todo-row:hover .todo-acts, .todo-row:focus-within .todo-acts { opacity: 1; }
 .todo-act {
-  border: 1px solid transparent; background: transparent;
-  color: var(--text-muted); border-radius: 999px;
-  font-size: 11px; line-height: 1.5; padding: 2px 8px; cursor: pointer; flex-shrink: 0;
-  transition: all 0.15s;
+  border: 1px solid transparent; background: transparent; color: var(--text-muted); border-radius: 999px;
+  font-size: 11px; line-height: 1.5; padding: 2px 8px; cursor: pointer; flex-shrink: 0; transition: all 0.15s;
 }
 .todo-act:hover { color: var(--primary); background: var(--surface); border-color: var(--border); }
 .hidden-toggle {
   display: flex; align-items: center; justify-content: center; gap: 5px;
-  font-size: 11.5px; color: var(--text-muted);
-  padding: 9px 14px; border-top: 1px solid var(--border);
+  font-size: 11.5px; color: var(--text-muted); padding: 9px 14px; border-top: 1px solid var(--border);
   background: var(--surface-2); cursor: pointer; transition: all 0.15s;
 }
 .hidden-toggle:hover { color: var(--primary); background: var(--primary-soft); }
 .hidden-caret { font-size: 10px; opacity: 0.7; }
 .hidden-row { opacity: 0.78; padding-top: 8px; padding-bottom: 8px; }
-.hidden-dot {
-  width: 6px; height: 6px; border-radius: 50%; background: var(--text-muted);
-  margin: 7px 5px 0 6px; flex-shrink: 0; opacity: 0.5;
-}
+.hidden-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--text-muted); margin: 7px 5px 0 6px; flex-shrink: 0; opacity: 0.5; }
 .todo-empty {
   display: flex; flex-direction: column; align-items: center; gap: 8px;
   padding: 28px 16px; font-size: 12px; color: var(--text-muted);
 }
 .todo-empty-icon {
-  width: 32px; height: 32px; border-radius: 50%;
-  background: var(--primary-soft); color: var(--primary);
+  width: 32px; height: 32px; border-radius: 50%; background: var(--primary-soft); color: var(--primary);
   display: flex; align-items: center; justify-content: center;
 }
 
-/* ========== 响应式 ========== */
-@media (max-width: 1180px) {
-  .today-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "todo" "brief" "worklog" "tickets" "reminders" "ai"; }
-  .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+/* ========== 未处理工单 ========== */
+.ticket-row {
+  display: flex; align-items: center; gap: 10px; padding: 9px 15px;
+  border-top: 1px solid var(--border); cursor: pointer; transition: background 0.15s;
 }
-@media (max-width: 640px) {
-  .kpi-grid { grid-template-columns: minmax(0, 1fr); }
-  .kpi-hint { display: none; }
+.ticket-row:first-child { border-top: none; }
+.ticket-row:hover { background: var(--primary-soft); }
+.ticket-main { flex: 1; min-width: 0; }
+.ticket-title { font-size: 12.5px; font-weight: 500; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ticket-meta { display: flex; align-items: center; gap: 6px; margin-top: 4px; flex-wrap: wrap; }
+.badge-type { background: var(--primary-soft); color: var(--primary); font-weight: 500; }
+
+/* ========== 提醒日程 ========== */
+.reminder-row {
+  display: flex; align-items: center; gap: 10px; padding: 8px 15px;
+  border-top: 1px solid var(--border); cursor: pointer; transition: background 0.15s;
+}
+.reminder-row:first-child { border-top: none; }
+.reminder-row:hover { background: var(--primary-soft); }
+.reminder-when {
+  font-size: 11px; font-family: var(--font-mono); color: var(--primary);
+  background: var(--primary-soft); padding: 2px 8px; border-radius: 999px; flex-shrink: 0; white-space: nowrap;
+}
+.reminder-name { flex: 1; min-width: 0; font-size: 12.5px; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reminder-row :deep(svg) { color: var(--text-muted); flex-shrink: 0; }
+.reminder-empty { cursor: pointer; }
+.reminder-empty:hover { color: var(--primary); }
+
+/* ========== 需要时再打开 ========== */
+.today-more {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 10px 14px; border: 1px dashed var(--border); border-radius: 12px;
+  background: var(--surface-2);
+}
+.tm-label { font-size: 11px; color: var(--text-muted); margin-right: 2px; }
+.tm-link {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 26px; padding: 0 10px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--surface);
+  color: var(--text-secondary); font-size: 11.5px; cursor: pointer; transition: all 0.15s;
+}
+.tm-link:hover { color: var(--primary); border-color: var(--primary); background: var(--primary-soft); }
+
+/* ========== 直接开发：输入框内「项目: [下拉，默认最近使用] + 任务正文」（借鉴飞书 /开发） ========== */
+.ha-chip-dev { border-color: rgba(var(--primary-rgb), 0.35); color: var(--primary); }
+.ha-chip-dev:hover, .ha-chip-dev.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+.ha-box.dev-on { border-color: var(--primary); box-shadow: 0 0 0 4px var(--primary-soft); }
+.dev-prefix { flex-shrink: 0; font-size: 12.5px; font-weight: 600; color: var(--text-muted); user-select: none; }
+.dev-proj-pick { position: relative; flex-shrink: 0; }
+.dev-proj-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 32px; padding: 0 9px; max-width: 230px;
+  border: 1px solid var(--border); border-radius: 9px;
+  background: var(--bg-main); color: var(--text-primary);
+  font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; transition: all 0.15s;
+}
+.dev-proj-btn:hover:not(:disabled) { border-color: var(--primary); color: var(--primary); }
+.dev-proj-btn:disabled { opacity: 0.6; cursor: default; }
+.dev-proj-btn b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.dev-proj-btn :deep(svg) { color: var(--primary); flex-shrink: 0; }
+.dev-proj-btn .dev-proj-caret { color: var(--text-muted); }
+.dev-proj-menu {
+  position: absolute; top: calc(100% + 6px); left: 0; z-index: 40;
+  min-width: 300px; max-width: 440px; max-height: 300px; overflow-y: auto;
+  padding: 6px; display: flex; flex-direction: column; gap: 2px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 11px;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.18);
+}
+.dev-menu-item {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+  padding: 8px 9px; border: none; border-radius: 8px;
+  background: transparent; color: var(--text-primary); font: inherit; text-align: left; cursor: pointer;
+  transition: background 0.12s;
+}
+.dev-menu-item:hover, .dev-menu-item.on { background: var(--primary-soft); }
+.dev-menu-item > :deep(svg) { color: var(--text-muted); flex-shrink: 0; }
+.dev-menu-item.on > :deep(svg:first-child) { color: var(--primary); }
+.dev-menu-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.dev-menu-main b { font-size: 12.5px; font-weight: 600; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dev-menu-main small { font-size: 10.5px; color: var(--text-muted); font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dev-menu-tag {
+  flex-shrink: 0; font-size: 10px; padding: 1px 6px; border-radius: 999px;
+  background: var(--warning-soft); color: var(--warning); white-space: nowrap;
+}
+.dev-menu-check { color: var(--primary) !important; }
+.dev-menu-empty { display: flex; flex-direction: column; gap: 6px; padding: 12px 10px; font-size: 12px; color: var(--text-muted); }
+.dev-menu-link {
+  align-self: flex-start; border: none; background: none; padding: 0;
+  color: var(--primary); font: inherit; font-size: 12px; cursor: pointer;
+}
+.dev-menu-link:hover { text-decoration: underline; }
+.dev-mode-hint {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  margin-top: 9px; font-size: 11.5px; color: var(--text-muted); line-height: 1.55;
+}
+.dev-mode-hint code { font-family: var(--font-mono); font-size: 11px; background: var(--hover); color: var(--text-secondary); padding: 1px 5px; border-radius: 4px; }
+.dev-hint-err { display: inline-flex; align-items: center; gap: 5px; color: var(--danger); }
+
+/* ========== 响应式 ========== */
+@media (max-width: 1080px) {
+  .today-grid { grid-template-columns: minmax(0, 1fr); }
+  .brief-card, .todo-card { max-height: none; }
+}
+@media (max-width: 720px) {
+  .yday-grid { grid-template-columns: minmax(0, 1fr); }
+  .yday-col + .yday-col { border-left: none; border-top: 1px solid var(--border); }
+  .hero-ask { padding: 16px 14px; }
+  .fc-go { display: none; }
 }
 </style>

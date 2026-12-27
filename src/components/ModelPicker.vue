@@ -95,7 +95,7 @@ const props = withDefaults(defineProps<{
   size?: 'sm' | 'md';
 }>(), { defaultLabel: '', loading: false, disabled: false, size: 'md' });
 
-const emit = defineEmits<{ (e: 'update:modelValue', v: string): void }>();
+const emit = defineEmits<{ (e: 'update:modelValue', v: string): void; (e: 'open'): void }>();
 
 const wrapRef = ref<HTMLElement | null>(null);
 const menuRef = ref<HTMLElement | null>(null);
@@ -145,6 +145,7 @@ function updatePosition() {
 
 function openMenu() {
   if (props.disabled || props.loading) return;
+  emit('open');
   keyword.value = '';
   open.value = true;
   nextTick(() => {

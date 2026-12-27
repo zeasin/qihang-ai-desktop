@@ -33,31 +33,62 @@
       </template>
     </div>
     <div class="app-container">
-      <AppSidebar />
       <main class="main-content">
-        <router-view />
+        <!-- 无左侧菜单：除「今天」外的页面顶部保留极简返回条（回今天 / 全部入口 / 主题 / 设置） -->
+        <div v-if="showMiniNav" class="mini-nav">
+          <router-link to="/overview" class="mn-home" title="回到今天">
+            <AppIcon name="calendar" :size="14" /><span>今天</span>
+          </router-link>
+          <button class="mn-entry" type="button" title="全局入口（Ctrl+K）" @click="openCommandPalette()">
+            <AppIcon name="search" :size="13" /><span>全部入口</span><kbd>Ctrl K</kbd>
+          </button>
+          <span class="mn-spacer"></span>
+          <button class="mn-icon" type="button" :title="isDark ? '切换到浅色模式' : '切换到暗色模式'" @click="toggleTheme">
+            <AppIcon :name="isDark ? 'sun' : 'moon'" :size="14" />
+          </button>
+          <router-link to="/config" class="mn-icon" title="设置"><AppIcon name="settings" :size="14" /></router-link>
+        </div>
+        <div class="route-shell">
+          <router-view />
+        </div>
       </main>
     </div>
     <WelcomeGuide v-if="showWelcome" @close="showWelcome = false" />
     <PromptDialog />
+    <!-- 全局悬浮入口：有智能体在跑（或等审批）且不在项目开发对话时固定右下角，点开进入项目页开发对话 -->
+    <button v-if="!onRunPage && agentRuns.runningCount > 0" class="run-dock" title="打开最近运行中的智能体" @click="agentRuns.openLatestRunning()">
+      <i class="run-dock-dot"></i>
+      <span>智能体运行中</span>
+      <b>{{ agentRuns.runningCount }}</b>
+    </button>
+    <!-- 全局入口：Ctrl+K / 今天页头「全部入口」/ 非今天页顶部返回条，找页面、笔记、会话、项目或直接问 AI -->
+    <CommandPalette />
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue';
-import AppSidebar from './components/AppSidebar.vue';
+import { ref, computed, onMounted, onUnmounted } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import AppIcon from './components/AppIcon.vue';
 import WelcomeGuide from './components/WelcomeGuide.vue';
 import PromptDialog from './components/PromptDialog.vue';
-import { initTheme } from './composables/theme';
+import CommandPalette from './components/CommandPalette.vue';
+import { initTheme, toggleTheme, useTheme } from './composables/theme';import { openCommandPalette } from './composables/command-palette';
 import { startBackgroundWarmup } from './composables/warmup';
 import { useAgentRunsStore } from './stores/agent-runs';
 
+const route = useRoute();
+const router = useRouter();
+const theme = useTheme();
+const isDark = computed(() => theme.value === 'dark');
 const isMac = window.electronAPI ? window.electronAPI.platform === 'darwin' : false;
 const isElectron = !!window.electronAPI;
 const isMaximized = ref(false);
 const showWelcome = ref(false);
 const agentRuns = useAgentRunsStore();
+// 只有「今天」页不需要顶部返回条（它自己就是首页）；其他页面统一保留回今天 + 全局入口
+const showMiniNav = computed(() => route.path !== '/' && route.path !== '/overview');
+const onRunPage = computed(() => route.path === '/project' && !!route.query.run);
 
 initTheme();
 
@@ -66,7 +97,16 @@ async function toggleMaximize() { await window.electronAPI?.win.toggleMaximize()
 function closeWindow() { window.electronAPI?.win.close(); }
 function onTitlebarDblclick() { if (!isMac) toggleMaximize(); }
 
+// 全局快捷键：Ctrl+N 新建对话（原侧栏承载，去掉左侧菜单后放到应用壳层）
+function onGlobalKeydown(e: KeyboardEvent) {
+  if (e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey && (e.key === 'n' || e.key === 'N')) {
+    e.preventDefault();
+    router.push('/new');
+  }
+}
+
 onMounted(async () => {
+  document.addEventListener('keydown', onGlobalKeydown);
   // 智能体运行会话：订阅 approver:event 并补拉已有会话（窗口关着也持续累积，徽标/项目页可见）
   try { agentRuns.bind(); } catch {}
   if (isElectron && !isMac) {
@@ -77,8 +117,12 @@ onMounted(async () => {
     const res = await window.electronAPI.app.firstRun();
     showWelcome.value = !!(res && res.firstRun);
   } catch { showWelcome.value = false; }
-  // 首屏（速查）之后再在后台预热今天/知识库/事项/任务页数据，首次切换页面无需等待
+  // 首屏（今天）之后再在后台预热知识库/事项/任务页数据，首次切换页面无需等待
   try { startBackgroundWarmup(window.electronAPI); } catch {}
+});
+
+onUnmounted(() => {
+  document.removeEventListener('keydown', onGlobalKeydown);
 });
 </script>
 
@@ -196,5 +240,100 @@ onMounted(async () => {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  background: var(--bg-main);
 }
+
+/* 页面承载区：占满 mini-nav 以下空间，子页面 height:100% / flex:1 都按实际高度计算 */
+.route-shell {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* ========== 非「今天」页面的极简返回条 ========== */
+.mini-nav {
+  flex-shrink: 0;
+  height: 38px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 14px;
+  background: var(--bg-sidebar);
+  border-bottom: 1px solid var(--border);
+  box-sizing: border-box;
+}
+.mn-home {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 8px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  text-decoration: none;
+  transition: all 0.15s;
+}
+.mn-home:hover { background: var(--primary-soft); color: var(--primary); }
+.mn-entry {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.mn-entry:hover { border-color: var(--primary); color: var(--primary); }
+.mn-entry kbd {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--bg-main);
+  color: var(--text-muted);
+}
+.mn-spacer { flex: 1; }
+.mn-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  text-decoration: none;
+  transition: all 0.15s;
+}
+.mn-icon:hover { background: var(--hover); color: var(--text-primary); }
+
+/* 全局悬浮入口：智能体运行中（不在项目开发对话时显示），点开进入项目页开发对话 */
+.run-dock {
+  position: fixed; right: 18px; bottom: 18px; z-index: 180;
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 7px 12px; border-radius: 999px; cursor: pointer;
+  border: 1px solid var(--border); background: var(--surface); color: var(--text-primary);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.16);
+  font-size: 12px;
+}
+.run-dock:hover { border-color: var(--primary); background: var(--primary-soft); }
+.run-dock b { font-size: 11px; padding: 0 5px; border-radius: 999px; background: var(--primary); color: #fff; }
+.run-dock-dot {
+  width: 7px; height: 7px; border-radius: 50%; background: var(--warning);
+  animation: run-dock-pulse 1.4s ease-in-out infinite;
+}
+@keyframes run-dock-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
 </style>

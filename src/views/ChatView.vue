@@ -351,13 +351,12 @@ const selectedModel = ref('');
 const modelsLoaded = ref(false);
 const modelsLoading = ref(false);
 
-// ========== 输出模式：纯对话 / 输出到笔记库（2026-12-18 对话与任务合并） ==========
-const outputMode = ref<'chat' | 'notes'>(localStorage.getItem('chat_output_mode') === 'notes' ? 'notes' : 'chat');
+// ========== 输出模式：默认普通对话，「回答存为笔记」需要每次手动切换（不记忆、不跨会话沿用） ==========
+const outputMode = ref<'chat' | 'notes'>('chat');
 const outputTarget = ref('');
 const savedNoteHint = ref('');
 function setOutputMode(m: 'chat' | 'notes') {
   outputMode.value = m;
-  try { localStorage.setItem('chat_output_mode', m); } catch {}
 }
 
 // ========== 当前对话绑定的任务（task.session_id === 当前会话） ==========
@@ -684,6 +683,9 @@ async function selectSession(session: any) {
   currentSessionId.value = sid;
   currentSession.value = session;
   savedNoteHint.value = '';
+  // 每个会话默认普通对话，不沿用上一个会话选过的「回答存为笔记」
+  outputMode.value = 'chat';
+  outputTarget.value = '';
   dispatchMsg.value = null;
   await loadMessages(sid);
   await loadCurrentProject(session);
@@ -1009,7 +1011,8 @@ onBeforeUnmount(() => {
 .chat-home {
   display: flex;
   flex-direction: column;
-  height: 100%;
+  flex: 1;
+  min-height: 0;
   overflow: hidden;
   background: var(--bg-main);
 }

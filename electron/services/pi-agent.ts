@@ -44,8 +44,13 @@ let sdkLoading: Promise<any> | null = null;
 function loadSdk(): Promise<any> {
   if (sdkModule) return Promise.resolve(sdkModule);
   if (!sdkLoading) {
+    const t0 = Date.now();
     sdkLoading = new Function('spec', 'return import(spec)')('@earendil-works/pi-coding-agent')
-      .then((mod: any) => { sdkModule = mod; return mod; })
+      .then((mod: any) => {
+        sdkModule = mod;
+        logger.info('[PiAgent] SDK loaded in %dms', Date.now() - t0);
+        return mod;
+      })
       .catch((err: Error) => {
         sdkLoading = null;
         logger.error('[PiAgent] SDK load failed: %s', err.message);
@@ -69,11 +74,13 @@ function getAgentDir(): string {
 async function getRuntime(): Promise<RuntimeBundle> {
   const agentDir = getAgentDir();
   if (!runtimeCache.has(agentDir)) {
+    const t0 = Date.now();
     const p = loadSdk().then(async (sdk) => {
       const modelRuntime = await sdk.ModelRuntime.create({
         authPath: path.join(agentDir, 'auth.json'),
         modelsPath: path.join(agentDir, 'models.json'),
       });
+      logger.info('[PiAgent] runtime ready in %dms', Date.now() - t0);
       return { modelRuntime, registry: new sdk.ModelRegistry(modelRuntime) };
     });
     runtimeCache.set(agentDir, p);

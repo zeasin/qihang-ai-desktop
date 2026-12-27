@@ -41,6 +41,6 @@ export function startBackgroundWarmup(API: any): void {
     try { await fn(); } catch { /* 预热失败静默忽略 */ }
     window.setTimeout(runNext, 90);
   };
-  // 等首屏（速查页 + 模型列表）先完成，再开始后台预热
+  // 等首屏（今天页 + 模型列表）先完成，再开始后台预热
   window.setTimeout(runNext, 900);
 }

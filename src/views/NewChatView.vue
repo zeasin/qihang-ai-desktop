@@ -262,11 +262,10 @@ function removeImage(index: number) {
 }
 
 // ========== 输出模式：纯对话 / 输出到笔记库 ==========
-const outputMode = ref<'chat' | 'notes'>(localStorage.getItem('chat_output_mode') === 'notes' ? 'notes' : 'chat');
+const outputMode = ref<'chat' | 'notes'>('chat');
 const outputTarget = ref('');
 function setOutputMode(m: 'chat' | 'notes') {
   outputMode.value = m;
-  try { localStorage.setItem('chat_output_mode', m); } catch {}
 }
 
 // ========== 发送：懒创建会话，交接给详情页发首条消息 ==========

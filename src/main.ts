@@ -12,7 +12,7 @@ if (import.meta.env.DEV && !(window as any).electronAPI) {
   const fixtureEvents: Record<string, Function[]> = {};
   const fixture = {
     platform: 'win32',
-    app: { firstRun: async () => ({ firstRun: false }), version: async () => '0.9.0' },
+    app: { firstRun: async () => ({ firstRun: false }), version: async () => '0.9.0', copyImage: async () => ({ ok: true }) },
     kb: {
       list: async () => [
         { id: 1, name: '旗舰店运营', dir: 'C:/demo/notes', is_default: 1 },
@@ -79,6 +79,34 @@ if (import.meta.env.DEV && !(window as any).electronAPI) {
         }),
         search: async (q: string) => sessions.slice(0, 5),
         followup: async (_tool: string, _sessionId: string, _text: string) => ({ ok: true }),
+        ask: async (question: string) => ({
+          ok: true,
+          answer: `昨天主要做了三件事：
+
+1. **竞品价格巡检**：竞品 A 到手价下调 6.2%，已低于我们的价格，建议今天跟进定价。
+2. **供应商后台登录报错**：已定位为网关时间不同步，修复方案待确认 [S1]。
+3. **双 11 预热文案**：终稿已确认，等待排期上线。
+
+今天可以先处理临期工单，再看一眼待审批的权限请求。`,
+          refs: [{ tool: 'zcode', sessionId: 'zcode-s0', title: 'AgentHub监控智能体对话存入数据库研究' }],
+          hits: [],
+          intent: { keywords: [question], range: 'all' },
+        }),
+        brief: async () => ({
+          ok: true,
+          brief: `## 昨天做了什么
+
+- **竞品价格巡检**：竞品 A 降价 6.2%，已低于我们的到手价（329 → 309）。
+- **供应商后台登录报错**：定位到网关时间不同步，修复方案待确认。
+- **双 11 预热文案**：终稿确认，等待排期。
+
+## 今天可以接着做
+
+1. 复核竞品 A 定价，决定是否跟进。
+2. 处理供应商登录修复的验收。
+3. 确认双 11 预热排期。`,
+          generatedAt: '08:05',
+        }),
       };
     })(),
     todo: {
@@ -232,21 +260,76 @@ if (import.meta.env.DEV && !(window as any).electronAPI) {
             { workspaceId: 9, workspaceName: 'qihang-erp-pro', tool: 'dsh', sessionId: 'demo-dispatch-2', title: '项目派发：梳理订单导出超时', firstUser: '# 任务上下文摘要 · qihang-erp-pro', sourceUpdatedAt: now - 3 * 3600000, messageCount: 12, state: 'idle' },
           ],
         }),
-        dispatchStart: async () => ({ ok: false, error: '浏览器预览模式不启动真实智能体' }),
+        // dev 预览：一条受管 Claude Code 开发对话（带图片转录），方便查看项目页记忆对话树与运行面板
+        dispatchStatus: async () => ({
+          ok: true,
+          session: {
+            id: 'demo-run-1', agent: 'claude', cwd: 'D:/projects/qihang-erp-pro',
+            title: '现在要进行代码交付，帮我优化一下代码交互的样式', status: 'running',
+            createdAt: new Date(Date.now() - 2 * 60 * 1000).toISOString(), resumable: true,
+          },
+          transcript: [
+            { ts: new Date(Date.now() - 120000).toISOString(), kind: 'system', text: '追问：看看这张截图里的交互样式', images: [{ mimeType: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=' }] },
+            { ts: new Date(Date.now() - 110000).toISOString(), kind: 'thinking', text: '先看截图，再定位对应组件与样式文件，确认交互态与现有设计 token 的差异。' },
+            { ts: new Date(Date.now() - 100000).toISOString(), kind: 'tool', text: '', tool: { id: 't1', name: 'Read', args: '{"file_path":"src/views/SupplierList.vue"}', result: '已读取 180 行', status: 'done' } },
+            { ts: new Date(Date.now() - 80000).toISOString(), kind: 'text', text: '已定位到供应商列表的分页组件，接下来会补齐边界处理并运行相关测试。' },
+          ],
+        }),
+        dispatchStart: async () => ({
+          ok: true,
+          sessionId: 'demo-run-1',
+          session: {
+            id: 'demo-run-1', agent: 'claude', cwd: 'D:/projects/qihang-erp-pro',
+            title: '现在要进行代码交付，帮我优化一下代码交互的样式', status: 'running',
+            createdAt: new Date().toISOString(), resumable: true,
+          },
+        }),
       };
     })(),
     ticket: {
-      data: { list: async () => [], create: async () => 0, update: async () => true, remove: async () => true },
+      data: (() => {
+        const tickets: any[] = [
+          { id: 101, '标题': '给孟总回电话确认合同回签', '类型': '待办', '状态': '待处理', '承诺时间': '', '处理人': '', '内容': '', created_at: iso(1) },
+          { id: 102, '标题': '核对本周竞品价格表', '类型': '待办', '状态': '待处理', '承诺时间': '', '处理人': '', '内容': '', created_at: iso(0) },
+          { id: 201, '标题': '供应商后台登录报错', '类型': '问题', '状态': '处理中', '承诺时间': iso(0).slice(0, 10), '处理人': 'richie', '内容': '', created_at: iso(2) },
+          { id: 202, '标题': '订单导出超时优化', '类型': '需求', '状态': '待处理', '承诺时间': iso(-2).slice(0, 10), '处理人': '', '内容': '', created_at: iso(3) },
+        ];
+        return {
+          list: async () => tickets,
+          create: async (form: any) => {
+            const id = Math.max(0, ...tickets.map((t) => t.id)) + 1;
+            tickets.unshift({ id, '处理人': '', '内容': '', ...form, created_at: iso(0) });
+            return id;
+          },
+          update: async (id: number, form: any) => {
+            const t = tickets.find((x) => x.id === id);
+            if (t) Object.assign(t, form);
+            return true;
+          },
+          remove: async (id: number) => {
+            const i = tickets.findIndex((x) => x.id === id);
+            if (i >= 0) tickets.splice(i, 1);
+            return true;
+          },
+        };
+      })(),
       settings: { get: async () => ({}), save: async () => true },
       todoCounts: async () => ({}),
     },
     reminder: {
       list: async () => [
-        { id: 'r1', name: '核对今日销量', message: '', type: 'once', time: '21:45', date: '', day_of_week: 1, day_of_month: 1, month_day: '', enabled: 1, created_at: '' },
+        { id: 'r1', name: '核对今日销量', message: '', type: 'daily', time: '21:45', date: '', day_of_week: 1, day_of_month: 1, month_day: '', enabled: 1, created_at: '' },
+        { id: 'r2', name: '竞品价格巡检', message: '', type: 'daily', time: '09:30', date: '', day_of_week: 1, day_of_month: 1, month_day: '', enabled: 1, created_at: '' },
       ],
     },
     insights: {
       stats: async () => ({ fileCount: 0, notesFileCount: 324, todayModified: 4, projectCount: 2, totalChats: 21, todoPending: 5, todoOverdue: 1, remindersActive: 1, todayDataRecords: 12 }),
+      recentFiles: async () => [
+        { projectId: 1, projectName: '旗舰店运营', rel: '1025 运营记录.md', mtime: Date.now() - 2 * 3600000 },
+        { projectId: 1, projectName: '旗舰店运营', rel: '竞品价格/竞品价格周报.md', mtime: Date.now() - 26 * 3600000 },
+        { projectId: 2, projectName: '供应链', rel: '供应商跟进/供应商后台登录报错.md', mtime: Date.now() - 28 * 3600000 },
+        { projectId: 1, projectName: '旗舰店运营', rel: '1015 运营记录.md', mtime: Date.now() - 50 * 3600000 },
+      ],
     },
     noteDigest: {
       extract: async () => {
@@ -278,17 +361,53 @@ if (import.meta.env.DEV && !(window as any).electronAPI) {
       restore: async () => ({ ok: true }),
       recurringDone: async () => ({ ok: true }),
     },
-    pi: { models: async () => ({ models: [], defaultPattern: '' }) },
+    knowledge: {
+      search: async (q: string) => ({
+        ok: true,
+        intent: { keywords: [q], range: 'all' },
+        total: { sessions: 2, withSummary: 1, rounds: 1 },
+        notes: [
+          { rel: '竞品价格/竞品价格周报.md', absPath: 'C:/demo/notes/竞品价格/竞品价格周报.md', title: '竞品价格周报', snippet: '竞品 A 到手价 309，低于我们 329...', mtimeMs: Date.now() - 26 * 3600000 },
+          { rel: '1025 运营记录.md', absPath: 'C:/demo/notes/1025 运营记录.md', title: '1025 运营记录', snippet: '待办：给孟总回电话确认合同回签', mtimeMs: Date.now() - 2 * 3600000 },
+        ],
+        sessions: [
+          { tool: 'claude-code', sessionId: 'claude-code-s0', title: '供应商后台登录报错诊断', snippet: '定位到网关时间不同步，token 校验失败...', projectDir: 'D:/projects/qihang-erp-pro', state: 'idle', updatedAt: Date.now() - 26 * 3600000 },
+          { tool: 'zcode', sessionId: 'zcode-s1', title: '竞品价格巡检', snippet: '竞品 A 降价 6.2%...', projectDir: 'D:/projects/qihang-erp-pro', state: 'idle', updatedAt: Date.now() - 30 * 3600000 },
+        ],
+        rounds: [
+          { tool: 'claude-code', sessionId: 'claude-code-s0', roundNo: 2, title: '供应商登录问题定位', summary: '网关时间不同步，导致 token 校验失败。', closedAt: Date.now() - 26 * 3600000 },
+        ],
+      }),
+    },
+    pi: {
+      models: async () => ({
+        models: [
+          { pattern: 'openai/gpt-4o', name: 'GPT-4o', providerLabel: 'OpenAI', provider: 'openai', configured: true },
+          { pattern: 'anthropic/claude-sonnet', name: 'Claude Sonnet', providerLabel: 'Anthropic', provider: 'anthropic', configured: true },
+        ],
+        defaultPattern: 'openai/gpt-4o',
+      }),
+    },
     // 审批示例数据（dev:web 浏览器预览用）
     approver: {
       status: async () => ({ enabled: false, running: false, port: 8790, pending: 0, sessions: 0, lastError: '', piGate: { targetDir: '', file: '', installed: false, action: 'none', target: '' } }),
       chats: async () => ({ ok: true, chats: [] }),
       apply: async () => ({ ok: true }),
-      pending: async () => [],
+      pending: async () => [
+        { id: 'demo-approval-1', agent: 'claude', sessionId: 'demo-run-1', cwd: 'D:/projects/qihang-erp-pro', tool: 'Bash', inputSummary: 'npm run test:workspace', detail: 'npm run test:workspace', createdAt: new Date().toISOString(), status: 'pending' },
+      ],
       history: async () => [],
       decide: async () => ({ ok: true }),
+      prompt: async () => ({ ok: true }),
+      restart: async () => ({ ok: true }),
       deployGate: async () => ({ ok: true }),
-      sessions: async () => [],
+      sessions: async () => ({
+        sessions: [{
+          id: 'demo-run-1', agent: 'claude', cwd: 'D:/projects/qihang-erp-pro',
+          title: '现在要进行代码交付，帮我优化一下代码交互的样式', status: 'running',
+          createdAt: new Date(Date.now() - 2 * 60 * 1000).toISOString(), resumable: true,
+        }],
+      }),
     },
   };
   (window as any).electronAPI = new Proxy(fixture, {

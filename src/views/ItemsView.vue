@@ -6,6 +6,7 @@
         <p class="page-sub">待办与工单同表存储、分开显示：要动手的是待办，要跟进的是工单，到点的都会提醒你；智能体的权限审批也在这里处理。</p>
       </div>
       <div class="page-actions">
+        <button class="btn btn-sm btn-secondary" title="独立待办页：本地待办 + 笔记库提炼的待办 / 循环待办" @click="router.push('/todos')"><AppIcon name="check-square" :size="13" />待办清单</button>
         <button class="btn btn-sm btn-secondary" @click="showDone = !showDone">{{ showDone ? '隐藏已完成' : '显示已完成' }}</button>
         <button class="btn btn-sm btn-secondary" title="智能体权限审批：待审批请求与最近已处理" @click="scrollToApprovals">
           <AppIcon name="key" :size="13" />审批
@@ -126,7 +127,7 @@
     <div v-else class="empty-row">没有匹配的工单</div>
 
     <!-- ========== 定时提醒 ========== -->
-    <div class="sec-label"><AppIcon name="bell" :size="13" />定时提醒<em>已启用 {{ enabledCount }} / {{ reminders.length }} 条</em></div>
+    <div id="items-reminders" ref="remindersEl" class="sec-label"><AppIcon name="bell" :size="13" />定时提醒<em>已启用 {{ enabledCount }} / {{ reminders.length }} 条</em></div>
     <section class="reminder-grid-wrap">
       <div v-if="reminders.length === 0" class="panel empty-panel">
         <AppIcon name="bell" :size="26" />
@@ -395,7 +396,7 @@
  * 逾期信息不再靠分组表达，改为卡片上的红色逾期标记。定时提醒保持卡片网格收在页尾。
  */
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import AppIcon from '@/components/AppIcon.vue';
 import TicketFormModal from '@/components/TicketFormModal.vue';
 import TicketSettingsModal from '@/components/TicketSettingsModal.vue';
@@ -403,6 +404,8 @@ import { useTickets, isClosed, promiseOf, promiseDateOf, todayStr } from '@/comp
 
 const API = window.electronAPI;
 const router = useRouter();
+const route = useRoute();
+const remindersEl = ref<HTMLElement | null>(null);
 
 // ========== 审批（并入事项页；审批通道默认关闭时只给引导） ==========
 const approvalsEl = ref<HTMLElement | null>(null);
@@ -897,6 +900,16 @@ onMounted(() => {
   offApprovalEvent = API.on('approver:event', onApprovalEvent);
   approvalsTimer = window.setInterval(() => { if (!document.hidden) void loadApprovals(true); }, 8000);
   window.addEventListener('keydown', onKeydown);
+  // 从今天页页头「提醒」进入：定位到定时提醒区
+  if (route.query.section === 'reminders') {
+    window.setTimeout(() => remindersEl.value?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 180);
+  }
+  // 今天页快捷入口：直接打开新建工单 / 新建提醒
+  if (route.query.action === 'new-ticket') {
+    window.setTimeout(() => openTicketCreate(), 120);
+  } else if (route.query.action === 'new-reminder') {
+    window.setTimeout(() => createReminder(), 120);
+  }
 });
 // 工单表一变（含外部写入：AI/飞书/移动端）→ 待办映射跟着重建
 watch(tickets, () => { void loadTodos(); });
