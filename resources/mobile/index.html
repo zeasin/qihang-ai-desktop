@@ -2079,6 +2079,23 @@
   .ha-chips { gap: 7px; }
   .ha-chip { height: 30px; padding: 0 11px; border-radius: 999px; background: var(--surface); font-size: 11.5px; }
   .ha-chip.active { border-color: rgba(var(--primary-rgb), .42); background: var(--primary-soft); color: var(--primary); }
+  /* `/` 指令菜单 */
+  .slash-menu {
+    margin-top: 8px; padding: 5px; display: flex; flex-direction: column; gap: 2px;
+    border: 1px solid var(--border); border-radius: 12px; background: var(--surface);
+    box-shadow: 0 2px 10px rgba(28, 34, 26, .06);
+  }
+  .slash-menu.hidden { display: none; }
+  .slash-item {
+    display: flex; align-items: center; gap: 8px; width: 100%; padding: 9px 9px;
+    border: 0; border-radius: 9px; background: transparent; color: var(--text-secondary);
+    font: inherit; font-size: 12px; text-align: left;
+  }
+  .slash-item svg { width: 14px; height: 14px; color: var(--text-muted); flex-shrink: 0; }
+  .slash-item.on { background: var(--primary-soft); color: var(--text-primary); }
+  .slash-item.on svg { color: var(--primary); }
+  .slash-cmd { font-family: var(--font-mono, monospace); font-size: 12px; font-weight: 600; color: var(--text-primary); flex-shrink: 0; }
+  .slash-desc { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--text-muted); }
 
   @media (max-width: 360px) {
     .top-home, .top-entry { padding: 0 7px; gap: 3px; }
@@ -2294,7 +2311,7 @@
       <div id="askBox" class="ask-box">
         <div class="ask-box-main">
           <svg id="askBoxIcon" class="ask-box-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg>
-          <textarea id="askInput" class="ask-input" rows="3" spellcheck="false" autocomplete="off" placeholder="问点什么，或输入「记待办：…」「提醒：…」「coding：…」"></textarea>
+          <textarea id="askInput" class="ask-input" rows="3" spellcheck="false" autocomplete="off" placeholder="问点什么，或输入 / 快速切模式（/coding 项目名 问题、/todo…）"></textarea>
           <button id="askClearBtn" class="ask-clear hidden" type="button" title="清空" aria-label="清空输入">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
           </button>
@@ -2334,6 +2351,8 @@
           <button id="askGoBtn" class="ask-go" type="button" disabled>开始</button>
         </div>
       </div>
+      <!-- `/` 指令菜单：输入框开头输入 / 快速切模式 -->
+      <div id="slashMenu" class="slash-menu hidden"></div>
       <div id="todayDevHint" class="dev-hint hidden"></div>
       <div id="todayTodoHint" class="dev-hint hidden">输入待办标题，回车 / 点「记待办」直接记入事务（本地待办）</div>
       <div id="todayReminderHint" class="dev-hint hidden">输入提醒名称，回车 / 点「建提醒」直接创建（默认每天 09:00），需要改时间 / 重复规则可到事项页调整</div>
@@ -2784,6 +2803,7 @@
   var askGoBtn = document.getElementById('askGoBtn');
   var askModelBtn = document.getElementById('askModelBtn');
   var askBox = document.getElementById('askBox');
+  var slashMenuEl = document.getElementById('slashMenu');
   var askTitleEl = document.getElementById('askTitle');
   var askSubEl = document.getElementById('askSub');
   var askMarkEl = document.getElementById('askMark');
@@ -4472,6 +4492,12 @@
   var todayAskMode = 'ask'; // ask（速查）| chat（新对话）| todo（记待办）| reminder（新建提醒）| ticket（建工单）| dev（coding）| find（找资料）
   var todayDevWorkspaces = [];
   var todayDevWsId = 0;
+  var todayDevProjectFirst = false; // `/coding` 流程：正文按「项目名 + 空格 + 问题」解析
+  var todayChatOptionFirst = false; // 新对话：正文按「项目名 / 笔记库 + 空格 + 问题」实时识别上下文
+  var todayTicketProjectFirst = false; // 建工单：正文按「项目名 + 空格 + 标题」实时识别项目
+  var todayTicketError = '';
+  var todaySlashItems = [];
+  var todaySlashIndex = 0;
   var todayChatProjectId = '';
   var todayChatModelPattern = '';
   try { todayChatProjectId = localStorage.getItem('today_chat_project') || ''; } catch (e) { todayChatProjectId = ''; }
@@ -4544,9 +4570,17 @@
   var todayTicketProject = '';
   try { todayTicketProject = localStorage.getItem('today_ticket_project') || ''; } catch (e) { todayTicketProject = ''; }
   var todayTicketMetaLoaded = false;
+  var SLASH_COMMANDS = [
+    { cmd: 'new', icon: 'message', desc: '新对话（可继续输入内容）' },
+    { cmd: 'coding', icon: 'terminal', desc: '项目名 + 空格 + 问题，用 Claude Code 开工' },
+    { cmd: 'find', icon: 'search', desc: '本地查找笔记文件 / 资料 / 会话 / 工单' },
+    { cmd: 'ticket', icon: 'ticket', desc: '项目名 + 空格 + 标题，快速创建工单' },
+    { cmd: 'todo', icon: 'check', desc: '记一条本地待办' },
+    { cmd: 'remind', icon: 'bell', desc: '新建定时提醒（默认每天 09:00）' }
+  ];
   var ASK_MODE_PLACEHOLDERS = {
-    ask: '问点什么，或输入「记待办：…」「提醒：…」「coding：…」',
-    chat: '输入内容，回车创建新对话并发送首条消息',
+    ask: '问点什么，或输入 / 快速切模式（/coding 项目名 问题、/todo…）',
+    chat: '项目名 / 笔记库 + 空格 + 问题，例如：mcp4j 查一下登录报错历史',
     todo: '输入待办标题，例如：给孟总回电话',
     reminder: '输入提醒名称，例如：下午给孟总回电话',
     ticket: '输入工单标题，例如：供应商登录页报错',
@@ -4554,12 +4588,12 @@
     find: '输入关键词，找笔记文件 / 资料 / 会话 / 工单'
   };
   var ASK_MODE_META = {
-    ask: { title: '今天想做点什么？', sub: '速查（AI 汇总）· 新对话 · coding · 找资料 · 建工单 · 记待办 · 新建提醒；也可直接输入「记待办：…」「提醒：…」「coding：…」' },
-    chat: { title: '新对话', sub: '选择上下文（笔记库或项目）与模型，输入内容回车创建新对话并发送；发送后进入聊天页继续聊' },
+    ask: { title: '今天想做点什么？', sub: '速查（AI 汇总）· 新对话 · coding · 找资料 · 建工单 · 记待办 · 新建提醒；输入 / 快速切模式（/coding 项目名 问题 / /todo / /remind…）' },
+    chat: { title: '新对话', sub: '输入「项目名 / 笔记库 + 空格 + 问题」实时识别上下文与模型，回车创建新对话并发送；发送后进入聊天页继续聊' },
     todo: { title: '记待办', sub: '输入标题回车直接记入事务里的本地待办，不用再写前缀' },
     reminder: { title: '新建提醒', sub: '输入提醒名称回车直接创建（默认每天 09:00）；需要改时间 / 重复规则可到事项页提醒里调整' },
-    ticket: { title: '快速建工单', sub: '选择项目、输入标题回车直接创建工单（类型默认需求）；也支持「工单：…」' },
-    dev: { title: 'coding', sub: '选项目、写正文，用 Claude Code 直接开工；也支持「@项目名 任务」' },
+    ticket: { title: '快速建工单', sub: '输入「项目名 + 空格 + 工单标题」实时匹配项目，回车直接创建（类型默认需求）；也可在输入框内选好项目后直接输入标题' },
+    dev: { title: 'coding', sub: '输入「项目名 + 空格 + 问题」实时匹配项目并由 Claude Code 开工（也支持「@项目名 任务」）；也可在输入框内选好项目后直接输入任务正文' },
     find: { title: '找资料', sub: '仅本地检索笔记文件 / 资料文件 / AI 会话 / 工单，不调用 AI' }
   };
   function todayTicketProjects() {
@@ -4597,7 +4631,13 @@
         : todayAskMode === 'ticket' ? '建工单'
           : todayAskMode === 'find' ? '查找' : '开始';
     askGoBtn.textContent = busy ? '处理中…' : idleLabel;
-    askInput.placeholder = ASK_MODE_PLACEHOLDERS[todayAskMode] || ASK_MODE_PLACEHOLDERS.ask;
+    askInput.placeholder = (todayAskMode === 'dev' && todayDevProjectFirst)
+      ? '项目名 + 空格 + 问题，例如：mcp4j 修复分页越界'
+      : (todayAskMode === 'ticket' && todayTicketProjectFirst)
+        ? '项目名 + 空格 + 工单标题，例如：金箔雲 供应商登录报错'
+        : (todayAskMode === 'chat' && todayChatOptionFirst)
+          ? '项目名 / 笔记库 + 空格 + 问题，例如：mcp4j 查一下登录报错历史'
+          : (ASK_MODE_PLACEHOLDERS[todayAskMode] || ASK_MODE_PLACEHOLDERS.ask);
     autoGrowAskInput();
   }
   var askNoticeTimer = null;
@@ -4641,13 +4681,45 @@
     askBoxIcon.outerHTML = '<svg id="askBoxIcon" class="ask-box-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICON_PATHS[boxIcon] || ICON_PATHS.search || '') + '</svg>';
     askBoxIcon = document.getElementById('askBoxIcon');
     if (chat) {
+      var cp = parseChatOptionInput(askInput.value);
+      if (cp.state === 'matched') {
+        var nextChatId = cp.ws ? String(cp.ws.id) : '';
+        if (String(todayChatProjectId) !== nextChatId) {
+          todayChatProjectId = nextChatId;
+          try {
+            if (todayChatProjectId) localStorage.setItem('today_chat_project', todayChatProjectId);
+            else localStorage.removeItem('today_chat_project');
+          } catch (e) { /* ignore */ }
+        }
+      }
       var cws = null;
       for (var ci = 0; ci < todayDevWorkspaces.length; ci++) if (String(todayDevWorkspaces[ci].id) === String(todayChatProjectId)) { cws = todayDevWorkspaces[ci]; break; }
       if (todayChatProjectLabel) todayChatProjectLabel.textContent = cws ? '项目 · ' + (cws.name || ('项目 ' + cws.id)) : '笔记库（默认）';
       if (todayChatModelLabel) todayChatModelLabel.textContent = todayChatModelPattern ? modelLabel(todayChatModelPattern) : '默认模型';
+      if (todayChatHint) {
+        todayChatHint.classList.remove('warn');
+        if (cp.state === 'matched' && cp.ws) {
+          todayChatHint.textContent = '已识别上下文：项目 · ' + (cp.ws.name || ('项目 ' + cp.ws.id)) + '，发送后创建新会话并进入聊天页继续聊（只读查项目历史与线索，不改代码）';
+        } else if (cp.state === 'matched' && cp.isNotes) {
+          todayChatHint.textContent = '已识别上下文：笔记库（默认），发送后创建新会话并进入聊天页继续聊';
+        } else if (todayChatOptionFirst && (cp.state === 'empty' || cp.state === 'pending')) {
+          todayChatHint.textContent = '输入「项目名 / 笔记库 + 空格 + 问题」自动选择上下文（当前 ' + (cws ? '项目 · ' + (cws.name || ('项目 ' + cws.id)) : '笔记库（默认）') + '），例如：mcp4j 查一下登录报错历史';
+        } else {
+          todayChatHint.textContent = '选择上下文与模型，输入内容回车创建新对话并发送；发送后进入聊天页继续聊';
+        }
+      }
     } else if (dev) {
+      var dp = todayDevProjectFirst ? parseDevSlashInput(askInput.value) : null;
       var ws = null;
-      for (var i = 0; i < todayDevWorkspaces.length; i++) if (Number(todayDevWorkspaces[i].id) === Number(todayDevWsId)) { ws = todayDevWorkspaces[i]; break; }
+      if (dp && dp.state === 'matched') {
+        ws = dp.ws;
+        if (Number(todayDevWsId) !== Number(ws.id)) {
+          todayDevWsId = Number(ws.id);
+          try { localStorage.setItem('today_dev_project', String(todayDevWsId)); } catch (e) { /* ignore */ }
+        }
+      } else if (!todayDevProjectFirst) {
+        for (var i = 0; i < todayDevWorkspaces.length; i++) if (Number(todayDevWorkspaces[i].id) === Number(todayDevWsId)) { ws = todayDevWorkspaces[i]; break; }
+      }
       todayDevProjectLabel.textContent = ws ? (ws.name || ('项目 ' + ws.id)) : '选择项目';
       var perm = devPermInfo(todayDevPerm);
       todayDevPermLabel.textContent = perm.danger ? '免审批（高风险）' : perm.label;
@@ -4656,6 +4728,16 @@
         todayDevHint.classList.remove('hidden');
         todayDevHint.classList.add('warn');
         todayDevHint.textContent = '还没有本机可用的代码项目，请先到「项目」页登记工作区';
+      } else if (todayDevProjectFirst && dp && dp.state === 'unknown') {
+        todayDevHint.classList.remove('hidden');
+        todayDevHint.classList.add('warn');
+        todayDevHint.textContent = '未找到项目「' + dp.name + '」，请检查项目名，或从输入框内选择项目。';
+      } else if (todayDevProjectFirst && dp && dp.state === 'matched') {
+        todayDevHint.classList.remove('hidden', 'warn');
+        todayDevHint.textContent = '将在 ' + ((ws.localDirs || [])[0] || '') + ' 用 Claude Code 执行，权限模式：' + perm.label + '（' + perm.short + '）；启动后进入远程开发会话。';
+      } else if (todayDevProjectFirst) {
+        todayDevHint.classList.remove('hidden', 'warn');
+        todayDevHint.textContent = '输入「项目名 + 空格 + 问题」，例如：mcp4j 修复分页越界。';
       } else if (ws) {
         todayDevHint.classList.remove('hidden', 'warn');
         todayDevHint.textContent = '将在 ' + ((ws.localDirs || [])[0] || '') + ' 用 Claude Code 执行，权限模式：' + perm.label + '（' + perm.short + '）；启动后进入远程开发会话。';
@@ -4668,7 +4750,31 @@
       askTitleEl.dataset.dev = '';
       todayDevHint.classList.add('hidden');
     }
-    if (todayTicketProjectLabel) todayTicketProjectLabel.textContent = todayTicketProject || '未指定';
+    if (ticket) {
+      var tp = todayTicketProjectFirst ? parseTicketSlashInput(askInput.value) : null;
+      if (tp && tp.state === 'matched' && tp.value && todayTicketProject !== tp.value) {
+        setTodayTicketProject(tp.value);
+      }
+      if (todayTicketProjectLabel) todayTicketProjectLabel.textContent = todayTicketProject || '未指定';
+      if (todayTicketHint) {
+        todayTicketHint.classList.remove('hidden');
+        if (todayTicketError) {
+          todayTicketHint.classList.add('warn');
+          todayTicketHint.textContent = todayTicketError;
+        } else if (todayTicketProjectFirst && tp && tp.state === 'unknown') {
+          todayTicketHint.classList.add('warn');
+          todayTicketHint.textContent = '未找到项目「' + tp.name + '」，请检查项目名，或从输入框内选择项目。';
+        } else if (todayTicketProjectFirst && (!tp || tp.state === 'empty' || tp.state === 'pending')) {
+          todayTicketHint.classList.remove('warn');
+          todayTicketHint.textContent = '输入「项目名 + 空格 + 工单标题」，例如：金箔雲 供应商登录报错。';
+        } else {
+          todayTicketHint.classList.remove('warn');
+          todayTicketHint.textContent = '输入工单标题，回车 / 点「建工单」直接创建（项目：' + (todayTicketProject || '未指定') + '，类型：需求）；需要填内容 / 处理人点「完整表单」';
+        }
+      }
+    } else if (todayTicketProjectLabel) {
+      todayTicketProjectLabel.textContent = todayTicketProject || '未指定';
+    }
     if (askModeBtns && askModeBtns.length) {
       askModeBtns.forEach(function (b) {
         var on = b.getAttribute('data-ask-mode') === todayAskMode;
@@ -4686,9 +4792,11 @@
     if (chat && askInput) {
       var chatWs = null;
       for (var cj = 0; cj < todayDevWorkspaces.length; cj++) if (String(todayDevWorkspaces[cj].id) === String(todayChatProjectId)) { chatWs = todayDevWorkspaces[cj]; break; }
-      askInput.placeholder = chatWs
-        ? '在项目「' + (chatWs.name || ('项目 ' + chatWs.id)) + '」中新对话，输入内容回车发送'
-        : '在笔记库中新对话，输入内容回车发送';
+      askInput.placeholder = todayChatOptionFirst
+        ? '项目名 / 笔记库 + 空格 + 问题，例如：mcp4j 查一下登录报错历史'
+        : (chatWs
+          ? '在项目「' + (chatWs.name || ('项目 ' + chatWs.id)) + '」中新对话，输入内容回车发送'
+          : '在笔记库中新对话，输入内容回车发送');
     }
   }
   function ensureTodayDevWorkspaces(force) {
@@ -4770,18 +4878,211 @@
     }
     return t;
   }
-  function enterDevMode(initialText) {
+  /** `/coding` 流程：解析「项目名 + 空格 + 问题」（名称 / 别名，支持带空格项目名的最长匹配） */
+  function parseDevSlashInput(raw) {
+    var s = String(raw || '').replace(/^\s+/, '');
+    if (!s) return { state: 'empty' };
+    var lower = s.toLowerCase();
+    var best = null;
+    for (var i = 0; i < todayDevWorkspaces.length; i++) {
+      var w = todayDevWorkspaces[i];
+      var names = [w.name].concat(Array.isArray(w.aliases) ? w.aliases : []).filter(Boolean);
+      for (var j = 0; j < names.length; j++) {
+        var n = String(names[j] || '').trim().toLowerCase();
+        if (!n) continue;
+        if (lower === n) {
+          if (!best || n.length > best.len) best = { ws: w, len: n.length };
+        } else if (lower.indexOf(n) === 0 && s.length > n.length && /\s/.test(s.charAt(n.length))) {
+          if (!best || n.length > best.len) best = { ws: w, len: n.length };
+        }
+      }
+    }
+    if (best) return { state: 'matched', ws: best.ws, prompt: s.slice(best.len).trim() };
+    var sp = s.search(/\s/);
+    if (sp > 0) return { state: 'unknown', name: s.slice(0, sp) };
+    return { state: 'pending' };
+  }
+  function findSlashCommand(name) {
+    var q = String(name || '').toLowerCase();
+    for (var i = 0; i < SLASH_COMMANDS.length; i++) if (SLASH_COMMANDS[i].cmd === q) return SLASH_COMMANDS[i];
+    return null;
+  }
+  /** 文本开头匹配枚举选项（如工单项目）：支持「选项 + 空格 + 其余内容」 */
+  function matchLeadingOption(raw, options) {
+    var trimmed = String(raw || '').replace(/^\s+/, '');
+    var s = trimmed.charAt(0) === '@' ? trimmed.slice(1) : trimmed;
+    if (!s) return null;
+    var lower = s.toLowerCase();
+    var sorted = (options || []).map(function (x) { return String(x || '').trim(); }).filter(Boolean)
+      .sort(function (a, b) { return b.length - a.length; });
+    for (var i = 0; i < sorted.length; i++) {
+      var opt = sorted[i];
+      var n = opt.toLowerCase();
+      if (lower === n) return { value: opt, rest: '' };
+      if (lower.indexOf(n) === 0 && s.length > n.length && /\s/.test(s.charAt(n.length))) {
+        return { value: opt, rest: s.slice(opt.length).replace(/^\s+/, '').trim() };
+      }
+    }
+    return null;
+  }
+  /** 建工单流程：解析「项目名 + 空格 + 标题」 */
+  function parseTicketSlashInput(raw) {
+    var s = String(raw || '').replace(/^\s+/, '');
+    if (!s) return { state: 'empty' };
+    var hit = matchLeadingOption(s, todayTicketProjects());
+    if (hit) return { state: 'matched', value: hit.value, rest: hit.rest };
+    var bare = s.charAt(0) === '@' ? s.slice(1) : s;
+    var sp = bare.search(/\s/);
+    if (sp > 0) return { state: 'unknown', name: bare.slice(0, sp) };
+    return { state: 'pending' };
+  }
+  /** 新对话流程：解析「项目名 / 笔记库 + 空格 + 问题」，仅识别已知选项 */
+  function parseChatOptionInput(raw) {
+    if (!todayChatOptionFirst) return { state: 'empty' };
+    var s = String(raw || '').replace(/^\s+/, '').replace(/^@/, '');
+    if (!s) return { state: 'empty' };
+    var dp = parseDevSlashInput(s);
+    if (dp.state === 'matched') return { state: 'matched', ws: dp.ws, rest: dp.prompt };
+    var nm = s.match(/^(?:笔记库|知识库|默认)(?:\s+([\s\S]*))?$/);
+    if (nm) return { state: 'matched', isNotes: true, rest: String(nm[1] || '').trim() };
+    return { state: 'pending' };
+  }
+  function hideSlashMenu() {
+    todaySlashItems = [];
+    todaySlashIndex = 0;
+    if (slashMenuEl) { slashMenuEl.classList.add('hidden'); slashMenuEl.innerHTML = ''; }
+  }
+  function renderSlashMenu() {
+    if (!slashMenuEl) return;
+    if (!todaySlashItems.length) {
+      slashMenuEl.classList.add('hidden');
+      slashMenuEl.innerHTML = '';
+      return;
+    }
+    if (todaySlashIndex < 0) todaySlashIndex = 0;
+    if (todaySlashIndex >= todaySlashItems.length) todaySlashIndex = todaySlashItems.length - 1;
+    slashMenuEl.innerHTML = '';
+    todaySlashItems.forEach(function (c, idx) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'slash-item' + (idx === todaySlashIndex ? ' on' : '');
+      var ic = document.createElement('span');
+      ic.innerHTML = iconHtml(c.icon);
+      ic.style.display = 'inline-flex';
+      ic.firstChild && ic.firstChild.setAttribute('width', '14');
+      ic.firstChild && ic.firstChild.setAttribute('height', '14');
+      var cmd = document.createElement('span');
+      cmd.className = 'slash-cmd';
+      cmd.textContent = '/' + c.cmd;
+      var desc = document.createElement('span');
+      desc.className = 'slash-desc';
+      desc.textContent = c.desc;
+      btn.appendChild(ic);
+      btn.appendChild(cmd);
+      btn.appendChild(desc);
+      btn.addEventListener('click', function (ev) {
+        ev.preventDefault();
+        applyTodaySlashCommand(c.cmd, '');
+      });
+      slashMenuEl.appendChild(btn);
+    });
+    slashMenuEl.classList.remove('hidden');
+  }
+  function updateSlashMenu() {
+    if (todayAskMode !== 'ask') { hideSlashMenu(); return; }
+    var raw = askInput.value;
+    var m = raw.match(/^\/(\S*)$/);
+    if (!m) { hideSlashMenu(); return; }
+    var q = m[1].toLowerCase();
+    todaySlashItems = SLASH_COMMANDS.filter(function (c) { return c.cmd.indexOf(q) === 0; });
+    todaySlashIndex = 0;
+    renderSlashMenu();
+  }
+  /** 应用 `/` 指令：切换对应模式并带入正文（coding 进入「项目名 + 空格 + 问题」流程） */
+  function applyTodaySlashCommand(cmd, body) {
+    var text = String(body || '').replace(/^\s+/, '');
+    hideSlashMenu();
+    setTodayNotice('');
+    if (cmd === 'coding') {
+      enterDevMode(text, true);
+      updateTodayDevUi();
+      updateTodayAskUi();
+      ensureTodayDevWorkspaces().then(function () {
+        updateTodayDevUi();
+        updateTodayAskUi();
+      });
+      setTimeout(function () { askInput.focus(); }, 30);
+      return;
+    }
+    if (cmd === 'new') {
+      enterChatMode(text, true);
+      updateTodayDevUi();
+      updateTodayAskUi();
+      setTimeout(function () { askInput.focus(); }, 30);
+      return;
+    }
+    var map = { find: 'find', ticket: 'ticket', todo: 'todo', remind: 'reminder' };
+    var mode = map[cmd];
+    if (!mode) return;
+    todayAskMode = mode;
+    askInput.value = text;
+    todayChatOptionFirst = false;
+    todayTicketProjectFirst = mode === 'ticket';
+    todayTicketError = '';
+    if (mode === 'ticket') ensureTodayTicketMeta().then(updateTodayDevUi);
+    updateTodayDevUi();
+    updateTodayAskUi();
+    setTimeout(function () { askInput.focus(); }, 30);
+  }
+  /** 只清空输入框文本，不改变当前模式；要退出模式请再点一次当前模式页签或按 Esc */
+  function clearTodayAskText() {
+    askInput.value = '';
+    todayTicketError = '';
+    setTodayNotice('');
+    updateTodayDevUi();
+    updateTodayAskUi();
+    askInput.focus();
+  }
+  function handleTodayAskInput() {
+    var raw = askInput.value;
+    if (todayTicketError) todayTicketError = '';
+    if (todayAskMode === 'ask') {
+      var m = raw.match(/^\/(\S+)\s+([\s\S]*)$/);
+      if (m) {
+        var hit = findSlashCommand(m[1]);
+        if (hit) { applyTodaySlashCommand(hit.cmd, m[2]); return; }
+      }
+      updateSlashMenu();
+    } else {
+      hideSlashMenu();
+    }
+    if ((todayAskMode === 'dev' && todayDevProjectFirst)
+      || (todayAskMode === 'ticket' && todayTicketProjectFirst)
+      || (todayAskMode === 'chat' && todayChatOptionFirst)) updateTodayDevUi();
+    updateTodayAskUi();
+  }
+  function enterDevMode(initialText, projectFirst) {
     todayAskMode = 'dev';
+    todayDevProjectFirst = !!projectFirst;
     if (typeof initialText === 'string') askInput.value = initialText;
     setTodayNotice('');
     updateTodayDevUi();
     ensureTodayDevWorkspaces().then(function () {
       var raw = askInput.value.trim();
-      if (raw) {
-        var stripped = pickDevProjectFromText(raw);
-        if (stripped !== raw) askInput.value = stripped;
+      if (raw && !todayDevProjectFirst) {
+        // 主动切到 coding 时，识别文本开头的项目名并选中、剥离项目名前缀（支持「项目名 空格 问题」与 @项目名 / 项目名：）
+        var dp = parseDevSlashInput(raw);
+        if (dp.state === 'matched') {
+          todayDevWsId = Number(dp.ws.id);
+          try { localStorage.setItem('today_dev_project', String(todayDevWsId)); } catch (e) { /* ignore */ }
+          askInput.value = dp.prompt;
+        } else {
+          var stripped = pickDevProjectFromText(raw);
+          if (stripped !== raw) askInput.value = stripped;
+        }
       }
       updateTodayDevUi();
+      updateTodayAskUi();
       setTimeout(function () { askInput.focus(); }, 30);
     });
     setTimeout(function () { askInput.focus(); }, 40);
@@ -4789,15 +5090,20 @@
   function exitDevMode() {
     if (todayAskMode !== 'dev') return;
     todayAskMode = 'ask';
+    todayDevProjectFirst = false;
     updateTodayDevUi();
   }
-  function enterChatMode(initialText) {
+  function enterChatMode(initialText, optionFirst) {
     todayAskMode = 'chat';
+    todayChatOptionFirst = optionFirst !== false;
+    todayTicketProjectFirst = false;
+    hideSlashMenu();
     if (typeof initialText === 'string') askInput.value = initialText;
     setTodayNotice('');
     updateTodayDevUi();
     ensureTodayDevWorkspaces().then(function () {
       updateTodayDevUi();
+      updateTodayAskUi();
     });
     ensureModels().then(function () {
       updateTodayDevUi();
@@ -4810,24 +5116,41 @@
   }
   function switchAskMode(mode) {
     if (mode !== 'ask' && mode !== 'chat' && mode !== 'todo' && mode !== 'reminder' && mode !== 'ticket' && mode !== 'dev' && mode !== 'find') mode = 'ask';
-    if (todayAskMode === mode) { setTimeout(function () { askInput.focus(); }, 20); return; }
+    if (todayAskMode === mode) {
+      // 再次点击当前非速查模式页签：显式清空模式回到「速查」（保留已输入内容）
+      if (mode !== 'ask' && !todayAsk.loading) {
+        setTodayNotice('');
+        hideSlashMenu();
+        todayAskMode = 'ask';
+        todayDevProjectFirst = false;
+        todayChatOptionFirst = false;
+        todayTicketProjectFirst = false;
+        todayTicketError = '';
+        updateTodayDevUi();
+      }
+      setTimeout(function () { askInput.focus(); }, 20);
+      return;
+    }
     var raw = askInput.value.trim();
     setTodayNotice('');
     if (mode === 'chat') {
       var chatCmd = matchChatCommand(raw);
       var chatText = chatCmd !== null ? chatCmd : (isAnyCommand(raw) ? '' : raw);
-      askInput.value = chatText;
-      enterChatMode();
+      enterChatMode(chatText, true);
       return;
     }
     if (mode === 'dev') {
       var cmd = matchDevCommand(raw);
       var devText = cmd ? cmd.text : (isAnyCommand(raw) ? '' : raw);
-      askInput.value = devText;
-      enterDevMode();
+      enterDevMode(devText, true);
       return;
     }
     todayAskMode = mode;
+    todayDevProjectFirst = false;
+    todayChatOptionFirst = false;
+    todayTicketProjectFirst = false;
+    todayTicketError = '';
+    hideSlashMenu();
     if (mode === 'todo') {
       var todoVal = matchTodoCommand(raw);
       if (todoVal) askInput.value = todoVal;
@@ -4840,7 +5163,8 @@
       var ticketVal = matchTicketCommand(raw);
       if (ticketVal) askInput.value = ticketVal;
       else if (isAnyCommand(raw)) askInput.value = '';
-      ensureTodayTicketMeta();
+      todayTicketProjectFirst = true;
+      ensureTodayTicketMeta().then(updateTodayDevUi);
     } else if (mode === 'find') {
       var findVal = matchFindCommand(raw);
       if (findVal) askInput.value = findVal;
@@ -4901,7 +5225,7 @@
       composePickList.appendChild(composePickRow({
         icon: '📚', warm: true, name: '笔记库', desc: '默认 · 对所有笔记与资料提问',
         current: !todayChatProjectId,
-        onPick: function () { setTodayChatProject(''); }
+        onPick: function () { todayChatOptionFirst = false; setTodayChatProject(''); }
       }));
       if (todayDevWorkspaces.length) {
         var cap = document.createElement('div');
@@ -4912,7 +5236,7 @@
           composePickList.appendChild(composePickRow({
             icon: '📁', name: w.name || ('项目 ' + w.id), desc: (w.localDirs || [])[0] || '',
             current: String(w.id) === String(todayChatProjectId),
-            onPick: function () { setTodayChatProject(String(w.id)); }
+            onPick: function () { todayChatOptionFirst = false; setTodayChatProject(String(w.id)); }
           }));
         });
       } else {
@@ -4963,7 +5287,24 @@
   }
   function submitTodayChat() {
     var text = askInput.value.trim();
-    if (!text || todayAsk.loading) return;
+    if (todayAskMode === 'chat' && todayChatOptionFirst) {
+      var cp = parseChatOptionInput(askInput.value);
+      if (cp.state === 'matched') {
+        var nextId = cp.ws ? String(cp.ws.id) : '';
+        todayChatProjectId = nextId;
+        try {
+          if (todayChatProjectId) localStorage.setItem('today_chat_project', todayChatProjectId);
+          else localStorage.removeItem('today_chat_project');
+        } catch (e) { /* ignore */ }
+        text = String(cp.rest || '').trim();
+      }
+    }
+    if (todayAsk.loading) return;
+    if (!text) {
+      setTodayNotice('请输入对话内容', true);
+      askInput.focus();
+      return;
+    }
     todayAsk.loading = true;
     setTodayNotice('');
     updateTodayAskUi();
@@ -4987,6 +5328,7 @@
       state.sessions.unshift(s);
       askInput.value = '';
       todayAskMode = 'ask';
+      todayChatOptionFirst = false;
       updateTodayDevUi();
       openSession(s.sessionId, s.title, true, s.modelId, '');
       inputEl.value = text;
@@ -5053,13 +5395,40 @@
     });
   }
   function quickAddTodayTicket(raw) {
-    var title = parseTicketInput(raw).title;
-    if (!title) { setTodayNotice('请输入工单标题', true); askInput.focus(); return; }
-    var type = TICKET_TYPE_FIXED;
     todayAsk.loading = true;
+    todayTicketError = '';
     setTodayNotice('');
     updateTodayAskUi();
     ensureTodayTicketMeta().then(function () {
+      var fail = function (msg) {
+        todayAsk.loading = false;
+        todayTicketError = msg;
+        updateTodayDevUi();
+        updateTodayAskUi();
+        setTodayNotice(msg, true);
+        askInput.focus();
+      };
+      var text = raw;
+      if (todayAskMode === 'ticket' && todayTicketProjectFirst) {
+        var tp = parseTicketSlashInput(askInput.value);
+        if (tp.state === 'unknown') { fail('未找到项目「' + tp.name + '」，请检查项目名，或从输入框内选择项目'); return; }
+        if (tp.state === 'empty' || tp.state === 'pending') { fail('请输入「项目名 + 空格 + 工单标题」，例如：金箔雲 供应商登录报错'); return; }
+        if (!tp.rest) { fail('请在项目名后输入工单标题'); return; }
+        setTodayTicketProject(tp.value);
+        text = tp.rest;
+      } else if (todayAskMode !== 'ticket') {
+        // 速查框直接「工单：项目 标题」也支持项目前缀识别
+        var hit = matchLeadingOption(raw, todayTicketProjects());
+        if (hit) {
+          setTodayTicketProject(hit.value);
+          text = hit.rest;
+        }
+      }
+      var title = parseTicketInput(text).title;
+      if (!title) { fail('请输入工单标题'); return; }
+      todayTicketError = '';
+      updateTodayDevUi();
+      var type = TICKET_TYPE_FIXED;
       var project = todayTicketProject || '';
       return postJson('/api/tickets/create', {
         form: { '标题': title, '类型': type, '项目': project, '来源': '手机端', '状态': '待处理', '承诺时间': '' }
@@ -5067,6 +5436,7 @@
         todayAsk.loading = false;
         if (!r || !r.ok) { updateTodayAskUi(); setTodayNotice((r && r.error) || '创建工单失败', true); return; }
         askInput.value = '';
+        updateTodayDevUi();
         updateTodayAskUi();
         setTodayNotice('已创建工单（' + (project || '未指定项目') + '）：' + title);
         loadToday();
@@ -5123,8 +5493,31 @@
   }
   function startTodayDev() {
     var rawPrompt = askInput.value.trim();
-    var prompt = pickDevProjectFromText(rawPrompt);
-    if (prompt !== rawPrompt) { askInput.value = prompt; updateTodayAskUi(); }
+    var prompt = rawPrompt;
+    if (todayDevProjectFirst) {
+      var dp = parseDevSlashInput(rawPrompt);
+      if (dp.state === 'unknown') {
+        setTodayNotice('未找到项目「' + dp.name + '」，请检查项目名，或从输入框内选择项目', true);
+        askInput.focus();
+        return;
+      }
+      if (dp.state === 'empty' || dp.state === 'pending') {
+        setTodayNotice('请输入「项目名 + 空格 + 问题」，例如：mcp4j 修复分页越界', true);
+        askInput.focus();
+        return;
+      }
+      if (!dp.prompt) {
+        setTodayNotice('请在项目名后输入任务内容', true);
+        askInput.focus();
+        return;
+      }
+      todayDevWsId = Number(dp.ws.id);
+      try { localStorage.setItem('today_dev_project', String(todayDevWsId)); } catch (e) { /* ignore */ }
+      prompt = dp.prompt;
+    } else {
+      prompt = pickDevProjectFromText(rawPrompt);
+      if (prompt !== rawPrompt) { askInput.value = prompt; updateTodayAskUi(); }
+    }
     if (!todayDevWsId) { setTodayNotice('请先选择项目（还没有本机可用的代码项目就到项目页登记）', true); return; }
     if (!prompt) { setTodayNotice('请输入要开发的任务正文', true); askInput.focus(); return; }
     todayAsk.loading = true;
@@ -5140,6 +5533,7 @@
       if (!r || !r.ok) { updateTodayAskUi(); setTodayNotice((r && r.error) || '启动失败', true); return; }
       askInput.value = '';
       todayAskMode = 'ask';
+      todayDevProjectFirst = false;
       updateTodayDevUi();
       state.devLoaded = false;
       state.projectsTab = 'dev';
@@ -6134,16 +6528,25 @@
     ]);
   }
   // ---------- 今天页事件绑定 ----------
-  askInput.addEventListener('input', updateTodayAskUi);
+  askInput.addEventListener('input', handleTodayAskInput);
   askInput.addEventListener('keydown', function (e) {
     if (e.isComposing || e.keyCode === 229) return; // 中文输入法组词中不提交
+    if (slashMenuEl && !slashMenuEl.classList.contains('hidden') && todaySlashItems.length) {
+      if (e.key === 'ArrowDown') { e.preventDefault(); todaySlashIndex = (todaySlashIndex + 1) % todaySlashItems.length; renderSlashMenu(); return; }
+      if (e.key === 'ArrowUp') { e.preventDefault(); todaySlashIndex = (todaySlashIndex - 1 + todaySlashItems.length) % todaySlashItems.length; renderSlashMenu(); return; }
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        var pick = todaySlashItems[todaySlashIndex];
+        if (pick) applyTodaySlashCommand(pick.cmd, '');
+        return;
+      }
+      if (e.key === 'Escape') { e.preventDefault(); askInput.value = ''; hideSlashMenu(); updateTodayAskUi(); return; }
+    }
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submitTodayAsk(); }
     else if (e.key === 'Escape' && todayAskMode !== 'ask') { switchAskMode('ask'); }
   });
   if (askClearBtn) askClearBtn.addEventListener('click', function () {
-    askInput.value = '';
-    updateTodayAskUi();
-    askInput.focus();
+    clearTodayAskText();
   });
   if (askModeBtns && askModeBtns.length) askModeBtns.forEach(function (btn) {
     btn.addEventListener('click', function () { switchAskMode(btn.getAttribute('data-ask-mode')); });
@@ -6168,6 +6571,7 @@
             current: Number(w.id) === Number(todayDevWsId),
             onPick: function () {
               todayDevWsId = Number(w.id);
+              todayDevProjectFirst = false;
               try { localStorage.setItem('today_dev_project', String(w.id)); } catch (e) { /* ignore */ }
               updateTodayDevUi();
             }
@@ -6207,13 +6611,13 @@
     composePickList.appendChild(composePickRow({
       icon: '—', name: '未指定', desc: '不关联项目',
       current: !todayTicketProject,
-      onPick: function () { setTodayTicketProject(''); updateTodayDevUi(); }
+      onPick: function () { todayTicketProjectFirst = false; todayTicketError = ''; setTodayTicketProject(''); updateTodayDevUi(); }
     }));
     todayTicketProjects().forEach(function (p) {
       composePickList.appendChild(composePickRow({
         icon: '📁', name: p,
         current: p === todayTicketProject,
-        onPick: function () { setTodayTicketProject(p); updateTodayDevUi(); }
+        onPick: function () { todayTicketProjectFirst = false; todayTicketError = ''; setTodayTicketProject(p); updateTodayDevUi(); }
       }));
     });
     var pfoot = document.createElement('div');

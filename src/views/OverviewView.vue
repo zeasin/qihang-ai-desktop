@@ -69,6 +69,7 @@
           <button class="ha-mode" :class="{ active: todoMode }" type="button" role="tab" :aria-selected="todoMode" title="快捷记待办" @click="selectMode('todo')"><AppIcon name="check-square" :size="12" />记待办</button>
           <button class="ha-mode" :class="{ active: reminderMode }" type="button" role="tab" :aria-selected="reminderMode" title="快捷新建提醒" @click="selectMode('reminder')"><AppIcon name="bell-ring" :size="12" />新建提醒</button>
         </div>
+        <div class="ha-input-wrap">
         <div class="ha-box" :class="{ focus: askFocused, 'dev-on': devMode, 'mode-on': askMode !== 'ask' }">
           <AppIcon :name="askModeBoxIcon" :size="17" class="ha-box-ic" />
           <template v-if="devMode">
@@ -241,10 +242,10 @@
             :placeholder="askPlaceholder"
             @focus="askFocused = true"
             @blur="askFocused = false"
-            @keydown.enter.prevent="submitAsk"
-            @keydown.esc="onAskEsc"
+            @input="onAskUserInput"
+            @keydown="onAskKeydown"
           />
-          <button v-if="askText" class="ha-clear" type="button" title="清空" @click="askText = ''; askNotice = ''; devError = ''; askError = ''">
+          <button v-if="askText" class="ha-clear" type="button" title="清空" @click="clearAskText">
             <AppIcon name="x" :size="13" />
           </button>
           <ModelPicker
@@ -283,9 +284,33 @@
             {{ askGoLabel }}
           </button>
         </div>
+        <!-- `/` 指令菜单：输入框开头输入 / 快速切模式 -->
+        <div v-if="slashItems.length" class="slash-menu">
+          <button
+            v-for="(c, i) in slashItems"
+            :key="c.cmd"
+            class="slash-item"
+            :class="{ on: i === slashIndex }"
+            type="button"
+            @mousedown.prevent
+            @mouseenter="slashIndex = i"
+            @click="applySlashCommand(c.cmd)"
+          >
+            <AppIcon :name="c.icon" :size="13" />
+            <span class="slash-cmd">/{{ c.cmd }}</span>
+            <span class="slash-desc">{{ c.desc }}</span>
+          </button>
+        </div>
+        </div>
         <div v-if="devMode" class="dev-mode-hint">
           <template v-if="devError">
             <span class="dev-hint-err"><AppIcon name="alert-triangle" :size="12" />{{ devError }}</span>
+          </template>
+          <template v-else-if="devProjectFirst && devProjectParse.state === 'unknown'">
+            <span class="dev-hint-warn"><AppIcon name="alert-triangle" :size="12" />未找到项目「{{ devProjectParse.name }}」，请检查项目名，或从输入框内选择项目</span>
+          </template>
+          <template v-else-if="devProjectFirst && (devProjectParse.state === 'empty' || devProjectParse.state === 'pending')">
+            <AppIcon name="info" :size="12" /><span>输入「项目名 + 空格 + 问题」，例如：mcp4j 修复分页越界</span>
           </template>
           <template v-else-if="devSelected">
             <AppIcon name="info" :size="12" />
@@ -296,9 +321,20 @@
           </template>
         </div>
         <div v-else-if="ticketMode" class="dev-mode-hint">
-          <AppIcon name="info" :size="12" />
-          <span>回车直接创建工单（项目：<b>{{ ticketProject || '未指定' }}</b>，类型：需求）；需要填内容 / 处理人请</span>
-          <button class="dev-menu-link" type="button" @click="goNewTicket">打开完整表单 →</button>
+          <template v-if="ticketError">
+            <span class="dev-hint-err"><AppIcon name="alert-triangle" :size="12" />{{ ticketError }}</span>
+          </template>
+          <template v-else-if="ticketProjectFirst && ticketProjectParse.state === 'unknown'">
+            <span class="dev-hint-warn"><AppIcon name="alert-triangle" :size="12" />未找到项目「{{ ticketProjectParse.name }}」，请检查项目名，或从输入框内选择项目</span>
+          </template>
+          <template v-else-if="ticketProjectFirst && (ticketProjectParse.state === 'empty' || ticketProjectParse.state === 'pending')">
+            <AppIcon name="info" :size="12" /><span>输入「项目名 + 空格 + 工单标题」，例如：金箔雲 供应商登录报错</span>
+          </template>
+          <template v-else>
+            <AppIcon name="info" :size="12" />
+            <span>回车直接创建工单（项目：<b>{{ ticketProject || '未指定' }}</b>，类型：需求）；需要填内容 / 处理人请</span>
+            <button class="dev-menu-link" type="button" @click="goNewTicket">打开完整表单 →</button>
+          </template>
         </div>
         <div v-else-if="todoMode" class="dev-mode-hint">
           <AppIcon name="info" :size="12" /><span>输入待办标题，回车直接记入待办；也支持在速查框输入「记待办：…」</span>
@@ -308,8 +344,22 @@
           <button class="dev-menu-link" type="button" @click="goItemsReminders">去提醒页调整 →</button>
         </div>
         <div v-else-if="chatMode" class="dev-mode-hint">
-          <AppIcon name="info" :size="12" />
-          <span>发送后创建新会话并进入对话页继续聊：当前上下文 <b>{{ chatSelectedWs ? '项目 · ' + chatSelectedWs.name : '笔记库（默认）' }}</b>{{ chatSelectedWs ? '（只读查项目历史与线索，不改代码）' : '' }}</span>
+          <template v-if="chatOptionParse.state === 'matched' && chatOptionParse.ws">
+            <AppIcon name="info" :size="12" />
+            <span>已识别上下文 <b>项目 · {{ chatOptionParse.ws.name }}</b>，发送后创建新会话并进入对话页继续聊（只读查项目历史与线索，不改代码）</span>
+          </template>
+          <template v-else-if="chatOptionParse.state === 'matched' && chatOptionParse.isNotes">
+            <AppIcon name="info" :size="12" />
+            <span>已识别上下文 <b>笔记库（默认）</b>，发送后创建新会话并进入对话页继续聊</span>
+          </template>
+          <template v-else-if="chatOptionFirst && (chatOptionParse.state === 'empty' || chatOptionParse.state === 'pending')">
+            <AppIcon name="info" :size="12" />
+            <span>输入「项目名 / 笔记库 + 空格 + 问题」自动选择上下文（当前 <b>{{ chatSelectedWs ? '项目 · ' + chatSelectedWs.name : '笔记库（默认）' }}</b>），例如：mcp4j 查一下登录报错历史</span>
+          </template>
+          <template v-else>
+            <AppIcon name="info" :size="12" />
+            <span>发送后创建新会话并进入对话页继续聊：当前上下文 <b>{{ chatSelectedWs ? '项目 · ' + chatSelectedWs.name : '笔记库（默认）' }}</b>{{ chatSelectedWs ? '（只读查项目历史与线索，不改代码）' : '' }}</span>
+          </template>
         </div>
         <div v-else-if="findMode" class="dev-mode-hint">
           <AppIcon name="info" :size="12" /><span>仅本地检索笔记文件 / AI 会话 / 轮次定稿 / 工单，不调用 AI；也支持在速查框输入「找：关键词」</span>
@@ -982,6 +1032,15 @@ const focusSummary = computed(() => {
 
 // ========== 统一输入：速查 / 新对话 / 记待办 / 建工单 / coding / 找资料 ==========
 type AskMode = 'ask' | 'chat' | 'todo' | 'reminder' | 'dev' | 'ticket' | 'find';
+type SlashCmd = 'new' | 'coding' | 'find' | 'ticket' | 'todo' | 'remind';
+const SLASH_COMMANDS: { cmd: SlashCmd; icon: string; desc: string }[] = [
+  { cmd: 'new', icon: 'message-square', desc: '新对话（可继续输入内容）' },
+  { cmd: 'coding', icon: 'terminal', desc: '项目名 + 空格 + 问题，用 Claude Code 开工' },
+  { cmd: 'find', icon: 'search', desc: '本地查找笔记文件 / 资料 / 会话 / 工单' },
+  { cmd: 'ticket', icon: 'clipboard-list', desc: '项目名 + 空格 + 标题，快速创建工单' },
+  { cmd: 'todo', icon: 'check-square', desc: '记一条本地待办' },
+  { cmd: 'remind', icon: 'bell-ring', desc: '新建定时提醒（默认每天 09:00）' },
+];
 const askInput = ref<HTMLInputElement | null>(null);
 const askText = ref('');
 const askFocused = ref(false);
@@ -995,6 +1054,18 @@ const askError = ref('');
 const askNotice = ref('');
 const askNoticeError = ref(false);
 const askMode = ref<AskMode>('ask');
+const slashIndex = ref(0);
+const devProjectFirst = ref(false);
+const chatOptionFirst = ref(false);
+const ticketProjectFirst = ref(false);
+const ticketError = ref('');
+const slashItems = computed(() => {
+  if (askMode.value !== 'ask') return [];
+  const m = askText.value.match(/^\/([^\s]*)$/);
+  if (!m) return [];
+  const q = m[1].toLowerCase();
+  return SLASH_COMMANDS.filter((c) => c.cmd.startsWith(q));
+});
 const askKind = ref<'ask' | 'find'>('ask');
 const devMode = computed(() => askMode.value === 'dev');
 const reminderMode = computed(() => askMode.value === 'reminder');
@@ -1016,6 +1087,22 @@ const chatWsOpen = ref(false);
 const chatWsWrap = ref<HTMLElement | null>(null);
 const chatSending = ref(false);
 const chatSelectedWs = computed(() => devLocalWorkspaces.value.find((w: any) => Number(w.id) === Number(chatWorkspaceId.value)) || null);
+/** 新对话：文本开头按「项目名 / 笔记库 + 空格 + 问题」实时识别上下文（仅解析已知选项，未命中时按普通内容处理） */
+const chatOptionParse = computed<{ state: 'empty' | 'pending' | 'matched'; ws?: any; rest?: string; isNotes?: boolean }>(() => {
+  if (!chatMode.value || !chatOptionFirst.value) return { state: 'empty' };
+  const s = askText.value.replace(/^\s+/, '').replace(/^@/, '');
+  if (!s) return { state: 'empty' };
+  const hit = matchLeadingWorkspace(s, devLocalWorkspaces.value);
+  if (hit) return { state: 'matched', ws: hit.ws, rest: hit.rest };
+  const nm = s.match(/^(?:笔记库|知识库|默认)(?:\s+([\s\S]*))?$/);
+  if (nm) return { state: 'matched', isNotes: true, rest: String(nm[1] || '').trim() };
+  return { state: 'pending' };
+});
+watch(chatOptionParse, (p) => {
+  if (!p || p.state !== 'matched') return;
+  const id = p.ws ? Number(p.ws.id) : null;
+  if (chatWorkspaceId.value !== id) chatWorkspaceId.value = id;
+});
 const TICKET_TYPE_FIXED = '需求';
 const TICKET_PROJECTS_FALLBACK = ['金箔雲'];
 const TICKET_PROJECT_KEY = 'today_ticket_project';
@@ -1024,6 +1111,22 @@ const ticketProject = ref(localStorage.getItem(TICKET_PROJECT_KEY) || '');
 const ticketProjOpen = ref(false);
 const ticketProjWrap = ref<HTMLElement | null>(null);
 let ticketProjectsLoaded = false;
+/** 建工单：文本开头按「项目名 + 空格 + 标题」实时识别工单项目 */
+const ticketProjectParse = computed<{ state: 'empty' | 'pending' | 'unknown' | 'matched'; name?: string; value?: string; rest?: string }>(() => {
+  if (!ticketMode.value || !ticketProjectFirst.value) return { state: 'empty' };
+  const s = askText.value.replace(/^\s+/, '');
+  if (!s) return { state: 'empty' };
+  const hit = matchLeadingOption(s, ticketProjects.value);
+  if (hit) return { state: 'matched', value: hit.value, rest: hit.rest };
+  const bare = s.replace(/^@/, '');
+  const sp = bare.search(/\s/);
+  if (sp > 0) return { state: 'unknown', name: bare.slice(0, sp) };
+  return { state: 'pending' };
+});
+watch(ticketProjectParse, (p) => {
+  if (!p || p.state !== 'matched' || !p.value) return;
+  if (ticketProject.value !== p.value) ticketProject.value = p.value;
+});
 watch(ticketProject, (v) => {
   try {
     if (v) localStorage.setItem(TICKET_PROJECT_KEY, v);
@@ -1033,19 +1136,19 @@ watch(ticketProject, (v) => {
 const askModeMeta = computed(() => {
   switch (askMode.value) {
     case 'chat':
-      return { icon: 'message-square', title: '新对话', sub: '选择上下文（笔记库或项目）与模型，输入内容 Enter 发送；发送后进入对话页继续聊' };
+      return { icon: 'message-square', title: '新对话', sub: '输入「项目名 / 笔记库 + 空格 + 问题」实时识别上下文与模型，Enter 发送；发送后进入对话页继续聊' };
     case 'dev':
-      return { icon: 'terminal', title: 'coding', sub: '和飞书「/开发」一样：选好项目（默认最近使用的），输入任务正文，Enter 即用 Claude Code 在项目目录里开工' };
+      return { icon: 'terminal', title: 'coding', sub: '输入「项目名 + 空格 + 问题」实时匹配项目并由 Claude Code 开工（也支持「@项目名 任务」）；也可在输入框内选好项目后直接输入任务正文' };
     case 'reminder':
       return { icon: 'bell-ring', title: '新建提醒', sub: '输入提醒名称回车直接创建（默认每天 09:00，可在事务页调整时间 / 重复规则）；也支持在速查框输入「提醒：…」' };
     case 'todo':
       return { icon: 'check-square', title: '记待办', sub: '输入标题回车直接记入待办，不用再写前缀；也支持在速查框输入「记待办：…」' };
     case 'ticket':
-      return { icon: 'clipboard-list', title: '快速建工单', sub: '选择项目、输入标题回车直接创建工单（类型默认需求）；也支持在速查框输入「工单：…」' };
+      return { icon: 'clipboard-list', title: '快速建工单', sub: '输入「项目名 + 空格 + 工单标题」实时匹配项目，回车直接创建（类型默认需求）；也可在输入框内选好项目后直接输入标题' };
     case 'find':
       return { icon: 'search', title: '找资料', sub: '仅本地检索笔记文件 / AI 会话 / 轮次定稿 / 工单，不调用 AI；也支持在速查框输入「找：关键词」' };
     default:
-      return { icon: 'sparkles', title: '今天想做点什么？', sub: '一句话速查并给出带来源的 AI 总结；也可输入「记待办：…」「工单：…」「找：…」「提醒：…」「coding：…」直接落到对应动作' };
+      return { icon: 'sparkles', title: '今天想做点什么？', sub: '一句话速查并给出带来源的 AI 总结；也可输入 / 快速切模式（/new、/coding、/find、/ticket、/todo、/remind），或直接输入「记待办：…」「coding：…」等命令前缀' };
   }
 });
 const askModeIcon = computed(() => askModeMeta.value.icon);
@@ -1062,15 +1165,17 @@ const askModeBoxIcon = computed(() => {
 const askPlaceholder = computed(() => {
   switch (askMode.value) {
     case 'chat':
-      return chatSelectedWs.value
-        ? `在项目「${chatSelectedWs.value.name || '项目'}」里查历史 / 理线索（只读，不改代码），Enter 发送…`
-        : '向笔记库提问，或描述想查的内容，Enter 发送…';
-    case 'dev': return '输入要开发的任务正文，例如：修复供应商列表分页越界并补上单测';
+      return chatOptionFirst.value
+        ? '项目名 / 笔记库 + 空格 + 问题，例如：mcp4j 查一下登录报错历史'
+        : (chatSelectedWs.value
+          ? `在项目「${chatSelectedWs.value.name || '项目'}」里查历史 / 理线索（只读，不改代码），Enter 发送…`
+          : '向笔记库提问，或描述想查的内容，Enter 发送…');
+    case 'dev': return devProjectFirst.value ? '项目名 + 空格 + 问题，例如：mcp4j 修复分页越界' : '输入要开发的任务正文，例如：修复供应商列表分页越界并补上单测';
     case 'reminder': return '输入提醒名称，例如：下午给孟总回电话';
     case 'todo': return '输入待办标题，例如：给孟总回电话';
-    case 'ticket': return '输入工单标题，例如：供应商登录页报错';
+    case 'ticket': return ticketProjectFirst.value ? '项目名 + 空格 + 工单标题，例如：金箔雲 供应商登录报错' : '输入工单标题，例如：供应商登录页报错';
     case 'find': return '输入关键词，查找笔记文件 / AI 会话 / 工单，例如：报销流程';
-    default: return '例如：昨天做了什么 / 供应商登录报错怎么修的 / 记待办：给孟总回电话 / 工单：供应商登录报错 / 找：报销流程 / 提醒：下午回电话 / coding：修复分页越界';
+    default: return '例如：昨天做了什么 / 输入 / 快速切模式（/coding 项目名 问题、/todo、/remind）';
   }
 });
 const askGoLabel = computed(() => {
@@ -1115,6 +1220,49 @@ const devPermWrap = ref<HTMLElement | null>(null);
 const devPermInfo = computed(() => CLAUDE_PERMISSION_MODES.find((m) => m.value === devPermMode.value));
 const devLocalWorkspaces = computed(() => devWorkspaces.value.filter((w: any) => !!localDirOf(w)));
 const devSelected = computed(() => devLocalWorkspaces.value.find((w: any) => Number(w.id) === devWorkspaceId.value) || null);
+/** `/coding` 流程：正文按「项目名 + 空格 + 问题」解析，实时匹配工作区（名称 / 别名，支持带空格项目名的最长匹配） */
+const devProjectParse = computed<{ state: 'empty' | 'pending' | 'unknown' | 'matched'; name?: string; ws?: any; prompt?: string }>(() => {
+  if (!devMode.value || !devProjectFirst.value) return { state: 'empty' };
+  const s = askText.value.replace(/^\s+/, '');
+  if (!s) return { state: 'empty' };
+  const lower = s.toLowerCase();
+  let best: { ws: any; len: number } | null = null;
+  for (const w of devLocalWorkspaces.value) {
+    const names = [w?.name, ...(Array.isArray(w?.aliases) ? w.aliases : [])]
+      .map((x: any) => String(x || '').trim()).filter(Boolean);
+    for (const nm of names) {
+      const n = nm.toLowerCase();
+      if (lower === n) {
+        if (!best || n.length > best.len) best = { ws: w, len: n.length };
+      } else if (lower.startsWith(n) && s.length > n.length && /\s/.test(s.charAt(n.length))) {
+        if (!best || n.length > best.len) best = { ws: w, len: n.length };
+      }
+    }
+  }
+  if (best) return { state: 'matched', ws: best.ws, prompt: s.slice(best.len).trim() };
+  const sp = s.search(/\s/);
+  if (sp > 0) return { state: 'unknown', name: s.slice(0, sp) };
+  return { state: 'pending' };
+});
+watch(devProjectParse, (p) => {
+  if (!p || p.state !== 'matched' || !p.ws) return;
+  const id = Number(p.ws.id);
+  if (devWorkspaceId.value !== id) {
+    devWorkspaceId.value = id;
+    try { localStorage.setItem(DEV_PROJECT_KEY, String(id)); } catch { /* ignore */ }
+  }
+});
+watch(() => slashItems.value.map((c) => c.cmd).join(','), () => { slashIndex.value = 0; });
+// 速查模式下的 `/` 指令：输入 `/coding `（指令 + 空格）即自动切到对应模式，剩余内容带入正文
+watch(askText, (raw) => {
+  if (devError.value) devError.value = '';
+  if (ticketError.value) ticketError.value = '';
+  if (askMode.value !== 'ask') { slashIndex.value = 0; return; }
+  const m = raw.match(/^\/(\S+)\s+([\s\S]*)$/);
+  if (!m) return;
+  const hit = SLASH_COMMANDS.find((c) => c.cmd === m[1].toLowerCase());
+  if (hit) applySlashCommand(hit.cmd, m[2]);
+});
 
 function localDirOf(w: any): string {
   const arr = Array.isArray(w?.localDirs) ? w.localDirs : [];
@@ -1152,6 +1300,46 @@ function focusAskInput() {
     el.focus();
     try { const len = askText.value.length; el.setSelectionRange(len, len); } catch { /* ignore */ }
   });
+}
+
+/** 文本开头匹配工作区名称 / 别名（支持 `@项目名` 与「项目名 + 空格 + 内容」，项目名带空格时最长匹配） */
+function matchLeadingWorkspace(raw: string, list: any[]): { ws: any; rest: string } | null {
+  const trimmed = String(raw || '').replace(/^\s+/, '');
+  const s = trimmed.startsWith('@') ? trimmed.slice(1) : trimmed;
+  if (!s) return null;
+  const lower = s.toLowerCase();
+  let best: { ws: any; len: number } | null = null;
+  for (const w of (list || [])) {
+    const names = [w?.name, ...(Array.isArray(w?.aliases) ? w.aliases : [])]
+      .map((x: any) => String(x || '').trim()).filter(Boolean);
+    for (const nm of names) {
+      const n = nm.toLowerCase();
+      if (lower === n) {
+        if (!best || n.length > best.len) best = { ws: w, len: n.length };
+      } else if (lower.startsWith(n) && s.length > n.length && /\s/.test(s.charAt(n.length))) {
+        if (!best || n.length > best.len) best = { ws: w, len: n.length };
+      }
+    }
+  }
+  if (!best) return null;
+  return { ws: best.ws, rest: s.slice(best.len).replace(/^\s+/, '').trim() };
+}
+
+/** 文本开头匹配枚举选项（如工单项目）：支持「选项 + 空格 + 其余内容」 */
+function matchLeadingOption(raw: string, options: string[]): { value: string; rest: string } | null {
+  const trimmed = String(raw || '').replace(/^\s+/, '');
+  const s = trimmed.startsWith('@') ? trimmed.slice(1) : trimmed;
+  if (!s) return null;
+  const lower = s.toLowerCase();
+  const sorted = [...(options || [])].map((x) => String(x || '').trim()).filter(Boolean).sort((a, b) => b.length - a.length);
+  for (const opt of sorted) {
+    const n = opt.toLowerCase();
+    if (lower === n) return { value: opt, rest: '' };
+    if (lower.startsWith(n) && s.length > n.length && /\s/.test(s.charAt(n.length))) {
+      return { value: opt, rest: s.slice(opt.length).replace(/^\s+/, '').trim() };
+    }
+  }
+  return null;
 }
 
 /** 解析「coding / 直接开发 / 开发：」命令前缀；返回 null = 不是该命令，'' = 只有命令词 */
@@ -1207,19 +1395,24 @@ function resetAskFeedback() {
   askNotice.value = '';
   askNoticeError.value = false;
   devError.value = '';
+  ticketError.value = '';
   askError.value = '';
   devProjOpen.value = false;
   devPermOpen.value = false;
   ticketProjOpen.value = false;
   chatWsOpen.value = false;
+  chatOptionFirst.value = false;
+  ticketProjectFirst.value = false;
 }
 
-function enterChatMode(prefill = '') {
+function enterChatMode(prefill = '', optionFirst = true) {
   if (chatSending.value) return;
   resetAskFeedback();
   askAsked.value = false;
   askMode.value = 'chat';
+  chatOptionFirst.value = optionFirst;
   askText.value = prefill.trim();
+  // 实时解析「项目名 / 笔记库 + 空格 + 问题」依赖项目工作区列表
   void loadDevWorkspaces();
   void ensureModels().then(() => {
     if (chatModel.value) return;
@@ -1239,16 +1432,28 @@ function exitChatMode() {
   askMode.value = 'ask';
   chatWsOpen.value = false;
   chatSending.value = false;
+  chatOptionFirst.value = false;
   askText.value = '';
   askNotice.value = '';
 }
 
-function enterDevMode(prefill = '') {
+function enterDevMode(prefill = '', projectFirst = false) {
   resetAskFeedback();
   askAsked.value = false;
   askMode.value = 'dev';
+  devProjectFirst.value = projectFirst;
   askText.value = prefill.trim();
-  void loadDevWorkspaces();
+  void loadDevWorkspaces().then(() => {
+    // 主动切到 coding（非 `/coding` 实时流程）时，识别文本开头的项目名并选中、剥离项目名前缀
+    if (askMode.value !== 'dev' || devProjectFirst.value) return;
+    const hit = matchLeadingWorkspace(askText.value, devLocalWorkspaces.value);
+    if (hit) {
+      devWorkspaceId.value = Number(hit.ws.id);
+      try { localStorage.setItem(DEV_PROJECT_KEY, String(hit.ws.id)); } catch { /* ignore */ }
+      askText.value = hit.rest;
+    }
+    focusAskInput();
+  });
   focusAskInput();
 }
 
@@ -1257,9 +1462,62 @@ function exitDevMode() {
   askMode.value = 'ask';
   devProjOpen.value = false;
   devPermOpen.value = false;
+  devProjectFirst.value = false;
   devError.value = '';
   askText.value = '';
   askNotice.value = '';
+  slashIndex.value = 0;
+}
+
+/** 应用 `/` 指令：切换到对应模式并把指令后的正文带入（coding 进入「项目名 + 空格 + 问题」流程） */
+function applySlashCommand(cmd: SlashCmd, body = '') {
+  const text = String(body || '').replace(/^\s+/, '');
+  slashIndex.value = 0;
+  if (cmd === 'coding') {
+    enterDevMode(text, true);
+    focusAskInput();
+    return;
+  }
+  if (cmd === 'new') { enterChatMode(text, true); return; }
+  resetAskFeedback();
+  const map: Record<'find' | 'ticket' | 'todo' | 'remind', AskMode> = { find: 'find', ticket: 'ticket', todo: 'todo', remind: 'reminder' };
+  askMode.value = map[cmd];
+  askText.value = text;
+  if (cmd === 'ticket') { ticketProjectFirst.value = true; void ensureTicketProjects(); }
+  focusAskInput();
+}
+
+/** 清空输入框只清空文本，不改变当前模式；要退出模式请再点一次当前模式页签或按 Esc */
+function clearAskText() {
+  askText.value = '';
+  askNotice.value = '';
+  askNoticeError.value = false;
+  focusAskInput();
+}
+
+/** 用户手动编辑：删除文本不再自动切换模式 */
+function onAskUserInput() {
+  if (askNotice.value) {
+    askNotice.value = '';
+    askNoticeError.value = false;
+  }
+}
+
+function onAskKeydown(e: KeyboardEvent) {
+  if (e.isComposing) return;
+  if (slashItems.value.length) {
+    if (e.key === 'ArrowDown') { e.preventDefault(); slashIndex.value = (slashIndex.value + 1) % slashItems.value.length; return; }
+    if (e.key === 'ArrowUp') { e.preventDefault(); slashIndex.value = (slashIndex.value - 1 + slashItems.value.length) % slashItems.value.length; return; }
+    if (e.key === 'Tab' || e.key === 'Enter') {
+      e.preventDefault();
+      const c = slashItems.value[slashIndex.value];
+      if (c) applySlashCommand(c.cmd);
+      return;
+    }
+    if (e.key === 'Escape') { e.preventDefault(); askText.value = ''; slashIndex.value = 0; return; }
+  }
+  if (e.key === 'Enter') { e.preventDefault(); void submitAsk(); return; }
+  if (e.key === 'Escape') onAskEsc();
 }
 function onAskEsc() {
   if (devMode.value) { exitDevMode(); return; }
@@ -1294,18 +1552,22 @@ function switchMode(mode: AskMode) {
     return;
   }
   const prefill = cmdMap[mode] !== null ? String(cmdMap[mode]) : (anyCmd ? '' : raw);
-  if (mode === 'chat') { enterChatMode(prefill); return; }
-  if (mode === 'dev') { enterDevMode(prefill); return; }
+  if (mode === 'chat') { enterChatMode(prefill, true); return; }
+  // 主动切到 coding：进入与 `/coding` 相同的「项目名 + 空格 + 问题」实时识别流程
+  if (mode === 'dev') { enterDevMode(prefill, true); return; }
   resetAskFeedback();
   askMode.value = mode;
   askText.value = prefill;
-  if (mode === 'ticket') void ensureTicketProjects();
+  // 主动切到建工单：进入与 `/ticket` 相同的「项目名 + 空格 + 标题」实时识别流程
+  if (mode === 'ticket') { ticketProjectFirst.value = true; void ensureTicketProjects(); }
   focusAskInput();
 }
 
 function pickDevProject(w: any) {
   devWorkspaceId.value = Number(w.id);
   devProjOpen.value = false;
+  devProjectFirst.value = false;
+  devError.value = '';
   try { localStorage.setItem(DEV_PROJECT_KEY, String(w.id)); } catch { /* ignore */ }
   focusAskInput();
 }
@@ -1319,13 +1581,26 @@ function pickDevPerm(mode: ClaudePermissionMode) {
 
 function pickTicketProject(p: string) {
   ticketProject.value = p;
+  ticketProjectFirst.value = false;
+  ticketError.value = '';
   ticketProjOpen.value = false;
   focusAskInput();
 }
 
-/** 模式页签：切到对应模式；点当前模式仅聚焦输入框 */
+/** 模式页签：切到对应模式；再次点击当前非速查模式则清空模式回到「速查」 */
 function selectMode(mode: AskMode) {
-  if (askMode.value === mode) { focusAskInput(); return; }
+  if (askMode.value === mode) {
+    if (mode === 'ask') { focusAskInput(); return; }
+    if (chatSending.value || devStarting.value) return;
+    resetAskFeedback();
+    askMode.value = 'ask';
+    devProjectFirst.value = false;
+    chatOptionFirst.value = false;
+    ticketProjectFirst.value = false;
+    slashIndex.value = 0;
+    focusAskInput();
+    return;
+  }
   switchMode(mode);
 }
 
@@ -1337,6 +1612,7 @@ function startDevCommand() {
 
 function pickChatWorkspace(w: any | null) {
   chatWorkspaceId.value = w ? Number(w.id) : null;
+  chatOptionFirst.value = false;
   chatWsOpen.value = false;
   focusAskInput();
 }
@@ -1349,9 +1625,31 @@ function startChatCommand() {
 
 /** 启动开发：固定 Claude Code + 所选权限模式托管执行，启动后进入项目页右侧的开发对话（/project?run=<会话 id>） */
 async function startDevInline() {
-  const prompt = askText.value.trim();
   if (devStarting.value) return;
-  if (!devWorkspaceId.value || !devSelected.value) {
+  let prompt = askText.value.trim();
+  let targetWs = devSelected.value;
+  if (devProjectFirst.value) {
+    const p = devProjectParse.value;
+    if (p.state === 'unknown') {
+      devError.value = `未找到项目「${p.name}」，请检查项目名，或从输入框内选择项目`;
+      focusAskInput();
+      return;
+    }
+    if (p.state === 'empty' || p.state === 'pending') {
+      devError.value = '请输入「项目名 + 空格 + 问题」，例如：mcp4j 修复分页越界';
+      focusAskInput();
+      return;
+    }
+    if (!p.prompt) {
+      devError.value = '请在项目名后输入任务内容';
+      focusAskInput();
+      return;
+    }
+    targetWs = p.ws;
+    devWorkspaceId.value = Number(p.ws.id);
+    prompt = p.prompt;
+  }
+  if (!devWorkspaceId.value || !targetWs) {
     devError.value = '请先选择项目（还没有本机可用的代码项目就到项目页登记）';
     return;
   }
@@ -1374,9 +1672,10 @@ async function startDevInline() {
     if (res?.ok && res.sessionId) {
       // 先按执行中登记，随后 session.updated 会校正真实状态（与项目页/派发任务同一套）
       agentRuns.openSession(res.sessionId, res.session ? { ...res.session, status: 'running' } : undefined);
-      const name = String(devSelected.value.name || '项目');
+      const name = String(targetWs?.name || '项目');
       askMode.value = 'ask';
       devProjOpen.value = false;
+      devProjectFirst.value = false;
       askText.value = '';
       showNotice(`已启动 Claude Code：${name}`);
     } else {
@@ -1505,13 +1804,43 @@ async function quickAddReminder(title: string) {
 }
 
 async function quickAddTicket(raw: string) {
-  const parsed = parseTicketInput(raw);
+  await ensureTicketProjects();
+  let titleRaw = raw;
+  if (ticketMode.value && ticketProjectFirst.value) {
+    const p = ticketProjectParse.value;
+    if (p.state === 'unknown') {
+      ticketError.value = `未找到项目「${p.name}」，请检查项目名，或从输入框内选择项目`;
+      focusAskInput();
+      return;
+    }
+    if (p.state === 'empty' || p.state === 'pending') {
+      ticketError.value = '请输入「项目名 + 空格 + 工单标题」，例如：金箔雲 供应商登录报错';
+      focusAskInput();
+      return;
+    }
+    if (!p.rest) {
+      ticketError.value = '请在项目名后输入工单标题';
+      focusAskInput();
+      return;
+    }
+    if (p.value) ticketProject.value = p.value;
+    titleRaw = p.rest;
+  } else if (!ticketMode.value) {
+    // 速查框直接「工单：项目 标题」也支持项目前缀识别
+    const hit = matchLeadingOption(raw, ticketProjects.value);
+    if (hit) {
+      ticketProject.value = hit.value;
+      titleRaw = hit.rest;
+    }
+  }
+  const parsed = parseTicketInput(titleRaw);
   if (!parsed.title) {
     askError.value = '请输入工单标题';
+    ticketError.value = '请输入工单标题';
     showNotice('请输入工单标题', true);
     return;
   }
-  await ensureTicketProjects();
+  ticketError.value = '';
   const type = TICKET_TYPE_FIXED;
   const project = ticketProject.value || '';
   askLoading.value = true;
@@ -1627,8 +1956,24 @@ async function runFindQuery(text: string) {
 }
 
 async function submitChatInline() {
-  const text = askText.value.trim();
-  if (!text || chatSending.value) return;
+  let text = askText.value.trim();
+  if (chatMode.value && chatOptionFirst.value) {
+    const p = chatOptionParse.value;
+    if (p.state === 'matched' && p.ws) {
+      chatWorkspaceId.value = Number(p.ws.id);
+      text = String(p.rest || '').trim();
+    } else if (p.state === 'matched' && p.isNotes) {
+      chatWorkspaceId.value = null;
+      text = String(p.rest || '').trim();
+    }
+  }
+  if (chatSending.value) return;
+  if (!text) {
+    askError.value = '请输入对话内容';
+    showNotice('请输入对话内容', true);
+    focusAskInput();
+    return;
+  }
   chatSending.value = true;
   askError.value = '';
   try {
@@ -1708,7 +2053,7 @@ async function submitAsk() {
   // 速查框里的轻量命令：coding：xxx / 开发：xxx → 进入 coding 模式（项目下拉 + 预填正文）
   const devCmd = matchDevCommand(text);
   if (devCmd !== null) {
-    enterDevMode(devCmd);
+    enterDevMode(devCmd, false);
     return;
   }
   // 轻量命令：工单：标题（可前置类型：工单：问题 标题）
@@ -1991,6 +2336,24 @@ onUnmounted(() => {
 .ha-mode:hover { background: var(--hover); color: var(--text-secondary); }
 .ha-mode.active { background: rgba(var(--primary-rgb), 0.07); color: var(--text-secondary); font-weight: 500; }
 .ha-mode.active svg { color: var(--primary); opacity: 0.8; }
+.ha-input-wrap { position: relative; }
+.slash-menu {
+  position: absolute; left: 0; right: 0; top: calc(100% + 6px); z-index: 45;
+  padding: 5px; display: flex; flex-direction: column; gap: 2px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 11px;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
+}
+.slash-item {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+  padding: 7px 9px; border: none; border-radius: 8px;
+  background: transparent; color: var(--text-secondary); font: inherit; font-size: 12px;
+  text-align: left; cursor: pointer; transition: background 0.12s;
+}
+.slash-item.on, .slash-item:hover { background: var(--primary-soft); color: var(--text-primary); }
+.slash-item > svg { color: var(--text-muted); flex-shrink: 0; }
+.slash-item.on > svg { color: var(--primary); }
+.slash-cmd { font-family: var(--font-mono); font-size: 11.5px; font-weight: 600; color: var(--text-primary); flex-shrink: 0; }
+.slash-desc { min-width: 0; font-size: 11px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ha-box {
   display: flex; align-items: center; gap: 9px;
   padding: 7px 8px 7px 13px;
@@ -2475,6 +2838,7 @@ onUnmounted(() => {
 }
 .dev-mode-hint code { font-family: var(--font-mono); font-size: 11px; background: var(--hover); color: var(--text-secondary); padding: 1px 5px; border-radius: 4px; }
 .dev-hint-err { display: inline-flex; align-items: center; gap: 5px; color: var(--danger); }
+.dev-hint-warn { display: inline-flex; align-items: center; gap: 5px; color: var(--warning); }
 .dev-hint-danger { color: var(--text-secondary); font-weight: 600; }
 
 /* ========== 响应式 ========== */
