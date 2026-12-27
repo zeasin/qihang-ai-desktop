@@ -531,7 +531,8 @@ onMounted(async () => {
 .todo-main { flex: 1; min-width: 0; }
 .todo-title {
   font-size: 13px; line-height: 1.45; color: var(--text-primary);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  white-space: normal; overflow: visible; text-overflow: clip;
+  word-break: break-word; overflow-wrap: anywhere;
 }
 .todo-row.clickable:hover .todo-title { color: var(--primary-dark, var(--primary)); }
 .todo-meta { display: flex; align-items: center; gap: 6px; margin-top: 4px; flex-wrap: wrap; }
