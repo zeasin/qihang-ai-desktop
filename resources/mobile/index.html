@@ -2281,7 +2281,7 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z"/><path d="M20 2v4"/><path d="M22 4h-4"/></svg>
         </span>
         <div>
-          <h2 id="askTitle" class="ha-title">今天想做点什么？</h2>
+          <h2 id="askTitle" class="ha-title">想做点什么？</h2>
           <p id="askSub" class="ha-sub">速查（AI 汇总）· 新对话 · coding · 找资料 · 建工单 · 记待办 · 新建提醒；也可直接输入「新对话：…」「coding：…」「找：…」「工单：…」「记待办：…」「提醒：…」</p>
         </div>
       </div>
@@ -3639,7 +3639,7 @@
       } catch (e) { /* ignore */ }
       updateTodayModelChip();
       closeModelSheet();
-      toast(todayModel ? '今天页 AI 汇总已切换：' + modelLabel(todayModel) : '今天页 AI 汇总已切回默认模型');
+      toast(todayModel ? '首页 AI 汇总已切换：' + modelLabel(todayModel) : '首页 AI 汇总已切回默认模型');
       return;
     }
     // 问雷达的目标路由：只记本地偏好，随下次提问带上
@@ -4588,7 +4588,7 @@
     find: '输入关键词，找笔记文件 / 资料 / 会话 / 工单'
   };
   var ASK_MODE_META = {
-    ask: { title: '今天想做点什么？', sub: '速查（AI 汇总）· 新对话 · coding · 找资料 · 建工单 · 记待办 · 新建提醒；输入 / 快速切模式（/coding 项目名 问题 / /todo / /remind…）' },
+    ask: { title: '想做点什么？', sub: '速查（AI 汇总）· 新对话 · coding · 找资料 · 建工单 · 记待办 · 新建提醒；输入 / 快速切模式（/coding 项目名 问题 / /todo / /remind…）' },
     chat: { title: '新对话', sub: '输入「项目名 / 笔记库 + 空格 + 问题」实时识别上下文与模型，回车创建新对话并发送；发送后进入聊天页继续聊' },
     todo: { title: '记待办', sub: '输入标题回车直接记入事务里的本地待办，不用再写前缀' },
     reminder: { title: '新建提醒', sub: '输入提醒名称回车直接创建（默认每天 09:00）；需要改时间 / 重复规则可到事项页提醒里调整' },

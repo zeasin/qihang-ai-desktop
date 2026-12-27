@@ -130,7 +130,7 @@
       <!-- 后台任务模型 -->
       <div class="card">
         <h2>🧠 后台任务模型</h2>
-        <div class="text-muted mb-2">昨日简报、会话摘要各有独立的专项模型设置，不选择时跟随 pi 默认模型。定时任务在创建/编辑任务时选择模型（重跑时也可临时换）；MCP 数据分类在点击分类时弹窗选模型；工具箱、问雷达、飞书对话也在各自位置单独设置模型。昨日简报生成失败时，可在今天页的错误提示处临时换模型重试。</div>
+        <div class="text-muted mb-2">昨日简报、会话摘要各有独立的专项模型设置，不选择时跟随 pi 默认模型。定时任务在创建/编辑任务时选择模型（重跑时也可临时换）；MCP 数据分类在点击分类时弹窗选模型；工具箱、问雷达、飞书对话也在各自位置单独设置模型。昨日简报生成失败时，可在首页的错误提示处临时换模型重试。</div>
         <div class="form-row" style="gap:8px;flex-wrap:wrap;align-items:flex-end;">
           <div class="form-group" style="flex:1;min-width:240px;">
             <label style="font-size:12px;">昨日简报模型（简报专属）</label>

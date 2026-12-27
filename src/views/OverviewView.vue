@@ -31,7 +31,7 @@
           <span>提醒</span>
           <span v-if="upcomingReminders.length" class="tt-badge">{{ upcomingReminders.length }}</span>
         </button>
-        <button class="tt-icon" type="button" :disabled="refreshing" :title="refreshing ? '刷新中…' : '刷新今天'" @click="refreshToday">
+        <button class="tt-icon" type="button" :disabled="refreshing" :title="refreshing ? '刷新中…' : '刷新首页'" @click="refreshToday">
           <AppIcon name="refresh-cw" :size="14" :class="{ spin: refreshing }" />
         </button>
         <button class="tt-icon" type="button" :title="isDark ? '切换到浅色模式' : '切换到暗色模式'" @click="toggleTheme">
@@ -452,7 +452,7 @@
         <div class="fc-head">
           <div class="fc-title-wrap">
             <span class="fc-mark"><AppIcon name="zap" :size="14" /></span>
-            <h2 class="fc-title">今天重点</h2>
+            <h2 class="fc-title">今日重点</h2>
             <span v-if="focusItems.length" class="count-pill accent">{{ focusItems.length }}</span>
           </div>
           <span class="fc-sub">按优先级排好，从哪里开始一眼看到</span>
@@ -472,7 +472,7 @@
         </div>
         <div v-else class="fc-empty">
           <AppIcon name="circle-check" :size="16" />
-          <span>今天没有紧要事项，可以从下面回顾昨天，或开个新对话。</span>
+          <span>暂无紧要事项，可以从下面回顾昨天，或开个新对话。</span>
         </div>
       </section>
 
@@ -974,7 +974,7 @@ const focusItems = computed<any[]>(() => {
       key: 'reminder:' + r.id,
       level: 'warn',
       icon: 'bell-ring',
-      title: `今天提醒：${r.name}`,
+      title: `今日提醒：${r.name}`,
       sub: r.when,
       actionLabel: '查看事务',
       onRun: goItems,
@@ -1027,7 +1027,7 @@ const focusSummary = computed(() => {
   const urgent = openTickets.value.filter((t) => t.promiseUrgent).length;
   if (urgent) parts.push(`${urgent} 个工单临期`);
   if (todoStats.value.total) parts.push(`${todoStats.value.total} 项待办`);
-  return parts.length ? parts.join(' · ') : '今天暂时没有紧要事项';
+  return parts.length ? parts.join(' · ') : '暂无紧要事项';
 });
 
 // ========== 统一输入：速查 / 新对话 / 记待办 / 建工单 / coding / 找资料 ==========
@@ -1148,7 +1148,7 @@ const askModeMeta = computed(() => {
     case 'find':
       return { icon: 'search', title: '找资料', sub: '仅本地检索笔记文件 / AI 会话 / 轮次定稿 / 工单，不调用 AI；也支持在速查框输入「找：关键词」' };
     default:
-      return { icon: 'sparkles', title: '今天想做点什么？', sub: '一句话速查并给出带来源的 AI 总结；也可输入 / 快速切模式（/new、/coding、/find、/ticket、/todo、/remind），或直接输入「记待办：…」「coding：…」等命令前缀' };
+      return { icon: 'sparkles', title: '想做点什么？', sub: '一句话速查并给出带来源的 AI 总结；也可输入 / 快速切模式（/new、/coding、/find、/ticket、/todo、/remind），或直接输入「记待办：…」「coding：…」等命令前缀' };
   }
 });
 const askModeIcon = computed(() => askModeMeta.value.icon);
