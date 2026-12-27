@@ -1,7 +1,7 @@
 <!--
-  KnowledgeView —— 知识库容器页
-  左侧一级菜单「知识库」的落地页：顶部 tab 导航 + 子视图（概览/统一检索/笔记/AI 会话/记忆）。
-  概览承载完整雷达仪表盘（含审批通知栈，唯一入口）；其余子页复用现有视图组件。
+  KnowledgeView —— 历史资料容器页（路由 /knowledge）
+  顶部 tab 导航 + 子视图（雷达/统一检索/笔记/AI 会话/记忆）。
+  雷达承载完整仪表盘（含审批通知栈，唯一入口）；其余子页复用现有视图组件。
   AI 会话以会话摘要为主、原始对话为辅；记忆页承载长期记忆与蒸馏档案。
   原「问雷达」已并入侧栏「速查」页（/query），旧入口重定向到 /query。
   旧入口 /notes、/radar、/radar/all、/radar/ask 已重定向。
@@ -35,14 +35,14 @@ import AppIcon from '@/components/AppIcon.vue';
 const route = useRoute();
 
 const tabs = [
-  { path: '/knowledge/overview', label: '概览', icon: 'radar' },
+  { path: '/knowledge/overview', label: '雷达', icon: 'radar' },
   { path: '/knowledge/search', label: '检索', icon: 'search' },
   { path: '/knowledge/notes', label: '笔记', icon: 'library' },
   { path: '/knowledge/sessions', label: 'AI 会话', icon: 'message-square' },
   { path: '/knowledge/memory', label: '记忆', icon: 'archive' },
 ];
 
-// 会话详情页不在 tab 上，但语义属于知识库，保持「AI 会话」tab 高亮
+// 会话详情页不在 tab 上，但语义属于资料容器，保持「AI 会话」tab 高亮
 const isActive = (path: string) => {
   if (path === '/knowledge/sessions' &&
       (route.path.startsWith('/radar/session/') || route.path.startsWith('/radar/summary/'))) return true;

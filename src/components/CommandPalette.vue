@@ -204,7 +204,7 @@ const NAV: Entry[] = [
   { key: 'nav:items', kind: 'nav', label: '工单与审批', sub: '工单 · 审批', icon: 'list-checks', path: '/items' },
   { key: 'nav:todos', kind: 'nav', label: '待办清单', sub: '笔记库待办 / 循环待办（Markdown 复选框）', icon: 'check-square', path: '/todos' },
   { key: 'nav:project', kind: 'nav', label: 'Coding 工作区', sub: '本地代码目录 · 直接开发', icon: 'folder', path: '/project' },
-  { key: 'nav:kb', kind: 'nav', label: '知识库概览', sub: 'AI 会话雷达与用量', icon: 'library', path: '/knowledge/overview' },
+  { key: 'nav:kb', kind: 'nav', label: '雷达', sub: '本机 AI 工具动态与用量', icon: 'radar', path: '/knowledge/overview' },
   { key: 'nav:notes', kind: 'nav', label: '笔记库', sub: '浏览与编辑全部笔记', icon: 'book-open', path: '/knowledge/notes' },
   { key: 'nav:sessions', kind: 'nav', label: 'AI 会话档案', sub: '全部智能体会话', icon: 'message-square', path: '/knowledge/sessions' },
   { key: 'nav:memory', kind: 'nav', label: '项目记忆', sub: '项目档案与记忆蒸馏', icon: 'brain', path: '/knowledge/memory' },

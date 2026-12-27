@@ -239,7 +239,7 @@ function askBrowse(question: string, intent: QueryIntent, scope: QueryScope, mod
       answer: [
         `${where}${when ? when + '范围内' : '全部时间里'}没有找到会话记录。可以试试：`,
         '- 把时间范围放宽（筛选条上的时间下拉）',
-        '- 换个项目名，或先到「知识库 → 概览」点「立即扫描」确保最新会话已入库',
+        '- 换个项目名，或先到「雷达」页点「立即扫描」确保最新会话已入库',
       ].join('\n'),
       refs: [], hits: 0, intent,
     };

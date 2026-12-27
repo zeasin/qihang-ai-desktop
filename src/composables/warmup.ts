@@ -13,7 +13,7 @@ export function startBackgroundWarmup(API: any): void {
     tasks.push([key, fn]);
   };
 
-  // 知识库概览（雷达）
+  // 雷达页
   add('radar.status', () => API.radar.status());
   add('radar.dashboard', () => API.radar.dashboard());
   add('radar.resume', () => API.radar.resume());

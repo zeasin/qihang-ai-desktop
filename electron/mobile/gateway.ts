@@ -416,7 +416,7 @@ function toReminder(r: any) {
 }
 
 const STAT_TOOL_ORDER = ['claude-code', 'codex', 'opencode', 'pi', 'dsh', 'trae', 'qoder', 'zcode'];
-/** 知识库统计（对齐桌面「知识库 → 概览」）：雷达状态 / 工具卡片 / 近14天活跃 / 断点续接 / 最近会话 / 笔记库统计 */
+/** 雷达（对齐桌面「雷达」页）：雷达状态 / 工具卡片 / 近14天活跃 / 断点续接 / 最近会话 / 笔记库统计 */
 function buildKnowledgeStats() {
   let status: any = { enabled: false, running: false, stats: null, collectors: [], allTools: [] };
   try { status = agentRadar.status(); } catch { /* ignore */ }
@@ -1486,7 +1486,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
     return sendJson(res, 200, { ok: true });
   }
 
-  // ---------- 知识库统计（对齐桌面「知识库 → 概览」：雷达仪表盘 + 近14天活跃 + 断点续接 + 笔记库用量） ----------
+  // ---------- 雷达（对齐桌面「雷达」页：雷达仪表盘 + 近14天活跃 + 断点续接 + 笔记库用量） ----------
   if (req.method === 'GET' && pathname === '/api/knowledge/stats') {
     try {
       return sendJson(res, 200, buildKnowledgeStats());

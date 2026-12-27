@@ -5,7 +5,7 @@
     2. 统一输入：一句话查历史 / 找笔记会话工作区 / 问问题（内联 AI 回答 + 来源），或「记待办：…」
     3. 今天重点：审批 / 运行中的智能体 / 临期工单 / 今日提醒 / 紧急待办，按优先级排好并给出下一步动作
     4. 昨天回顾（AI 昨日简报 + 昨天会话/笔记更新）与 待你处理（本地待办 + 笔记待办 + 工单）
-    5. 需要时再打开：笔记库 / 知识库 / AI 会话 / Coding 工作区 / 完整速查（历史类页面不再占主导航）
+    5. 需要时再打开：笔记库 / 雷达 / AI 会话 / Coding 工作区 / 完整速查（历史类页面不再占主导航）
 -->
 <template>
   <div class="page today-view" :class="{ 'is-idle': homeIdle }">
@@ -470,7 +470,7 @@
         <button class="tm-link" type="button" @click="goItems"><AppIcon name="clipboard-list" :size="13" />工单与审批</button>
         <button class="tm-link" type="button" @click="goTodos"><AppIcon name="list-checks" :size="13" />待办清单</button>
         <button class="tm-link" type="button" @click="openNotes"><AppIcon name="book-open" :size="13" />笔记库</button>
-        <button class="tm-link" type="button" @click="goKnowledge"><AppIcon name="library" :size="13" />知识库概览</button>
+        <button class="tm-link" type="button" @click="goKnowledge"><AppIcon name="radar" :size="13" />雷达</button>
         <button class="tm-link" type="button" @click="goSessions"><AppIcon name="message-square" :size="13" />AI 会话档案</button>
         <button class="tm-link" type="button" @click="goMemory"><AppIcon name="brain" :size="13" />项目记忆</button>
         <button class="tm-link" type="button" @click="goProjects"><AppIcon name="folder" :size="13" />Coding 工作区</button>

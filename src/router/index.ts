@@ -62,7 +62,7 @@ const routes = [
     children: [
       { path: '', redirect: '/knowledge/overview' },
       {
-        // 知识库概览：完整雷达仪表盘（工具卡片/断点续接/最近活跃会话/用量统计/审批通知栈）
+        // 雷达：完整仪表盘（工具卡片/断点续接/最近活跃会话/用量统计/审批通知栈）
         path: 'overview',
         name: 'KnowledgeOverview',
         component: () => import('@/views/AgentRadarView.vue')
@@ -158,7 +158,7 @@ const routes = [
     component: () => import('@/views/OverviewView.vue')
   },
   {
-    // 雷达仪表盘已整体搬进知识库概览页，旧入口重定向
+    // 雷达仪表盘已整体搬进雷达页，旧入口重定向
     path: '/radar',
     redirect: '/knowledge/overview'
   },

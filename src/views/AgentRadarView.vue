@@ -1,5 +1,5 @@
 <!--
-  AgentRadarView —— 知识库「概览」页（对齐 AgentHub 监控台布局）
+  AgentRadarView —— 雷达页（对齐 AgentHub 监控台布局）
   ① 近 14 天活跃 ② 工具卡片状态 ③ 断点续接 ④ 最近活跃会话（点击进入会话详情页）
   数据来自主进程 radar IPC（本地 SQLite，只读连接），不出机器。
 -->
@@ -8,7 +8,7 @@
     <!-- 头部 -->
     <div class="content-header">
       <div>
-        <h1>概览</h1>
+        <h1>雷达</h1>
         <div class="text-muted header-sub">
           本机 AI 工具动态与用量 · 会话对话自动存档在本地，数据不出机器
         </div>

@@ -917,7 +917,7 @@ export class RadarDb {
    */
   latestRoundPerProject(minScore: number, limit = 8): any[] {
     // 用单次扫描 + JS 分组取每个项目最近闭合的一轮，替代原来的相关子查询（逐轮找 MAX + LOWER 比较无索引）。
-    // 实测 667 轮时原 SQL 主进程同步执行约 1.7s，打开知识库概览会明显卡顿；改为下面写法约 8ms。
+    // 实测 667 轮时原 SQL 主进程同步执行约 1.7s，打开雷达页会明显卡顿；改为下面写法约 8ms。
     const rows = this.db.prepare(`
       SELECT s.project_dir, s.tool, s.session_id, s.title, s.value_score,
              r.summary, r.closed_at

@@ -832,7 +832,7 @@
   #radarRefs .radar-ref.click { cursor: pointer; }
   #radarRefs .radar-ref.click:active { background: var(--surface-2); }
 
-  /* 知识库统计（对齐桌面「知识库 → 概览」） */
+  /* 雷达（对齐桌面「雷达」页） */
   .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
   .stat-tile { background: var(--surface); border-radius: 14px; padding: 12px 14px; box-shadow: 0 2px 10px rgba(28, 34, 26, .06); }
   .stat-tile .st-label { font-size: 12px; color: var(--text-secondary); }
@@ -1920,7 +1920,7 @@
   .cp-foot-right { margin-left: auto; }
   .cp-list mark { background: var(--primary-soft); color: var(--primary); border-radius: 3px; padding: 0 1px; }
 
-  /* 知识库子导航（笔记 / 概览 / 速查） */
+  /* 笔记与雷达子导航（笔记 / 雷达 / 速查） */
   .kb-subnav { display: flex; gap: 4px; padding: 6px 12px; background: var(--bg-sidebar); border-bottom: 1px solid var(--border); flex-shrink: 0; }
   .kb-subtab { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 12px; border: 0; border-radius: 7px; background: transparent; color: var(--text-secondary); font-size: 12px; }
   .kb-subtab svg { width: 13px; height: 13px; }
@@ -2353,16 +2353,16 @@
 <div id="notesView" class="screen">
   <div class="topbar">
     <button id="notesBackBtn" class="icon-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
-    <div class="title" id="notesTitle">知识库</div>
+    <div class="title" id="notesTitle">笔记库</div>
     <button class="top-home" type="button" data-go-home title="返回首页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg><span>首页</span></button>
     <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 工作区 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
     <button class="icon-btn" type="button" data-toggle-theme title="切换主题"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></svg></button>
-    <button id="notesStatsBtn" class="icon-btn" type="button" title="知识库概览"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></button>
+    <button id="notesStatsBtn" class="icon-btn" type="button" title="雷达"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></button>
   </div>
   <button id="notesBackBtnFloat" class="float-back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
   <div class="kb-subnav">
     <button id="kbTabNotes" class="kb-subtab active" type="button">笔记</button>
-    <button id="kbTabOverview" class="kb-subtab" type="button">概览</button>
+    <button id="kbTabOverview" class="kb-subtab" type="button">雷达</button>
     <button id="kbTabSearch" class="kb-subtab" type="button">速查</button>
   </div>
   <div class="notes-main">
@@ -2598,11 +2598,11 @@
   </div>
 </div>
 
-<!-- 知识库统计（对齐桌面「知识库 → 概览」：雷达动态 + 近 14 天活跃 + 工具状态 + 断点续接 + 最近会话 + 笔记库用量） -->
+<!-- 雷达（对齐桌面「雷达」页：雷达动态 + 近 14 天活跃 + 工具状态 + 断点续接 + 最近会话 + 笔记库用量） -->
 <div id="kbStatsView" class="screen">
   <div class="topbar">
     <button id="kbStatsBackBtn" class="icon-btn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
-    <div class="title">知识库统计</div>
+    <div class="title">雷达</div>
     <button class="top-home" type="button" data-go-home title="返回首页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg><span>首页</span></button>
     <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 工作区 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
     <button id="kbStatsRefreshBtn" class="icon-btn" type="button" title="刷新"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.5-4.5L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.5 4.5L20 16"/><path d="M20 20v-4h-4"/></svg></button>
@@ -6536,7 +6536,7 @@
     { key: 'items', label: '工单与审批', sub: '工单 · 审批', icon: 'list', run: function () { enterItems('tickets'); } },
     { key: 'todos', label: '待办清单', sub: '笔记库待办 / 循环待办', icon: 'check', run: function () { openTodos('home'); } },
     { key: 'notes', label: '笔记库', sub: '浏览全部笔记', icon: 'library', run: function () { enterNotes(); } },
-    { key: 'kb', label: '知识库概览', sub: 'AI 会话雷达与用量', icon: 'cpu', run: function () { openKbStats('notes'); } },
+    { key: 'kb', label: '雷达', sub: '本机 AI 工具动态与用量', icon: 'cpu', run: function () { openKbStats('notes'); } },
     { key: 'projects', label: 'Coding 工作区', sub: '本地代码目录 · AI 开发', icon: 'folder', run: function () { enterProjects('ws'); } },
     { key: 'dev', label: '远程开发', sub: 'Coding 工作区 · 派 Claude Code 干活', icon: 'rocket', run: function () { enterProjects('dev'); } },
     { key: 'search', label: '完整速查', sub: '完整检索与 AI 问答', icon: 'search', run: function () { openSearchView(''); } },
@@ -9285,7 +9285,7 @@
   document.getElementById('kbStatsBackBtnFloat').addEventListener('click', backKbStats);
   kbStatsRefreshBtn.addEventListener('click', function () { loadKbStats(true); });
 
-  // ---------- 知识库统计（对齐桌面「知识库 → 概览」） ----------
+  // ---------- 雷达（对齐桌面「雷达」页） ----------
   var KB_TOOL_LABELS = {
     zcode: 'ZCode', 'claude-code': 'Claude Code', codex: 'Codex', opencode: 'OpenCode',
     qoder: 'Qoder', trae: 'Trae', dsh: 'DSH', pi: 'Pi', mcode: 'MiniMax Code', autoclaw: 'AutoClaw', stepcode: 'StepCode'
@@ -9357,7 +9357,7 @@
   function renderKbStats(data) {
     kbStatsBody.innerHTML = '';
     if (!data || !data.ok) {
-      kbStatsBody.appendChild(emptyNode('加载知识库统计失败：' + ((data && data.error) || '未知错误') + '\n点右上角刷新重试'));
+      kbStatsBody.appendChild(emptyNode('加载雷达数据失败：' + ((data && data.error) || '未知错误') + '\n点右上角刷新重试'));
       return;
     }
     var status = data.status || {};
@@ -9378,7 +9378,7 @@
       collect = '已采 ' + Number(stats.sessions || 0) + ' 会话 · ' + Number(stats.messages || 0) + ' 条';
       if (status.lastRound && status.lastRound.finishedAt) collect += ' · 上次采集 ' + fmtStatClock(status.lastRound.finishedAt);
     }
-    head.innerHTML = '<div class="stat-tool-head"><span class="stat-tool-name">知识库概览</span>' + statusChip + '</div>'
+    head.innerHTML = '<div class="stat-tool-head"><span class="stat-tool-name">雷达</span>' + statusChip + '</div>'
       + '<div class="stat-tool-sub">本机 AI 工具动态与用量 · 会话对话自动存档在本地，数据不出机器</div>'
       + (collect ? '<div class="stat-tool-last">' + escHtml(collect) + '</div>' : '');
     var searchBtn = document.createElement('button');
