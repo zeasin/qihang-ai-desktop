@@ -24,6 +24,8 @@ import * as pageData from '../services/page-data';
 import { getNoteLibrary } from '../radar/note-layout';
 import * as ticketTracker from '../services/ticket-tracker';
 import * as ticketFlow from '../services/ticket-flow';
+import * as ticketLink from '../services/ticket-link';
+import * as todoFile from '../services/todo-file';
 import * as userStore from '../services/users';
 import * as scheduler from '../services/scheduler';
 import * as workspace from '../services/workspace';
@@ -281,6 +283,7 @@ function authorizedDeviceName(req: http.IncomingMessage): string {
 function toTicket(row: any) {
   if (!row) return null;
   const status = String(row['状态'] || '待处理');
+  const rem = ticketLink.readTicketReminder(row);
   return {
     id: Number(row.id),
     title: String(row['标题'] || '(无标题)'),
@@ -295,6 +298,7 @@ function toTicket(row: any) {
     promiseTime: String(row['承诺时间'] || ''),
     handleTime: String(row['处理时间'] || ''),
     closeTime: String(row['完结时间'] || ''),
+    reminder: { ...rem },
     createdAt: String(row.created_at || ''),
     updatedAt: String(row.updated_at || ''),
     closed: ticketStore.isClosed(status),
@@ -844,35 +848,26 @@ async function handleSendMessage(
   })();
 }
 
-/** 本地待办（类型「待办」的未完结工单）→ 手机端统一形状 */
+/** 2026-12 起待办只来自笔记库 md 复选框：不再有本地待办工单 */
 function localTodoRows(): any[] {
-  try {
-    return ticketStore.list({ type: '待办' })
-      .filter((t: any) => !ticketStore.isClosed(t['状态']))
-      .map((t: any) => ({
-        id: Number(t.id),
-        title: String(t['标题'] || '(无标题)'),
-        description: String(t['内容'] || ''),
-        status: 'pending',
-        due_date: String(t['承诺时间'] || '').slice(0, 10),
-        promiseTime: String(t['承诺时间'] || ''),
-      }));
-  } catch {
-    return [];
-  }
+  return [];
 }
 
-/** 独立待办页聚合：本地待办 + 笔记库提炼的待办 / 循环待办（与桌面 /todos 同口径） */
+function refreshNoteTodoDigest(): void {
+  try { pageData.invalidateDigest(); } catch { /* ignore */ }
+  try { pageData.getDigest(true).then(() => {}).catch(() => {}); } catch { /* ignore */ }
+}
+
+/** 独立待办页聚合：笔记库提炼的待办 / 循环待办（与桌面 /todos 同口径） */
 async function buildTodosPayload(force: boolean): Promise<any> {
   const digest: any = await pageData.getDigest(force);
   const todayTodos = Array.isArray(digest?.todayTodos)
     ? digest.todayTodos
     : (digest?.todos || []).filter((t: any) => !t.done);
   const hiddenTodos = Array.isArray(digest?.hiddenTodos) ? digest.hiddenTodos : [];
-  const localTodos = localTodoRows();
   return {
     ok: true,
-    localTodos,
+    localTodos: [],
     digest: {
       todayTodos,
       hiddenTodos,
@@ -881,9 +876,9 @@ async function buildTodosPayload(force: boolean): Promise<any> {
       generated_at: String(digest?.generated_at || ''),
     },
     counts: {
-      local: localTodos.length,
+      local: 0,
       digest: todayTodos.length,
-      total: localTodos.length + todayTodos.length,
+      total: todayTodos.length,
     },
   };
 }
@@ -947,32 +942,72 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
     return sendJson(res, 200, { ok: true, messages: agentRadar.sessionMessages(tool, sid) });
   }
 
-  // ---------- 待办勾选：本地待办改库，笔记提炼待办回写笔记复选框 ----------
+  // ---------- 待办勾选：回写笔记库 md 复选框 ----------
   if (req.method === 'POST' && pathname === '/api/todos/toggle') {
     const body = await readBody(req);
     const done = !!body?.done;
     try {
-      if (body?.kind === 'digest') {
-        const r = checkDigestTodo(Number(body.projectId), String(body.file || ''), Number(body.line) || 0, String(body.text || ''), done);
-        if (r?.ok) pageData.invalidateDigest();
-        if (!r?.ok) return sendJson(res, 200, { ok: false, error: r?.error || '回写笔记失败' });
-      } else {
-        const id = Number(body?.id);
-        if (!Number.isFinite(id)) return sendJson(res, 400, { ok: false, error: '缺少待办 id' });
-        // 2026-11-21 待办并入工单：勾选 = 待办工单 状态流转（已完成/待处理）
-        ticketStore.update(id, { '状态': done ? '已完成' : '待处理' });
-      }
-      return sendJson(res, 200, { ok: true });
+      const r = checkDigestTodo(
+        Number(body?.projectId ?? body?.project_id),
+        String(body?.file || ''),
+        Number(body?.line) || 0,
+        String(body?.text || ''),
+        done,
+      );
+      if (r?.ok) refreshNoteTodoDigest();
+      if (!r?.ok) return sendJson(res, 200, { ok: false, error: r?.error || '回写笔记失败' });
+      return sendJson(res, 200, { ok: true, line: r.line });
     } catch (e: any) {
       return sendJson(res, 200, { ok: false, error: e?.message || String(e) });
     }
   }
 
-  // ---------- 独立待办页（对齐桌面 /todos）：本地待办 + 笔记库提炼待办 / 循环待办 ----------
+  // ---------- 独立待办页（对齐桌面 /todos）：笔记库提炼待办 / 循环待办 ----------
   if (req.method === 'GET' && pathname === '/api/todos') {
     const force = url.searchParams.get('force') === '1';
     try {
       return sendJson(res, 200, await buildTodosPayload(force));
+    } catch (e: any) {
+      return sendJson(res, 200, { ok: false, error: e?.message || String(e) });
+    }
+  }
+  // 新增 / 编辑 / 删除 / 转为工单（写笔记库待办文件）
+  if (req.method === 'POST' && pathname === '/api/todos/add') {
+    const body = await readBody(req);
+    try {
+      const r = todoFile.appendNoteTodo(body || {});
+      if (r.ok) refreshNoteTodoDigest();
+      return sendJson(res, 200, r);
+    } catch (e: any) {
+      return sendJson(res, 200, { ok: false, error: e?.message || String(e) });
+    }
+  }
+  if (req.method === 'POST' && pathname === '/api/todos/update') {
+    const body = await readBody(req);
+    try {
+      const r = todoFile.updateNoteTodo(body || {});
+      if (r.ok) refreshNoteTodoDigest();
+      return sendJson(res, 200, r);
+    } catch (e: any) {
+      return sendJson(res, 200, { ok: false, error: e?.message || String(e) });
+    }
+  }
+  if (req.method === 'POST' && pathname === '/api/todos/remove') {
+    const body = await readBody(req);
+    try {
+      const r = todoFile.removeNoteTodo(body || {});
+      if (r.ok) refreshNoteTodoDigest();
+      return sendJson(res, 200, r);
+    } catch (e: any) {
+      return sendJson(res, 200, { ok: false, error: e?.message || String(e) });
+    }
+  }
+  if (req.method === 'POST' && pathname === '/api/todos/to-ticket') {
+    const body = await readBody(req);
+    try {
+      const r = todoFile.noteTodoToTicket(body || {});
+      if (r.ok) refreshNoteTodoDigest();
+      return sendJson(res, 200, r);
     } catch (e: any) {
       return sendJson(res, 200, { ok: false, error: e?.message || String(e) });
     }
@@ -1027,11 +1062,10 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
     }
   }
 
-  // ---------- 首页（今天页聚合）：待办 + 笔记提炼 + 审批 / 开发 / 工单 / 提醒 ----------
+  // ---------- 首页（今天页聚合）：笔记待办 + 审批 / 开发 / 工单 / 提醒 ----------
   if (req.method === 'GET' && pathname === '/api/today') {
     const out: any = { ok: true };
-    const localTodos = localTodoRows();
-    out.todos = localTodos.slice(0, 8);
+    out.todos = [];
     let digestPending: any[] = [];
     try {
       const d: any = await pageData.getDigest();
@@ -1050,9 +1084,9 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
     }
     try { out.notesCount = kbIndex.countNotes(); } catch { out.notesCount = 0; }
     out.todoCounts = {
-      local: localTodos.length,
+      local: 0,
       digest: digestPending.length,
-      total: localTodos.length + digestPending.length,
+      total: digestPending.length,
     };
     try { out.recentFiles = await pageData.getRecentFiles(10); } catch { out.recentFiles = []; }
     try {
@@ -1353,16 +1387,25 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
     for (const k of ['标题', '类型', '来源', '项目', '新建人', '处理人', '内容', '备注', '状态', '承诺时间']) {
       if (form[k] !== undefined && form[k] !== null) payload[k] = String(form[k]);
     }
+    // 提醒作为待办/工单属性（存 extra JSON）：布尔/数字保持原生类型，避免前端回读误判
+    for (const k of ['提醒', '飞书通知']) {
+      if (form[k] !== undefined && form[k] !== null) payload[k] = !!form[k];
+    }
+    for (const k of ['提醒星期', '提醒日期号']) {
+      if (form[k] !== undefined && form[k] !== null && form[k] !== '') payload[k] = Number(form[k]);
+    }
+    for (const k of ['提醒周期', '提醒时间', '提醒月日', '提醒日期']) {
+      if (form[k] !== undefined && form[k] !== null) payload[k] = String(form[k]);
+    }
     payload['标题'] = title;
-    if (!payload['类型']) payload['类型'] = meta.typeOptions.find((t: string) => t !== '待办') || meta.typeOptions[0] || '需求';
+    if (!payload['类型'] || payload['类型'] === '待办') {
+      payload['类型'] = meta.typeOptions.find((t: string) => t !== '待办') || meta.typeOptions[0] || '需求';
+    }
     if (!payload['状态']) payload['状态'] = meta.statusOptions[0] || '待处理';
     if (!payload['来源']) payload['来源'] = '手机端';
     if (!payload['新建人']) payload['新建人'] = authorizedDeviceName(req) || '手机端';
     try {
       const id = ticketStore.create(payload);
-      if (payload['类型'] === '待办') {
-        try { require('../services/tools').appendTodoNote(null, title); } catch { /* 待办落笔记失败不影响建单 */ }
-      }
       return sendJson(res, 200, { ok: true, id, ticket: toTicket(ticketStore.get(id)) });
     } catch (e: any) {
       return sendJson(res, 200, { ok: false, error: e?.message || String(e) });
@@ -1378,6 +1421,15 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
     const patch: any = {};
     for (const [k, v] of Object.entries(form)) {
       if (allowed.has(k)) patch[k] = v === null || v === undefined ? '' : String(v);
+    }
+    for (const k of ['提醒', '飞书通知']) {
+      if (form[k] !== undefined && form[k] !== null) patch[k] = !!form[k];
+    }
+    for (const k of ['提醒星期', '提醒日期号']) {
+      if (form[k] !== undefined && form[k] !== null && form[k] !== '') patch[k] = Number(form[k]);
+    }
+    for (const k of ['提醒周期', '提醒时间', '提醒月日', '提醒日期']) {
+      if (form[k] !== undefined && form[k] !== null) patch[k] = String(form[k]);
     }
     if (patch['标题'] !== undefined) {
       patch['标题'] = String(patch['标题']).trim().slice(0, 200);
@@ -1408,62 +1460,29 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
     return sendJson(res, 200, ok ? { ok: true } : { ok: false, error: '添加失败' });
   }
 
-  // ---------- 提醒（对齐桌面「事项 → 提醒」） ----------
+  // ---------- 提醒（兼容旧接口：提醒已并入待办属性，统一翻译成「带提醒的待办」） ----------
   if (req.method === 'GET' && pathname === '/api/reminders') {
-    try { return sendJson(res, 200, { ok: true, reminders: db.reminder.list().map(toReminder) }); }
+    try { return sendJson(res, 200, { ok: true, reminders: ticketLink.listLegacyReminders() }); }
     catch (e: any) { return sendJson(res, 200, { ok: false, error: e?.message || String(e), reminders: [] }); }
   }
   if (req.method === 'POST' && pathname === '/api/reminders/toggle') {
     const body = await readBody(req);
     const id = String(body?.id || '');
-    if (!id || !db.reminder.get(id)) return sendJson(res, 404, { ok: false, error: '提醒不存在' });
-    const enabled = !!body?.enabled;
-    db.reminder.setEnabled(id, enabled);
-    try { scheduler.reload(); } catch { /* 调度器未启动时忽略 */ }
-    return sendJson(res, 200, { ok: true, reminder: toReminder(db.reminder.get(id)) });
+    if (!id || !ticketLink.setLegacyReminderEnabled(id, !!body?.enabled)) return sendJson(res, 404, { ok: false, error: '提醒不存在' });
+    return sendJson(res, 200, { ok: true });
   }
   if (req.method === 'POST' && pathname === '/api/reminders/save') {
     const body = await readBody(req);
-    const data = body?.reminder && typeof body.reminder === 'object' ? body.reminder : {};
-    const name = String(data.name || '').trim().slice(0, 100);
-    if (!name) return sendJson(res, 400, { ok: false, error: '请填写提醒名称' });
-    const typeRaw = String(data.type || 'once');
-    const type = ['once', 'daily', 'weekly', 'monthly', 'quarterly', 'yearly'].includes(typeRaw) ? typeRaw : 'once';
-    const timeRaw = String(data.time || '09:00');
-    const payload: any = {
-      name,
-      message: String(data.message || '').slice(0, 500),
-      type,
-      time: /^\d{2}:\d{2}$/.test(timeRaw) ? timeRaw : '09:00',
-      date: String(data.date || ''),
-      day_of_week: Math.min(7, Math.max(1, Number(data.day_of_week) || 1)),
-      day_of_month: Math.min(31, Math.max(1, Number(data.day_of_month) || 1)),
-      month_day: String(data.month_day || '1-1'),
-      notify_feishu: data.notify_feishu === undefined ? false : !!data.notify_feishu,
-      enabled: data.enabled === undefined ? true : !!data.enabled,
-    };
-    const id = data.id ? String(data.id) : '';
-    try {
-      if (id) {
-        if (!db.reminder.get(id)) return sendJson(res, 404, { ok: false, error: '提醒不存在' });
-        db.reminder.update(id, payload);
-        try { scheduler.reload(); } catch { /* ignore */ }
-        return sendJson(res, 200, { ok: true, reminder: toReminder(db.reminder.get(id)) });
-      }
-      const r = db.reminder.add(payload);
-      const rem = db.reminder.get(r.id);
-      try { if (rem && rem.enabled) scheduler.addReminder(rem); } catch { /* ignore */ }
-      return sendJson(res, 200, { ok: true, reminder: toReminder(rem) });
-    } catch (e: any) {
-      return sendJson(res, 200, { ok: false, error: e?.message || String(e) });
-    }
+    const res2 = ticketLink.saveLegacyReminder(body?.reminder && typeof body.reminder === 'object' ? body.reminder : {});
+    if (!res2.ok) return sendJson(res, 400, { ok: false, error: res2.error || '保存失败' });
+    refreshNoteTodoDigest();
+    return sendJson(res, 200, { ok: true, reminder: res2.reminder });
   }
   if (req.method === 'POST' && pathname === '/api/reminders/remove') {
     const body = await readBody(req);
     const id = String(body?.id || '');
     if (!id) return sendJson(res, 400, { ok: false, error: '缺少提醒 id' });
-    db.reminder.remove(id);
-    try { scheduler.removeReminder(id); } catch { /* ignore */ }
+    ticketLink.removeLegacyReminder(id);
     return sendJson(res, 200, { ok: true });
   }
 

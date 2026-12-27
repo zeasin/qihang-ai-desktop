@@ -2148,10 +2148,105 @@
   body.app-mode #notesView .topbar { display: flex; padding-top: 8px; }
   body.app-mode .float-back { top: calc(10px + env(safe-area-inset-top)); }
 
+  /* ==================== 移动端首页精简：单行头部 / 无外壳输入 / 统一快捷入口 ==================== */
+  .today-top {
+    padding: 8px 14px 2px; padding-top: calc(8px + env(safe-area-inset-top));
+    align-items: center;
+  }
+  .tt-main { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+  .tt-greet { order: 0; margin: 0; font-size: 17px; line-height: 1.3; font-weight: 600; }
+  .tt-date-row { order: 1; gap: 4px; font-size: 10.5px; white-space: nowrap; }
+  .tt-week { font-size: 10.5px; }
+  .tt-actions { gap: 2px; }
+  .tt-entry { height: 30px; padding: 0 10px; border-radius: 999px; font-size: 11.5px; }
+  .tt-icon { width: 32px; height: 32px; }
+  .today-body { padding: 8px 12px calc(24px + env(safe-area-inset-bottom)); gap: 12px; }
+
+  /* 不再用大卡片套小卡片：标题只保留头部问候，输入区本身就是主卡片 */
+  .hero-ask {
+    display: flex; flex-direction: column; gap: 8px;
+    margin-top: auto; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none;
+  }
+  .ha-head { display: none; }
+  /* 有回复结果时回到顶部正常排布，不把结果居中悬空 */
+  #homeView.has-ask-result .hero-ask { margin-top: 0; }
+  #homeView.has-ask-result .today-stats { margin-bottom: 0; }
+
+  /* 模式页签：纯文字胶囊，单行，放得下就一行展示完 */
+  .ask-modes {
+    display: flex; flex-wrap: nowrap; align-items: center; gap: 4px;
+    margin: 0; padding: 1px 0 2px; border: 0; border-radius: 0; background: transparent;
+    overflow-x: auto; -webkit-overflow-scrolling: touch; scrollbar-width: none;
+  }
+  .ask-modes::-webkit-scrollbar { display: none; }
+  .ask-mode {
+    flex: 0 0 auto; height: 30px; padding: 0 6px; gap: 0;
+    border: 1px solid transparent; border-radius: 999px; background: var(--surface);
+    color: var(--text-secondary); font-size: 11px; font-weight: 500;
+  }
+  .ask-mode svg { display: none; }
+  .ask-mode.active {
+    border-color: var(--primary); background: var(--primary);
+    color: #fff; font-weight: 600; box-shadow: none;
+  }
+
+  /* 主输入卡片：对齐速查页的单层白卡片 */
+  .ask-box {
+    padding: 12px 12px 10px; gap: 8px; border-radius: 16px;
+    border: 1px solid var(--border); background: var(--surface);
+    box-shadow: 0 2px 10px rgba(28, 34, 26, .05);
+  }
+  .ask-box:focus-within {
+    border-color: var(--primary); background: var(--surface); box-shadow: 0 0 0 3px var(--primary-soft);
+  }
+  .ask-box-ic { display: none; }
+  .ask-box-main { gap: 4px; }
+  .ask-input { min-height: 68px; max-height: 160px; padding: 1px 0; font-size: 15px; line-height: 1.6; }
+  .ask-clear { width: 24px; height: 24px; margin-top: 0; }
+  .ask-box-foot { padding-top: 0; gap: 6px; }
+  .ask-model {
+    height: 30px; padding: 0 11px; border-radius: 999px; max-width: 62%;
+    border: 0; background: var(--bg-main); color: var(--text-secondary); font-size: 11.5px;
+  }
+  .ask-go {
+    height: 34px; min-width: 64px; padding: 0 16px; border-radius: 999px;
+    font-size: 12.5px; box-shadow: none;
+  }
+  .dev-hint { margin-top: 0; padding: 0 4px; }
+
+  /* 快速入口：一条统一图标栏，7 项单行等分，角标改用轻量描边样式 */
+  .today-stats {
+    display: flex; flex-wrap: nowrap; align-items: stretch; gap: 0;
+    margin-bottom: auto; padding: 7px 2px; border: 1px solid var(--border); border-radius: 16px;
+    background: var(--surface); box-shadow: none; overflow: hidden;
+  }
+  .ts-chip {
+    position: relative; flex: 1 1 0; min-width: 0; flex-direction: column; gap: 4px;
+    padding: 1px 0; border: 0; border-radius: 10px; background: transparent; box-shadow: none;
+  }
+  .ts-chip + .ts-chip::before {
+    content: ''; position: absolute; left: 0; top: 24%; bottom: 24%; width: 1px;
+    background: var(--border); opacity: .55;
+  }
+  .ts-chip:active { background: var(--primary-soft); color: var(--primary); }
+  .ts-ic { width: 27px; height: 27px; border-radius: 8px; background: transparent; }
+  .ts-ic svg { width: 16px; height: 16px; }
+  .ts-num {
+    top: -4px; right: -7px; min-width: 15px; height: 15px; padding: 0 3px;
+    border: 1.5px solid var(--surface); background: var(--primary-soft); color: var(--primary);
+    font-size: 9px; line-height: 12px;
+  }
+  .ts-num.zero { background: var(--hover); color: var(--text-muted); }
+  .ts-num.danger { background: var(--danger); color: #fff; }
+  .ts-label { font-size: 10.5px; line-height: 1.2; }
+
   @media (max-width: 360px) {
-    .tt-greet { font-size: 17px; }
+    .tt-greet { font-size: 16px; }
+    .tt-entry { padding: 0 8px; }
     .tt-entry span { display: none; }
-    .tt-entry { padding: 0 7px; }
+    .today-body { padding-left: 10px; padding-right: 10px; }
+    .ask-mode { padding: 0 6px; font-size: 10.5px; }
+    .ts-label { font-size: 10px; }
   }
 
 </style>
@@ -2295,9 +2390,6 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg>
         <span>全部入口</span>
       </button>
-      <button id="homeThemeBtn" class="tt-icon" type="button" data-toggle-theme title="切换主题">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></svg>
-      </button>
       <button id="homeMenuBtn" class="tt-icon" type="button" title="更多">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none"/></svg>
       </button>
@@ -2342,7 +2434,7 @@
       <div id="askBox" class="ask-box">
         <div class="ask-box-main">
           <svg id="askBoxIcon" class="ask-box-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg>
-          <textarea id="askInput" class="ask-input" rows="3" spellcheck="false" autocomplete="off" placeholder="问点什么，或输入 / 快速切模式（/coding 项目名 问题、/todo…）"></textarea>
+          <textarea id="askInput" class="ask-input" rows="2" spellcheck="false" autocomplete="off" placeholder="问点什么… 输入 / 切换模式"></textarea>
           <button id="askClearBtn" class="ask-clear hidden" type="button" title="清空" aria-label="清空输入">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
           </button>
@@ -2385,8 +2477,8 @@
       <!-- `/` 指令菜单：输入框开头输入 / 快速切模式 -->
       <div id="slashMenu" class="slash-menu hidden"></div>
       <div id="todayDevHint" class="dev-hint hidden"></div>
-      <div id="todayTodoHint" class="dev-hint hidden">输入待办标题，回车 / 点「记待办」直接记入事务（本地待办）</div>
-      <div id="todayReminderHint" class="dev-hint hidden">输入提醒名称，回车 / 点「建提醒」直接创建（默认每天 09:00），需要改时间 / 重复规则可到事项页调整</div>
+      <div id="todayTodoHint" class="dev-hint hidden">输入待办标题，回车 / 点「记待办」写入笔记库待办文件（- [ ] 标题）</div>
+      <div id="todayReminderHint" class="dev-hint hidden">输入提醒名称，回车 / 点「建提醒」往笔记库待办文件写一行带行内 @提醒 的待办（默认每天 09:00，同时推飞书）</div>
       <div id="todayTicketHint" class="dev-hint hidden">输入工单标题，回车 / 点「建工单」直接创建（类型：需求）；可切换项目，需要填内容 / 处理人点「完整表单」</div>
       <div id="todayChatHint" class="dev-hint hidden">选择上下文与模型，输入内容回车创建新对话并发送；发送后进入聊天页继续聊</div>
       <div id="todayFindHint" class="dev-hint hidden">仅本地检索笔记文件 / 资料文件 / AI 会话 / 工单，不调用 AI；也支持直接输入「找：关键词」</div>
@@ -2417,13 +2509,6 @@
           <b id="tsNumApprovals" class="ts-num">…</b>
         </span>
         <span class="ts-label">审批</span>
-      </button>
-      <button class="ts-chip" type="button" data-home-stat="reminders" title="定时提醒">
-        <span class="ts-ic-wrap">
-          <span class="ts-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></svg></span>
-          <b id="tsNumReminders" class="ts-num">…</b>
-        </span>
-        <span class="ts-label">提醒</span>
       </button>
       <button class="ts-chip" type="button" data-home-stat="notes" title="笔记库">
         <span class="ts-ic-wrap">
@@ -2601,19 +2686,17 @@
   </div>
 </div>
 
-<!-- 事项：待办 / 工单 / 提醒 / 审批 -->
+<!-- 工单与审批：工单 / 审批 -->
 <div id="itemsView" class="screen">
   <div class="topbar">
-    <div class="title">事项</div>
+    <div class="title">工单与审批</div>
     <button class="top-home" type="button" data-go-home title="返回首页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg><span>首页</span></button>
     <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 项目 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
     <button class="icon-btn" type="button" data-toggle-theme title="切换主题"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></svg></button>
     <button id="itemsAddBtn" class="icon-btn" type="button" title="新建"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
   </div>
   <div class="pane-tabs">
-    <button id="itemsTabTodo" class="pane-tab active" type="button">待办</button>
-    <button id="itemsTabTickets" class="pane-tab" type="button">工单</button>
-    <button id="itemsTabReminders" class="pane-tab" type="button">提醒</button>
+    <button id="itemsTabTickets" class="pane-tab active" type="button">工单</button>
     <button id="itemsTabApprovals" class="pane-tab" type="button">审批 <span id="itemsApprovalCount" class="tab-count"></span></button>
   </div>
   <div id="itemsBody" class="scroll-body"></div>
@@ -2810,7 +2893,7 @@
     wsDevSessions: [],
     wsLoadedMore: false,
     wsAutoPicked: false,
-    itemsTab: 'todo',
+    itemsTab: 'tickets',
     ticketScope: 'open',
     ticketQuery: '',
     ticketMeta: { typeOptions: [], statusOptions: [], sourceOptions: [], handlers: [] },
@@ -2896,7 +2979,6 @@
   var tsNumTodos = document.getElementById('tsNumTodos');
   var tsNumTickets = document.getElementById('tsNumTickets');
   var tsNumApprovals = document.getElementById('tsNumApprovals');
-  var tsNumReminders = document.getElementById('tsNumReminders');
   var tsNumNotes = document.getElementById('tsNumNotes');
   var tsNumSessions = document.getElementById('tsNumSessions');
   var tsNumBrief = document.getElementById('tsNumBrief');
@@ -2906,7 +2988,6 @@
   var briefMeta = document.getElementById('briefMeta');
   var briefBody = document.getElementById('briefBody');
   var briefCloseBtn = document.getElementById('briefCloseBtn');
-  var homeThemeBtn = document.getElementById('homeThemeBtn');
   var askInput = document.getElementById('askInput');
   var askClearBtn = document.getElementById('askClearBtn');
   var askModeBtns = [].slice.call(document.querySelectorAll('[data-ask-mode]'));
@@ -4685,11 +4766,11 @@
     { cmd: 'coding', icon: 'terminal', desc: '项目名 + 空格 + 问题，用 Claude Code 开工' },
     { cmd: 'find', icon: 'search', desc: '本地查找笔记文件 / 资料 / 会话 / 工单' },
     { cmd: 'ticket', icon: 'ticket', desc: '项目名 + 空格 + 标题，快速创建工单' },
-    { cmd: 'todo', icon: 'check', desc: '记一条本地待办' },
-    { cmd: 'remind', icon: 'bell', desc: '新建定时提醒（默认每天 09:00）' }
+    { cmd: 'todo', icon: 'check', desc: '记一条笔记待办' },
+    { cmd: 'remind', icon: 'bell', desc: '新建笔记提醒（默认每天 09:00）' }
   ];
   var ASK_MODE_PLACEHOLDERS = {
-    ask: '问点什么，或输入 / 快速切模式（/coding 项目名 问题、/todo…）',
+    ask: '问点什么… 输入 / 切换模式',
     chat: '项目名 / 笔记库 + 空格 + 问题，例如：mcp4j 查一下登录报错历史',
     todo: '输入待办标题，例如：给孟总回电话',
     reminder: '输入提醒名称，例如：下午给孟总回电话',
@@ -4700,8 +4781,8 @@
   var ASK_MODE_META = {
     ask: { title: '想做点什么？', sub: '速查（AI 汇总）· 新对话 · coding · 找资料 · 建工单 · 记待办 · 新建提醒；输入 / 快速切模式（/coding 项目名 问题 / /todo / /remind…）' },
     chat: { title: '新对话', sub: '输入「项目名 / 笔记库 + 空格 + 问题」实时识别上下文与模型，回车创建新对话并发送；发送后进入聊天页继续聊' },
-    todo: { title: '记待办', sub: '输入标题回车直接记入事务里的本地待办，不用再写前缀' },
-    reminder: { title: '新建提醒', sub: '输入提醒名称回车直接创建（默认每天 09:00）；需要改时间 / 重复规则可到事项页提醒里调整' },
+    todo: { title: '记待办', sub: '输入标题回车写入笔记库待办文件（- [ ] 标题），不用再写前缀' },
+    reminder: { title: '新建提醒', sub: '输入提醒名称回车，往笔记库待办文件写一行带行内 @提醒 的待办（默认每天 09:00，同时推飞书）' },
     ticket: { title: '快速建工单', sub: '输入「项目名 + 空格 + 工单标题」实时匹配项目，回车直接创建（类型默认需求）；也可在输入框内选好项目后直接输入标题' },
     dev: { title: 'coding', sub: '输入「项目名 + 空格 + 问题」实时匹配项目并由 Claude Code 开工（也支持「@项目名 任务」）；也可在输入框内选好项目后直接输入任务正文' },
     find: { title: '找资料', sub: '仅本地检索笔记文件 / 资料文件 / AI 会话 / 工单，不调用 AI' }
@@ -4727,7 +4808,7 @@
     if (!askInput) return;
     if (!askInput.value) { askInput.style.height = ''; return; }
     askInput.style.height = 'auto';
-    askInput.style.height = Math.max(84, Math.min(168, askInput.scrollHeight)) + 'px';
+    askInput.style.height = Math.max(72, Math.min(160, askInput.scrollHeight)) + 'px';
   }
   function updateTodayAskUi() {
     var busy = todayAsk.loading;
@@ -5458,26 +5539,16 @@
     todayAsk.loading = true;
     setTodayNotice('');
     updateTodayAskUi();
-    postJson('/api/reminders/save', {
-      reminder: {
-        name: title,
-        message: '',
-        type: 'daily',
-        time: '09:00',
-        date: '',
-        day_of_week: 1,
-        day_of_month: 1,
-        month_day: '1-1',
-        notify_feishu: false,
-        enabled: true
-      }
+    postJson('/api/todos/add', {
+      title: title,
+      reminder: { type: 'daily', time: '09:00', date: '', day_of_week: 1, day_of_month: 1, month_day: '1-1' }
     }).then(function (r) {
       todayAsk.loading = false;
       updateTodayAskUi();
       if (!r || !r.ok) { setTodayNotice((r && r.error) || '创建提醒失败', true); return; }
       askInput.value = '';
       updateTodayAskUi();
-      setTodayNotice('已创建提醒：' + title + '（每天 09:00）');
+      setTodayNotice('已写入笔记库提醒待办：' + title + '（每天 09:00，同时推飞书）');
       loadToday();
       setTimeout(function () { askInput.focus(); }, 30);
     }).catch(function (e) {
@@ -5489,13 +5560,13 @@
   function quickAddTodayTodo(title) {
     todayAsk.loading = true;
     updateTodayAskUi();
-    postJson('/api/tickets/create', { form: { '标题': title, '类型': '待办', '状态': '待处理', '承诺时间': '' } }).then(function (r) {
+    postJson('/api/todos/add', { title: title }).then(function (r) {
       todayAsk.loading = false;
       updateTodayAskUi();
       if (!r || !r.ok) { setTodayNotice((r && r.error) || '添加待办失败', true); return; }
       askInput.value = '';
       updateTodayAskUi();
-      setTodayNotice('已记入事务：' + title);
+      setTodayNotice('已记入笔记库待办：' + title);
       loadToday();
       setTimeout(function () { askInput.focus(); }, 30);
     }).catch(function (e) {
@@ -5706,6 +5777,7 @@
     todayAsk = { q: '', loading: false, answer: '', refs: [], hits: null, error: '', seq: todayAsk.seq + 1, hitActions: [], kind: 'ask' };
     askResultEl.classList.add('hidden');
     askResultEl.innerHTML = '';
+    if (homeView) homeView.classList.remove('has-ask-result');
   }
   function runTodayAsk(q) {
     var seq = todayAsk.seq + 1;
@@ -5764,9 +5836,11 @@
     askResultEl.innerHTML = '';
     if (!todayAsk.q) {
       askResultEl.classList.add('hidden');
+      if (homeView) homeView.classList.remove('has-ask-result');
       return;
     }
     askResultEl.classList.remove('hidden');
+    if (homeView) homeView.classList.add('has-ask-result');
     var isFind = todayAsk.kind === 'find';
     var head = document.createElement('div');
     head.className = 'ask-result-head';
@@ -5951,7 +6025,6 @@
     var approvals = Number(d.approvalsPending) || (d.approvals || []).length || 0;
     setTsNum(tsNumApprovals, approvals, { zero: true, danger: true });
     if (tsIcApprovals) tsIcApprovals.classList.toggle('danger', approvals > 0);
-    setTsNum(tsNumReminders, d.remindersActive, { zero: true });
     setTsNum(tsNumNotes, d.notesCount, { zero: true });
     setTsNum(tsNumSessions, d.radarSessions, { zero: true });
     if (tsNumBrief) {
@@ -6042,7 +6115,6 @@
     if (k === 'todos') openTodos('home');
     else if (k === 'tickets') enterItems('tickets');
     else if (k === 'approvals') enterItems('approvals');
-    else if (k === 'reminders') enterItems('reminders');
     else if (k === 'notes') enterNotes();
     else if (k === 'sessions') openKbStats('home');
     else if (k === 'brief') openBriefSheet();
@@ -6096,7 +6168,7 @@
   function leaveTodos() {
     var ret = state.todosReturn || 'home';
     state.todosReturn = 'home';
-    if (ret === 'items') { enterItems('todo'); return; }
+    if (ret === 'items') { enterItems('tickets'); return; }
     enterHome();
   }
   function backTodos() {
@@ -6201,6 +6273,26 @@
       toast(e.message || '操作失败');
     });
   }
+  function todoToTicket(t) {
+    postJson('/api/todos/to-ticket', {
+      project_id: t.project_id, file: t.file, line: t.line, text: t.text,
+      due: t.due || '', dueTime: t.dueTime || '', reminder: t.reminder || null
+    }).then(function (r) {
+      if (!r || !r.ok) { toast((r && r.error) || '转为工单失败'); return; }
+      toast('已转为工单 #' + (r.id || ''));
+      loadTodosPage(false);
+    }).catch(function (e) { toast(e.message || '转为工单失败'); });
+  }
+  function removeTodosTodo(t) {
+    askConfirm('删除待办', '从笔记库删除「' + (t.text || '') + '」？将删除 ' + t.file + ':' + t.line + ' 这一行，无法撤销。', '删除').then(function (ok) {
+      if (!ok) return;
+      postJson('/api/todos/remove', { file: t.file, line: t.line, text: t.text }).then(function (r) {
+        if (!r || !r.ok) { toast((r && r.error) || '删除失败'); return; }
+        toast('已删除');
+        loadTodosPage(false);
+      }).catch(function (e) { toast(e.message || '删除失败'); });
+    });
+  }
   function digestTodosState(t, path, msg) {
     postJson(path, { projectId: t.project_id, file: t.file, line: t.line, text: t.text }).then(function (r) {
       if (!r || !r.ok) { toast((r && r.error) || '操作失败'); return; }
@@ -6219,7 +6311,6 @@
     var data = todosState.data;
     if (!data) return;
     var digest = data.digest || {};
-    var localTodos = data.localTodos || [];
     var pending = digest.todayTodos || [];
     var hidden = digest.hiddenTodos || [];
     todosBody.innerHTML = '';
@@ -6228,7 +6319,7 @@
     bar.className = 'todos-toolbar';
     var meta = document.createElement('div');
     meta.className = 'todos-meta';
-    var metaText = '本地 ' + localTodos.length + ' 项 · 笔记库 ' + pending.length + ' 项';
+    var metaText = '笔记库 ' + pending.length + ' 项';
     if (digest.scannedFiles) metaText += ' · 已扫描 ' + Number(digest.scannedFiles) + ' 个文件';
     if (digest.filteredTodos) metaText += ' · 已过滤 ' + Number(digest.filteredTodos) + ' 条过时/已完成';
     if (digest.generated_at) {
@@ -6258,71 +6349,14 @@
     bar.appendChild(tools);
     todosBody.appendChild(bar);
 
-    // 本地待办
-    var localCard = document.createElement('div');
-    localCard.className = 'todo-card';
-    var lHead = document.createElement('div');
-    lHead.className = 'todo-card-head';
-    lHead.innerHTML = '<span class="card-icon">' + iconHtml('list') + '</span>'
-      + '<div class="card-head-text"><h2 class="card-title">本地待办</h2>'
-      + '<p class="card-sub">来自事务页的待办工单，勾选即完成</p></div>'
-      + '<span class="count-pill accent">' + localTodos.length + '</span>';
-    localCard.appendChild(lHead);
-    var lBody = document.createElement('div');
-    lBody.className = 'todo-card-body';
-    if (!localTodos.length) {
-      var lemp = document.createElement('div');
-      lemp.className = 'todo-empty';
-      lemp.innerHTML = '<span class="todo-empty-icon">' + iconHtml('check') + '</span><span>本地没有待处理的待办</span>';
-      lBody.appendChild(lemp);
-    } else {
-      var today = todayStrLocal();
-      localTodos.forEach(function (t) {
-        var row = document.createElement('div');
-        row.className = 'todo-row clickable';
-        var due = String(t.due_date || '').slice(0, 10);
-        if (due && due < today) row.style.background = 'var(--danger-soft)';
-        var cb = document.createElement('button');
-        cb.type = 'button';
-        cb.className = 'todo-check';
-        cb.title = '标记完成';
-        cb.addEventListener('click', function (e) { e.stopPropagation(); toggleTodosLocal(t, cb); });
-        var main = document.createElement('div');
-        main.className = 'todo-main';
-        var title = document.createElement('div');
-        title.className = 'todo-title';
-        title.textContent = t.title || '(无标题)';
-        var m = document.createElement('div');
-        m.className = 'todo-meta';
-        var b1 = document.createElement('span');
-        b1.className = 'todo-badge badge-local';
-        b1.textContent = '本地待办';
-        m.appendChild(b1);
-        if (due) {
-          var b2 = document.createElement('span');
-          b2.className = 'todo-badge' + (due < today ? ' badge-warn' : '');
-          b2.textContent = '到期 ' + due;
-          m.appendChild(b2);
-        }
-        main.appendChild(title);
-        main.appendChild(m);
-        row.appendChild(cb);
-        row.appendChild(main);
-        row.addEventListener('click', function () { openTicketDetail(t.id, 'todos'); });
-        lBody.appendChild(row);
-      });
-    }
-    localCard.appendChild(lBody);
-    todosBody.appendChild(localCard);
-
-    // 笔记库提炼
+    // 笔记库待办（待办唯一事实源：md 复选框）
     var noteCard = document.createElement('div');
     noteCard.className = 'todo-card';
     var nHead = document.createElement('div');
     nHead.className = 'todo-card-head';
     nHead.innerHTML = '<span class="card-icon" style="background:var(--hover);color:var(--text-secondary);">' + iconHtml('file') + '</span>'
-      + '<div class="card-head-text"><h2 class="card-title">笔记库提炼</h2>'
-      + '<p class="card-sub">笔记里写下的未勾待办与循环待办（按项目 + 文件分组）</p></div>'
+      + '<div class="card-head-text"><h2 class="card-title">笔记库待办</h2>'
+      + '<p class="card-sub">笔记里的未勾待办与循环待办（默认 qihang-work/待办.md，按项目 + 文件分组）</p></div>'
       + '<span class="count-pill">' + pending.length + '</span>';
     noteCard.appendChild(nHead);
     var nBody = document.createElement('div');
@@ -6386,6 +6420,19 @@
             mt.textContent = t.project || '';
             m.appendChild(mt);
           } else {
+            var todayS = todayStrLocal();
+            if (t.due) {
+              var bd = document.createElement('span');
+              bd.className = 'todo-badge' + (t.due < todayS ? ' badge-warn' : '');
+              bd.textContent = '到期 ' + t.due + (t.dueTime ? ' ' + t.dueTime : '');
+              m.appendChild(bd);
+            }
+            if (noteRemActive(t.reminder)) {
+              var br = document.createElement('span');
+              br.className = 'todo-badge badge-remind';
+              br.textContent = '⏰ ' + noteRemLabel(t.reminder);
+              m.appendChild(br);
+            }
             var mt2 = document.createElement('span');
             mt2.className = 'todo-meta-text';
             mt2.textContent = '第 ' + (t.line || '?') + ' 行';
@@ -6395,6 +6442,22 @@
           main.appendChild(m);
           var acts = document.createElement('div');
           acts.className = 'todo-acts';
+          if (!t.recurring) {
+            var bTicket = document.createElement('button');
+            bTicket.type = 'button';
+            bTicket.className = 'todo-act';
+            bTicket.textContent = '转工单';
+            bTicket.title = '转为工单（原待办行勾掉）';
+            bTicket.addEventListener('click', function (e) { e.stopPropagation(); todoToTicket(t); });
+            var bDel = document.createElement('button');
+            bDel.type = 'button';
+            bDel.className = 'todo-act';
+            bDel.textContent = '删除';
+            bDel.title = '从笔记库删除这一行';
+            bDel.addEventListener('click', function (e) { e.stopPropagation(); removeTodosTodo(t); });
+            acts.appendChild(bTicket);
+            acts.appendChild(bDel);
+          }
           var bSnooze = document.createElement('button');
           bSnooze.type = 'button';
           bSnooze.className = 'todo-act';
@@ -6476,8 +6539,8 @@
   // 「全部入口」菜单：空查询时展示「需要时再打开」的全部页面入口（对齐桌面 CommandPalette 的「去哪里」）
   var PALETTE_NAV = [
     { key: 'chat', label: '对话中心', sub: '项目对话 / 笔记库对话', icon: 'message', run: function () { show(listView); loadSessions(); } },
-    { key: 'items', label: '事务与审批', sub: '待办 · 工单 · 提醒 · 审批', icon: 'list', run: function () { enterItems('todo'); } },
-    { key: 'todos', label: '待办清单', sub: '本地待办 + 笔记库提炼的待办 / 循环待办', icon: 'check', run: function () { openTodos('home'); } },
+    { key: 'items', label: '工单与审批', sub: '工单 · 审批', icon: 'list', run: function () { enterItems('tickets'); } },
+    { key: 'todos', label: '待办清单', sub: '笔记库待办 / 循环待办', icon: 'check', run: function () { openTodos('home'); } },
     { key: 'notes', label: '笔记库', sub: '浏览全部笔记', icon: 'library', run: function () { enterNotes(); } },
     { key: 'kb', label: '知识库概览', sub: 'AI 会话雷达与用量', icon: 'cpu', run: function () { openKbStats('notes'); } },
     { key: 'projects', label: '项目', sub: '工作区 · 远程开发', icon: 'folder', run: function () { enterProjects('ws'); } },
@@ -7716,9 +7779,7 @@
   var projectsTabDevBtn = document.getElementById('projectsTabDev');
   var projectsDevCountEl = document.getElementById('projectsDevCount');
   var itemsAddBtnEl = document.getElementById('itemsAddBtn');
-  var itemsTabTodoEl = document.getElementById('itemsTabTodo');
   var itemsTabTicketsEl = document.getElementById('itemsTabTickets');
-  var itemsTabRemindersEl = document.getElementById('itemsTabReminders');
   var itemsTabApprovalsEl = document.getElementById('itemsTabApprovals');
 
   // ---------- 通用：徽标 / 确认弹层 / 表单弹层 / 操作菜单 ----------
@@ -8758,17 +8819,18 @@
     else devDetailBody.scrollTop = prevTop;
   }
 
-  // ---------- 事项：待办 / 工单 / 提醒 / 审批 ----------
+  // ---------- 工单与审批：工单 / 审批 ----------
   function enterItems(tab) {
     var wasActive = itemsView.classList.contains('active');
     show(itemsView);
+    if (tab === 'reminders' || tab === 'todo') tab = 'tickets'; // 待办已移到独立待办清单页
     if (tab) state.itemsTab = tab;
     renderItemsTabs();
     if (!wasActive) pushScreen('items');
     loadItemsTab();
   }
   function renderItemsTabs() {
-    var map = { todo: itemsTabTodoEl, tickets: itemsTabTicketsEl, reminders: itemsTabRemindersEl, approvals: itemsTabApprovalsEl };
+    var map = { tickets: itemsTabTicketsEl, approvals: itemsTabApprovalsEl };
     Object.keys(map).forEach(function (k) {
       if (map[k]) map[k].classList.toggle('active', state.itemsTab === k);
     });
@@ -8776,108 +8838,13 @@
   }
   function loadItemsTab() {
     if (state.itemsTab === 'approvals') { loadApprovals(); return; }
-    if (state.itemsTab === 'reminders') { loadReminders(); return; }
-    if (state.itemsTab === 'tickets') { loadTickets(false); return; }
-    loadTodos();
+    loadTickets(false);
   }
   function toggleStatusForDone(meta, done) {
     var terminals = (meta && meta.terminalStatuses) || ['已完成', '已关闭'];
     var statuses = (meta && meta.statusOptions) || ['待处理', '处理中', '已完成', '已关闭'];
     if (done) return terminals.indexOf('已完成') >= 0 ? '已完成' : (terminals[0] || '已完成');
     return statuses.filter(function (s) { return terminals.indexOf(s) < 0; })[0] || '待处理';
-  }
-
-  // 待办（类型「待办」的工单）
-  function loadTodos() {
-    itemsBody.innerHTML = '';
-    itemsBody.appendChild(emptyNode('加载中…'));
-    request('/api/tickets?type=' + encodeURIComponent('待办')).then(function (r) {
-      if (state.itemsTab !== 'todo') return;
-      state.ticketMeta = (r && r.meta) || state.ticketMeta;
-      renderTodos((r && r.tickets) || []);
-    }).catch(function (e) {
-      itemsBody.innerHTML = '';
-      itemsBody.appendChild(emptyNode(e.message || '加载失败'));
-    });
-  }
-  function renderTodos(rows) {
-    itemsBody.innerHTML = '';
-    var addCard = document.createElement('div');
-    addCard.className = 'item-quick-add';
-    addCard.innerHTML = '<input id="todoQuickInput" type="text" placeholder="快速添加待办，回车保存" maxlength="200"><button id="todoQuickBtn" type="button">添加</button>';
-    itemsBody.appendChild(addCard);
-    var moreLink = document.createElement('button');
-    moreLink.type = 'button';
-    moreLink.className = 'btn-ghost-sm';
-    moreLink.style.cssText = 'width:100%;margin-bottom:10px;display:flex;align-items:center;justify-content:center;gap:5px;';
-    moreLink.innerHTML = iconHtml('list') + '<span>打开独立待办页（笔记库提炼 / 循环待办）</span>';
-    moreLink.addEventListener('click', function () { openTodos('items'); });
-    itemsBody.appendChild(moreLink);
-    var qi = document.getElementById('todoQuickInput');
-    var qb = document.getElementById('todoQuickBtn');
-    function quickAdd() {
-      var v = qi.value.trim();
-      if (!v || qb.disabled) return;
-      qb.disabled = true;
-      postJson('/api/tickets/create', { form: { '标题': v, '类型': '待办' } }).then(function (r) {
-        qb.disabled = false;
-        if (!r || !r.ok) { toast((r && r.error) || '添加失败'); return; }
-        qi.value = '';
-        toast('已添加待办');
-        loadTodos();
-      }).catch(function (e) {
-        qb.disabled = false;
-        toast(e.message || '添加失败');
-      });
-    }
-    qb.addEventListener('click', quickAdd);
-    qi.addEventListener('keydown', function (e) {
-      if (e.key === 'Enter') { e.preventDefault(); quickAdd(); }
-    });
-    if (!rows.length) {
-      itemsBody.appendChild(emptyNode('没有待办事项\n在上方输入一条，回车即可添加'));
-      return;
-    }
-    rows.slice().sort(function (a, b) { return Number(a.closed) - Number(b.closed); }).forEach(function (t) {
-      var el = document.createElement('div');
-      el.className = 'ticket-item';
-      var box = document.createElement('button');
-      box.type = 'button';
-      box.className = 'todo-box' + (t.closed ? ' done' : '');
-      box.textContent = t.closed ? '✓' : '';
-      box.addEventListener('click', function (e) {
-        e.stopPropagation();
-        if (box.disabled) return;
-        box.disabled = true;
-        var next = toggleStatusForDone(state.ticketMeta, !t.closed);
-        postJson('/api/tickets/update', { id: t.id, form: { '状态': next } }).then(function (r) {
-          if (!r || !r.ok) { box.disabled = false; toast((r && r.error) || '更新失败'); return; }
-          loadTodos();
-        }).catch(function (err) {
-          box.disabled = false;
-          toast(err.message || '更新失败');
-        });
-      });
-      var body = document.createElement('div');
-      body.className = 'ti-head';
-      var pinfo = fmtPromiseLabel(t.promiseTime);
-      var meta = [];
-      if (pinfo && !t.closed) meta.push('<span class="badge ' + (pinfo.urgent ? 'red' : 'gray') + '">' + escHtml(pinfo.label) + '</span>');
-      if (t.project) meta.push('<span class="tm">' + escHtml(t.project) + '</span>');
-      if (t.status && !t.closed) meta.push('<span class="tm">' + escHtml(t.status) + '</span>');
-      body.innerHTML = '<div class="ti-title' + (t.closed ? ' closed' : '') + '">' + escHtml(t.title) + '</div>';
-      el.appendChild(body);
-      el.insertBefore(box, body);
-      if (meta.length) {
-        var m = document.createElement('div');
-        m.className = 'ti-meta';
-        m.style.paddingLeft = '28px';
-        m.innerHTML = meta.join('');
-        el.appendChild(m);
-      }
-      el.addEventListener('click', function () { openTicketDetail(t.id, 'items'); });
-      itemsBody.appendChild(el);
-    });
   }
 
   // 工单（非待办类型）
@@ -8954,8 +8921,38 @@
     });
   }
 
-  // 提醒
-  function reminderRuleLabel(r) {
+  // 笔记待办行内 @提醒（无 enabled 字段，存在即启用）
+  function noteRemActive(r) {
+    if (!r || !r.type) return false;
+    if (r.type === 'once') {
+      if (!r.date) return false;
+      var ts = Date.parse(r.date + 'T' + (r.time || '09:00') + ':00');
+      if (isNaN(ts) || ts < Date.now() - 60000) return false;
+    }
+    return true;
+  }
+  function noteRemLabel(r) {
+    if (!r || !r.type) return '';
+    var t = r.type;
+    var hm = r.time || '09:00';
+    if (t === 'daily') return '每天 ' + hm;
+    if (t === 'weekly') return '每周' + '一二三四五六日'[(Number(r.day_of_week) || 1) - 1] + ' ' + hm;
+    if (t === 'monthly') return '每月 ' + (Number(r.day_of_month) || 1) + ' 日 ' + hm;
+    if (t === 'yearly') return '每年 ' + String(r.month_day || '1-1').replace('-', ' 月 ') + ' 日 ' + hm;
+    return (r.date ? r.date + ' ' : '') + hm;
+  }
+  // 提醒属性（提醒已并入待办/工单，不再有独立提醒页）
+  function reminderIsActive(r) {
+    if (!r || !r.enabled) return false;
+    if (r.type === 'once') {
+      if (!r.date) return false;
+      var ts = Date.parse(r.date + 'T' + (r.time || '09:00') + ':00');
+      if (isNaN(ts) || ts < Date.now() - 60000) return false;
+    }
+    return true;
+  }
+  function reminderSummaryLabel(r) {
+    if (!r || !r.enabled) return '';
     var t = r.type;
     var hm = r.time || '09:00';
     if (t === 'daily') return '每天 ' + hm;
@@ -8963,117 +8960,7 @@
     if (t === 'monthly') return '每月 ' + (r.day_of_month || 1) + ' 日 ' + hm;
     if (t === 'quarterly') return '每季 ' + (r.day_of_month || 1) + ' 日 ' + hm;
     if (t === 'yearly') return '每年 ' + String(r.month_day || '1-1').replace('-', ' 月 ') + ' 日 ' + hm;
-    return (r.date || '未设日期') + ' ' + hm;
-  }
-  function loadReminders() {
-    itemsBody.innerHTML = '';
-    itemsBody.appendChild(emptyNode('加载中…'));
-    request('/api/reminders').then(function (r) {
-      if (state.itemsTab !== 'reminders') return;
-      state.reminders = (r && r.reminders) || [];
-      renderReminders();
-    }).catch(function (e) {
-      itemsBody.innerHTML = '';
-      itemsBody.appendChild(emptyNode(e.message || '加载失败'));
-    });
-  }
-  function renderReminders() {
-    itemsBody.innerHTML = '';
-    if (!state.reminders.length) {
-      itemsBody.appendChild(emptyNode('还没有提醒\n点右上角 ＋ 新建一个提醒'));
-      return;
-    }
-    state.reminders.forEach(function (r) {
-      var el = document.createElement('div');
-      el.className = 'reminder-item';
-      var main = document.createElement('div');
-      main.className = 'rem-main';
-      main.innerHTML = '<div class="rem-name">' + escHtml(r.name || '提醒') + '</div>'
-        + '<div class="rem-sub">' + escHtml(reminderRuleLabel(r) + (r.enabled && r.when ? ' · 下次 ' + r.when : '')
-          + (r.message ? ' · ' + r.message : '') + (r.notify_feishu ? ' · 飞书' : '')) + '</div>';
-      main.addEventListener('click', function () { openReminderForm(r); });
-      el.appendChild(main);
-      var sw = document.createElement('button');
-      sw.type = 'button';
-      sw.className = 'switch' + (r.enabled ? ' on' : '');
-      sw.setAttribute('aria-label', r.enabled ? '停用' : '启用');
-      sw.addEventListener('click', function () {
-        if (sw.disabled) return;
-        sw.disabled = true;
-        postJson('/api/reminders/toggle', { id: r.id, enabled: !r.enabled }).then(function (res) {
-          if (!res || !res.ok) { sw.disabled = false; toast((res && res.error) || '操作失败'); return; }
-          loadReminders();
-        }).catch(function (e) {
-          sw.disabled = false;
-          toast(e.message || '操作失败');
-        });
-      });
-      el.appendChild(sw);
-      itemsBody.appendChild(el);
-    });
-  }
-  function deleteReminder(r) {
-    askConfirm('删除提醒', '确定删除「' + (r.name || '提醒') + '」吗？', '删除').then(function (ok) {
-      if (!ok) return;
-      postJson('/api/reminders/remove', { id: r.id }).then(function (res) {
-        if (!res || !res.ok) { toast((res && res.error) || '删除失败'); return; }
-        toast('已删除');
-        closeFormSheet();
-        if (itemsView.classList.contains('active') && state.itemsTab === 'reminders') loadReminders();
-      }).catch(function (e) { toast(e.message || '删除失败'); });
-    });
-  }
-  function openReminderForm(r, presetName) {
-    var isEdit = !!r;
-    var cur = r || { name: presetName || '', message: '', type: 'daily', time: '09:00', date: '', day_of_week: 1, day_of_month: 1, month_day: '1-1', notify_feishu: false, enabled: true };
-    var typeOpts = [['once', '仅一次'], ['daily', '每天'], ['weekly', '每周'], ['monthly', '每月'], ['quarterly', '每季度'], ['yearly', '每年']];
-    var html = ''
-      + '<div class="form-field"><label>名称</label><input data-field="name" type="text" maxlength="100" value="' + escAttr(cur.name) + '"></div>'
-      + '<div class="form-field"><label>提醒内容（可选）</label><textarea data-field="message" maxlength="500">' + escHtml(cur.message || '') + '</textarea></div>'
-      + '<div class="form-field"><label>重复规则</label><select data-field="type">' + typeOpts.map(function (t) {
-        return '<option value="' + t[0] + '"' + (cur.type === t[0] ? ' selected' : '') + '>' + t[1] + '</option>';
-      }).join('') + '</select></div>'
-      + '<div class="form-field"><label>时间（HH:MM）</label><input data-field="time" type="time" value="' + escAttr(cur.time || '09:00') + '"></div>'
-      + '<div class="form-field"><label>日期（仅一次时必填）</label><input data-field="date" type="date" value="' + escAttr(cur.date || '') + '"></div>'
-      + '<div class="form-field"><label>星期几（每周：1=周一 … 7=周日）</label><input data-field="day_of_week" type="number" min="1" max="7" value="' + escAttr(cur.day_of_week || 1) + '"></div>'
-      + '<div class="form-field"><label>几号（每月 / 每季）</label><input data-field="day_of_month" type="number" min="1" max="31" value="' + escAttr(cur.day_of_month || 1) + '"></div>'
-      + '<div class="form-field"><label>月-日（每年，如 1-1）</label><input data-field="month_day" type="text" placeholder="1-1" value="' + escAttr(cur.month_day || '1-1') + '"></div>'
-      + '<label class="form-check"><input data-field="notify_feishu" type="checkbox"' + (cur.notify_feishu ? ' checked' : '') + '> 同时发飞书提醒</label>'
-      + '<label class="form-check"><input data-field="enabled" type="checkbox"' + (cur.enabled !== false ? ' checked' : '') + '> 启用</label>';
-    openFormSheet(isEdit ? '编辑提醒' : '新建提醒', html, function (body) {
-      var name = readField(body, 'name');
-      if (!name) { toast('请填写提醒名称'); return false; }
-      var type = readField(body, 'type');
-      var d = readField(body, 'date');
-      if (type === 'once' && !/^\d{4}-\d{2}-\d{2}$/.test(d)) { toast('请选择日期'); return false; }
-      var feishuEl = body.querySelector('[data-field="notify_feishu"]');
-      var enEl = body.querySelector('[data-field="enabled"]');
-      var payload = {
-        id: isEdit ? cur.id : undefined,
-        name: name,
-        message: readField(body, 'message'),
-        type: type,
-        time: readField(body, 'time') || '09:00',
-        date: d,
-        day_of_week: Number(readField(body, 'day_of_week')) || 1,
-        day_of_month: Number(readField(body, 'day_of_month')) || 1,
-        month_day: readField(body, 'month_day') || '1-1',
-        notify_feishu: !!(feishuEl && feishuEl.checked),
-        enabled: !!(enEl && enEl.checked)
-      };
-      return postJson('/api/reminders/save', { reminder: payload }).then(function (res) {
-        if (!res || !res.ok) { toast((res && res.error) || '保存失败'); return false; }
-        toast(isEdit ? '已保存' : '已创建');
-        if (itemsView.classList.contains('active') && state.itemsTab === 'reminders') loadReminders();
-        if (homeView.classList.contains('active')) loadToday();
-        return true;
-      });
-    });
-    if (isEdit) {
-      var del = devActionButton('删除提醒', 'btn-danger-sm', function () { deleteReminder(cur); });
-      del.style.cssText = 'margin-top:4px;align-self:flex-start;';
-      formSheetBody.appendChild(del);
-    }
+    return (r.date ? r.date + ' ' : '') + hm;
   }
 
   // 工单表单 / 详情
@@ -9081,14 +8968,19 @@
     var isEdit = !!(ticket && ticket.id);
     var t = ticket || {};
     var meta = state.ticketMeta || {};
-    var typeOptions = (meta.typeOptions && meta.typeOptions.length ? meta.typeOptions : ['待办', '需求', '问题', '咨询', '跟进']).slice();
-    if (t.type && typeOptions.indexOf(t.type) < 0) typeOptions.push(t.type);
+    var typeOptions = (meta.typeOptions && meta.typeOptions.length ? meta.typeOptions : ['需求', '问题', '咨询', '跟进']).filter(function (x) { return x !== '待办'; }).slice();
+    if (t.type && t.type !== '待办' && typeOptions.indexOf(t.type) < 0) typeOptions.push(t.type);
     var statusOptions = (meta.statusOptions && meta.statusOptions.length ? meta.statusOptions : ['待处理', '处理中', '已完成', '已关闭']).slice();
     if (t.status && statusOptions.indexOf(t.status) < 0) statusOptions.push(t.status);
     var handlers = (meta.handlers || []).slice();
     if (t.owner && handlers.indexOf(t.owner) < 0) handlers.push(t.owner);
     var defType = t.type || typeOptions.filter(function (x) { return x !== '待办'; })[0] || typeOptions[0];
     var defStatus = t.status || statusOptions[0];
+    var rem = t.reminder || {};
+    var remType = rem.type || 'once';
+    var remTypeOpts = [['once', '仅一次（按承诺时间）'], ['daily', '每天'], ['weekly', '每周'], ['monthly', '每月'], ['quarterly', '每季度（1/4/7/10 月）'], ['yearly', '每年']];
+    var remEnabled = rem.enabled !== undefined ? !!rem.enabled : (!!t.promiseTime);
+    var remFeishu = rem.notify_feishu !== undefined ? !!rem.notify_feishu : true;
     var html = ''
       + '<div class="form-field"><label>标题</label><input data-field="标题" type="text" maxlength="200" value="' + escAttr(t.title || '') + '"></div>'
       + '<div class="form-field"><label>类型</label><select data-field="类型">' + optionsHtml(typeOptions, defType) + '</select></div>'
@@ -9096,10 +8988,23 @@
       + '<div class="form-field"><label>处理人</label><select data-field="处理人"><option value="">未指定</option>' + optionsHtml(handlers, t.owner || '') + '</select></div>'
       + '<div class="form-field"><label>项目</label><input data-field="项目" type="text" value="' + escAttr(t.project || '') + '"></div>'
       + '<div class="form-field"><label>来源</label><input data-field="来源" type="text" value="' + escAttr(t.source || '手机端') + '"></div>'
-      + '<div class="form-field"><label>承诺时间（YYYY-MM-DD）</label><input data-field="承诺时间" type="text" placeholder="2026-12-31" value="' + escAttr(t.promiseTime || '') + '"></div>'
+      + '<div class="form-field"><label>承诺时间（YYYY-MM-DD，一次性提醒按它触发）</label><input data-field="承诺时间" type="text" placeholder="2026-12-31" value="' + escAttr(t.promiseTime || '') + '"></div>'
+      + '<div class="form-field"><label>提醒属性</label>'
+      + '<label class="form-check"><input data-field="提醒" type="checkbox"' + (remEnabled ? ' checked' : '') + '> 到点提醒</label>'
+      + '<label class="form-check"><input data-field="飞书通知" type="checkbox"' + (remFeishu ? ' checked' : '') + '> 同时推送飞书</label>'
+      + '</div>'
+      + '<div class="form-field"><label>重复规则</label><select data-field="提醒周期">' + remTypeOpts.map(function (o) {
+        return '<option value="' + o[0] + '"' + (remType === o[0] ? ' selected' : '') + '>' + o[1] + '</option>';
+      }).join('') + '</select></div>'
+      + '<div class="form-field"><label>提醒时间（循环提醒，HH:MM）</label><input data-field="提醒时间" type="time" value="' + escAttr(rem.time || '09:00') + '"></div>'
+      + '<div class="form-field"><label>星期几（每周：1=周一 … 7=周日）</label><input data-field="提醒星期" type="number" min="1" max="7" value="' + escAttr(rem.day_of_week || 1) + '"></div>'
+      + '<div class="form-field"><label>几号（每月 / 每季 / 每年）</label><input data-field="提醒日期号" type="number" min="1" max="31" value="' + escAttr(rem.day_of_month || 1) + '"></div>'
+      + '<div class="form-field"><label>月-日（每年，如 1-1）</label><input data-field="提醒月日" type="text" placeholder="1-1" value="' + escAttr(rem.month_day || '1-1') + '"></div>'
       + '<div class="form-field"><label>内容</label><textarea data-field="内容">' + escHtml(t.content || '') + '</textarea></div>'
       + '<div class="form-field"><label>备注</label><textarea data-field="备注">' + escHtml(t.remark || '') + '</textarea></div>';
     openFormSheet(isEdit ? '编辑工单' : '新建工单', html, function (body) {
+      var remEl = body.querySelector('[data-field="提醒"]');
+      var fsEl = body.querySelector('[data-field="飞书通知"]');
       var form = {
         '标题': readField(body, '标题'),
         '类型': readField(body, '类型'),
@@ -9108,10 +9013,18 @@
         '项目': readField(body, '项目'),
         '来源': readField(body, '来源'),
         '承诺时间': readField(body, '承诺时间'),
+        '提醒': !!(remEl && remEl.checked),
+        '提醒周期': readField(body, '提醒周期') || 'once',
+        '提醒时间': readField(body, '提醒时间') || '09:00',
+        '提醒星期': Number(readField(body, '提醒星期')) || 1,
+        '提醒日期号': Number(readField(body, '提醒日期号')) || 1,
+        '提醒月日': readField(body, '提醒月日') || '1-1',
+        '飞书通知': !!(fsEl && fsEl.checked),
         '内容': readField(body, '内容'),
         '备注': readField(body, '备注')
       };
       if (!form['标题']) { toast('请填写标题'); return false; }
+      if (form['提醒'] && form['提醒周期'] === 'once' && !form['承诺时间']) { toast('一次性提醒需要填写承诺时间'); return false; }
       var req = isEdit
         ? postJson('/api/tickets/update', { id: t.id, form: form })
         : postJson('/api/tickets/create', { form: form });
@@ -9237,6 +9150,7 @@
       + kv('来源', t.source)
       + kv('新建人', t.creator)
       + kv('承诺时间', t.promiseTime)
+      + kv('提醒', !t.closed && reminderIsActive(t.reminder) ? (reminderSummaryLabel(t.reminder) + (t.reminder.notify_feishu ? ' · 飞书' : '')) : '未开启')
       + kv('处理时间', t.handleTime)
       + kv('完结时间', t.closeTime)
       + kv('创建时间', t.createdAt)
@@ -9363,14 +9277,10 @@
       sendDevFollowup();
     }
   });
-  itemsTabTodoEl.addEventListener('click', function () { enterItems('todo'); });
   itemsTabTicketsEl.addEventListener('click', function () { enterItems('tickets'); });
-  itemsTabRemindersEl.addEventListener('click', function () { enterItems('reminders'); });
   itemsTabApprovalsEl.addEventListener('click', function () { enterItems('approvals'); });
   itemsAddBtnEl.addEventListener('click', function () {
-    if (state.itemsTab === 'todo') openTicketForm({ type: '待办', status: toggleStatusForDone(state.ticketMeta, false) });
-    else if (state.itemsTab === 'tickets') openTicketForm(null);
-    else if (state.itemsTab === 'reminders') openReminderForm(null);
+    if (state.itemsTab === 'tickets') openTicketForm(null);
   });
   document.getElementById('ticketBackBtn').addEventListener('click', ticketBack);
   document.getElementById('ticketBackBtnFloat').addEventListener('click', ticketBack);
