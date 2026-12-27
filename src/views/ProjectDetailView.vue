@@ -1,10 +1,10 @@
 <!--
-  ProjectDetailView —— 「项目」一级模块 · 详情页（一个项目一页）
-  主体是这个项目的真实对话时间线：雷达采集的各个 AI 编码工具在项目目录（含子目录）里的会话，
-  按最近活动倒序；点一条进入会话详情页看原始记录。这是项目的原始过程，不是知识库里的 AI 摘要。
+  ProjectDetailView —— 「Coding 工作区」一级模块 · 详情页（一个工作区一页）
+  主体是这个工作区的真实对话时间线：雷达采集的各个 AI 编码工具在工作区代码目录（含子目录）里的会话，
+  按最近活动倒序；点一条进入会话详情页看原始记录。这是工作区的原始过程，不是知识库里的 AI 摘要。
   顶部的概要条通往知识库里已经提炼好的东西（项目记忆 / 蒸馏档案）和工单——
-  项目产生对话，对话提炼成知识，知识在下次对话时再带回来。
-  「项目对话」（在工作区目录里跑 pi）在后续阶段接入，届时并入同一条时间线。
+  工作区产生对话，对话提炼成知识，知识在下次对话时再带回来。
+  「工作区问答」（只读查历史、理线索）内嵌在工作区页里，与开发对话同处一个详情面板。
 -->
 <template>
   <div v-if="w" class="page pj-view pj-detail" :class="{ 'pj-embedded': embedded }">
@@ -46,7 +46,7 @@
     <div class="pj-detail-scroll">
     <div class="pj-head">
       <div class="pj-head-left">
-        <button v-if="!embedded" class="btn btn-secondary btn-sm" title="返回项目列表" @click="router.push('/project')">
+        <button v-if="!embedded" class="btn btn-secondary btn-sm" title="返回工作区列表" @click="router.push('/project')">
           <AppIcon name="chevron-right" :size="13" style="transform: rotate(180deg);" />
         </button>
         <div>
@@ -65,7 +65,7 @@
         </div>
       </div>
       <div class="pj-actions">
-        <button class="btn btn-primary btn-sm" :disabled="!canChat" :title="canChat ? '新建一条开发对话，把任务直接派给 Claude Code 在项目目录里开工' : '这台电脑上没有该项目的目录'" @click="openNewDev">
+        <button class="btn btn-primary btn-sm" :disabled="!canChat" :title="canChat ? '新建一条开发对话，把任务直接派给 Claude Code 在工作区代码目录里开工' : '这台电脑上没有该工作区的目录'" @click="openNewDev">
           <AppIcon name="terminal" :size="13" />直接开发
         </button>
         <button class="btn btn-secondary btn-sm" @click="dialogVisible = true"><AppIcon name="pencil" :size="13" />编辑</button>
@@ -83,10 +83,10 @@
       <span v-if="w.archive" class="pj-link" title="在笔记中打开" @click="openNote(w.archive.rel)">
         蒸馏档案 <b>{{ w.archive.rounds }}</b> 轮 ›
       </span>
-      <span class="pj-link" title="前往事项页" @click="router.push('/items')">
+      <span class="pj-link" title="前往工单与审批页" @click="router.push('/items')">
         工单<template v-if="w.openTickets"> · 未完结 <b>{{ w.openTickets }}</b></template> ›
       </span>
-      <span v-if="!w.memory && !w.archive && !w.tickets.length" class="pj-dim">知识库里还没有这个项目的记忆、档案或工单</span>
+      <span v-if="!w.memory && !w.archive && !w.tickets.length" class="pj-dim">知识库里还没有这个工作区的记忆、档案或工单</span>
     </div>
 
     <!-- 三个分区：派发任务 / 项目对话 / 其他智能体采集 —— 各看各的，不混在一条列表里 -->
@@ -99,7 +99,7 @@
       </button>
       <button class="pj-tab" :class="{ on: tab === 'chat' }" role="tab" @click="setTab('chat')">
         <AppIcon name="message-square" :size="14" />
-        <span>项目对话</span>
+        <span>工作区问答</span>
         <i>{{ chatCount }}</i>
       </button>
       <button class="pj-tab" :class="{ on: tab === 'radar' }" role="tab" @click="setTab('radar')">
@@ -112,7 +112,7 @@
     <!-- 派发任务：派给 Claude Code / DSH 去干的任务（受管会话点开在项目页右侧打开开发对话，原生界面运行的点开采集记录） -->
     <div v-if="tab === 'dispatch'" class="pj-pane">
       <div class="pj-pane-hint">
-        从项目对话派发给 Claude Code / DSH 的任务。受管任务点开在右侧「开发对话」看实时过程、工具调用与审批（支持粘贴截图与复制图片）；在原生界面 / 终端里运行的任务点开看采集到的记录。
+        从工作区问答派发给 Claude Code / DSH 的任务。受管任务点开在右侧「开发对话」看实时过程、工具调用与审批（支持粘贴截图与复制图片）；在原生界面 / 终端里运行的任务点开看采集到的记录。
       </div>
       <div v-if="dispatchItems.length" class="pj-tasks">
         <template v-for="it in dispatchItems" :key="it.key">
@@ -120,7 +120,7 @@
             <span class="pj-task-state" :class="runStateKey(it.run)">{{ runLabel(it.run) }}</span>
             <span class="pj-task-agent">{{ it.run.agent === 'dsh' ? 'DSH' : 'Claude Code' }}</span>
             <div class="pj-task-main">
-              <div class="pj-task-title" :title="it.run.title">{{ it.run.title || '项目派发任务' }}</div>
+              <div class="pj-task-title" :title="it.run.title">{{ it.run.title || '工作区派发任务' }}</div>
               <div class="pj-task-sub">
                 <span>受管会话 · {{ fmtRunTime(it.run.createdAt) }}</span>
                 <span v-if="it.run.lastError" class="pj-task-err">错误：{{ it.run.lastError }}</span>
@@ -142,7 +142,7 @@
         </template>
       </div>
       <div v-else-if="!loading" class="pj-empty small">
-        <p class="pj-dim">还没有派发给智能体的任务。在「项目对话」里得到回答后，点回答下方的「派发给其他智能体」即可派活。</p>
+        <p class="pj-dim">还没有派发给智能体的任务。在「工作区问答」里得到回答后，点回答下方的「派发给其他智能体」即可派活。</p>
       </div>
       <button v-if="rows.length < (w.sessions || 0)" class="pj-more" :disabled="loading" @click="loadMore">
         {{ loading ? '加载中…' : `加载更多（还有 ${w.sessions - rows.length} 个）` }}
@@ -151,24 +151,24 @@
 
     <!-- 项目对话：应用内 / 飞书的项目对话，点开可继续聊 -->
     <div v-else-if="tab === 'chat'" class="pj-pane">
-      <div class="pj-pane-hint">应用内 / 飞书的项目对话（只读查历史、理线索，不改代码）。点开可继续对话；底部输入框可发起新的项目查询。</div>
+      <div class="pj-pane-hint">应用内 / 飞书的工作区问答（只读查历史、理线索，不改代码）。点开可继续对话；底部输入框可发起新的工作区问答。</div>
       <div v-if="rows.length" class="pj-chats">
         <div v-for="s in rows" :key="s.tool + '/' + s.sessionId" class="pj-chat-item" @click="openSession(s)">
           <span class="pj-chat-ic"><AppIcon name="message-square" :size="14" /></span>
           <div class="pj-chat-item-main">
-            <div class="pj-chat-item-title" :title="s.title || s.firstUser">{{ s.title || s.firstUser || '项目对话' }}</div>
+            <div class="pj-chat-item-title" :title="s.title || s.firstUser">{{ s.title || s.firstUser || '工作区问答' }}</div>
             <div class="pj-chat-item-sub" :title="rowSub(s)">{{ rowSub(s) }}</div>
           </div>
           <span class="pj-row-badges">
             <span v-if="activeSessions[s.sessionId]" class="pj-tag run">进行中</span>
-            <span v-if="s.origin === 'feishu'" class="pj-tag" title="从飞书派活到本项目的项目对话">飞书</span>
+            <span v-if="s.origin === 'feishu'" class="pj-tag" title="从飞书派活到本工作区的工作区问答">飞书</span>
             <span class="pj-chat-item-time">{{ fmtTime(s.sourceUpdatedAt) }}</span>
             <span class="pj-count">{{ s.messageCount }} 消息</span>
           </span>
         </div>
       </div>
       <div v-else-if="!loading" class="pj-empty small">
-        <p class="pj-dim">还没有项目对话，在底部输入框提问开始第一次项目查询。</p>
+        <p class="pj-dim">还没有工作区问答，在底部输入框提问开始第一次工作区问答。</p>
       </div>
       <button v-if="rows.length < (w.sessions || 0)" class="pj-more" :disabled="loading" @click="loadMore">
         {{ loading ? '加载中…' : `加载更多（还有 ${w.sessions - rows.length} 个）` }}
@@ -204,7 +204,7 @@
           </span>
         </div>
         <div v-if="!rows.length && !loading" class="pj-empty small">
-          <p class="pj-dim">{{ tool ? '这个工具下还没有采集到对话' : '雷达里还没有这个项目其他智能体的对话' }}</p>
+          <p class="pj-dim">{{ tool ? '这个工具下还没有采集到对话' : '雷达里还没有这个工作区其他智能体的对话' }}</p>
         </div>
         <button v-if="rows.length < (w.sessions || 0)" class="pj-more" :disabled="loading" @click="loadMore">
           {{ loading ? '加载中…' : `加载更多（还有 ${w.sessions - rows.length} 个）` }}
@@ -219,11 +219,11 @@
       <div class="pj-chat">
         <div class="pj-chat-head">
           <AppIcon name="message-square" :size="13" />
-          <b>项目查询</b>
+          <b>工作区问答</b>
           <span v-if="w.localDirs.length" class="pj-dim pj-chat-dir" :title="w.localDirs[0]">
             工作目录：<code>{{ w.localDirs[0] }}</code> · 只读查历史、理线索，不改代码；动手改代码可把回答「派发给其他智能体」
           </span>
-          <span v-else class="pj-warn">这台电脑上没有该项目的目录，无法发起项目对话</span>
+          <span v-else class="pj-warn">这台电脑上没有该工作区的目录，无法发起工作区问答</span>
         </div>
         <div class="pj-chat-bar">
           <textarea
@@ -231,14 +231,14 @@
             class="pj-chat-input"
             rows="2"
             :disabled="!canChat"
-            :placeholder="canChat ? '查什么项目历史 / 要梳理什么问题？Enter 开始查询…' : '无法发起项目查询'"
+            :placeholder="canChat ? '查什么工作区历史 / 要梳理什么问题？Enter 开始问答…' : '无法发起工作区问答'"
             @keydown.enter.exact.prevent="startProjectChat"
           ></textarea>
           <button
             class="btn btn-primary btn-sm pj-chat-send"
             :disabled="!canChat || !chatInput.trim() || chatSending"
             @click="startProjectChat"
-          >{{ chatSending ? '创建中…' : '开始查询' }}</button>
+          >{{ chatSending ? '创建中…' : '开始问答' }}</button>
         </div>
       </div>
     </div>
@@ -252,7 +252,7 @@
     <div class="pj-empty">
       <AppIcon name="circle-alert" :size="28" />
       <p>{{ error }}</p>
-      <button class="btn btn-secondary btn-sm" @click="router.push('/project')">返回项目列表</button>
+      <button class="btn btn-secondary btn-sm" @click="router.push('/project')">返回工作区列表</button>
     </div>
   </div>
 
@@ -285,7 +285,7 @@ const PAGE = 30;
 const w = ref<WorkspaceDetail | null>(null);
 const rows = ref<WorkspaceSession[]>([]);
 type ProjectTab = 'dispatch' | 'chat' | 'radar';
-/** 当前分区：派发任务 / 项目对话 / 其他智能体采集 */
+/** 当前分区：派发任务 / 工作区问答 / 其他智能体采集 */
 const tab = ref<ProjectTab>('dispatch');
 const tool = ref('');
 const loading = ref(false);
@@ -293,7 +293,7 @@ const error = ref('');
 const busy = ref(false);
 const dialogVisible = ref(false);
 const wsId = computed(() => Number(props.workspaceId ?? route.params.id) || 0);
-/** 当前在项目页里查看的受管开发会话（?run=<sessionId>） */
+/** 当前在 Coding 工作区页里查看的受管开发会话（?run=<sessionId>） */
 const activeRunId = computed(() => String(route.query.run || ''));
 /** 正在新建开发对话（?new=dev） */
 const newDevMode = computed(() => String(route.query.new || '') === 'dev' && !activeRunId.value);
@@ -310,10 +310,10 @@ function onDevStarted(payload: { sessionId: string; session?: any }) {
   agentRuns.openSession(payload.sessionId, payload.session, { navigate: false });
   void router.replace({ path: '/project', query: { id: String(wsId.value), run: payload.sessionId } });
 }
-/** 首次进入项目时若「派发任务」为空，自动切到有内容的分区（每换一个项目重置） */
+/** 首次进入工作区时若「派发任务」为空，自动切到有内容的分区（每换一个工作区重置） */
 const autoPick = ref(true);
 
-/** 取一页对话；offset > 0 为续拉。请求期间切了项目（wsId 变了）就丢弃这次结果 */
+/** 取一页对话；offset > 0 为续拉。请求期间切了工作区（wsId 变了）就丢弃这次结果 */
 async function fetchPage(offset: number) {
   const id = wsId.value;
   loading.value = true;
@@ -373,7 +373,7 @@ function loadMore() {
   if (w.value) fetchPage(w.value.loaded);
 }
 
-// ========== 项目内嵌对话：项目对话留在项目页里显示 / 续聊，不进知识库问答 ==========
+// ========== 工作区内嵌问答：工作区问答留在 Coding 工作区页里显示 / 续聊，不进知识库问答 ==========
 const activeChat = ref<{ mode: 'app' | 'radar'; sessionId: string; tool?: string; title: string; source?: string } | null>(null);
 const pendingPrompt = ref('');
 /** 在同一个面板里点开「历史记录」引用时，记住来路：返回键先退回上一条对话，退完再回时间线 */
@@ -382,13 +382,13 @@ const chatStack = ref<Array<{ mode: 'app' | 'radar'; sessionId: string; tool?: s
 function openSession(s: WorkspaceSession) {
   pendingPrompt.value = '';
   chatStack.value = [];
-  // 所有项目对话都在项目页同一个详情面板里打开：
+  // 所有工作区问答都在 Coding 工作区页同一个详情面板里打开：
   // 应用内 / 飞书产生的可继续聊；其他智能体采集的只读展示，不能继续对话
   if (s.tool === 'qihang') {
     activeChat.value = {
       mode: 'app',
       sessionId: s.sessionId,
-      title: s.title || s.firstUser || '项目对话',
+      title: s.title || s.firstUser || '工作区问答',
       source: s.origin === 'feishu' ? 'feishu' : 'ui',
     };
     return;
@@ -412,7 +412,7 @@ function openRef(ref: any) {
     activeChat.value = {
       mode: 'app',
       sessionId: ref.sessionId,
-      title: ref.title || '项目对话',
+      title: ref.title || '工作区问答',
       source: ref.source === 'feishu' ? 'feishu' : 'ui',
     };
     return;
@@ -446,13 +446,13 @@ function closeChat() {
 }
 
 function onChatChanged() {
-  // 对话完成 / 沉淀到项目记忆后，顺手刷新项目概要（记忆条数、时间线副标题）
+  // 对话完成 / 沉淀到项目记忆后，顺手刷新工作区概要（记忆条数、时间线副标题）
   fetchPage(0);
   emit('changed');
 }
 
-// ========== 项目对话：新建会话并把首条消息交接给对话页发送（与新建对话页同一套交接） ==========
-// ========== 实时刷新：飞书 / 桌面发起或完成项目对话时，时间线自动更新 ==========
+// ========== 工作区问答：新建会话并把首条消息交接给对话页发送（与新建对话页同一套交接） ==========
+// ========== 实时刷新：飞书 / 桌面发起或完成工作区问答时，时间线自动更新 ==========
 const activeSessions = ref<Record<string, boolean>>({});
 let refreshTimer: number | undefined;
 function scheduleRefresh() {
@@ -475,7 +475,7 @@ const agentRuns = useAgentRunsStore();
 function normPath(p: string): string {
   return String(p || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
 }
-/** 这个项目登记的目录（本机 + 仅档案）：派发出去的会话 cwd 落在目录内即归本项目 */
+/** 这个工作区登记的目录（本机 + 仅档案）：派发出去的会话 cwd 落在目录内即归本工作区 */
 const projectDirs = computed(() => {
   const wv = w.value as any;
   const dirs = [...(wv?.localDirs || []), ...(wv?.dirs || [])];
@@ -567,12 +567,12 @@ async function startProjectChat() {
     // project_id = 工作区 id，mode='project'：主进程按它解析代码目录并走项目提示词
     await API.chat.createSession(id, wsId, title, 'project', 'pi', 'ui');
     chatInput.value = '';
-    // 不跳转：直接在本项目页内嵌面板里打开并发送首条消息
+    // 不跳转：直接在本工作区页内嵌面板里打开并发送首条消息
     pendingPrompt.value = text;
     chatStack.value = [];
     activeChat.value = { mode: 'app', sessionId: id, title, source: 'ui' };
   } catch (e: any) {
-    alert('创建项目对话失败: ' + (e?.message || e));
+    alert('创建工作区问答失败: ' + (e?.message || e));
   } finally {
     chatSending.value = false;
   }

@@ -1,6 +1,6 @@
 <!--
   NewChatView —— 新建对话页（独立页面）
-  只负责「发起一个新对话」：写内容、选上下文（笔记库 / 已登记项目）、选输出模式与模型。
+  只负责「发起一个新对话」：写内容、选上下文（笔记库 / 已登记工作区）、选输出模式与模型。
   发送时才懒创建会话，然后把首条消息经 sessionStorage 交接给对话详情页
   （ChatView）去发送并接收流式回包——事件监听都挂在详情页，切页不丢流。
 -->
@@ -29,13 +29,13 @@
               <button
                 type="button"
                 class="proj-trigger"
-                title="对话上下文：默认笔记库；选项目则只读查询该项目历史与线索（项目在「项目」页认领 / 登记，这里只选不新增）"
+                title="对话上下文：默认笔记库；选工作区则只读查询该工作区历史与线索（工作区在「Coding 工作区」页认领 / 登记，这里只选不新增）"
                 aria-haspopup="listbox"
                 :aria-expanded="projOpen"
                 @click.stop="projOpen = !projOpen"
               >
                 <AppIcon :name="selectedWorkspace ? 'folder' : 'library'" :size="13" />
-                <span class="proj-trigger-tx">{{ selectedWorkspace ? '项目 · ' + selectedWorkspace.name : '笔记库（默认）' }}</span>
+                <span class="proj-trigger-tx">{{ selectedWorkspace ? '工作区 · ' + selectedWorkspace.name : '笔记库（默认）' }}</span>
                 <AppIcon name="chevron-down" :size="12" class="proj-caret" />
               </button>
               <Transition name="proj-pop">
@@ -57,7 +57,7 @@
                   </button>
                   <template v-if="chatWorkspaces.length">
                     <div class="proj-sep"></div>
-                    <div class="proj-cap">项目工作区<span>只读查项目历史与线索</span></div>
+                    <div class="proj-cap">Coding 工作区<span>只读查工作区历史与线索</span></div>
                     <div class="proj-list">
                       <button
                         v-for="w in chatWorkspaces"
@@ -78,8 +78,8 @@
                       </button>
                     </div>
                   </template>
-                  <div v-else class="proj-none">还没有登记的项目，到「项目」页从雷达采集的会话里认领或手动登记</div>
-                  <div class="proj-foot">项目只在「项目」页认领 / 登记，这里只做选择</div>
+                  <div v-else class="proj-none">还没有登记的工作区，到「Coding 工作区」页从雷达采集的会话里认领或手动登记</div>
+                  <div class="proj-foot">工作区只在「Coding 工作区」页认领 / 登记，这里只做选择</div>
                 </div>
               </Transition>
             </div>
@@ -139,17 +139,17 @@ const API = window.electronAPI;
 const router = useRouter();
 const route = useRoute();
 
-// ========== 门禁与数据（默认笔记库上下文；可选「项目」页已登记的代码工作区） ==========
+// ========== 门禁与数据（默认笔记库上下文；可选「Coding 工作区」页已登记的代码工作区） ==========
 const kbLibraries = ref<any[]>([]);
 const kbLoaded = ref(false);
-// 可选的项目工作区：只列「项目」页已认领 / 登记且本机有代码目录的项目（对话页不新增项目）
+// 可选的工作区：只列「Coding 工作区」页已认领 / 登记且本机有代码目录的工作区（对话页不新增工作区）
 const chatWorkspaces = ref<{ id: number; name: string; dir: string }[]>([]);
 const selectedWorkspaceId = ref('');
 const projOpen = ref(false);
 const projPickRef = ref<HTMLElement | null>(null);
 const selectedWorkspace = computed(() => chatWorkspaces.value.find((w) => String(w.id) === selectedWorkspaceId.value) || null);
 const inputPlaceholder = computed(() => selectedWorkspace.value
-  ? `在项目「${selectedWorkspace.value.name}」里查历史 / 理线索（只读，不改代码），Enter 发送…`
+  ? `在工作区「${selectedWorkspace.value.name}」里查历史 / 理线索（只读，不改代码），Enter 发送…`
   : '向笔记库提问，或描述想查的内容，Enter 发送…');
 function pickWorkspace(id: string) {
   selectedWorkspaceId.value = id;
@@ -169,7 +169,7 @@ async function loadChatWorkspaces() {
     const list = Array.isArray(res?.workspaces) ? res.workspaces : (Array.isArray(res) ? res : []);
     chatWorkspaces.value = list
       .filter((w: any) => w && Number.isFinite(Number(w.id)) && Array.isArray(w.localDirs) && w.localDirs.length > 0)
-      .map((w: any) => ({ id: Number(w.id), name: String(w.name || ('项目 ' + w.id)), dir: String(w.localDirs[0] || '') }));
+      .map((w: any) => ({ id: Number(w.id), name: String(w.name || ('工作区 ' + w.id)), dir: String(w.localDirs[0] || '') }));
   } catch { chatWorkspaces.value = []; }
 }
 const piModels = ref<{ provider: string; providerLabel: string; id: string; name: string; pattern: string; configured: boolean }[]>([]);
@@ -280,8 +280,8 @@ async function sendMessage() {
   sending.value = true;
   const id = 'session_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
   try {
-    // 选了已登记的项目工作区 → 项目对话（只读查询 / 线索梳理，工作目录与提示词由主进程按 project_id 解析）；
-    // 默认不选任何项目 → 笔记库上下文
+    // 选了已登记的工作区 → 工作区问答（只读查询 / 线索梳理，工作目录与提示词由主进程按 project_id 解析）；
+    // 默认不选任何工作区 → 笔记库上下文
     const wsId = Number(selectedWorkspaceId.value);
     const isProject = Number.isFinite(wsId) && wsId > 0;
     await API.chat.createSession(
@@ -316,7 +316,7 @@ onMounted(async () => {
   document.addEventListener('click', onProjDocClick);
   document.addEventListener('keydown', onProjDocKeydown);
   await Promise.all([loadKbLibraries(), loadPiModels(), loadChatWorkspaces()]);
-  // 项目页「项目对话」带 ?project=ID 过来：预选该项目（仍可在下拉里切换）
+  // Coding 工作区页「工作区问答」带 ?project=ID 过来：预选该工作区（仍可在下拉里切换）
   const qp = String(route.query.project || '');
   if (qp && chatWorkspaces.value.some((w) => String(w.id) === qp)) selectedWorkspaceId.value = qp;
   nextTick(() => ncInputRef.value?.focus());

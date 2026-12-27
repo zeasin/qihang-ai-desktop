@@ -1,5 +1,5 @@
 /**
- * 「项目」一级模块（工作区）的展示辅助：工具名、路径缩写、时间换算、摘要首行。
+ * 「Coding 工作区」一级模块的展示辅助：工具名、路径缩写、时间换算、摘要首行。
  * 只做纯展示换算，不含数据逻辑。
  */
 
@@ -7,8 +7,8 @@
 const TOOL_LABELS: Record<string, string> = {
   zcode: 'ZCode', 'claude-code': 'Claude Code', codex: 'Codex', opencode: 'OpenCode',
   qoder: 'Qoder', trae: 'Trae', dsh: 'DSH', pi: 'Pi', mcode: 'MiniMax Code', autoclaw: 'AutoClaw', stepcode: 'StepCode',
-  // 应用内「项目对话」（在工作区代码目录里跑 pi，存在 prj_sessions.mode='project'）
-  qihang: '项目对话',
+  // 应用内「工作区问答」（在工作区代码目录里只读查历史、理线索，存在 prj_sessions.mode='project'）
+  qihang: '工作区问答',
 };
 
 export function toolLabel(tool: string): string {

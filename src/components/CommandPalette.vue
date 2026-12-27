@@ -1,6 +1,6 @@
 <!--
   CommandPalette —— 全局命令面板（Ctrl+K / 侧栏搜索入口）
-  一个入口找页面、找笔记、找会话、找项目，或直接发起 AI 速查。
+  一个入口找页面、找笔记、找会话、找工作区，或直接发起 AI 速查。
   历史类页面不占主导航，需要时从这里跳。
 -->
 <template>
@@ -15,7 +15,7 @@
             class="cp-input"
             type="text"
             spellcheck="false"
-            placeholder="搜索页面、笔记、会话、项目，或直接问 AI…"
+            placeholder="搜索页面、笔记、会话、工作区，或直接问 AI…"
             @keydown="onKeydown"
           />
           <span v-if="searching" class="cp-spin"><AppIcon name="loader" :size="14" /></span>
@@ -46,7 +46,7 @@
             </button>
           </section>
 
-          <!-- 有查询词：搜项目 / 笔记 / 会话 / 轮次 -->
+          <!-- 有查询词：搜工作区 / 笔记 / 会话 / 轮次 -->
           <template v-if="q">
             <div v-if="q && !searching && searched && !hasResults" class="cp-empty">
               <AppIcon name="circle-help" :size="16" />
@@ -54,7 +54,7 @@
             </div>
 
             <section v-if="projectHits.length" class="cp-sec">
-              <div class="cp-sec-title"><AppIcon name="folder" :size="12" />项目</div>
+              <div class="cp-sec-title"><AppIcon name="folder" :size="12" />Coding 工作区</div>
               <button
                 v-for="e in projectHits"
                 :key="e.key"
@@ -199,12 +199,12 @@ let searchSeq = 0;
 const NAV: Entry[] = [
   { key: 'nav:today', kind: 'nav', label: '首页', sub: '快速入口 · 昨日简报 · 统一输入', icon: 'calendar', path: '/overview' },
   { key: 'nav:brief', kind: 'nav', label: '昨日简报', sub: '首页弹层 · 昨天干了什么', icon: 'history', path: '/overview', query: { open: 'brief' } },
-  { key: 'nav:chat', kind: 'nav', label: '对话', sub: '项目对话 / 笔记库对话', icon: 'workflow', path: '/chat' },
+  { key: 'nav:chat', kind: 'nav', label: '对话', sub: '工作区问答 / 笔记库对话', icon: 'workflow', path: '/chat' },
   { key: 'nav:new', kind: 'nav', label: '新建对话', sub: '开一个新会话', icon: 'plus', path: '/new', hint: 'Ctrl N' },
   { key: 'nav:dispatch', kind: 'nav', label: '派发任务', sub: '受管会话与派发记录', icon: 'rocket', path: '/chat', query: { view: 'dispatch' } },
   { key: 'nav:items', kind: 'nav', label: '工单与审批', sub: '工单 · 审批', icon: 'list-checks', path: '/items' },
   { key: 'nav:todos', kind: 'nav', label: '待办清单', sub: '笔记库待办 / 循环待办（Markdown 复选框）', icon: 'check-square', path: '/todos' },
-  { key: 'nav:project', kind: 'nav', label: '项目', sub: '项目登记簿 · 直接开发', icon: 'folder', path: '/project' },
+  { key: 'nav:project', kind: 'nav', label: 'Coding 工作区', sub: '本地代码目录 · 直接开发', icon: 'folder', path: '/project' },
   { key: 'nav:kb', kind: 'nav', label: '知识库概览', sub: 'AI 会话雷达与用量', icon: 'library', path: '/knowledge/overview' },
   { key: 'nav:notes', kind: 'nav', label: '笔记库', sub: '浏览与编辑全部笔记', icon: 'book-open', path: '/knowledge/notes' },
   { key: 'nav:sessions', kind: 'nav', label: 'AI 会话档案', sub: '全部智能体会话', icon: 'message-square', path: '/knowledge/sessions' },
@@ -260,7 +260,7 @@ const projectHits = computed<Entry[]>(() => {
     .map((w) => ({
       key: 'project:' + w.id,
       kind: 'project' as const,
-      label: String(w.name || '项目 ' + w.id),
+      label: String(w.name || '工作区 ' + w.id),
       sub: (w.dirs || w.localDirs || [])[0] || '未绑定目录',
       hint: w.openTickets ? `${w.openTickets} 个未结工单` : w.running ? '有运行中会话' : '',
       path: `/project/${w.id}`,

@@ -718,7 +718,7 @@ const feishuMessageHandler = async (msg) => {
       if (!proj) {
         const devProjects = listDevProjects();
         if (!devProjects.length) {
-          feishu.replyCard(msg, '⚠️ 还没有可用的代码项目目录。请先在电脑端左侧导航的「项目」页点「登记」添加代码项目目录，再通过飞书 /开发 派活。', '⚠️ 无代码项目');
+          feishu.replyCard(msg, '⚠️ 还没有可用的代码工作区。请先在电脑端左侧导航的「Coding 工作区」页点「登记工作区」添加代码目录，再通过飞书 /开发 派活。', '⚠️ 无代码工作区');
           return;
         }
         stashDevPending(msg.chatId, bodyText || rest);
@@ -988,7 +988,7 @@ const feishuMessageHandler = async (msg) => {
     const allProjects = listRoutingProjects(db);
 
     if (!allProjects.length && !defaultProject) {
-      feishu.replyCard(msg, '⚠️ 请先在电脑端左侧导航的「项目」页点「登记」添加项目目录，配置完成后即可通过飞书派活。', '⚠️ 项目未配置');
+      feishu.replyCard(msg, '⚠️ 请先在电脑端左侧导航的「Coding 工作区」页点「登记工作区」添加代码目录，配置完成后即可通过飞书派活。', '⚠️ 项目未配置');
       return;
     }
 
@@ -998,7 +998,7 @@ const feishuMessageHandler = async (msg) => {
       // 会话绑定变成卡片上的默认选项「就用当前项目」；真正接着原会话聊的是结果卡片的「💬 接着问」按钮（continue_task）。
       if (!allProjects.length) {
         // 没有可选项目（只有默认笔记库）：直接按默认问答执行，不再问
-        feishu.replyCard(msg, '当前没有可切换的项目，普通提问会默认走笔记库 / 知识库问答；需要指定项目请先在「项目」页登记工作区。', '📂 没有可选项目');
+        feishu.replyCard(msg, '当前没有可切换的工作区，普通提问会默认走笔记库 / 知识库问答；需要指定工作区请先在桌面端「Coding 工作区」页登记。', '📂 没有可选项目');
         return;
       }
       const pendingBody = String(target.cleanText || '').trim();
@@ -1023,7 +1023,7 @@ const feishuMessageHandler = async (msg) => {
     const feishuProject = target.project;
     const feishuProjectId = feishuProject.id;
     // 工作区（type='code'）：在真实代码目录里跑 pi——工作目录取本机存在的目录（跨设备路径以本机为准），
-    // 提示词走项目口径（项目身份 + 项目记忆 / 蒸馏档案 / 未完结工单），与桌面「项目对话」同一套
+    // 提示词走项目口径（项目身份 + 项目记忆 / 蒸馏档案 / 未完结工单），与桌面「工作区问答」同一套
     const feishuWs = feishuProject.type === 'code' ? workspace.resolveChatProject(feishuProjectId) : null;
     if (feishuWs && (!feishuWs.ok || !feishuWs.cwd)) {
       feishu.replyCard(msg, `❌ ${feishuWs.error || '本机没有这个项目的目录，无法派活'}`, '⚠️ 项目目录不可用');
@@ -1064,7 +1064,7 @@ const feishuMessageHandler = async (msg) => {
     // 会话化（2026-10-31）：飞书消息不再落 plan_tasks，直接落纯会话（source='feishu'），
     // 对话页合并展示并带「飞书」徽标；任务页从此只保留后台调度任务。
     const sessionId = 'feishu_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
-    // 工作区派活记成 mode='project'：会话挂在工作区上，并入项目页时间线，在对话页 / 项目页都能续聊
+    // 工作区派活记成 mode='project'：会话挂在工作区上，并入 Coding 工作区页时间线，在对话页 / Coding 工作区页都能续聊
     db.chat.createSession(sessionId, feishuProjectId, bodyText.slice(0, 30), feishuWs ? 'project' : 'kb', 'pi', 'feishu', msg.chatId || '');
     db.chat.addMessage(sessionId, 'user', bodyText, 'general', turnImages.length ? turnImages : undefined);
     feishuRunningSessions.add(sessionId);
@@ -1076,8 +1076,8 @@ const feishuMessageHandler = async (msg) => {
       : '';
     // 检索由 agent 自己跑：用 bash（rg/find/grep）搜、用 read 读，直接对着项目目录操作。
     // 笔记库项目走 buildKbPrompt；工作区走项目口径 buildProjectPrompt（与桌面项目对话同一份）。
-    // 工作区派活：与桌面项目对话共用 buildProjectContext——自动检索本项目相关历史对话片段注入提示词，
-    // 参考记录随回答一起落库，项目页点开这条回答时能看到并点开被参考的历史记录
+    // 工作区派活：与桌面工作区问答共用 buildProjectContext——自动检索本工作区相关历史对话片段注入提示词，
+    // 参考记录随回答一起落库，Coding 工作区页点开这条回答时能看到并点开被参考的历史记录
     const projectCtx = feishuWs && feishuWs.workspace
       ? workspace.buildProjectContext(feishuWs.workspace, bodyText, projectDir, askerNote, { excludeSessionId: sessionId })
       : null;

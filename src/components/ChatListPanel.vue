@@ -13,7 +13,7 @@
         <span class="kbd">Ctrl+N</span>
       </button>
 
-      <!-- 模式切换：对话（项目对话 / 笔记库对话） / 派发任务（派给智能体执行的任务汇总） -->
+      <!-- 模式切换：对话（工作区问答 / 笔记库对话） / 派发任务（派给智能体执行的任务汇总） -->
       <div class="clp-tabs" role="tablist" aria-label="对话页内容">
         <button class="clp-tab" type="button" :class="{ on: !dispatchMode }" role="tab" :aria-selected="!dispatchMode" @click="goChatMode">
           <AppIcon name="message-square" :size="13" />
@@ -47,7 +47,7 @@
             <div
               class="prj-row"
               :class="{ closed: isGroupCollapsed(g.key) }"
-              :title="g.key === LIST_GROUP_NOTES ? '笔记库对话（默认）' : '项目：' + g.label"
+              :title="g.key === LIST_GROUP_NOTES ? '笔记库对话（默认）' : '工作区：' + g.label"
               @click="toggleGroup(g.key)"
             >
               <AppIcon :name="g.icon" :size="13" class="f-ic" />
@@ -106,7 +106,7 @@
             </span>
           </button>
           <div v-if="!dispatchStore.items.length && !dispatchStore.loading" class="tree-empty" style="padding-left:10px;">
-            还没有派发任务，在项目对话的 AI 回答下方点「派发给其他智能体」
+            还没有派发任务，在工作区问答的 AI 回答下方点「派发给其他智能体」
           </div>
           <div v-else-if="dispatchStore.loading && !dispatchStore.items.length" class="tree-empty" style="padding-left:10px;">加载中…</div>
         </div>
@@ -248,7 +248,7 @@ function projectNameOfId(pid: number): string {
   if (w && w.name) return String(w.name);
   const kb = kbLibraries.value.find((x: any) => Number(x.id) === pid);
   if (kb && kb.name) return String(kb.name);
-  return '项目 ' + pid;
+  return '工作区 ' + pid;
 }
 
 const filteredSessions = computed(() => {
@@ -334,7 +334,7 @@ async function loadChatTree() {
       API.project.workspaces().catch(() => null),
       API.kb.list().catch(() => []),
     ]);
-    // 统一收件箱：UI（含项目对话与自动任务会话）+ 飞书 + 移动端全部展示，按项目分组
+    // 统一收件箱：UI（含工作区问答与自动任务会话）+ 飞书 + 移动端全部展示，按工作区分组
     sessions.value = [...(ui || []), ...(feishu || []), ...(mobile || [])];
     workspaces.value = (wsRes && (wsRes as any).workspaces) || [];
     kbLibraries.value = Array.isArray(kbRes) ? kbRes : ((kbRes as any)?.libraries || []);

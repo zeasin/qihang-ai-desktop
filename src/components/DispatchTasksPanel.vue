@@ -1,29 +1,29 @@
 <!--
   DispatchTasksPanel —— 对话页「派发任务」主面板
-  从项目对话里派发出去的智能体任务都汇总在这里：受管运行（点开智能体运行窗口）+
-  其他工具/终端里的派发记录（雷达采集，点开只读记录）。不再占用「项目」页。
+  从工作区问答里派发出去的智能体任务都汇总在这里：受管运行（点开智能体运行窗口）+
+  其他工具/终端里的派发记录（雷达采集，点开只读记录）。不再占用「Coding 工作区」页。
 -->
 <template>
   <div class="dt-panel">
     <div class="dt-head">
       <div class="dt-head-main">
         <h3 class="dt-title"><AppIcon name="rocket" :size="16" /> 派发任务</h3>
-        <span class="dt-sub">从项目对话派发给 Claude Code / DSH 等智能体的任务都在这里跟进，不再放在项目页</span>
+        <span class="dt-sub">从工作区问答派发给 Claude Code / DSH 等智能体的任务都在这里跟进，不再放在 Coding 工作区页</span>
       </div>
       <div class="dt-head-actions">
         <span v-if="store.liveCount" class="dt-live-pill"><i class="dt-dot"></i>{{ store.liveCount }} 个进行中</span>
         <button class="btn btn-secondary btn-sm" type="button" :disabled="store.loading" title="刷新派发任务" @click="store.load(true)">
           <AppIcon name="refresh-cw" :size="13" /> 刷新
         </button>
-        <button class="btn btn-primary btn-sm" type="button" title="新建项目对话；在 AI 回答下方点「派发给其他智能体」即可派活" @click="router.push('/new')">
-          <AppIcon name="plus" :size="13" /> 新建项目对话
+        <button class="btn btn-primary btn-sm" type="button" title="新建工作区问答；在 AI 回答下方点「派发给其他智能体」即可派活" @click="router.push('/new')">
+          <AppIcon name="plus" :size="13" /> 新建工作区问答
         </button>
       </div>
     </div>
 
     <div class="dt-hint">
       <AppIcon name="info" :size="13" />
-      <span>派活方式：在「对话」页选一个项目发起项目对话 → 在 AI 回答下方点「<b>派发给其他智能体</b>」→ 选择 Claude Code / DSH 与执行方式。任务启动后在这里实时显示，可打开运行窗口看过程、审批、追问。</span>
+      <span>派活方式：在「对话」页选一个工作区发起工作区问答 → 在 AI 回答下方点「<b>派发给其他智能体</b>」→ 选择 Claude Code / DSH 与执行方式。任务启动后在这里实时显示，可打开运行窗口看过程、审批、追问。</span>
     </div>
 
     <div v-if="store.error" class="dt-error">❌ {{ store.error }}</div>
@@ -66,9 +66,9 @@
       <div v-else-if="!store.loading && !store.error" class="dt-empty">
         <div class="dt-empty-ic"><AppIcon name="rocket" :size="30" /></div>
         <p class="dt-empty-title">还没有派发任务</p>
-        <p class="dt-empty-desc">先去「新建项目对话」选一个项目，拿到 AI 回答后点回答下方的「派发给其他智能体」，任务会自动汇总到这里。</p>
+        <p class="dt-empty-desc">先去「新建工作区问答」选一个工作区，拿到 AI 回答后点回答下方的「派发给其他智能体」，任务会自动汇总到这里。</p>
         <button class="btn btn-primary btn-sm" type="button" @click="router.push('/new')">
-          <AppIcon name="plus" :size="13" /> 新建项目对话
+          <AppIcon name="plus" :size="13" /> 新建工作区问答
         </button>
       </div>
       <div v-else-if="store.loading" class="dt-loading"><AppIcon name="loader" :size="16" /> 加载派发任务…</div>

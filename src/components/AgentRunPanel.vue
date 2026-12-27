@@ -1,18 +1,18 @@
 <!--
-  AgentRunPanel —— 项目页内嵌的智能体开发对话面板（右侧详情区）
+  AgentRunPanel —— Coding 工作区页内嵌的智能体开发对话面板（右侧详情区）
   派发给 Claude Code / DSH 的托管会话在主进程里跑，这里按 approver:event 实时呈现：
   - 顶部：状态（启动中/执行中/等待审批/已完成/失败/已中止）、标题、Agent、耗时、工作目录
   - 会话切换：同时派发过多个任务时，在标签条里切换（切换即更新 /project?run=id）
   - 转录：流式文本（Markdown）、思考过程、结构化工具调用（运行中/完成/失败，参数与结果可展开）、系统消息、图片
   - 挂起审批：内联在面板里，直接「允许一次 / 本会话放行 / 拒绝」
-  - 底部：停止任务 / 返回项目；支持粘贴截图与复制图片
+  - 底部：停止任务 / 返回工作区；支持粘贴截图与复制图片
 -->
 <template>
   <div class="run-panel">
       <div class="as-head">
         <div class="as-head-main">
           <span class="as-status" :class="statusKey">{{ statusText }}</span>
-          <b class="as-title" :title="current?.title">{{ current?.title || '项目派发任务' }}</b>
+          <b class="as-title" :title="current?.title">{{ current?.title || '工作区派发任务' }}</b>
           <span class="as-tag">{{ agentLabel }}</span>
           <span v-if="durationText" class="as-dur" title="从启动到结束的耗时">⏱ {{ durationText }}</span>
         </div>
@@ -20,7 +20,7 @@
           <button class="as-new" title="新建开发对话任务" @click="$emit('new')">
             <AppIcon name="plus" :size="12" />新建开发对话
           </button>
-          <button class="as-back" title="返回项目时间线" @click="$emit('close')">
+          <button class="as-back" title="返回工作区时间线" @click="$emit('close')">
             <AppIcon name="chevron-left" :size="14" />返回项目
           </button>
         </div>
@@ -42,7 +42,7 @@
           @click="runs.openSession(s.id)"
         >
           <i class="as-dot" :class="dotClass(s)"></i>
-          <span class="as-tab-title">{{ s.title || '项目派发任务' }}</span>
+          <span class="as-tab-title">{{ s.title || '工作区派发任务' }}</span>
           <span class="as-tab-agent">{{ s.agent === 'dsh' ? 'DSH' : 'Claude' }}</span>
         </button>
       </div>
@@ -170,11 +170,11 @@
       </div>
 
       <div class="as-foot">
-        <span class="as-foot-hint">返回项目不会中止智能体，它会继续在后台执行；完成或失败后会发飞书结果卡片和桌面通知。</span>
+        <span class="as-foot-hint">返回工作区不会中止智能体，它会继续在后台执行；完成或失败后会发飞书结果卡片和桌面通知。</span>
         <button v-if="runs.currentRunning" class="btn btn-secondary btn-sm" :disabled="aborting" @click="stopTask">
           {{ aborting ? '停止中…' : '停止任务' }}
         </button>
-        <button class="btn btn-primary btn-sm" @click="$emit('close')">返回项目</button>
+        <button class="btn btn-primary btn-sm" @click="$emit('close')">返回工作区</button>
       </div>
   </div>
 </template>
@@ -353,7 +353,7 @@ async function decide(id: string, decision: 'allow_once' | 'allow_session' | 'de
 async function stopTask() {
   const s = current.value;
   if (!s || aborting.value) return;
-  if (!confirm(`停止任务「${s.title || '项目派发任务'}」？`)) return;
+  if (!confirm(`停止任务「${s.title || '工作区派发任务'}」？`)) return;
   aborting.value = true;
   actionError.value = '';
   try {

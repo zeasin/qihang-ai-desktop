@@ -1,6 +1,6 @@
 <!--
-  WorkspaceDialog —— 登记 / 编辑项目（工作区）的弹窗，「项目」列表页与详情页共用。
-  - workspace：传了 = 编辑这个项目；不传 = 新登记
+  WorkspaceDialog —— 登记 / 编辑工作区的弹窗，「Coding 工作区」列表页与详情页共用。
+  - workspace：传了 = 编辑这个工作区；不传 = 新登记
   - preset：从雷达候选项「认领」时带入的名称与目录（只在新登记时生效）
   保存只走 API.project.saveWorkspace（不带 id = 登记，带 id = 修改）。目录每行一个，第一行是主目录。
 -->
@@ -8,30 +8,30 @@
   <div v-if="visible" class="ws-mask" @click.self="close">
     <div class="ws-modal">
       <div class="ws-head">
-        <b>{{ workspace ? '编辑项目' : '登记项目' }}</b>
+        <b>{{ workspace ? '编辑工作区' : '登记工作区' }}</b>
         <AppIcon name="x" :size="15" class="ws-x" @click="close" />
       </div>
       <div class="ws-form">
-        <label class="ws-label">项目名称</label>
+        <label class="ws-label">工作区名称</label>
         <input
           v-model="name"
           class="ws-input"
-          placeholder="大家平时怎么叫这个项目，如 qihang-erp-pro"
+          placeholder="大家平时怎么叫这个工作区，如 qihang-erp-pro"
           spellcheck="false"
           @keydown.enter="submit"
         >
-        <label class="ws-label">别名<span class="ws-hint">可选，用逗号分开；笔记库里的记忆和工单按名字对上项目</span></label>
+        <label class="ws-label">别名<span class="ws-hint">可选，用逗号分开；笔记库里的记忆和工单按名字匹配这个工作区</span></label>
         <input v-model="aliases" class="ws-input" placeholder="ERP, 启航ERP" @keydown.enter="submit">
-        <label class="ws-label">项目目录<span class="ws-hint">每行一个；同一个项目在别的电脑上的路径也可以写进来</span></label>
+        <label class="ws-label">代码目录<span class="ws-hint">每行一个；同一个工作区在别的电脑上的路径也可以写进来</span></label>
         <textarea v-model="dirs" class="ws-input ws-area" rows="3" placeholder="D:\projects\xxx" spellcheck="false"></textarea>
         <div class="ws-row">
           <button class="btn btn-secondary btn-sm" :disabled="busy" @click="pickDir">
             <AppIcon name="folder-open" :size="13" />选择目录…
           </button>
-          <span class="ws-hint">目录及其子目录里的 AI 对话都算这个项目</span>
+          <span class="ws-hint">目录及其子目录里的 AI 对话都算这个工作区</span>
         </div>
         <label class="ws-label">说明<span class="ws-hint">可选</span></label>
-        <input v-model="description" class="ws-input" placeholder="一句话说明这个项目是做什么的" @keydown.enter="submit">
+        <input v-model="description" class="ws-input" placeholder="一句话说明这个工作区是做什么的" @keydown.enter="submit">
       </div>
       <div class="ws-foot">
         <span v-if="tip" class="ws-tip" :class="{ ok: tipOk }">{{ tip }}</span>
@@ -50,7 +50,7 @@ const API = window.electronAPI;
 
 const props = defineProps<{
   visible: boolean;
-  /** 传了 = 编辑这个项目；不传 = 新登记 */
+  /** 传了 = 编辑这个工作区；不传 = 新登记 */
   workspace?: Workspace | null;
   /** 新登记时的预填（从雷达候选项认领） */
   preset?: { name?: string; dirs?: string[] } | null;

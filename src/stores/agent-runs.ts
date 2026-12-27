@@ -105,7 +105,7 @@ export const useAgentRunsStore = defineStore('agent-runs', () => {
       id: String(raw.id),
       agent: String(raw.agent || prev?.agent || 'claude'),
       cwd: String(raw.cwd || prev?.cwd || ''),
-      title: String(raw.title || prev?.title || '项目派发任务'),
+      title: String(raw.title || prev?.title || '工作区派发任务'),
       status: (raw.status || prev?.status || 'starting') as AgentRunStatus,
       createdAt: String(raw.createdAt || prev?.createdAt || new Date().toISOString()),
       externalId: raw.externalId ?? prev?.externalId,

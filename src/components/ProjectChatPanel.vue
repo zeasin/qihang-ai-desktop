@@ -1,6 +1,6 @@
 <!--
-  ProjectChatPanel —— 项目页统一的对话详情面板（所有项目对话记录都在同一个页面里看）
-  - mode='app'：应用内 / 飞书产生的项目对话，可继续追问（chat:* 实时流式事件）
+  ProjectChatPanel —— Coding 工作区页统一的对话详情面板（所有工作区问答记录都在同一个页面里看）
+  - mode='app'：应用内 / 飞书产生的工作区问答，可继续追问（chat:* 实时流式事件）
   - mode='radar'：其他智能体采集来的会话，只读展示（含摘要、思考与工具调用），不提供继续对话
 -->
 <template>
@@ -10,8 +10,8 @@
         <AppIcon name="chevron-right" :size="12" style="transform: rotate(180deg);" /> 返回
       </button>
       <div class="pj-conv-title">
-        <b>{{ title || (isRadar ? '会话记录' : '项目查询') }}</b>
-        <span v-if="!isRadar" class="pj-tag run">项目查询</span>
+        <b>{{ title || (isRadar ? '会话记录' : '工作区问答') }}</b>
+        <span v-if="!isRadar" class="pj-tag run">工作区问答</span>
         <span v-else class="pj-tag">{{ toolLabel }}</span>
         <span v-if="isRadar" class="pj-tag" title="其他智能体采集的对话不支持继续回答">仅查看</span>
         <span v-if="source === 'feishu'" class="pj-tag">飞书</span>
@@ -86,7 +86,7 @@
       </template>
     </div>
 
-    <!-- 应用内 / 飞书项目对话：可继续聊 -->
+    <!-- 应用内 / 飞书工作区问答：可继续聊 -->
     <div v-if="!isRadar" class="pj-conv-dock">
       <div class="pj-chat-bar">
         <textarea
@@ -94,7 +94,7 @@
           class="pj-chat-input"
           rows="2"
           :disabled="running"
-          placeholder="继续在这个项目里查历史 / 理线索（只读，不改代码），Enter 发送，Shift+Enter 换行…"
+          placeholder="继续在这个工作区里查历史 / 理线索（只读，不改代码），Enter 发送，Shift+Enter 换行…"
           @keydown.enter.exact="onEnter"
         ></textarea>
         <button class="btn btn-primary btn-sm pj-chat-send" :disabled="!input.trim() || running" @click="send()">发送</button>
@@ -148,7 +148,7 @@ const TOOL_LABELS: Record<string, string> = {
 };
 const toolLabel = computed(() => TOOL_LABELS[String(props.tool || '')] || String(props.tool || ''));
 
-// ========== app 模式：应用内 / 飞书项目对话 ==========
+// ========== app 模式：应用内 / 飞书工作区问答 ==========
 const messages = ref<any[]>([]);
 const loading = ref(true);
 const running = ref(false);

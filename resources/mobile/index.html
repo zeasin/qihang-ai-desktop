@@ -365,7 +365,7 @@
   /* 消息内图片 */
   .msg-images { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
   .msg-images img { max-width: 140px; max-height: 140px; border-radius: 8px; object-fit: cover; display: block; }
-  /* 项目对话参考的历史记录 */
+  /* 工作区问答参考的历史记录 */
   .msg-refs { margin-top: 8px; border-top: 1px solid var(--hover); padding-top: 6px; display: flex; flex-direction: column; gap: 4px; }
   .msg-refs-title { font-size: 11px; color: var(--text-muted); }
   .msg-ref { display: flex; align-items: center; gap: 6px; border: 0; background: var(--surface-2); border-radius: 8px; padding: 5px 8px; text-align: left; font-family: inherit; }
@@ -592,7 +592,7 @@
   }
   .notes-handle.show { display: flex; }
 
-  /* ===== 2.0 新增：通用布局 / 项目 / 远程开发 / 事项 / 审批 / 速查 ===== */
+  /* ===== 2.0 新增：通用布局 / Coding 工作区 / 远程开发 / 事项 / 审批 / 速查 ===== */
   .scroll-body {
     flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch;
     padding: 12px 14px calc(var(--tab-h) + env(safe-area-inset-bottom) + 18px);
@@ -665,7 +665,7 @@
     font-size: 10px; line-height: 16px; text-align: center; font-weight: 600;
   }
 
-  /* 项目工作区列表 / 详情 */
+  /* Coding 工作区列表 / 详情 */
   .pj-card { background: var(--surface); border-radius: 14px; padding: 13px 14px; box-shadow: 0 2px 10px rgba(28, 34, 26, .06); margin-bottom: 10px; }
   .pj-card:active { background: var(--surface-2); }
   .pj-head-row { display: flex; align-items: center; gap: 6px; }
@@ -1664,7 +1664,7 @@
   .ask-go:disabled { opacity: .45; }
   .dev-mode-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
   .dev-mode-row.hidden { display: none; }
-  /* coding 模式：项目 / 审核等级收进多行文本框内部，字号更小、颜色更淡，不用红色 */
+  /* coding 模式：工作区 / 审核等级收进多行文本框内部，字号更小、颜色更淡，不用红色 */
   .ask-box-meta { margin-top: 0; gap: 2px 8px; padding-top: 6px; border-top: 1px dashed var(--border); }
   .ask-box-meta .dev-pill {
     height: 26px; padding: 0 6px; border-color: transparent; background: transparent;
@@ -2283,7 +2283,7 @@
   <div class="topbar">
     <div class="title">对话</div>
     <button class="top-home" type="button" data-go-home title="返回首页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg><span>首页</span></button>
-    <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 项目 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
+    <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 工作区 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
     <button class="icon-btn" type="button" data-toggle-theme title="切换主题"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></svg></button>
   </div>
   <div id="ptrIndicator"><span class="ptr-spinner"></span><span id="ptrText">下拉刷新</span></div>
@@ -2297,7 +2297,7 @@
     <button id="backBtn" class="icon-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
     <div id="chatTitle" class="title">对话</div>
     <button class="top-home" type="button" data-go-home title="返回首页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg><span>首页</span></button>
-    <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 项目 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
+    <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 工作区 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
   </div>
   <button id="backBtnFloat" class="float-back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
   <div id="messages"></div>
@@ -2315,13 +2315,13 @@
   </div>
 </div>
 
-<!-- 新建对话（独立页面）：默认以笔记库为上下文；可选「项目」页已认领 / 登记的项目工作区（只读查项目历史与线索）+ 选模型 -->
+<!-- 新建对话（独立页面）：默认以笔记库为上下文；可选「Coding 工作区」页已认领 / 登记的工作区（只读查工作区历史与线索）+ 选模型 -->
 <div id="composeView" class="screen">
   <div class="topbar">
     <button id="composeBackBtn" class="icon-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
     <div class="title">新建对话</div>
     <button class="top-home" type="button" data-go-home title="返回首页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg><span>首页</span></button>
-    <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 项目 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
+    <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 工作区 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
   </div>
   <button id="composeBackBtnFloat" class="float-back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
   <div class="nc-body">
@@ -2355,7 +2355,7 @@
     <button id="notesBackBtn" class="icon-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
     <div class="title" id="notesTitle">知识库</div>
     <button class="top-home" type="button" data-go-home title="返回首页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg><span>首页</span></button>
-    <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 项目 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
+    <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 工作区 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
     <button class="icon-btn" type="button" data-toggle-theme title="切换主题"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></svg></button>
     <button id="notesStatsBtn" class="icon-btn" type="button" title="知识库概览"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></button>
   </div>
@@ -2393,7 +2393,7 @@
       <div class="tt-greet"><span id="homeGreet">早上好</span></div>
     </div>
     <div class="tt-actions">
-      <button id="homePaletteBtn" class="tt-entry" type="button" title="全部入口：页面 / 笔记 / 会话 / 项目 / 问 AI">
+      <button id="homePaletteBtn" class="tt-entry" type="button" title="全部入口：页面 / 笔记 / 会话 / 工作区 / 问 AI">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg>
         <span>全部入口</span>
       </button>
@@ -2449,7 +2449,7 @@
         <div id="devModeRow" class="dev-mode-row ask-box-meta hidden">
           <button id="todayDevProjectBtn" class="dev-pill" type="button">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
-            <span id="todayDevProjectLabel">选择项目</span><span>▾</span>
+            <span id="todayDevProjectLabel">选择工作区</span><span>▾</span>
           </button>
           <button id="todayDevPermBtn" class="dev-pill" type="button">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-3.5 8-10V5l-8-3-8 3v7c0 6.5 8 10 8 10z"/></svg>
@@ -2550,7 +2550,7 @@
     <button id="rdBackBtn" class="icon-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
     <div class="title" id="rdTitle">会话</div>
     <button class="top-home" type="button" data-go-home title="返回首页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg><span>首页</span></button>
-    <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 项目 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
+    <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 工作区 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
   </div>
   <button id="rdBackBtnFloat" class="float-back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
   <div id="rdMessages" class="rd-messages"></div>
@@ -2571,7 +2571,7 @@
     <button id="searchBackBtn" class="icon-btn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
     <div class="title">速查</div>
     <button class="top-home" type="button" data-go-home title="返回首页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg><span>首页</span></button>
-    <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 项目 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
+    <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 工作区 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
   </div>
   <button id="searchBackBtnFloat" class="float-back" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
   <div class="radar-body">
@@ -2604,19 +2604,19 @@
     <button id="kbStatsBackBtn" class="icon-btn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
     <div class="title">知识库统计</div>
     <button class="top-home" type="button" data-go-home title="返回首页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg><span>首页</span></button>
-    <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 项目 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
+    <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 工作区 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
     <button id="kbStatsRefreshBtn" class="icon-btn" type="button" title="刷新"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.5-4.5L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.5 4.5L20 16"/><path d="M20 20v-4h-4"/></svg></button>
   </div>
   <button id="kbStatsBackBtnFloat" class="float-back" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
   <div id="kbStatsBody" class="scroll-body no-tab"></div>
 </div>
 
-<!-- 项目：工作区 + 远程开发（Claude Code） -->
+<!-- Coding 工作区：工作区 + 远程开发（Claude Code） -->
 <div id="projectsView" class="screen">
   <div class="topbar">
-    <div class="title">项目</div>
+    <div class="title">Coding 工作区</div>
     <button class="top-home" type="button" data-go-home title="返回首页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg><span>首页</span></button>
-    <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 项目 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
+    <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 工作区 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
     <button class="icon-btn" type="button" data-toggle-theme title="切换主题"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></svg></button>
   </div>
   <div class="pane-tabs">
@@ -2632,9 +2632,9 @@
 <div id="wsDetailView" class="screen">
   <div class="topbar">
     <button id="wsBackBtn" class="icon-btn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
-    <div class="title" id="wsTitle">项目</div>
+    <div class="title" id="wsTitle">Coding 工作区</div>
     <button class="top-home" type="button" data-go-home title="返回首页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg><span>首页</span></button>
-    <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 项目 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
+    <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 工作区 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
   </div>
   <button id="wsBackBtnFloat" class="float-back" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
   <div id="wsDetailBody" class="scroll-body no-tab"></div>
@@ -2646,17 +2646,17 @@
     <button id="devCreateBackBtn" class="icon-btn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
     <div class="title">新建开发任务</div>
     <button class="top-home" type="button" data-go-home title="返回首页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg><span>首页</span></button>
-    <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 项目 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
+    <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 工作区 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
   </div>
   <button id="devCreateBackBtnFloat" class="float-back" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
   <div class="scroll-body no-tab">
     <div class="card">
       <div class="form-field">
-        <label>项目（本机存在代码目录的已登记工作区）</label>
+        <label>工作区（本机存在代码目录的已登记工作区）</label>
         <select id="devProjectSelect" class="plain-select"></select>
       </div>
       <div class="form-field mt10">
-        <label>任务内容（Claude Code 会在项目目录里直接改代码）</label>
+        <label>任务内容（Claude Code 会在工作区代码目录里直接改代码）</label>
         <textarea id="devPromptInput" class="q-option" style="border:1px solid #d1d5db;border-radius:10px;min-height:120px;resize:vertical;padding:10px;font-size:14px;line-height:1.55;" placeholder="例如：修复登录页超时问题，并补上单元测试"></textarea>
       </div>
       <div class="form-field mt10">
@@ -2683,7 +2683,7 @@
     <button id="devDetailBackBtn" class="icon-btn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
     <div class="title" id="devDetailTitle">远程开发</div>
     <button class="top-home" type="button" data-go-home title="返回首页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg><span>首页</span></button>
-    <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 项目 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
+    <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 工作区 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
   </div>
   <button id="devDetailBackBtnFloat" class="float-back" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
   <div id="devDetailBody" class="scroll-body no-tab"></div>
@@ -2698,7 +2698,7 @@
   <div class="topbar">
     <div class="title">工单与审批</div>
     <button class="top-home" type="button" data-go-home title="返回首页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg><span>首页</span></button>
-    <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 项目 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
+    <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 工作区 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
     <button class="icon-btn" type="button" data-toggle-theme title="切换主题"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></svg></button>
     <button id="itemsAddBtn" class="icon-btn" type="button" title="新建"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
   </div>
@@ -2715,7 +2715,7 @@
     <button id="todosBackBtn" class="icon-btn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
     <div class="title">待办</div>
     <button class="top-home" type="button" data-go-home title="返回首页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg><span>首页</span></button>
-    <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 项目 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
+    <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 工作区 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
     <button class="icon-btn" type="button" data-toggle-theme title="切换主题"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></svg></button>
   </div>
   <button id="todosBackBtnFloat" class="float-back" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
@@ -2728,7 +2728,7 @@
     <button id="ticketBackBtn" class="icon-btn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
     <div class="title">工单详情</div>
     <button class="top-home" type="button" data-go-home title="返回首页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg><span>首页</span></button>
-    <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 项目 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
+    <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 工作区 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
     <button id="ticketEditBtn" class="icon-btn" type="button" title="编辑"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
   </div>
   <button id="ticketBackBtnFloat" class="float-back" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
@@ -2835,12 +2835,12 @@
   </div>
 </div>
 
-<!-- 全局入口（移动端 CommandPalette）：页面 / 笔记 / 会话 / 项目 / 问 AI -->
+<!-- 全局入口（移动端 CommandPalette）：页面 / 笔记 / 会话 / 工作区 / 问 AI -->
 <div id="paletteMask" class="cp-mask">
   <div class="cp-panel" role="dialog" aria-label="全局入口">
     <div class="cp-input-row">
       <svg class="cp-input-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg>
-      <input id="paletteInput" class="cp-input" type="text" spellcheck="false" autocomplete="off" placeholder="搜索页面、笔记、会话、项目，或直接问 AI…">
+      <input id="paletteInput" class="cp-input" type="text" spellcheck="false" autocomplete="off" placeholder="搜索页面、笔记、会话、工作区，或直接问 AI…">
       <button id="paletteClear" class="cp-clear hidden" type="button" title="清空"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
       <kbd class="cp-kbd">Esc</kbd>
     </div>
@@ -2882,7 +2882,7 @@
     live: null,
     reconnectTimer: null,
     stopped: false,
-    // 2.0：项目 / 远程开发 / 事项 / 审批 / 速查 状态
+    // 2.0：Coding 工作区 / 远程开发 / 事项 / 审批 / 速查 状态
     projectsTab: 'ws',
     workspaces: [],
     workspacesLoaded: false,
@@ -3352,7 +3352,7 @@
     return request('/api/projects').then(function (data) {
       cachedProjects = data.projects || [];
       renderSessions();
-      // 工作区名称用于对话列表里的 📁 项目徽标；未加载过时顺手拉一次
+      // 工作区名称用于对话列表里的 📁 工作区徽标；未加载过时顺手拉一次
       if (!state.workspacesLoaded) loadWorkspaces().then(function () { renderSessions(); });
     }).catch(function () {});
   }
@@ -3363,7 +3363,7 @@
     if (hit) return hit.name;
     var wsHit = (state.workspaces || []).filter(function (p) { return Number(p.id) === Number(session.projectId); })[0];
     if (wsHit) return wsHit.name;
-    return '项目 ' + session.projectId;
+    return '工作区 ' + session.projectId;
   }
   var SESSIONS_PAGE_SIZE = 20;
 
@@ -3869,7 +3869,7 @@
   modelCancel.addEventListener('click', closeModelSheet);
   modelSheet.addEventListener('click', function (e) { if (e.target === modelSheet) closeModelSheet(); });
 
-  // 新建对话页：默认笔记库上下文；可选「项目」页已认领 / 登记且本机有代码目录的项目工作区（这里只选不新增项目）
+  // 新建对话页：默认笔记库上下文；可选「Coding 工作区」页已认领 / 登记且本机有代码目录的工作区（这里只选不新增）
   var composeWorkspaces = [];
   var composeModels = [];
   var composeProjectId = '';
@@ -3884,7 +3884,7 @@
   function updateComposePicks() {
     var ws = composeWorkspaces.filter(function (w) { return String(w.id) === String(composeProjectId); })[0];
     if (!composeProjectId || !ws) composeProjectId = '';
-    composeProjectLabel.textContent = ws ? '项目 · ' + (ws.name || ('项目 ' + ws.id)) : '笔记库（默认）';
+    composeProjectLabel.textContent = ws ? '工作区 · ' + (ws.name || ('工作区 ' + ws.id)) : '笔记库（默认）';
     composeProjectBtn.classList.toggle('set', !!ws);
     composeModelLabel.textContent = composeModelText(composeModelPattern);
     composeModelBtn.classList.toggle('set', !!composeModelPattern);
@@ -3931,11 +3931,11 @@
     if (composeWorkspaces.length) {
       var cap = document.createElement('div');
       cap.className = 'pick-cap';
-      cap.textContent = '项目工作区 · 只读查项目历史与线索';
+      cap.textContent = 'Coding 工作区 · 只读查工作区历史与线索';
       composePickList.appendChild(cap);
       composeWorkspaces.forEach(function (w) {
         composePickList.appendChild(composePickRow({
-          icon: '📁', name: w.name || ('项目 ' + w.id), desc: (w.localDirs || [])[0] || '',
+          icon: '📁', name: w.name || ('工作区 ' + w.id), desc: (w.localDirs || [])[0] || '',
           current: String(w.id) === String(composeProjectId),
           onPick: function () { composeProjectId = String(w.id); updateComposePicks(); }
         }));
@@ -3943,12 +3943,12 @@
     } else {
       var none = document.createElement('div');
       none.className = 'pick-empty';
-      none.textContent = '还没有登记的项目，到桌面端「项目」页从雷达采集的会话里认领或手动登记。';
+      none.textContent = '还没有登记的工作区，到桌面端「Coding 工作区」页从雷达采集的会话里认领或手动登记。';
       composePickList.appendChild(none);
     }
     var foot = document.createElement('div');
     foot.className = 'pick-foot';
-    foot.textContent = '项目只在「项目」页认领 / 登记，这里只做选择。';
+    foot.textContent = '工作区只在「Coding 工作区」页认领 / 登记，这里只做选择。';
     composePickList.appendChild(foot);
     composePickSheet.classList.add('show');
   }
@@ -4031,7 +4031,7 @@
     composeSendBtn.disabled = true;
     composeStatus.textContent = '正在创建对话…';
     var title = text.length > 24 ? text.slice(0, 24) + '…' : text;
-    // 默认不选项目 → 笔记库上下文（project_id=null）；选了已登记项目 → 项目对话（mode='project'，只读查项目历史与线索）
+    // 默认不选工作区 → 笔记库上下文（project_id=null）；选了已登记工作区 → 工作区问答（mode='project'，只读查工作区历史与线索）
     var payload = { title: title };
     var wsId = Number(composeProjectId);
     if (composeProjectId && Number.isFinite(wsId) && wsId > 0) {
@@ -4690,8 +4690,8 @@
   var todayAskMode = 'ask'; // ask（速查）| chat（新对话）| todo（记待办）| reminder（新建提醒）| ticket（建工单）| dev（coding）| find（找资料）
   var todayDevWorkspaces = [];
   var todayDevWsId = 0;
-  var todayDevProjectFirst = false; // `/coding` 流程：正文按「项目名 + 空格 + 问题」解析
-  var todayChatOptionFirst = false; // 新对话：正文按「项目名 / 笔记库 + 空格 + 问题」实时识别上下文
+  var todayDevProjectFirst = false; // `/coding` 流程：正文按「工作区名 + 空格 + 问题」解析
+  var todayChatOptionFirst = false; // 新对话：正文按「工作区名 / 笔记库 + 空格 + 问题」实时识别上下文
   var todayTicketProjectFirst = false; // 建工单：正文按「项目名 + 空格 + 标题」实时识别项目
   var todayTicketError = '';
   var todaySlashItems = [];
@@ -4770,7 +4770,7 @@
   var todayTicketMetaLoaded = false;
   var SLASH_COMMANDS = [
     { cmd: 'new', icon: 'message', desc: '新对话（可继续输入内容）' },
-    { cmd: 'coding', icon: 'terminal', desc: '项目名 + 空格 + 问题，用 Claude Code 开工' },
+    { cmd: 'coding', icon: 'terminal', desc: '工作区名 + 空格 + 问题，用 Claude Code 开工' },
     { cmd: 'find', icon: 'search', desc: '本地查找笔记文件 / 资料 / 会话 / 工单' },
     { cmd: 'ticket', icon: 'ticket', desc: '项目名 + 空格 + 标题，快速创建工单' },
     { cmd: 'todo', icon: 'check', desc: '记一条笔记待办' },
@@ -4778,7 +4778,7 @@
   ];
   var ASK_MODE_PLACEHOLDERS = {
     ask: '问点什么… 输入 / 切换模式',
-    chat: '项目名 / 笔记库 + 空格 + 问题，例如：mcp4j 查一下登录报错历史',
+    chat: '工作区名 / 笔记库 + 空格 + 问题，例如：mcp4j 查一下登录报错历史',
     todo: '输入待办标题，例如：给孟总回电话',
     reminder: '输入提醒名称，例如：下午给孟总回电话',
     ticket: '输入工单标题，例如：供应商登录页报错',
@@ -4786,12 +4786,12 @@
     find: '输入关键词，找笔记文件 / 资料 / 会话 / 工单'
   };
   var ASK_MODE_META = {
-    ask: { title: '想做点什么？', sub: '速查（AI 汇总）· 新对话 · coding · 找资料 · 建工单 · 记待办 · 新建提醒；输入 / 快速切模式（/coding 项目名 问题 / /todo / /remind…）' },
-    chat: { title: '新对话', sub: '输入「项目名 / 笔记库 + 空格 + 问题」实时识别上下文与模型，回车创建新对话并发送；发送后进入聊天页继续聊' },
+    ask: { title: '想做点什么？', sub: '速查（AI 汇总）· 新对话 · coding · 找资料 · 建工单 · 记待办 · 新建提醒；输入 / 快速切模式（/coding 工作区名 问题 / /todo / /remind…）' },
+    chat: { title: '新对话', sub: '输入「工作区名 / 笔记库 + 空格 + 问题」实时识别上下文与模型，回车创建新对话并发送；发送后进入聊天页继续聊' },
     todo: { title: '记待办', sub: '输入标题回车写入笔记库待办文件（- [ ] 标题），不用再写前缀' },
     reminder: { title: '新建提醒', sub: '输入提醒名称回车，往笔记库待办文件写一行带行内 @提醒 的待办（默认每天 09:00，同时推飞书）' },
     ticket: { title: '快速建工单', sub: '输入「项目名 + 空格 + 工单标题」实时匹配项目，回车直接创建（类型默认需求）；也可在输入框内选好项目后直接输入标题' },
-    dev: { title: 'coding', sub: '输入「项目名 + 空格 + 问题」实时匹配项目并由 Claude Code 开工（也支持「@项目名 任务」）；也可在输入框内选好项目后直接输入任务正文' },
+    dev: { title: 'coding', sub: '输入「工作区名 + 空格 + 问题」实时匹配工作区并由 Claude Code 开工（也支持「@工作区名 任务」）；也可在输入框内选好工作区后直接输入任务正文' },
     find: { title: '找资料', sub: '仅本地检索笔记文件 / 资料文件 / AI 会话 / 工单，不调用 AI' }
   };
   function todayTicketProjects() {
@@ -4830,11 +4830,11 @@
           : todayAskMode === 'find' ? '查找' : '开始';
     askGoBtn.textContent = busy ? '处理中…' : idleLabel;
     askInput.placeholder = (todayAskMode === 'dev' && todayDevProjectFirst)
-      ? '项目名 + 空格 + 问题，例如：mcp4j 修复分页越界'
+      ? '工作区名 + 空格 + 问题，例如：mcp4j 修复分页越界'
       : (todayAskMode === 'ticket' && todayTicketProjectFirst)
         ? '项目名 + 空格 + 工单标题，例如：金箔雲 供应商登录报错'
         : (todayAskMode === 'chat' && todayChatOptionFirst)
-          ? '项目名 / 笔记库 + 空格 + 问题，例如：mcp4j 查一下登录报错历史'
+          ? '工作区名 / 笔记库 + 空格 + 问题，例如：mcp4j 查一下登录报错历史'
           : (ASK_MODE_PLACEHOLDERS[todayAskMode] || ASK_MODE_PLACEHOLDERS.ask);
     autoGrowAskInput();
   }
@@ -4892,16 +4892,16 @@
       }
       var cws = null;
       for (var ci = 0; ci < todayDevWorkspaces.length; ci++) if (String(todayDevWorkspaces[ci].id) === String(todayChatProjectId)) { cws = todayDevWorkspaces[ci]; break; }
-      if (todayChatProjectLabel) todayChatProjectLabel.textContent = cws ? '项目 · ' + (cws.name || ('项目 ' + cws.id)) : '笔记库（默认）';
+      if (todayChatProjectLabel) todayChatProjectLabel.textContent = cws ? '工作区 · ' + (cws.name || ('工作区 ' + cws.id)) : '笔记库（默认）';
       if (todayChatModelLabel) todayChatModelLabel.textContent = todayChatModelPattern ? modelLabel(todayChatModelPattern) : '默认模型';
       if (todayChatHint) {
         todayChatHint.classList.remove('warn');
         if (cp.state === 'matched' && cp.ws) {
-          todayChatHint.textContent = '已识别上下文：项目 · ' + (cp.ws.name || ('项目 ' + cp.ws.id)) + '，发送后创建新会话并进入聊天页继续聊（只读查项目历史与线索，不改代码）';
+          todayChatHint.textContent = '已识别上下文：工作区 · ' + (cp.ws.name || ('工作区 ' + cp.ws.id)) + '，发送后创建新会话并进入聊天页继续聊（只读查工作区历史与线索，不改代码）';
         } else if (cp.state === 'matched' && cp.isNotes) {
           todayChatHint.textContent = '已识别上下文：笔记库（默认），发送后创建新会话并进入聊天页继续聊';
         } else if (todayChatOptionFirst && (cp.state === 'empty' || cp.state === 'pending')) {
-          todayChatHint.textContent = '输入「项目名 / 笔记库 + 空格 + 问题」自动选择上下文（当前 ' + (cws ? '项目 · ' + (cws.name || ('项目 ' + cws.id)) : '笔记库（默认）') + '），例如：mcp4j 查一下登录报错历史';
+          todayChatHint.textContent = '输入「工作区名 / 笔记库 + 空格 + 问题」自动选择上下文（当前 ' + (cws ? '工作区 · ' + (cws.name || ('工作区 ' + cws.id)) : '笔记库（默认）') + '），例如：mcp4j 查一下登录报错历史';
         } else {
           todayChatHint.textContent = '选择上下文与模型，输入内容回车创建新对话并发送；发送后进入聊天页继续聊';
         }
@@ -4918,30 +4918,30 @@
       } else if (!todayDevProjectFirst) {
         for (var i = 0; i < todayDevWorkspaces.length; i++) if (Number(todayDevWorkspaces[i].id) === Number(todayDevWsId)) { ws = todayDevWorkspaces[i]; break; }
       }
-      todayDevProjectLabel.textContent = ws ? (ws.name || ('项目 ' + ws.id)) : '选择项目';
+      todayDevProjectLabel.textContent = ws ? (ws.name || ('工作区 ' + ws.id)) : '选择工作区';
       var perm = devPermInfo(todayDevPerm);
       todayDevPermLabel.textContent = perm.danger ? '免审批（高风险）' : perm.label;
       todayDevPermBtn.classList.toggle('danger', !!perm.danger);
       if (!todayDevWorkspaces.length) {
         todayDevHint.classList.remove('hidden');
         todayDevHint.classList.add('warn');
-        todayDevHint.textContent = '还没有本机可用的代码项目，请先到「项目」页登记工作区';
+        todayDevHint.textContent = '还没有本机可用的代码工作区，请先到「Coding 工作区」页登记';
       } else if (todayDevProjectFirst && dp && dp.state === 'unknown') {
         todayDevHint.classList.remove('hidden');
         todayDevHint.classList.add('warn');
-        todayDevHint.textContent = '未找到项目「' + dp.name + '」，请检查项目名，或从输入框内选择项目。';
+        todayDevHint.textContent = '未找到工作区「' + dp.name + '」，请检查工作区名，或从输入框内选择工作区。';
       } else if (todayDevProjectFirst && dp && dp.state === 'matched') {
         todayDevHint.classList.remove('hidden', 'warn');
         todayDevHint.textContent = '将在 ' + ((ws.localDirs || [])[0] || '') + ' 用 Claude Code 执行，权限模式：' + perm.label + '（' + perm.short + '）；启动后进入远程开发会话。';
       } else if (todayDevProjectFirst) {
         todayDevHint.classList.remove('hidden', 'warn');
-        todayDevHint.textContent = '输入「项目名 + 空格 + 问题」，例如：mcp4j 修复分页越界。';
+        todayDevHint.textContent = '输入「工作区名 + 空格 + 问题」，例如：mcp4j 修复分页越界。';
       } else if (ws) {
         todayDevHint.classList.remove('hidden', 'warn');
         todayDevHint.textContent = '将在 ' + ((ws.localDirs || [])[0] || '') + ' 用 Claude Code 执行，权限模式：' + perm.label + '（' + perm.short + '）；启动后进入远程开发会话。';
       } else {
         todayDevHint.classList.remove('hidden', 'warn');
-        todayDevHint.textContent = '请选择一个项目';
+        todayDevHint.textContent = '请选择一个工作区';
       }
       askTitleEl.dataset.dev = '1';
     } else {
@@ -4991,9 +4991,9 @@
       var chatWs = null;
       for (var cj = 0; cj < todayDevWorkspaces.length; cj++) if (String(todayDevWorkspaces[cj].id) === String(todayChatProjectId)) { chatWs = todayDevWorkspaces[cj]; break; }
       askInput.placeholder = todayChatOptionFirst
-        ? '项目名 / 笔记库 + 空格 + 问题，例如：mcp4j 查一下登录报错历史'
+        ? '工作区名 / 笔记库 + 空格 + 问题，例如：mcp4j 查一下登录报错历史'
         : (chatWs
-          ? '在项目「' + (chatWs.name || ('项目 ' + chatWs.id)) + '」中新对话，输入内容回车发送'
+          ? '在工作区「' + (chatWs.name || ('工作区 ' + chatWs.id)) + '」中新对话，输入内容回车发送'
           : '在笔记库中新对话，输入内容回车发送');
     }
   }
@@ -5076,7 +5076,7 @@
     }
     return t;
   }
-  /** `/coding` 流程：解析「项目名 + 空格 + 问题」（名称 / 别名，支持带空格项目名的最长匹配） */
+  /** `/coding` 流程：解析「工作区名 + 空格 + 问题」（名称 / 别名，支持带空格项目名的最长匹配） */
   function parseDevSlashInput(raw) {
     var s = String(raw || '').replace(/^\s+/, '');
     if (!s) return { state: 'empty' };
@@ -5134,7 +5134,7 @@
     if (sp > 0) return { state: 'unknown', name: bare.slice(0, sp) };
     return { state: 'pending' };
   }
-  /** 新对话流程：解析「项目名 / 笔记库 + 空格 + 问题」，仅识别已知选项 */
+  /** 新对话流程：解析「工作区名 / 笔记库 + 空格 + 问题」，仅识别已知选项 */
   function parseChatOptionInput(raw) {
     if (!todayChatOptionFirst) return { state: 'empty' };
     var s = String(raw || '').replace(/^\s+/, '').replace(/^@/, '');
@@ -5196,7 +5196,7 @@
     todaySlashIndex = 0;
     renderSlashMenu();
   }
-  /** 应用 `/` 指令：切换对应模式并带入正文（coding 进入「项目名 + 空格 + 问题」流程） */
+  /** 应用 `/` 指令：切换对应模式并带入正文（coding 进入「工作区名 + 空格 + 问题」流程） */
   function applyTodaySlashCommand(cmd, body) {
     var text = String(body || '').replace(/^\s+/, '');
     hideSlashMenu();
@@ -5428,11 +5428,11 @@
       if (todayDevWorkspaces.length) {
         var cap = document.createElement('div');
         cap.className = 'pick-cap';
-        cap.textContent = '项目工作区 · 只读查项目历史与线索';
+        cap.textContent = 'Coding 工作区 · 只读查工作区历史与线索';
         composePickList.appendChild(cap);
         todayDevWorkspaces.forEach(function (w) {
           composePickList.appendChild(composePickRow({
-            icon: '📁', name: w.name || ('项目 ' + w.id), desc: (w.localDirs || [])[0] || '',
+            icon: '📁', name: w.name || ('工作区 ' + w.id), desc: (w.localDirs || [])[0] || '',
             current: String(w.id) === String(todayChatProjectId),
             onPick: function () { todayChatOptionFirst = false; setTodayChatProject(String(w.id)); }
           }));
@@ -5440,12 +5440,12 @@
       } else {
         var none = document.createElement('div');
         none.className = 'pick-empty';
-        none.textContent = '还没有登记的项目，到桌面端「项目」页从雷达采集的会话里认领或手动登记。';
+        none.textContent = '还没有登记的工作区，到桌面端「Coding 工作区」页从雷达采集的会话里认领或手动登记。';
         composePickList.appendChild(none);
       }
       var foot = document.createElement('div');
       foot.className = 'pick-foot';
-      foot.textContent = '项目只在「项目」页认领 / 登记，这里只做选择。';
+      foot.textContent = '工作区只在「Coding 工作区」页认领 / 登记，这里只做选择。';
       composePickList.appendChild(foot);
       composePickSheet.classList.add('show');
     });
@@ -5685,17 +5685,17 @@
     if (todayDevProjectFirst) {
       var dp = parseDevSlashInput(rawPrompt);
       if (dp.state === 'unknown') {
-        setTodayNotice('未找到项目「' + dp.name + '」，请检查项目名，或从输入框内选择项目', true);
+        setTodayNotice('未找到工作区「' + dp.name + '」，请检查工作区名，或从输入框内选择工作区', true);
         askInput.focus();
         return;
       }
       if (dp.state === 'empty' || dp.state === 'pending') {
-        setTodayNotice('请输入「项目名 + 空格 + 问题」，例如：mcp4j 修复分页越界', true);
+        setTodayNotice('请输入「工作区名 + 空格 + 问题」，例如：mcp4j 修复分页越界', true);
         askInput.focus();
         return;
       }
       if (!dp.prompt) {
-        setTodayNotice('请在项目名后输入任务内容', true);
+        setTodayNotice('请在工作区名后输入任务内容', true);
         askInput.focus();
         return;
       }
@@ -5706,7 +5706,7 @@
       prompt = pickDevProjectFromText(rawPrompt);
       if (prompt !== rawPrompt) { askInput.value = prompt; updateTodayAskUi(); }
     }
-    if (!todayDevWsId) { setTodayNotice('请先选择项目（还没有本机可用的代码项目就到项目页登记）', true); return; }
+    if (!todayDevWsId) { setTodayNotice('请先选择工作区（还没有本机可用的代码工作区就到「Coding 工作区」页登记）', true); return; }
     if (!prompt) { setTodayNotice('请输入要开发的任务正文', true); askInput.focus(); return; }
     todayAsk.loading = true;
     setTodayNotice('');
@@ -6532,12 +6532,12 @@
   var paletteState = { open: false, query: '', searching: false, searched: false, seq: 0, timer: null, results: null, workspaces: [], entries: [], active: 0 };
   // 「全部入口」菜单：空查询时展示「需要时再打开」的全部页面入口（对齐桌面 CommandPalette 的「去哪里」）
   var PALETTE_NAV = [
-    { key: 'chat', label: '对话中心', sub: '项目对话 / 笔记库对话', icon: 'message', run: function () { show(listView); loadSessions(); } },
+    { key: 'chat', label: '对话中心', sub: '工作区问答 / 笔记库对话', icon: 'message', run: function () { show(listView); loadSessions(); } },
     { key: 'items', label: '工单与审批', sub: '工单 · 审批', icon: 'list', run: function () { enterItems('tickets'); } },
     { key: 'todos', label: '待办清单', sub: '笔记库待办 / 循环待办', icon: 'check', run: function () { openTodos('home'); } },
     { key: 'notes', label: '笔记库', sub: '浏览全部笔记', icon: 'library', run: function () { enterNotes(); } },
     { key: 'kb', label: '知识库概览', sub: 'AI 会话雷达与用量', icon: 'cpu', run: function () { openKbStats('notes'); } },
-    { key: 'projects', label: '项目', sub: '工作区 · 远程开发', icon: 'folder', run: function () { enterProjects('ws'); } },
+    { key: 'projects', label: 'Coding 工作区', sub: '本地代码目录 · AI 开发', icon: 'folder', run: function () { enterProjects('ws'); } },
     { key: 'dispatch', label: '派发任务', sub: '远程开发与派发记录', icon: 'rocket', run: function () { enterProjects('dev'); } },
     { key: 'search', label: '完整速查', sub: '完整检索与 AI 问答', icon: 'search', run: function () { openSearchView(''); } },
     { key: 'today', label: '首页', sub: '统一输入 · 速查 / 新对话 / 记待办 / 新建提醒 / 建工单 / coding / 找资料', icon: 'home', run: function () { enterHome(); } },
@@ -6669,7 +6669,7 @@
       if (paletteState.searching && !paletteState.searched) {
         var ld = document.createElement('div');
         ld.className = 'cp-empty';
-        ld.innerHTML = '<span class="spin">◌</span><span>正在搜索笔记、会话与项目…</span>';
+        ld.innerHTML = '<span class="spin">◌</span><span>正在搜索笔记、会话与工作区…</span>';
         paletteList.appendChild(ld);
       }
       var res = paletteState.results;
@@ -6679,13 +6679,13 @@
           return hay.indexOf(ql) >= 0;
         }).slice(0, 4).map(function (w) {
           return {
-            kind: 'project', icon: 'folder', labelHtml: paletteHl(w.name || ('项目 ' + w.id), q),
+            kind: 'project', icon: 'folder', labelHtml: paletteHl(w.name || ('工作区 ' + w.id), q),
             sub: (w.localDirs && w.localDirs[0]) || (w.dirs && w.dirs[0]) || '',
             hint: w.openTickets ? (w.openTickets + ' 工单') : '',
             run: function () { enterProjects('ws'); openWorkspace(w.id); }
           };
         });
-        addSection('项目', 'folder', projectHits);
+        addSection('Coding 工作区', 'folder', projectHits);
         var notesHits = (res.notes || []).slice(0, 5).map(function (n) {
           return {
             kind: 'note', icon: 'library', labelHtml: paletteHl(n.title || String(n.rel || '').split(/[\\/]/).pop() || '笔记', q),
@@ -6841,17 +6841,17 @@
   homePaletteBtn.addEventListener('click', function () { openPalette(''); });
   todayDevProjectBtn.addEventListener('click', function () {
     ensureTodayDevWorkspaces().then(function () {
-      composePickTitle.textContent = '选择项目';
+      composePickTitle.textContent = '选择工作区';
       composePickList.innerHTML = '';
       if (!todayDevWorkspaces.length) {
         var none = document.createElement('div');
         none.className = 'pick-empty';
-        none.textContent = '还没有本机可用的代码项目，请先到「项目」页登记工作区。';
+        none.textContent = '还没有本机可用的代码工作区，请先到「Coding 工作区」页登记。';
         composePickList.appendChild(none);
       } else {
         todayDevWorkspaces.forEach(function (w) {
           composePickList.appendChild(composePickRow({
-            icon: '📁', name: w.name || ('项目 ' + w.id), desc: (w.localDirs || [])[0] || '',
+            icon: '📁', name: w.name || ('工作区 ' + w.id), desc: (w.localDirs || [])[0] || '',
             current: Number(w.id) === Number(todayDevWsId),
             onPick: function () {
               todayDevWsId = Number(w.id);
@@ -6863,7 +6863,7 @@
         });
         var foot = document.createElement('div');
         foot.className = 'pick-foot';
-        foot.textContent = '项目只在「项目」页认领 / 登记，这里只做选择；默认记住上次使用的项目。';
+        foot.textContent = '工作区只在「Coding 工作区」页认领 / 登记，这里只做选择；默认记住上次使用的工作区。';
         composePickList.appendChild(foot);
       }
       composePickSheet.classList.add('show');
@@ -7766,8 +7766,8 @@
   notesHandle.addEventListener('click', toggleNotesPane);
 
   // =====================================================================
-  // 2.0 新场景：项目 / 远程开发（Claude Code）/ 事项（待办·工单·提醒·审批）
-  // 与桌面端「项目 / 事项 / 审批中心」及飞书 /开发 远程开发对齐
+  // 2.0 新场景：Coding 工作区 / 远程开发（Claude Code）/ 事项（待办·工单·提醒·审批）
+  // 与桌面端「Coding 工作区 / 事项 / 审批中心」及飞书 /开发 远程开发对齐
   // =====================================================================
   var projectsTabWsBtn = document.getElementById('projectsTabWs');
   var projectsTabDevBtn = document.getElementById('projectsTabDev');
@@ -8000,7 +8000,7 @@
     }
   }
 
-  // ---------- 项目：工作区列表 ----------
+  // ---------- Coding 工作区：工作区列表 ----------
   function enterProjects(tab) {
     var wasActive = projectsView.classList.contains('active');
     show(projectsView);
@@ -8039,7 +8039,7 @@
     wsPane.innerHTML = '';
     var list = state.workspaces || [];
     if (!list.length) {
-      wsPane.appendChild(emptyNode('还没有登记项目\n请到桌面端「项目」页从雷达采集的会话里认领，或手动登记项目目录'));
+      wsPane.appendChild(emptyNode('还没有登记工作区\n请到桌面端「Coding 工作区」页从雷达采集的会话里认领，或手动登记代码目录'));
       return;
     }
     list.forEach(function (w) {
@@ -8106,7 +8106,7 @@
     return el;
   }
 
-  // ---------- 工作区详情（头部 + 分区时间线 + 项目对话 + 远程开发任务） ----------
+  // ---------- 工作区详情（头部 + 分区时间线 + 工作区问答 + 远程开发任务） ----------
   function leaveWsDetail() {
     show(projectsView);
     setProjectsTab(state.projectsTab);
@@ -8163,7 +8163,7 @@
         state.wsDetail = Object.assign({}, state.wsDetail || {}, { loaded: d.loaded, sessions: d.sessions, sessionsAll: d.sessionsAll, scopes: d.scopes || (state.wsDetail && state.wsDetail.scopes) });
       }
       state.wsLoadedMore = state.wsRows.length < Number((d && d.sessions) || 0);
-      // 默认分区没内容时，自动切到有内容的分区（派发任务 → 项目对话 → 其他会话）
+      // 默认分区没内容时，自动切到有内容的分区（派发任务 → 工作区问答 → 其他会话）
       if (!offset && !state.wsAutoPicked && !state.wsRows.length) {
         var scopes = d.scopes || {};
         if (!Number(scopes[scope] || 0)) {
@@ -8196,7 +8196,7 @@
     var sub = String(r.summary || r.firstUser || '').replace(/\s+/g, ' ').trim();
     el.innerHTML = '<div class="wr-main"><div class="wr-title">' + escHtml(String(title).slice(0, 80)) + '</div>'
       + (sub ? '<div class="wr-sub">' + escHtml(sub.slice(0, 140)) + '</div>'
-        : '<div class="wr-sub">' + escHtml(isChat && state.wsTab === 'chat' ? '项目对话' : tool) + '</div>') + '</div>'
+        : '<div class="wr-sub">' + escHtml(isChat && state.wsTab === 'chat' ? '工作区问答' : tool) + '</div>') + '</div>'
       + (run ? '<span class="dot run"></span>' : '<span class="wr-time">' + escHtml(fmtHomeTime(r.sourceUpdatedAt)) + '</span>');
     el.addEventListener('click', function () {
       if (state.wsTab === 'chat' && isChat) openSession(r.sessionId, title, false, '', 'ws');
@@ -8209,7 +8209,7 @@
     if (!d) return;
     var hadContent = !!wsDetailBody.querySelector('.pj-detail-head');
     var prevTop = wsDetailBody.scrollTop;
-    wsTitle.textContent = d.name || '项目';
+    wsTitle.textContent = d.name || '工作区';
     wsDetailBody.innerHTML = '';
 
     // 头部
@@ -8229,7 +8229,7 @@
     var actions = document.createElement('div');
     actions.className = 'pj-actions';
     if (hasLocal) {
-      actions.appendChild(devActionButton('💬 项目对话', 'btn-primary-sm', function () {
+      actions.appendChild(devActionButton('💬 工作区问答', 'btn-primary-sm', function () {
         var inp = document.getElementById('wsChatInput');
         if (inp) { inp.scrollIntoView({ block: 'center' }); inp.focus(); }
       }));
@@ -8251,7 +8251,7 @@
     // 分区 tabs
     var tabs = document.createElement('div');
     tabs.style.cssText = 'display:flex;background:#fff;border-radius:12px;overflow:hidden;margin-bottom:10px;box-shadow:0 2px 10px rgba(15,23,42,.06);';
-    [['dispatch', '派发任务', scopes.dispatch], ['chat', '项目对话', scopes.chat], ['radar', '其他会话', scopes.radar]].forEach(function (t) {
+    [['dispatch', '派发任务', scopes.dispatch], ['chat', '工作区问答', scopes.chat], ['radar', '其他会话', scopes.radar]].forEach(function (t) {
       var b = document.createElement('button');
       b.type = 'button';
       b.className = 'pane-tab' + (state.wsTab === t[0] ? ' active' : '');
@@ -8278,17 +8278,17 @@
       devs.slice(0, 5).forEach(function (ds) { wsDetailBody.appendChild(devSessionCardEl(ds, 'ws')); });
     }
 
-    // 项目对话输入卡
+    // 工作区问答输入卡
     if (hasLocal) {
       var chatCard = document.createElement('div');
       chatCard.className = 'card';
-      chatCard.innerHTML = '<div class="sec-title" style="margin:0 0 6px;">💬 项目对话</div>'
-        + '<div class="muted" style="margin-bottom:8px;line-height:1.5;">以该项目为工作目录开一个对话（自动带入项目记忆与历史参考）；回答时打开「📝 存为笔记」会沉淀到项目记忆。</div>';
+      chatCard.innerHTML = '<div class="sec-title" style="margin:0 0 6px;">💬 工作区问答</div>'
+        + '<div class="muted" style="margin-bottom:8px;line-height:1.5;">以该工作区代码目录为工作目录开一个工作区问答（只读查历史、理线索，自动带入项目记忆与历史参考）；回答时打开「📝 存为笔记」会沉淀到项目记忆。</div>';
       var ta = document.createElement('textarea');
       ta.id = 'wsChatInput';
       ta.rows = 2;
       ta.style.cssText = 'width:100%;box-sizing:border-box;border:1px solid #d1d5db;border-radius:10px;min-height:64px;resize:vertical;padding:10px;font-size:14px;line-height:1.5;font-family:inherit;outline:none;';
-      ta.placeholder = '就这个项目提问，例如：这个项目的登录流程是怎样的？';
+      ta.placeholder = '就这个工作区提问，例如：这个工作区的登录流程是怎样的？';
       chatCard.appendChild(ta);
       var row = document.createElement('div');
       row.className = 'dev-actions';
@@ -8318,16 +8318,16 @@
       var noLocal = document.createElement('div');
       noLocal.className = 'muted';
       noLocal.style.cssText = 'margin:4px 2px 10px;line-height:1.6;';
-      noLocal.textContent = '该项目在本机没有代码目录，项目对话与远程开发只能在有代码的电脑上发起。';
+      noLocal.textContent = '该工作区在本机没有代码目录，工作区问答与远程开发只能在有代码的电脑上发起。';
       wsDetailBody.appendChild(noLocal);
     }
 
     // 会话行
     var rows = state.wsRows || [];
     if (!rows.length) {
-      wsDetailBody.appendChild(emptyNode(state.wsTab === 'chat' ? '还没有项目对话\n在上方输入问题，开始第一次项目对话'
-        : state.wsTab === 'dispatch' ? '还没有派发的任务\n点「派发远程开发」让 Claude Code 在这个项目里干活'
-        : '还没有采集到该项目的其他会话'));
+      wsDetailBody.appendChild(emptyNode(state.wsTab === 'chat' ? '还没有工作区问答\n在上方输入问题，开始第一次工作区问答'
+        : state.wsTab === 'dispatch' ? '还没有派发的任务\n点「派发远程开发」让 Claude Code 在这个工作区里干活'
+        : '还没有采集到该工作区的其他会话'));
     } else {
       var box = document.createElement('div');
       box.className = 'card';
@@ -8401,7 +8401,7 @@
         o.value = '';
         o.textContent = '没有本机有代码目录的工作区';
         devProjectSelect.appendChild(o);
-        devStartStatus.textContent = '请先在桌面端登记项目工作区';
+        devStartStatus.textContent = '请先在桌面端登记工作区';
         return;
       }
       wsList.forEach(function (w) {
@@ -8418,7 +8418,7 @@
   function startDevTask() {
     var pid = Number(devProjectSelect.value);
     var prompt = devPromptInput.value.trim();
-    if (!pid) { devStartStatus.textContent = '请选择项目'; return; }
+    if (!pid) { devStartStatus.textContent = '请选择工作区'; return; }
     if (!prompt) { devStartStatus.textContent = '请填写任务内容'; devPromptInput.focus(); return; }
     devStartBtn.disabled = true;
     devStartStatus.textContent = '正在启动 Claude Code（会先打 git 检查点）…';

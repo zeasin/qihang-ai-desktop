@@ -659,7 +659,7 @@
         <div class="text-muted" style="font-size:12px;margin-top:4px;line-height:1.6;">
           默认关闭。关闭时不会往 <code>~/.claude/settings.json</code>、<code>~/.pi/agent/extensions/</code>、<code>~/.config/opencode/plugins/</code> 写入任何 hook/插件，之前自动部署的 Claude hooks / pi 扩展 / OpenCode 插件会被移除；
           DSH 的 dsh-approver 插件由 DSH 自带、不由本应用部署，但外部 DSH 会话发来的审批/上报请求同样会被忽略。
-          你在终端 / Claude Code app / DSH / pi / opencode 里自己跑的会话不再把审批和完成通知发到飞书。飞书 <code>/开发</code>、桌面项目页派发、运行窗口等受管会话不受影响。
+          你在终端 / Claude Code app / DSH / pi / opencode 里自己跑的会话不再把审批和完成通知发到飞书。飞书 <code>/开发</code>、桌面 Coding 工作区页派发、运行窗口等受管会话不受影响。
         </div>
 
         <div class="form-row" style="gap:8px;flex-wrap:wrap;align-items:end;margin-top:10px;">

@@ -1,17 +1,17 @@
 <!--
-  ProjectListView —— 「项目」一级模块 · 工作台（左侧项目列表 + 右侧项目对话/时间线）
-  工作区 = 真实项目的代码目录（登记在 prj_projects，type='code'）。
-  左侧切换已登记项目（雷达发现的候选项折叠在底部，需要时展开认领）；
-  右侧嵌入项目详情：项目记忆/档案/工单概要与真实对话时间线，底部固定「随时对话」输入框，
-  不离开项目页就能直接发起项目对话（在真实代码目录里跑 pi）。
+  ProjectListView —— 「Coding 工作区」一级模块 · 工作台（左侧工作区列表 + 右侧工作区问答 / 开发对话）
+  工作区 = 本机代码目录（登记在 prj_projects，type='code'）。
+  左侧切换已登记工作区（雷达发现的候选项折叠在底部，需要时展开认领）；
+  右侧嵌入工作区详情：记忆/档案/工单概要与真实对话时间线，底部固定「随时对话」输入框，
+  不离开工作区页就能直接发起工作区问答（只读查历史、理线索）。
 -->
 <template>
   <div class="page pj-view pj-shell-page">
     <aside class="pj-side">
       <div class="pj-side-head">
         <div>
-          <h2 class="pj-title">项目</h2>
-          <div class="pj-sub">查项目历史、理线索，可派发给智能体执行</div>
+          <h2 class="pj-title">Coding 工作区</h2>
+          <div class="pj-sub">登记本地代码目录，查工作区历史、派 AI 开发</div>
         </div>
         <button class="btn btn-primary btn-sm" @click="openCreate"><AppIcon name="plus" :size="13" />登记</button>
       </div>
@@ -20,7 +20,7 @@
       <span v-else-if="error" class="pj-tip">{{ error }}</span>
 
       <div class="pj-side-scroll">
-        <!-- 已登记项目（项目记忆对话树：展开看项目记忆 / 蒸馏档案 / 开发对话） -->
+        <!-- 已登记工作区（记忆对话树：展开看项目记忆 / 蒸馏档案 / 开发对话） -->
         <div v-if="workspaces.length" class="pj-side-list">
           <div v-for="w in workspaces" :key="w.id" class="pj-side-node">
             <button
@@ -43,7 +43,7 @@
               <div v-else class="pj-side-last pj-dim">还没有对话</div>
             </button>
 
-            <!-- 选中项目的记忆 / 对话树 -->
+            <!-- 选中工作区的记忆 / 对话树 -->
             <div v-if="w.id === selectedId" class="pj-tree">
               <button v-if="w.memory" class="pj-tree-leaf" title="在笔记中打开项目记忆" @click="openMemory(w)">
                 <AppIcon name="brain" :size="12" /><span class="nm">项目记忆</span><i>{{ w.memory.entries }}</i>
@@ -58,7 +58,7 @@
                 class="pj-tree-leaf new"
                 :class="{ cur: activeNewDev && w.id === selectedId }"
                 :disabled="!w.localDirs.length"
-                :title="w.localDirs.length ? '新建一条开发对话任务' : '这台电脑上没有该项目的目录'"
+                :title="w.localDirs.length ? '新建一条开发对话任务' : '这台电脑上没有该工作区的目录'"
                 @click="openNewDev(w)"
               >
                 <AppIcon name="plus" :size="12" /><span class="nm">新建开发对话</span>
@@ -72,15 +72,15 @@
                 @click="openRun(w, r)"
               >
                 <i class="pj-dot" :class="{ run: isRunLive(r) }"></i>
-                <span class="nm">{{ r.title || '项目派发任务' }}</span>
+                <span class="nm">{{ r.title || '工作区派发任务' }}</span>
               </button>
               <div v-if="!runsOf(w).length" class="pj-tree-empty">还没有开发对话，点上面「新建开发对话」开一个</div>
-              <button class="pj-tree-more" type="button" @click="select(w.id)">打开项目时间线 ›</button>
+              <button class="pj-tree-more" type="button" @click="select(w.id)">打开工作区时间线 ›</button>
             </div>
           </div>
         </div>
         <div v-else-if="loaded && !error" class="pj-side-empty">
-          <p>还没有登记项目</p>
+          <p>还没有登记工作区</p>
           <p class="pj-dim">从下方雷达发现里认领，或点右上角「登记」</p>
         </div>
 
@@ -107,7 +107,7 @@
             <button v-if="candidates.length > shownCandidates.length" class="pj-more" @click="showAll = true">
               还有 {{ candidates.length - shownCandidates.length }} 个，展开全部
             </button>
-            <p v-if="!candidates.length" class="pj-dim" style="font-size:12px;margin:4px 0;">雷达暂时没有发现新的项目目录</p>
+            <p v-if="!candidates.length" class="pj-dim" style="font-size:12px;margin:4px 0;">雷达暂时没有发现新的代码目录</p>
           </div>
         </div>
       </div>
@@ -124,9 +124,9 @@
       />
       <div v-else class="pj-main-empty">
         <AppIcon name="message-square" :size="30" />
-        <p>选择左侧项目，随时开始对话</p>
-        <p class="pj-dim">AI 会在项目的真实代码目录里干活，对话并入项目时间线</p>
-        <button v-if="loaded && !workspaces.length" class="btn btn-primary btn-sm" @click="openCreate">登记第一个项目</button>
+        <p>选择左侧工作区，随时开始对话</p>
+        <p class="pj-dim">AI 会在工作区的真实代码目录里干活，对话并入工作区时间线</p>
+        <button v-if="loaded && !workspaces.length" class="btn btn-primary btn-sm" @click="openCreate">登记第一个工作区</button>
       </div>
     </section>
 
@@ -172,7 +172,7 @@ function normDir(p: string): string {
 function workspaceDirs(w: WorkspaceOverview): string[] {
   return [...(w.localDirs || []), ...(w.dirs || [])].map(normDir).filter(Boolean);
 }
-/** 某个项目的开发对话（受管 Claude Code / DSH 会话，cwd 落在项目目录内） */
+/** 某个工作区的开发对话（受管 Claude Code / DSH 会话，cwd 落在工作区目录内） */
 function runsOf(w: WorkspaceOverview): AgentRunSession[] {
   const dirs = workspaceDirs(w);
   if (!dirs.length) return [];
@@ -184,7 +184,7 @@ function runsOf(w: WorkspaceOverview): AgentRunSession[] {
 function isRunLive(r: AgentRunSession): boolean {
   return isLiveAgentStatus(r.status) || (agentRuns.approvals[r.id]?.length || 0) > 0;
 }
-/** 根据开发对话的 cwd 反查它属于哪个项目 */
+/** 根据开发对话的 cwd 反查它属于哪个工作区 */
 function workspaceIdOfRun(runId: string): number {
   if (!runId) return 0;
   const run = agentRuns.sessions[runId];
@@ -212,13 +212,13 @@ function openArchive(w: WorkspaceOverview) {
   if (w.libId != null && w.archive) router.push({ path: '/knowledge/notes', query: { lib: String(w.libId), file: w.archive.rel } });
   else router.push('/knowledge/memory');
 }
-/** 在项目页右侧打开一条开发对话（不跳独立页面） */
+/** 在 Coding 工作区页右侧打开一条开发对话（不跳独立页面） */
 function openRun(w: WorkspaceOverview, r: AgentRunSession) {
   selectedId.value = w.id;
   agentRuns.openSession(r.id, undefined, { navigate: false });
   void router.push({ path: '/project', query: { id: String(w.id), run: r.id } });
 }
-/** 在项目页右侧打开「新建开发对话」输入区 */
+/** 在 Coding 工作区页右侧打开「新建开发对话」输入区 */
 function openNewDev(w: WorkspaceOverview) {
   selectedId.value = w.id;
   void router.push({ path: '/project', query: { id: String(w.id), new: 'dev' } });
@@ -300,7 +300,7 @@ function openCreate() {
 
 function openClaim(c: WorkspaceCandidate) {
   editing.value = null;
-  // 全部路径都带上（本机的排第一 = 主目录）：别的电脑上的对话同步过来后，靠那边的路径归到这个项目；
+  // 全部路径都带上（本机的排第一 = 主目录）：别的电脑上的对话同步过来后，靠那边的路径归到这个工作区；
   // 不要的行在弹窗里删掉即可
   preset.value = { name: c.name, dirs: c.dirs };
   dialogVisible.value = true;

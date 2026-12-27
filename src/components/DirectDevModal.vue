@@ -1,7 +1,7 @@
 <!--
-  DirectDevModal —— 项目页「直接开发」：不经过项目对话，直接把开发任务派给 Claude Code / DSH 执行
-  走现有派发管线（project.dispatchStart 托管模式）：在项目真实目录里干活，
-  启动后进入项目页右侧的「开发对话」（/project?run=<会话 id>）看实时过程 / 工具调用 / 审批 / 追问；
+  DirectDevModal —— Coding 工作区页「直接开发」：不经过工作区问答，直接把开发任务派给 Claude Code / DSH 执行
+  走现有派发管线（project.dispatchStart 托管模式）：在工作区真实代码目录里干活，
+  启动后进入 Coding 工作区页右侧的「开发对话」（/project?run=<会话 id>）看实时过程 / 工具调用 / 审批 / 追问；
   任务同时出现在「对话 → 派发任务」列表里。
 -->
 <template>
@@ -10,21 +10,21 @@
       <div class="dd-head">
         <div class="dd-head-main">
           <b><AppIcon name="terminal" :size="15" /> 直接开发</b>
-          <span class="dd-sub">在项目目录里直接启动智能体干活，不需要先在项目对话里提问</span>
+          <span class="dd-sub">在工作区代码目录里直接启动智能体干活，不需要先在工作区问答里提问</span>
         </div>
         <button class="dd-x" type="button" title="关闭" @click="close"><AppIcon name="x" :size="15" /></button>
       </div>
 
       <div class="dd-project">
         <AppIcon name="folder" :size="13" />
-        <b>{{ workspaceName || '项目' }}</b>
+        <b>{{ workspaceName || '工作区' }}</b>
         <code class="dd-cwd" :title="cwd">{{ cwd }}</code>
       </div>
 
       <label class="dd-label">任务标题 <span class="dd-hint">选填，用于开发对话与派发任务列表</span></label>
       <input v-model="title" class="dd-input" type="text" maxlength="80" placeholder="如：修复供应商列表分页边界问题" :disabled="starting" />
 
-      <label class="dd-label">要做什么 <span class="dd-hint">写清目标、范围与验收标准；智能体会先读项目代码与仓库约定</span></label>
+      <label class="dd-label">要做什么 <span class="dd-hint">写清目标、范围与验收标准；智能体会先读工作区代码与仓库约定</span></label>
       <textarea
         v-model="prompt"
         class="dd-textarea"
@@ -47,7 +47,7 @@
           <input v-model="agent" type="radio" value="dsh" :disabled="starting" />
           <div>
             <b>DSH（ACP 协议）</b>
-            <span>在项目目录里执行；工具权限走审批通道</span>
+            <span>在工作区代码目录里执行；工具权限走审批通道</span>
           </div>
         </label>
       </div>
@@ -70,7 +70,7 @@
       </div>
 
       <div class="dd-note">
-        启动后由审批通道托管，自动进入项目页右侧的「开发对话」：可实时看输出、工具调用与耗时，审批可在对话里直接处理，随时可中止或继续追问。
+        启动后由审批通道托管，自动进入 Coding 工作区页右侧的「开发对话」：可实时看输出、工具调用与耗时，审批可在对话里直接处理，随时可中止或继续追问。
         需要先在「设置 → 移动端」配置好对应可执行文件路径（claude 留空自动找 PATH）。
       </div>
       <div v-if="error" class="dd-error">❌ {{ error }}</div>
@@ -124,7 +124,7 @@ async function start() {
       summary: text,
     });
     if (res?.ok && res.sessionId) {
-      // 先按执行中登记，随后 session.updated 会校正真实状态（与项目对话派发同一套）
+      // 先按执行中登记，随后 session.updated 会校正真实状态（与工作区问答派发同一套）
       runs.openSession(res.sessionId, res.session ? { ...res.session, status: 'running' } : undefined);
       emit('close');
     } else {

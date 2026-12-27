@@ -6,10 +6,10 @@
     <ChatListPanel />
     <!-- ========== 对话区 ========== -->
     <div class="chat-main">
-      <!-- 对话页「派发任务」：派给 Claude Code / DSH 的任务汇总（项目对话仍在上方「对话」列表） -->
+      <!-- 对话页「派发任务」：派给 Claude Code / DSH 的任务汇总（工作区问答仍在上方「对话」列表） -->
       <DispatchTasksPanel v-if="isDispatchView" />
 
-      <!-- 未添加项目：AI 功能门禁（项目对话自带工作目录，不受笔记库门禁限制） -->
+      <!-- 未添加笔记库：AI 功能门禁（工作区问答自带工作目录，不受笔记库门禁限制） -->
       <NotesGate v-else-if="kbLoaded && !kbLibraries.length && !currentProject" @ready="onGateReady" />
 
       <!-- 有会话：对话详情 -->
@@ -26,7 +26,7 @@
             <span
               v-if="currentProject"
               class="chat-project-badge"
-              :title="'项目对话 · 工作目录：' + (currentProject.dir || '') + '（点击回到项目页）'"
+              :title="'工作区问答 · 工作目录：' + (currentProject.dir || '') + '（点击回到 Coding 工作区）'"
               style="cursor: pointer;"
               @click="router.push('/project/' + currentProject.id)"
             >📁 {{ currentProject.name }}</span>
@@ -93,7 +93,7 @@
                   class="msg-proj-btn"
                   :class="{ done: memoryState[msg.id] === 'done' }"
                   :disabled="memoryState[msg.id] === 'saving' || memoryState[msg.id] === 'done'"
-                  title="把这条结论写进笔记库的项目记忆，下次在项目里对话会自动带上"
+                  title="把这条结论写进笔记库的项目记忆，下次在工作区里问答会自动带上"
                   @click="saveProjectMemory(msg)"
                 >{{ memoryState[msg.id] === 'saving' ? '沉淀中…' : memoryState[msg.id] === 'done' ? '✓ 已沉淀到项目记忆' : '沉淀到项目记忆' }}</button>
                 <button class="msg-proj-btn" title="把这条线索整理成任务上下文摘要，派发给 Claude Code / DSH 等智能体执行" @click="dispatchMsg = msg">
@@ -131,7 +131,7 @@
             <textarea
               v-model="inputText"
               class="chat-input"
-              :placeholder="currentProject ? '输入问题，Enter 发送... (项目：' + (currentProject.dir || currentProject.name) + ')' : (notesDir ? '输入问题，Enter 发送... (笔记库：' + notesDir + ')' : '输入问题，Enter 发送...')"
+              :placeholder="currentProject ? '输入问题，Enter 发送... (工作区：' + (currentProject.dir || currentProject.name) + ')' : (notesDir ? '输入问题，Enter 发送... (笔记库：' + notesDir + ')' : '输入问题，Enter 发送...')"
               @keydown.enter.exact.prevent="sendMessage"
               @paste="handlePaste"
               @compositionstart="composing = true"
@@ -259,7 +259,7 @@
   </div>
   </div>
 
-  <!-- 派发给其他智能体：整理项目对话回答的上下文摘要，启动 Claude Code / DSH 托管或原生执行 -->
+  <!-- 派发给其他智能体：整理工作区问答回答的上下文摘要，启动 Claude Code / DSH 托管或原生执行 -->
   <DispatchAgentModal
     v-if="dispatchMsg && dispatchMsg.id && currentProject && currentSessionId"
     :key="dispatchMsg.id"
@@ -561,11 +561,11 @@ const CHAT_STATE_KEY = 'chat_home_state';
 const CHAT_MODEL_KEY = 'chat_home_model_pi';
 
 // ========== 加载数据 ==========
-// 项目对话：会话的 project_id 指向 type='code' 工作区时，工作目录 / 提示词由主进程按 project_id 解析
+// 工作区问答：会话的 project_id 指向 type='code' 工作区时，工作目录 / 提示词由主进程按 project_id 解析
 // （ChatView 只负责展示与把 projectDir 带上；主进程会以落库的 project_id 为准覆盖）。
 const currentProject = ref<any>(null);
 
-// ========== 项目对话回答操作：沉淀到项目记忆 / 派发给其他智能体（原先在项目页的 ProjectChatPanel 里） ==========
+// ========== 工作区问答回答操作：沉淀到项目记忆 / 派发给其他智能体（原先在 Coding 工作区页的 ProjectChatPanel 里） ==========
 const memoryState = ref<Record<number, 'saving' | 'done' | 'error'>>({});
 const memoryNote = ref<Record<number, string>>({});
 const dispatchMsg = ref<any>(null);
@@ -599,7 +599,7 @@ async function loadCurrentProject(session: any) {
   } catch { currentProject.value = null; }
 }
 
-/** 会话这一轮的工作目录：项目对话用项目目录，其余统一取唯一笔记库目录 */
+/** 会话这一轮的工作目录：工作区问答用工作区代码目录，其余统一取唯一笔记库目录 */
 function chatContext(): { projectDir: string } {
   return { projectDir: currentProject.value?.dir || notesDir.value };
 }
@@ -635,7 +635,7 @@ async function onGateReady() {
 
 async function loadSessions() {
   try {
-    // 统一收件箱：UI（含项目对话与自动任务会话）+ 飞书发起 + 移动端发起的会话全部合并展示
+    // 统一收件箱：UI（含工作区问答与自动任务会话）+ 飞书发起 + 移动端发起的会话全部合并展示
     const [ui, feishu, mobile] = await Promise.all([
       API.chat.getSessionsBySource('ui'),
       API.chat.getSessionsBySource('feishu'),
@@ -1812,7 +1812,7 @@ onBeforeUnmount(() => {
 .cf-chip:hover { border-color: var(--primary); color: var(--primary); }
 .cf-check { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-secondary); cursor: pointer; }
 
-/* ===== 项目对话消息操作：沉淀到项目记忆 / 派发给其他智能体 ===== */
+/* ===== 工作区问答消息操作：沉淀到项目记忆 / 派发给其他智能体 ===== */
 .msg-proj-actions {
   display: flex;
   align-items: center;

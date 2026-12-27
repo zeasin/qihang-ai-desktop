@@ -2,10 +2,10 @@
   今天页（首页）—— 「打开就知道昨天干了什么、今天从哪开始」
   结构：
     1. 顶部：日期问候 + 今日概况 + 全局入口（Ctrl+K）
-    2. 统一输入：一句话查历史 / 找笔记会话项目 / 问问题（内联 AI 回答 + 来源），或「记待办：…」
+    2. 统一输入：一句话查历史 / 找笔记会话工作区 / 问问题（内联 AI 回答 + 来源），或「记待办：…」
     3. 今天重点：审批 / 运行中的智能体 / 临期工单 / 今日提醒 / 紧急待办，按优先级排好并给出下一步动作
     4. 昨天回顾（AI 昨日简报 + 昨天会话/笔记更新）与 待你处理（本地待办 + 笔记待办 + 工单）
-    5. 需要时再打开：笔记库 / 知识库 / AI 会话 / 项目 / 完整速查（历史类页面不再占主导航）
+    5. 需要时再打开：笔记库 / 知识库 / AI 会话 / Coding 工作区 / 完整速查（历史类页面不再占主导航）
 -->
 <template>
   <div class="page today-view" :class="{ 'is-idle': homeIdle }">
@@ -21,7 +21,7 @@
         </h1>
       </div>
       <div class="tt-actions">
-        <button class="tt-entry" type="button" title="打开全局入口（Ctrl+K）：页面 / 笔记 / 会话 / 项目 / 问 AI" @click="openCommandPalette()">
+        <button class="tt-entry" type="button" title="打开全局入口（Ctrl+K）：页面 / 笔记 / 会话 / 工作区 / 问 AI" @click="openCommandPalette()">
           <AppIcon name="search" :size="13" />
           <span>全部入口</span>
           <kbd>Ctrl K</kbd>
@@ -59,7 +59,7 @@
         <div class="ha-modes" role="tablist" aria-label="输入模式">
           <button class="ha-mode" :class="{ active: askMode === 'ask' }" type="button" role="tab" :aria-selected="askMode === 'ask'" title="AI 速查：直接输入问题，汇总本地检索与 AI 答案" @click="selectMode('ask')"><AppIcon name="sparkles" :size="12" />速查</button>
           <button class="ha-mode" :class="{ active: chatMode }" type="button" role="tab" :aria-selected="chatMode" title="在输入框里选上下文与模型，直接输入内容开始新对话" @click="selectMode('chat')"><AppIcon name="message-square" :size="12" />新对话</button>
-          <button class="ha-mode" :class="{ active: devMode }" type="button" role="tab" :aria-selected="devMode" title="选项目、写正文，用 Claude Code 直接开工" @click="selectMode('dev')"><AppIcon name="terminal" :size="12" />coding</button>
+          <button class="ha-mode" :class="{ active: devMode }" type="button" role="tab" :aria-selected="devMode" title="选工作区、写正文，用 Claude Code 直接开工" @click="selectMode('dev')"><AppIcon name="terminal" :size="12" />coding</button>
           <button class="ha-mode" :class="{ active: findMode }" type="button" role="tab" :aria-selected="findMode" title="本地查找笔记文件 / 资料 / 会话 / 工单，不调用 AI" @click="selectMode('find')"><AppIcon name="search" :size="12" />找资料</button>
           <button class="ha-mode" :class="{ active: ticketMode }" type="button" role="tab" :aria-selected="ticketMode" title="快速建工单；需要完整表单可进工单页" @click="selectMode('ticket')"><AppIcon name="clipboard-list" :size="12" />建工单</button>
           <button class="ha-mode" :class="{ active: todoMode }" type="button" role="tab" :aria-selected="todoMode" title="快捷记待办" @click="selectMode('todo')"><AppIcon name="check-square" :size="12" />记待办</button>
@@ -74,24 +74,24 @@
                 class="dev-proj-btn"
                 type="button"
                 :disabled="devStarting"
-                title="切换项目（默认最近使用的项目）"
+                title="切换工作区（默认最近使用的工作区）"
                 @click="devProjOpen = !devProjOpen"
               >
                 <template v-if="devWorkspacesLoading && !devLocalWorkspaces.length">
-                  <AppIcon name="loader" :size="13" class="spin" /><span>读取项目…</span>
+                  <AppIcon name="loader" :size="13" class="spin" /><span>读取工作区…</span>
                 </template>
                 <template v-else-if="devSelected">
-                  <AppIcon name="folder" :size="13" /><b>{{ devSelected.name || ('项目 ' + devSelected.id) }}</b>
+                  <AppIcon name="folder" :size="13" /><b>{{ devSelected.name || ('工作区 ' + devSelected.id) }}</b>
                 </template>
                 <template v-else>
-                  <span>选择项目</span>
+                  <span>选择工作区</span>
                 </template>
                 <AppIcon name="chevrons-up-down" :size="12" class="dev-proj-caret" />
               </button>
               <div v-if="devProjOpen" class="dev-proj-menu" @mousedown.prevent>
                 <div v-if="!devLocalWorkspaces.length" class="dev-menu-empty">
-                  <span>还没有本机可用的代码项目</span>
-                  <button class="dev-menu-link" type="button" @click="devProjOpen = false; exitDevMode(); goProjects()">去项目页登记 →</button>
+                  <span>还没有本机可用的代码工作区</span>
+                  <button class="dev-menu-link" type="button" @click="devProjOpen = false; exitDevMode(); goProjects()">去登记工作区 →</button>
                 </div>
                 <button
                   v-for="w in devLocalWorkspaces"
@@ -103,7 +103,7 @@
                 >
                   <AppIcon name="folder" :size="13" />
                   <span class="dev-menu-main">
-                    <b>{{ w.name || ('项目 ' + w.id) }}</b>
+                    <b>{{ w.name || ('工作区 ' + w.id) }}</b>
                     <small>{{ localDirOf(w) }}</small>
                   </span>
                   <span v-if="w.openTickets" class="dev-menu-tag">{{ w.openTickets }} 个工单</span>
@@ -183,7 +183,7 @@
                 class="dev-proj-btn"
                 type="button"
                 :disabled="chatSending"
-                title="对话上下文：默认笔记库；选项目则只读查询该项目历史与线索"
+                title="对话上下文：默认笔记库；选工作区则只读查询该工作区历史与线索"
                 @click="chatWsOpen = !chatWsOpen"
               >
                 <AppIcon :name="chatSelectedWs ? 'folder' : 'library'" :size="13" />
@@ -205,7 +205,7 @@
                   <AppIcon v-if="!chatWorkspaceId" name="check" :size="13" class="dev-menu-check" />
                 </button>
                 <div v-if="devWorkspacesLoading && !devLocalWorkspaces.length" class="dev-menu-empty">
-                  <span>读取项目…</span>
+                  <span>读取工作区…</span>
                 </div>
                 <button
                   v-for="w in devLocalWorkspaces"
@@ -217,14 +217,14 @@
                 >
                   <AppIcon name="folder" :size="13" />
                   <span class="dev-menu-main">
-                    <b>{{ w.name || ('项目 ' + w.id) }}</b>
+                    <b>{{ w.name || ('工作区 ' + w.id) }}</b>
                     <small>{{ localDirOf(w) }}</small>
                   </span>
                   <AppIcon v-if="chatWorkspaceId === Number(w.id)" name="check" :size="13" class="dev-menu-check" />
                 </button>
                 <div v-if="!devWorkspacesLoading && !devLocalWorkspaces.length" class="dev-menu-empty">
-                  <span>还没有登记的项目，可用笔记库上下文对话</span>
-                  <button class="dev-menu-link" type="button" @click="chatWsOpen = false; router.push('/project')">去项目页登记 →</button>
+                  <span>还没有登记的工作区，可用笔记库上下文对话</span>
+                  <button class="dev-menu-link" type="button" @click="chatWsOpen = false; router.push('/project')">去登记工作区 →</button>
                 </div>
               </div>
             </div>
@@ -303,17 +303,17 @@
             <span class="dev-hint-err"><AppIcon name="alert-triangle" :size="12" />{{ devError }}</span>
           </template>
           <template v-else-if="devProjectFirst && devProjectParse.state === 'unknown'">
-            <span class="dev-hint-warn"><AppIcon name="alert-triangle" :size="12" />未找到项目「{{ devProjectParse.name }}」，请检查项目名，或从输入框内选择项目</span>
+            <span class="dev-hint-warn"><AppIcon name="alert-triangle" :size="12" />未找到工作区「{{ devProjectParse.name }}」，请检查工作区名，或从输入框内选择工作区</span>
           </template>
           <template v-else-if="devProjectFirst && (devProjectParse.state === 'empty' || devProjectParse.state === 'pending')">
-            <AppIcon name="info" :size="12" /><span>输入「项目名 + 空格 + 问题」，例如：mcp4j 修复分页越界</span>
+            <AppIcon name="info" :size="12" /><span>输入「工作区名 + 空格 + 问题」，例如：mcp4j 修复分页越界</span>
           </template>
           <template v-else-if="devSelected">
             <AppIcon name="info" :size="12" />
-            <span>将在 <code>{{ localDirOf(devSelected) }}</code> 用 Claude Code 执行，权限模式：<b :class="{ 'dev-hint-danger': devPermInfo?.danger }">{{ devPermInfo?.label }}</b>（{{ devPermInfo?.short }}）；启动后进入项目页右侧的开发对话。</span>
+            <span>将在 <code>{{ localDirOf(devSelected) }}</code> 用 Claude Code 执行，权限模式：<b :class="{ 'dev-hint-danger': devPermInfo?.danger }">{{ devPermInfo?.label }}</b>（{{ devPermInfo?.short }}）；启动后进入 Coding 工作区右侧的开发对话。</span>
           </template>
           <template v-else-if="!devWorkspacesLoading">
-            <span class="dev-hint-err"><AppIcon name="alert-triangle" :size="12" />还没有本机可用的代码项目，请先到项目页登记工作区</span>
+            <span class="dev-hint-err"><AppIcon name="alert-triangle" :size="12" />还没有本机可用的代码工作区，请先到「Coding 工作区」页登记</span>
           </template>
         </div>
         <div v-else-if="ticketMode" class="dev-mode-hint">
@@ -342,7 +342,7 @@
         <div v-else-if="chatMode" class="dev-mode-hint">
           <template v-if="chatOptionParse.state === 'matched' && chatOptionParse.ws">
             <AppIcon name="info" :size="12" />
-            <span>已识别上下文 <b>项目 · {{ chatOptionParse.ws.name }}</b>，发送后创建新会话并进入对话页继续聊（只读查项目历史与线索，不改代码）</span>
+            <span>已识别上下文 <b>工作区 · {{ chatOptionParse.ws.name }}</b>，发送后创建新会话并进入对话页继续聊（只读查工作区历史与线索，不改代码）</span>
           </template>
           <template v-else-if="chatOptionParse.state === 'matched' && chatOptionParse.isNotes">
             <AppIcon name="info" :size="12" />
@@ -350,11 +350,11 @@
           </template>
           <template v-else-if="chatOptionFirst && (chatOptionParse.state === 'empty' || chatOptionParse.state === 'pending')">
             <AppIcon name="info" :size="12" />
-            <span>输入「项目名 / 笔记库 + 空格 + 问题」自动选择上下文（当前 <b>{{ chatSelectedWs ? '项目 · ' + chatSelectedWs.name : '笔记库（默认）' }}</b>），例如：mcp4j 查一下登录报错历史</span>
+            <span>输入「工作区名 / 笔记库 + 空格 + 问题」自动选择上下文（当前 <b>{{ chatSelectedWs ? '工作区 · ' + chatSelectedWs.name : '笔记库（默认）' }}</b>），例如：mcp4j 查一下登录报错历史</span>
           </template>
           <template v-else>
             <AppIcon name="info" :size="12" />
-            <span>发送后创建新会话并进入对话页继续聊：当前上下文 <b>{{ chatSelectedWs ? '项目 · ' + chatSelectedWs.name : '笔记库（默认）' }}</b>{{ chatSelectedWs ? '（只读查项目历史与线索，不改代码）' : '' }}</span>
+            <span>发送后创建新会话并进入对话页继续聊：当前上下文 <b>{{ chatSelectedWs ? '工作区 · ' + chatSelectedWs.name : '笔记库（默认）' }}</b>{{ chatSelectedWs ? '（只读查工作区历史与线索，不改代码）' : '' }}</span>
           </template>
         </div>
         <div v-else-if="findMode" class="dev-mode-hint">
@@ -473,7 +473,7 @@
         <button class="tm-link" type="button" @click="goKnowledge"><AppIcon name="library" :size="13" />知识库概览</button>
         <button class="tm-link" type="button" @click="goSessions"><AppIcon name="message-square" :size="13" />AI 会话档案</button>
         <button class="tm-link" type="button" @click="goMemory"><AppIcon name="brain" :size="13" />项目记忆</button>
-        <button class="tm-link" type="button" @click="goProjects"><AppIcon name="folder" :size="13" />项目</button>
+        <button class="tm-link" type="button" @click="goProjects"><AppIcon name="folder" :size="13" />Coding 工作区</button>
         <button class="tm-link" type="button" @click="goFullQuery"><AppIcon name="search" :size="13" />完整速查</button>
       </footer>
       </div>
@@ -847,7 +847,7 @@ type AskMode = 'ask' | 'chat' | 'todo' | 'reminder' | 'dev' | 'ticket' | 'find';
 type SlashCmd = 'new' | 'coding' | 'find' | 'ticket' | 'todo' | 'remind';
 const SLASH_COMMANDS: { cmd: SlashCmd; icon: string; desc: string }[] = [
   { cmd: 'new', icon: 'message-square', desc: '新对话（可继续输入内容）' },
-  { cmd: 'coding', icon: 'terminal', desc: '项目名 + 空格 + 问题，用 Claude Code 开工' },
+  { cmd: 'coding', icon: 'terminal', desc: '工作区名 + 空格 + 问题，用 Claude Code 开工' },
   { cmd: 'find', icon: 'search', desc: '本地查找笔记文件 / 资料 / 会话 / 工单' },
   { cmd: 'ticket', icon: 'clipboard-list', desc: '项目名 + 空格 + 标题，快速创建工单' },
   { cmd: 'todo', icon: 'check-square', desc: '记一条笔记待办' },
@@ -950,9 +950,9 @@ watch(ticketProject, (v) => {
 const askModeMeta = computed(() => {
   switch (askMode.value) {
     case 'chat':
-      return { icon: 'message-square', title: '新对话', sub: '输入「项目名 / 笔记库 + 空格 + 问题」实时识别上下文与模型，Enter 发送；发送后进入对话页继续聊' };
+      return { icon: 'message-square', title: '新对话', sub: '输入「工作区名 / 笔记库 + 空格 + 问题」实时识别上下文与模型，Enter 发送；发送后进入对话页继续聊' };
     case 'dev':
-      return { icon: 'terminal', title: 'coding', sub: '输入「项目名 + 空格 + 问题」实时匹配项目并由 Claude Code 开工（也支持「@项目名 任务」）；也可在输入框内选好项目后直接输入任务正文' };
+      return { icon: 'terminal', title: 'coding', sub: '输入「工作区名 + 空格 + 问题」实时匹配工作区并由 Claude Code 开工（也支持「@工作区名 任务」）；也可在输入框内选好工作区后直接输入任务正文' };
     case 'reminder':
       return { icon: 'bell-ring', title: '新建提醒', sub: '输入提醒名称回车，往笔记库待办文件写一行带行内 @提醒 的待办（默认每天 09:00，同时推飞书）；也支持在速查框输入「提醒：…」' };
     case 'todo':
@@ -980,16 +980,16 @@ const askPlaceholder = computed(() => {
   switch (askMode.value) {
     case 'chat':
       return chatOptionFirst.value
-        ? '项目名 / 笔记库 + 空格 + 问题，例如：mcp4j 查一下登录报错历史'
+        ? '工作区名 / 笔记库 + 空格 + 问题，例如：mcp4j 查一下登录报错历史'
         : (chatSelectedWs.value
-          ? `在项目「${chatSelectedWs.value.name || '项目'}」里查历史 / 理线索（只读，不改代码），Enter 发送…`
+          ? `在工作区「${chatSelectedWs.value.name || '工作区'}」里查历史 / 理线索（只读，不改代码），Enter 发送…`
           : '向笔记库提问，或描述想查的内容，Enter 发送…');
-    case 'dev': return devProjectFirst.value ? '项目名 + 空格 + 问题，例如：mcp4j 修复分页越界' : '输入要开发的任务正文，例如：修复供应商列表分页越界并补上单测';
+    case 'dev': return devProjectFirst.value ? '工作区名 + 空格 + 问题，例如：mcp4j 修复分页越界' : '输入要开发的任务正文，例如：修复供应商列表分页越界并补上单测';
     case 'reminder': return '输入提醒名称，例如：下午给孟总回电话';
     case 'todo': return '输入待办标题，例如：给孟总回电话';
     case 'ticket': return ticketProjectFirst.value ? '项目名 + 空格 + 工单标题，例如：金箔雲 供应商登录报错' : '输入工单标题，例如：供应商登录页报错';
     case 'find': return '输入关键词，查找笔记文件 / AI 会话 / 工单，例如：报销流程';
-    default: return '例如：昨天做了什么 / 输入 / 快速切模式（/coding 项目名 问题、/todo、/remind）';
+    default: return '例如：昨天做了什么 / 输入 / 快速切模式（/coding 工作区名 问题、/todo、/remind）';
   }
 });
 const askGoLabel = computed(() => {
@@ -1418,7 +1418,7 @@ function selectMode(mode: AskMode) {
   switchMode(mode);
 }
 
-/** 快捷入口「coding」：切到开发模式（项目下拉 + 任务正文），再次点击或 Esc 退出 */
+/** 快捷入口「coding」：切到开发模式（工作区下拉 + 任务正文），再次点击或 Esc 退出 */
 function startDevCommand() {
   if (devMode.value) { exitDevMode(); return; }
   switchMode('dev');
@@ -1431,13 +1431,13 @@ function pickChatWorkspace(w: any | null) {
   focusAskInput();
 }
 
-/** 快捷入口「新对话」：不跳页，在输入框里选上下文（笔记库 / 项目）+ 模型 + 输入内容，发送后才进入对话页 */
+/** 快捷入口「新对话」：不跳页，在输入框里选上下文（笔记库 / 工作区）+ 模型 + 输入内容，发送后才进入对话页 */
 function startChatCommand() {
   if (chatMode.value) { exitChatMode(); return; }
   switchMode('chat');
 }
 
-/** 启动开发：固定 Claude Code + 所选权限模式托管执行，启动后进入项目页右侧的开发对话（/project?run=<会话 id>） */
+/** 启动开发：固定 Claude Code + 所选权限模式托管执行，启动后进入 Coding 工作区右侧的开发对话（/project?run=<会话 id>） */
 async function startDevInline() {
   if (devStarting.value) return;
   let prompt = askText.value.trim();
@@ -1445,17 +1445,17 @@ async function startDevInline() {
   if (devProjectFirst.value) {
     const p = devProjectParse.value;
     if (p.state === 'unknown') {
-      devError.value = `未找到项目「${p.name}」，请检查项目名，或从输入框内选择项目`;
+      devError.value = `未找到工作区「${p.name}」，请检查工作区名，或从输入框内选择工作区`;
       focusAskInput();
       return;
     }
     if (p.state === 'empty' || p.state === 'pending') {
-      devError.value = '请输入「项目名 + 空格 + 问题」，例如：mcp4j 修复分页越界';
+      devError.value = '请输入「工作区名 + 空格 + 问题」，例如：mcp4j 修复分页越界';
       focusAskInput();
       return;
     }
     if (!p.prompt) {
-      devError.value = '请在项目名后输入任务内容';
+      devError.value = '请在工作区名后输入任务内容';
       focusAskInput();
       return;
     }
@@ -1464,7 +1464,7 @@ async function startDevInline() {
     prompt = p.prompt;
   }
   if (!devWorkspaceId.value || !targetWs) {
-    devError.value = '请先选择项目（还没有本机可用的代码项目就到项目页登记）';
+    devError.value = '请先选择工作区（还没有本机可用的代码工作区就到「Coding 工作区」页登记）';
     return;
   }
   if (!prompt) {
@@ -1484,9 +1484,9 @@ async function startDevInline() {
       summary: prompt,
     });
     if (res?.ok && res.sessionId) {
-      // 先按执行中登记，随后 session.updated 会校正真实状态（与项目页/派发任务同一套）
+      // 先按执行中登记，随后 session.updated 会校正真实状态（与 Coding 工作区页/派发任务同一套）
       agentRuns.openSession(res.sessionId, res.session ? { ...res.session, status: 'running' } : undefined);
-      const name = String(targetWs?.name || '项目');
+      const name = String(targetWs?.name || '工作区');
       askMode.value = 'ask';
       devProjOpen.value = false;
       devProjectFirst.value = false;

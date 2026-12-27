@@ -41,7 +41,7 @@ export function dispatchTaskTitle(row: any): string {
   return cleaned || '派发任务';
 }
 
-const FALLBACK_RUN_TITLE = '项目派发任务';
+const FALLBACK_RUN_TITLE = '工作区派发任务';
 
 export const useDispatchTasksStore = defineStore('dispatch-tasks', () => {
   const agentRuns = useAgentRunsStore();

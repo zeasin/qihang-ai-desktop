@@ -1,5 +1,5 @@
 <!--
-  DispatchAgentModal —— 把项目对话里整理好的「任务上下文摘要」派发给其他智能体执行
+  DispatchAgentModal —— 把工作区问答里整理好的「任务上下文摘要」派发给其他智能体执行
   - 打开时后端根据当前回答 + 问题 + 参考历史记录 + 项目沉淀生成 Markdown 摘要，可在这里编辑
   - 两种执行方式（Claude Code / DSH 均支持）：
     托管执行——后台托管会话，启动后直接打开「智能体运行窗口」实时看转录、工具调用与审批，可中止；
@@ -32,7 +32,7 @@
           <div class="dp-row">
             <div class="dp-field">
               <label class="dp-label">任务标题 <span class="dp-hint">用于审批通知 / 会话列表</span></label>
-              <input v-model="title" class="dp-input" placeholder="项目派发任务">
+              <input v-model="title" class="dp-input" placeholder="工作区派发任务">
             </div>
           </div>
 
@@ -42,14 +42,14 @@
               <input v-model="agent" type="radio" value="claude">
               <div>
                 <b>Claude Code</b>
-                <span>在项目目录里执行；工具权限走审批通道</span>
+                <span>在工作区代码目录里执行；工具权限走审批通道</span>
               </div>
             </label>
             <label class="dp-agent" :class="{ on: agent === 'dsh' }">
               <input v-model="agent" type="radio" value="dsh">
               <div>
                 <b>DSH（ACP 协议）</b>
-                <span>在项目目录里执行；工具权限走审批通道</span>
+                <span>在工作区代码目录里执行；工具权限走审批通道</span>
               </div>
             </label>
           </div>

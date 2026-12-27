@@ -1,13 +1,13 @@
 <!--
-  NewDevTask —— 项目页右侧「新建开发对话」输入区
-  项目固定为当前工作区，任务正文支持 Ctrl+V 粘贴截图 / 拖拽 / 选图，提交后走 project:dispatch:start
+  NewDevTask —— Coding 工作区页右侧「新建开发对话」输入区
+  固定为当前工作区，任务正文支持 Ctrl+V 粘贴截图 / 拖拽 / 选图，提交后走 project:dispatch:start
   启动 Claude Code 受管会话，并切换到右侧开发对话（/project?run=<会话 id>）。
 -->
 <template>
   <div class="new-dev">
     <div class="nd-head">
       <div class="nd-head-main">
-        <button class="nd-back" type="button" title="返回项目时间线" @click="$emit('cancel')">
+        <button class="nd-back" type="button" title="返回工作区时间线" @click="$emit('cancel')">
           <AppIcon name="chevron-left" :size="14" />返回项目
         </button>
         <b class="nd-title">新建开发对话</b>
@@ -19,8 +19,8 @@
     <div class="nd-body">
       <div class="nd-card">
         <div class="nd-lead">
-          <h3>要在这个项目里做什么？</h3>
-          <p>直接用 Claude Code 在项目目录里开工；启动后进入右侧开发对话，可实时看过程、审批、追问。</p>
+          <h3>要在这个工作区里做什么？</h3>
+          <p>直接用 Claude Code 在工作区代码目录里开工；启动后进入右侧开发对话，可实时看过程、审批、追问。</p>
         </div>
 
         <div
@@ -189,7 +189,7 @@ function removePendingImage(index: number) {
 async function submit() {
   if (sending.value) return;
   const body = text.value.trim();
-  if (!props.canStart) { error.value = '这台电脑上没有该项目的代码目录'; return; }
+  if (!props.canStart) { error.value = '这台电脑上没有该工作区的代码目录'; return; }
   if (!body) { error.value = '请先写一下任务内容'; return; }
   sending.value = true;
   error.value = '';
