@@ -607,12 +607,18 @@ function rebuildTicketSideTables(): void {
  */
 function migrateDataCenterToTickets(): void {
   const dbi = getDb();
+  dbi.exec(`CREATE TABLE IF NOT EXISTS app_migrations (id TEXT PRIMARY KEY, applied_at TEXT DEFAULT (datetime('now','+8 hours')))`);
   const hasLegacy = dbi.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='data_center_records'").get();
   if (!hasLegacy) return;
+  // 一次性迁移：tickets 表会由 ticket-notes 清理成只存笔记库正本的索引（启动时可能为空），
+  // 不能再用「tickets 是否有行」判断是否迁移过，否则每次启动都会重跑并覆盖用户的 ticket_settings
+  const done = dbi.prepare("SELECT 1 AS ok FROM app_migrations WHERE id = 'data_center_to_tickets'").get();
+  if (done) return;
+  const markDone = () => dbi.prepare("INSERT OR REPLACE INTO app_migrations (id) VALUES ('data_center_to_tickets')").run();
   const cnt = (dbi.prepare('SELECT COUNT(*) AS c FROM tickets').get() as any).c;
-  if (cnt > 0) return;
+  if (cnt > 0) { markDone(); return; }
   const dsRows = dbi.prepare("SELECT id, schema_json FROM data_center_datasets WHERE name = '工单'").all() as any[];
-  if (!dsRows.length) return;
+  if (!dsRows.length) { markDone(); return; }
   // 提醒绑定改写：旧 dataset key → 'tickets'（record id 在迁移中保留，source_record_id 不动）
   for (const ds of dsRows) {
     const upd = dbi.prepare("UPDATE plan_reminders SET ticket_dataset_id = 'tickets' WHERE ticket_dataset_id = ?").run(String(ds.id));
@@ -624,9 +630,11 @@ function migrateDataCenterToTickets(): void {
     if (c > bestCount) { bestCount = c; best = ds; }
   }
   if (best && best.schema_json) {
-    dbi.prepare('INSERT OR REPLACE INTO ticket_settings (id, schema_json) VALUES (1, ?)').run(String(best.schema_json));
+    // 只在从未写过工单设置时带入旧枚举；已有 ticket_settings 说明用户改过设置，绝不覆盖
+    const hasSettings = dbi.prepare('SELECT 1 AS ok FROM ticket_settings WHERE id = 1').get();
+    if (!hasSettings) dbi.prepare('INSERT OR REPLACE INTO ticket_settings (id, schema_json) VALUES (1, ?)').run(String(best.schema_json));
   }
-  if (!best || bestCount === 0) { logger.info('[DB] 工单迁移：无存量工单记录，跳过'); return; }
+  if (!best || bestCount === 0) { logger.info('[DB] 工单迁移：无存量工单记录，跳过'); markDone(); return; }
   const CORE = ['标题', '类型', '来源', '新建人', '处理人', '内容', '备注', '状态', '承诺时间', '处理时间', '完结时间'];
   const rows = dbi.prepare('SELECT id, data_json, created_at FROM data_center_records WHERE dataset_id = ? ORDER BY id ASC').all(String(best.id)) as any[];
   const ins = dbi.prepare(`INSERT INTO tickets (id, "标题", "类型", "来源", "新建人", "处理人", "内容", "备注", "状态", "承诺时间", "处理时间", "完结时间", extra_json, created_at)
@@ -648,6 +656,7 @@ function migrateDataCenterToTickets(): void {
     }
   });
   tx(rows);
+  markDone();
   logger.info(`[DB] 工单迁移：${rows.length} 条从 data_center_records 迁入 tickets（id 保留，源数据集=${best.id}）`);
 }
 

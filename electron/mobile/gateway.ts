@@ -311,6 +311,9 @@ function ticketSettingsView() {
     typeOptions: Array.isArray(s.typeOptions) ? s.typeOptions : [],
     statusOptions: Array.isArray(s.statusOptions) ? s.statusOptions : [],
     sourceOptions: Array.isArray(s.sourceOptions) ? s.sourceOptions : [],
+    projectOptions: Array.isArray(s.projectOptions) && s.projectOptions.length
+      ? s.projectOptions.map((p: any) => String(p || '').trim()).filter(Boolean)
+      : ['金箔雲'],
     terminalStatuses: Array.isArray(s.terminalStatuses) ? s.terminalStatuses : [],
     fields: Array.isArray(s.fields) ? s.fields : [],
     handlers,

@@ -34,15 +34,15 @@
     </div>
     <div class="app-container">
       <main class="main-content">
-        <!-- 无左侧菜单：除「今天」外的页面顶部保留极简返回条（回今天 / 全部入口 / 主题 / 设置） -->
+        <!-- 无左侧菜单：除首页外的页面顶部保留极简返回条（首页 / 全部入口 / 主题 / 设置） -->
         <div v-if="showMiniNav" class="mini-nav">
-          <router-link to="/overview" class="mn-home" title="回到今天">
-            <AppIcon name="calendar" :size="14" /><span>今天</span>
+          <router-link to="/overview" class="mn-home" title="返回首页">
+            <AppIcon name="home" :size="14" /><span>首页</span>
           </router-link>
+          <span class="mn-spacer"></span>
           <button class="mn-entry" type="button" title="全局入口（Ctrl+K）" @click="openCommandPalette()">
             <AppIcon name="search" :size="13" /><span>全部入口</span><kbd>Ctrl K</kbd>
           </button>
-          <span class="mn-spacer"></span>
           <button class="mn-icon" type="button" :title="isDark ? '切换到浅色模式' : '切换到暗色模式'" @click="toggleTheme">
             <AppIcon :name="isDark ? 'sun' : 'moon'" :size="14" />
           </button>
@@ -86,7 +86,7 @@ const isElectron = !!window.electronAPI;
 const isMaximized = ref(false);
 const showWelcome = ref(false);
 const agentRuns = useAgentRunsStore();
-// 只有「今天」页不需要顶部返回条（它自己就是首页）；其他页面统一保留回今天 + 全局入口
+// 只有「今天」页是首页，不需要顶部返回条；其他页面统一保留回首页 + 全局入口
 const showMiniNav = computed(() => route.path !== '/' && route.path !== '/overview');
 const onRunPage = computed(() => route.path === '/project' && !!route.query.run);
 
@@ -252,7 +252,7 @@ onUnmounted(() => {
   overflow: hidden;
 }
 
-/* ========== 非「今天」页面的极简返回条 ========== */
+/* ========== 非首页的极简返回条 ========== */
 .mini-nav {
   flex-shrink: 0;
   height: 38px;

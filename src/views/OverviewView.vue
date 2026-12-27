@@ -53,17 +53,25 @@
       <!-- ========== 统一输入 ========== -->
       <section class="hero-ask">
         <div class="ha-head">
-          <span class="ha-mark"><AppIcon :name="devMode ? 'rocket' : 'sparkles'" :size="16" /></span>
+          <span class="ha-mark"><AppIcon :name="askModeIcon" :size="16" /></span>
           <div>
-            <h2 class="ha-title">{{ devMode ? '直接开发' : '今天想做点什么？' }}</h2>
-            <p v-if="devMode" class="ha-sub">和飞书「/开发」一样：选好项目（默认最近使用的），输入任务正文，Enter 即用 Claude Code 在项目目录里开工</p>
-            <p v-else class="ha-sub">一句话即可：回顾昨天、问一个具体问题、查笔记 / 会话 / 项目；也可以输入「记待办：…」直接落到事务，或点「直接开发」/ 输入「直接开发：…」指定项目用 Claude Code 开工</p>
+            <h2 class="ha-title">{{ askModeTitle }}</h2>
+            <p class="ha-sub">{{ askModeSub }}</p>
           </div>
         </div>
-        <div class="ha-box" :class="{ focus: askFocused, 'dev-on': devMode }">
-          <AppIcon :name="devMode ? 'terminal' : 'search'" :size="17" class="ha-box-ic" />
+        <!-- 模式切换：文本框上方，轻量低对比样式，弱化存在感，让输入框成为重点 -->
+        <div class="ha-modes" role="tablist" aria-label="输入模式">
+          <button class="ha-mode" :class="{ active: askMode === 'ask' }" type="button" role="tab" :aria-selected="askMode === 'ask'" title="AI 速查：直接输入问题，汇总本地检索与 AI 答案" @click="selectMode('ask')"><AppIcon name="sparkles" :size="12" />速查</button>
+          <button class="ha-mode" :class="{ active: chatMode }" type="button" role="tab" :aria-selected="chatMode" title="在输入框里选上下文与模型，直接输入内容开始新对话" @click="selectMode('chat')"><AppIcon name="message-square" :size="12" />新对话</button>
+          <button class="ha-mode" :class="{ active: devMode }" type="button" role="tab" :aria-selected="devMode" title="选项目、写正文，用 Claude Code 直接开工" @click="selectMode('dev')"><AppIcon name="terminal" :size="12" />coding</button>
+          <button class="ha-mode" :class="{ active: findMode }" type="button" role="tab" :aria-selected="findMode" title="本地查找笔记文件 / 资料 / 会话 / 工单，不调用 AI" @click="selectMode('find')"><AppIcon name="search" :size="12" />找资料</button>
+          <button class="ha-mode" :class="{ active: ticketMode }" type="button" role="tab" :aria-selected="ticketMode" title="快速建工单；需要完整表单可进工单页" @click="selectMode('ticket')"><AppIcon name="clipboard-list" :size="12" />建工单</button>
+          <button class="ha-mode" :class="{ active: todoMode }" type="button" role="tab" :aria-selected="todoMode" title="快捷记待办" @click="selectMode('todo')"><AppIcon name="check-square" :size="12" />记待办</button>
+          <button class="ha-mode" :class="{ active: reminderMode }" type="button" role="tab" :aria-selected="reminderMode" title="快捷新建提醒" @click="selectMode('reminder')"><AppIcon name="bell-ring" :size="12" />新建提醒</button>
+        </div>
+        <div class="ha-box" :class="{ focus: askFocused, 'dev-on': devMode, 'mode-on': askMode !== 'ask' }">
+          <AppIcon :name="askModeBoxIcon" :size="17" class="ha-box-ic" />
           <template v-if="devMode">
-            <span class="dev-prefix">项目:</span>
             <div ref="devProjWrap" class="dev-proj-pick">
               <button
                 class="dev-proj-btn"
@@ -106,16 +114,123 @@
                 </button>
               </div>
             </div>
-            <select
-              v-model="devPermMode"
-              class="dev-perm-sel"
-              :class="{ danger: devPermInfo?.danger }"
-              :disabled="devStarting"
-              :title="devPermInfo?.desc || 'Claude Code 权限模式'"
-              @change="saveDevPermissionMode(devPermMode)"
-            >
-              <option v-for="m in CLAUDE_PERMISSION_MODES" :key="m.value" :value="m.value">{{ m.danger ? '免审批（高风险）' : m.label }}</option>
-            </select>
+            <div ref="devPermWrap" class="dev-proj-pick">
+              <button
+                class="dev-proj-btn dev-opt-btn"
+                type="button"
+                :disabled="devStarting"
+                :title="devPermInfo?.desc || 'Claude Code 权限模式'"
+                @click="devPermOpen = !devPermOpen"
+              >
+                <b>{{ devPermInfo?.danger ? '免审批（高风险）' : (devPermInfo?.label || '权限模式') }}</b>
+                <AppIcon name="chevrons-up-down" :size="12" class="dev-proj-caret" />
+              </button>
+              <div v-if="devPermOpen" class="dev-proj-menu dev-opt-menu" @mousedown.prevent>
+                <button
+                  v-for="m in CLAUDE_PERMISSION_MODES"
+                  :key="m.value"
+                  class="dev-menu-item"
+                  :class="{ on: devPermMode === m.value }"
+                  type="button"
+                  @click="pickDevPerm(m.value)"
+                >
+                  <span class="dev-menu-main">
+                    <b>{{ m.danger ? '免审批（高风险）' : m.label }}</b>
+                    <small class="dev-opt-desc">{{ m.short }}</small>
+                  </span>
+                  <AppIcon v-if="devPermMode === m.value" name="check" :size="13" class="dev-menu-check" />
+                </button>
+              </div>
+            </div>
+          </template>
+          <template v-else-if="ticketMode">
+            <div ref="ticketProjWrap" class="dev-proj-pick">
+              <button
+                class="dev-proj-btn dev-opt-btn"
+                type="button"
+                :disabled="askLoading"
+                title="工单项目"
+                @click="ticketProjOpen = !ticketProjOpen"
+              >
+                <AppIcon name="folder" :size="13" />
+                <b>{{ ticketProject || '未指定' }}</b>
+                <AppIcon name="chevrons-up-down" :size="12" class="dev-proj-caret" />
+              </button>
+              <div v-if="ticketProjOpen" class="dev-proj-menu dev-opt-menu dev-opt-menu-narrow" @mousedown.prevent>
+                <button
+                  class="dev-menu-item"
+                  :class="{ on: !ticketProject }"
+                  type="button"
+                  @click="pickTicketProject('')"
+                >
+                  <span class="dev-menu-main"><b>未指定</b></span>
+                  <AppIcon v-if="!ticketProject" name="check" :size="13" class="dev-menu-check" />
+                </button>
+                <button
+                  v-for="p in ticketProjects"
+                  :key="p"
+                  class="dev-menu-item"
+                  :class="{ on: ticketProject === p }"
+                  type="button"
+                  @click="pickTicketProject(p)"
+                >
+                  <span class="dev-menu-main"><b>{{ p }}</b></span>
+                  <AppIcon v-if="ticketProject === p" name="check" :size="13" class="dev-menu-check" />
+                </button>
+              </div>
+            </div>
+          </template>
+          <template v-else-if="chatMode">
+            <div ref="chatWsWrap" class="dev-proj-pick">
+              <button
+                class="dev-proj-btn"
+                type="button"
+                :disabled="chatSending"
+                title="对话上下文：默认笔记库；选项目则只读查询该项目历史与线索"
+                @click="chatWsOpen = !chatWsOpen"
+              >
+                <AppIcon :name="chatSelectedWs ? 'folder' : 'library'" :size="13" />
+                <b>{{ chatSelectedWs ? chatSelectedWs.name : '笔记库' }}</b>
+                <AppIcon name="chevrons-up-down" :size="12" class="dev-proj-caret" />
+              </button>
+              <div v-if="chatWsOpen" class="dev-proj-menu" @mousedown.prevent>
+                <button
+                  class="dev-menu-item"
+                  :class="{ on: !chatWorkspaceId }"
+                  type="button"
+                  @click="pickChatWorkspace(null)"
+                >
+                  <AppIcon name="library" :size="13" />
+                  <span class="dev-menu-main">
+                    <b>笔记库（默认）</b>
+                    <small>对所有笔记与资料提问</small>
+                  </span>
+                  <AppIcon v-if="!chatWorkspaceId" name="check" :size="13" class="dev-menu-check" />
+                </button>
+                <div v-if="devWorkspacesLoading && !devLocalWorkspaces.length" class="dev-menu-empty">
+                  <span>读取项目…</span>
+                </div>
+                <button
+                  v-for="w in devLocalWorkspaces"
+                  :key="w.id"
+                  class="dev-menu-item"
+                  :class="{ on: chatWorkspaceId === Number(w.id) }"
+                  type="button"
+                  @click="pickChatWorkspace(w)"
+                >
+                  <AppIcon name="folder" :size="13" />
+                  <span class="dev-menu-main">
+                    <b>{{ w.name || ('项目 ' + w.id) }}</b>
+                    <small>{{ localDirOf(w) }}</small>
+                  </span>
+                  <AppIcon v-if="chatWorkspaceId === Number(w.id)" name="check" :size="13" class="dev-menu-check" />
+                </button>
+                <div v-if="!devWorkspacesLoading && !devLocalWorkspaces.length" class="dev-menu-empty">
+                  <span>还没有登记的项目，可用笔记库上下文对话</span>
+                  <button class="dev-menu-link" type="button" @click="chatWsOpen = false; router.push('/project')">去项目页登记 →</button>
+                </div>
+              </div>
+            </div>
           </template>
           <input
             ref="askInput"
@@ -123,23 +238,33 @@
             class="ha-input"
             type="text"
             spellcheck="false"
-            :placeholder="devMode ? '输入要开发的任务正文，例如：修复供应商列表分页越界并补上单测' : '例如：昨天做了什么 / 供应商登录报错怎么修的 / 记待办：给孟总回电话 / 直接开发：修复分页越界'"
+            :placeholder="askPlaceholder"
             @focus="askFocused = true"
             @blur="askFocused = false"
             @keydown.enter.prevent="submitAsk"
-            @keydown.esc="devMode && exitDevMode()"
+            @keydown.esc="onAskEsc"
           />
-          <button v-if="askText" class="ha-clear" type="button" title="清空" @click="askText = ''; askNotice = ''; devError = ''">
+          <button v-if="askText" class="ha-clear" type="button" title="清空" @click="askText = ''; askNotice = ''; devError = ''; askError = ''">
             <AppIcon name="x" :size="13" />
           </button>
           <ModelPicker
-            v-if="!devMode"
+            v-if="askMode === 'ask'"
             v-model="askModel"
             :models="askModels"
             :default-label="askDefaultLabel"
             :loading="askModelsLoading"
             @open="ensureModels"
             :disabled="askLoading"
+            size="sm"
+          />
+          <ModelPicker
+            v-else-if="chatMode"
+            v-model="chatModel"
+            :models="askModels"
+            :default-label="askDefaultLabel"
+            :loading="askModelsLoading"
+            @open="ensureModels"
+            :disabled="chatSending"
             size="sm"
           />
           <button
@@ -150,12 +275,12 @@
             @click="submitAsk"
           >
             <AppIcon v-if="devStarting" name="loader" :size="13" class="spin" />
-            <AppIcon v-else name="rocket" :size="13" />
+            <AppIcon v-else name="terminal" :size="13" />
             {{ devStarting ? '启动中…' : '开始开发' }}
           </button>
-          <button v-else class="btn btn-primary btn-sm ha-go" type="button" :disabled="askLoading || !askText.trim()" @click="submitAsk">
-            <AppIcon v-if="askLoading" name="loader" :size="13" class="spin" />
-            {{ askLoading ? '处理中…' : '开始' }}
+          <button v-else class="btn btn-primary btn-sm ha-go" type="button" :disabled="(chatMode ? chatSending : askLoading) || !askText.trim()" @click="submitAsk">
+            <AppIcon v-if="chatMode ? chatSending : askLoading" name="loader" :size="13" class="spin" />
+            {{ askGoLabel }}
           </button>
         </div>
         <div v-if="devMode" class="dev-mode-hint">
@@ -170,41 +295,51 @@
             <span class="dev-hint-err"><AppIcon name="alert-triangle" :size="12" />还没有本机可用的代码项目，请先到项目页登记工作区</span>
           </template>
         </div>
-        <div class="ha-chips">
-          <span class="ha-chips-label">快捷</span>
-          <button class="ha-chip" type="button" @click="quickAsk('昨天做了什么')"><AppIcon name="history" :size="12" />昨天做了什么</button>
-          <button class="ha-chip" type="button" @click="scrollToFocus"><AppIcon name="zap" :size="12" />今天先做什么</button>
-          <button class="ha-chip" type="button" @click="startTodoCommand"><AppIcon name="check-square" :size="12" />记待办</button>
-          <button class="ha-chip" type="button" @click="goNewChat"><AppIcon name="plus" :size="12" />开一个新对话</button>
-          <button class="ha-chip ha-chip-dev" :class="{ active: devMode }" type="button" :title="devMode ? '退出直接开发' : '选项目、写正文，用 Claude Code 直接开工'" @click="startDevCommand"><AppIcon name="rocket" :size="12" />直接开发</button>
-          <button class="ha-chip" type="button" title="查看派给 Claude Code / DSH 的派发任务" @click="goDispatch"><AppIcon name="send" :size="12" />派发任务</button>
-          <button class="ha-chip" type="button" title="新建工单（需求 / 问题 / 优化）" @click="goNewTicket"><AppIcon name="clipboard-list" :size="12" />新建工单</button>
-          <button class="ha-chip" type="button" title="新建定时提醒" @click="goNewReminder"><AppIcon name="bell-ring" :size="12" />新建提醒</button>
-          <button class="ha-chip" type="button" title="打开独立待办页（本地待办 + 笔记库提炼）" @click="goTodos"><AppIcon name="list-checks" :size="12" />待办清单</button>
-          <button class="ha-chip" type="button" @click="openCommandPalette()"><AppIcon name="search" :size="12" />找笔记 / 会话 / 项目</button>
+        <div v-else-if="ticketMode" class="dev-mode-hint">
+          <AppIcon name="info" :size="12" />
+          <span>回车直接创建工单（项目：<b>{{ ticketProject || '未指定' }}</b>，类型：需求）；需要填内容 / 处理人请</span>
+          <button class="dev-menu-link" type="button" @click="goNewTicket">打开完整表单 →</button>
         </div>
-        <div v-if="askNotice" class="ask-notice"><AppIcon name="circle-check" :size="14" /><span>{{ askNotice }}</span></div>
+        <div v-else-if="todoMode" class="dev-mode-hint">
+          <AppIcon name="info" :size="12" /><span>输入待办标题，回车直接记入待办；也支持在速查框输入「记待办：…」</span>
+        </div>
+        <div v-else-if="reminderMode" class="dev-mode-hint">
+          <AppIcon name="info" :size="12" /><span>输入提醒名称，回车直接创建（默认每天 09:00）；需要改时间 / 重复规则请到事务页提醒里调整；也支持输入「提醒：…」</span>
+          <button class="dev-menu-link" type="button" @click="goItemsReminders">去提醒页调整 →</button>
+        </div>
+        <div v-else-if="chatMode" class="dev-mode-hint">
+          <AppIcon name="info" :size="12" />
+          <span>发送后创建新会话并进入对话页继续聊：当前上下文 <b>{{ chatSelectedWs ? '项目 · ' + chatSelectedWs.name : '笔记库（默认）' }}</b>{{ chatSelectedWs ? '（只读查项目历史与线索，不改代码）' : '' }}</span>
+        </div>
+        <div v-else-if="findMode" class="dev-mode-hint">
+          <AppIcon name="info" :size="12" /><span>仅本地检索笔记文件 / AI 会话 / 轮次定稿 / 工单，不调用 AI；也支持在速查框输入「找：关键词」</span>
+        </div>
+        <div v-if="askNotice" class="ask-notice" :class="{ error: askNoticeError }"><AppIcon :name="askNoticeError ? 'alert-triangle' : 'circle-check'" :size="14" /><span>{{ askNotice }}</span></div>
 
         <!-- 内联结果 -->
         <div v-if="askAsked" class="ask-result">
           <div class="ask-result-head">
             <span class="ask-q"><AppIcon name="search" :size="12" />{{ askSubmitted }}</span>
             <div class="ask-result-actions">
-              <button class="tool-pill" type="button" title="把这个话题带进对话里继续追问" @click="continueInChat">
+              <button v-if="askKind === 'ask'" class="tool-pill" type="button" title="把这个话题带进对话里继续追问" @click="continueInChat">
                 <AppIcon name="message-square" :size="12" />在对话中继续
               </button>
-              <button class="tool-pill" type="button" title="打开完整速查页（筛选范围、模型、更多结果）" @click="openFullQuery">
-                <AppIcon name="external-link" :size="12" />完整速查
+              <button class="tool-pill" type="button" :title="askKind === 'find' ? '把同样的关键词交给 AI 速查（汇总并给出带来源的答案）' : '打开完整速查页（筛选范围、模型、更多结果）'" @click="openFullQuery">
+                <AppIcon name="external-link" :size="12" />{{ askKind === 'find' ? '用 AI 速查' : '完整速查' }}
               </button>
               <button class="tool-icon" type="button" title="收起" @click="closeAskResult"><AppIcon name="x" :size="12" /></button>
             </div>
           </div>
           <div v-if="askLoading" class="ask-thinking">
             <AppIcon name="loader" :size="14" class="spin" />
-            <span>正在检索笔记与 AI 会话，并汇总答案…</span>
+            <span>{{ askKind === 'find' ? '正在本地检索笔记文件、AI 会话、定稿与工单…' : '正在检索笔记与 AI 会话，并汇总答案…' }}</span>
           </div>
           <template v-else>
-            <div v-if="askError" class="ask-warn"><AppIcon name="alert-triangle" :size="13" /><span>AI 汇总失败：{{ askError }}（下方为本地检索结果）</span></div>
+            <div v-if="askError" class="ask-warn">
+              <AppIcon name="alert-triangle" :size="13" />
+              <span v-if="askKind === 'find'">本地检索失败：{{ askError }}</span>
+              <span v-else>AI 汇总失败：{{ askError }}（下方为本地检索结果）</span>
+            </div>
             <div v-if="askAnswer" class="ask-answer brief-md" @click="onAskAnswerClick" v-html="askAnswerHtml"></div>
             <div v-if="askRefs.length" class="ask-refs">
               <span class="ask-refs-label">来源</span>
@@ -229,14 +364,20 @@
                 @click="openAskHit(h)"
               >
                 <span class="ask-hit-tag" :class="'k-' + h.kind">{{ h.tag }}</span>
-                <span class="ask-hit-title">{{ h.title }}</span>
-                <span v-if="h.sub" class="ask-hit-sub">{{ h.sub }}</span>
+                <span class="ask-hit-main">
+                  <span class="ask-hit-top">
+                    <span class="ask-hit-title">{{ h.title }}</span>
+                    <span v-if="h.sub" class="ask-hit-sub">{{ h.sub }}</span>
+                  </span>
+                  <span v-if="h.snippet" class="ask-hit-snippet">{{ h.snippet }}</span>
+                </span>
                 <AppIcon name="chevron-right" :size="12" />
               </button>
             </div>
             <div v-if="!askAnswer && !askError && !askHits.length" class="ask-empty">
               <AppIcon name="circle-help" :size="16" />
-              <span>没有找到直接相关的内容。换个说法再试，或点「在对话中继续」直接问。</span>
+              <span v-if="askKind === 'find'">本地没有找到相关笔记文件、会话或工单。换个关键词再试，或点「用 AI 速查」。</span>
+              <span v-else>没有找到直接相关的内容。换个说法再试，或点「在对话中继续」直接问。</span>
             </div>
           </template>
         </div>
@@ -257,7 +398,7 @@
       </footer>
 
       <!-- ========== 今天重点 ========== -->
-      <section ref="focusEl" class="focus-card">
+      <section class="focus-card">
         <div class="fc-head">
           <div class="fc-title-wrap">
             <span class="fc-mark"><AppIcon name="zap" :size="14" /></span>
@@ -281,7 +422,7 @@
         </div>
         <div v-else class="fc-empty">
           <AppIcon name="circle-check" :size="16" />
-          <span>今天没有紧要事项，可以从下面回顾昨天，或开一个新对话。</span>
+          <span>今天没有紧要事项，可以从下面回顾昨天，或开个新对话。</span>
         </div>
       </section>
 
@@ -365,11 +506,9 @@ const goSessions = () => router.push('/knowledge/sessions');
 const goMemory = () => router.push('/knowledge/memory');
 const goProjects = () => router.push('/project');
 const goFullQuery = () => router.push('/query');
-const goNewChat = () => router.push('/new');
 const goTodos = () => router.push('/todos');
-const goDispatch = () => router.push({ path: '/chat', query: { view: 'dispatch' } });
 const goNewTicket = () => router.push({ path: '/items', query: { action: 'new-ticket' } });
-const goNewReminder = () => router.push({ path: '/items', query: { action: 'new-reminder' } });
+const goItemsReminders = () => router.push({ path: '/items', query: { section: 'reminders' } });
 
 const stats = ref({
   fileCount: 0, notesFileCount: 0, chunkCount: 0, todayModified: 0, projectCount: 0, totalChats: 0, todoPending: 0, todoOverdue: 0, remindersActive: 0, todayDataRecords: 0
@@ -432,10 +571,10 @@ const briefMetaText = computed(() => {
 
 let modelsRequested = false;
 /** 模型列表懒加载：不在今天页首屏拉（pi SDK 冷加载会占住主进程），点开模型下拉或需要重试时再加载 */
-function ensureModels() {
-  if (modelsRequested) return;
+function ensureModels(): Promise<void> {
+  if (modelsRequested) return Promise.resolve();
   modelsRequested = true;
-  void loadBriefModels();
+  return loadBriefModels();
 }
 async function loadBriefModels() {
   askModelsLoading.value = true;
@@ -718,10 +857,8 @@ const todoStats = computed(() => {
 });
 
 // ========== 今天重点（按优先级合并） ==========
-const focusEl = ref<HTMLElement | null>(null);
 const briefEl = ref<HTMLElement | null>(null);
 
-function scrollToFocus() { focusEl.value?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
 function scrollToBrief() { briefEl.value?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
 
 const focusItems = computed<any[]>(() => {
@@ -816,7 +953,7 @@ const focusItems = computed<any[]>(() => {
       level: 'normal',
       icon: 'sparkles',
       title: '先回顾昨天，再决定今天从哪开始',
-      sub: briefMd.value ? '昨日回顾已生成，往下看一眼' : '昨天没有活动时，可以先开一个新对话',
+      sub: briefMd.value ? '昨日回顾已生成，往下看一眼' : '昨天没有活动时，可以先开个新对话',
       actionLabel: '看昨天回顾',
       onRun: scrollToBrief,
     });
@@ -824,10 +961,10 @@ const focusItems = computed<any[]>(() => {
       key: 'start-chat',
       level: 'normal',
       icon: 'plus',
-      title: '开一个新对话',
+      title: '新对话',
       sub: '把今天要做的第一件事直接说出来',
       actionLabel: '新对话',
-      onRun: goNewChat,
+      onRun: startChatCommand,
     });
   }
   return items.slice(0, 8);
@@ -843,7 +980,8 @@ const focusSummary = computed(() => {
   return parts.length ? parts.join(' · ') : '今天暂时没有紧要事项';
 });
 
-// ========== 统一输入：本地检索 + AI 速查 + 记待办 ==========
+// ========== 统一输入：速查 / 新对话 / 记待办 / 建工单 / coding / 找资料 ==========
+type AskMode = 'ask' | 'chat' | 'todo' | 'reminder' | 'dev' | 'ticket' | 'find';
 const askInput = ref<HTMLInputElement | null>(null);
 const askText = ref('');
 const askFocused = ref(false);
@@ -855,6 +993,98 @@ const askRefs = ref<any[]>([]);
 const askHits = ref<any[]>([]);
 const askError = ref('');
 const askNotice = ref('');
+const askNoticeError = ref(false);
+const askMode = ref<AskMode>('ask');
+const askKind = ref<'ask' | 'find'>('ask');
+const devMode = computed(() => askMode.value === 'dev');
+const reminderMode = computed(() => askMode.value === 'reminder');
+const chatMode = computed(() => askMode.value === 'chat');
+const todoMode = computed(() => askMode.value === 'todo');
+const ticketMode = computed(() => askMode.value === 'ticket');
+const findMode = computed(() => askMode.value === 'find');
+// 新对话（内联）：上下文（笔记库 / 项目工作区）+ 模型 + 内容，发送后创建会话并进入对话页继续聊
+const CHAT_MODEL_KEY = 'chat_home_model_pi';
+const chatModel = ref(localStorage.getItem(CHAT_MODEL_KEY) || '');
+watch(chatModel, (v) => {
+  try {
+    if (v) localStorage.setItem(CHAT_MODEL_KEY, v);
+    else localStorage.removeItem(CHAT_MODEL_KEY);
+  } catch { /* ignore */ }
+});
+const chatWorkspaceId = ref<number | null>(null);
+const chatWsOpen = ref(false);
+const chatWsWrap = ref<HTMLElement | null>(null);
+const chatSending = ref(false);
+const chatSelectedWs = computed(() => devLocalWorkspaces.value.find((w: any) => Number(w.id) === Number(chatWorkspaceId.value)) || null);
+const TICKET_TYPE_FIXED = '需求';
+const TICKET_PROJECTS_FALLBACK = ['金箔雲'];
+const TICKET_PROJECT_KEY = 'today_ticket_project';
+const ticketProjects = ref<string[]>([...TICKET_PROJECTS_FALLBACK]);
+const ticketProject = ref(localStorage.getItem(TICKET_PROJECT_KEY) || '');
+const ticketProjOpen = ref(false);
+const ticketProjWrap = ref<HTMLElement | null>(null);
+let ticketProjectsLoaded = false;
+watch(ticketProject, (v) => {
+  try {
+    if (v) localStorage.setItem(TICKET_PROJECT_KEY, v);
+    else localStorage.removeItem(TICKET_PROJECT_KEY);
+  } catch { /* ignore */ }
+});
+const askModeMeta = computed(() => {
+  switch (askMode.value) {
+    case 'chat':
+      return { icon: 'message-square', title: '新对话', sub: '选择上下文（笔记库或项目）与模型，输入内容 Enter 发送；发送后进入对话页继续聊' };
+    case 'dev':
+      return { icon: 'terminal', title: 'coding', sub: '和飞书「/开发」一样：选好项目（默认最近使用的），输入任务正文，Enter 即用 Claude Code 在项目目录里开工' };
+    case 'reminder':
+      return { icon: 'bell-ring', title: '新建提醒', sub: '输入提醒名称回车直接创建（默认每天 09:00，可在事务页调整时间 / 重复规则）；也支持在速查框输入「提醒：…」' };
+    case 'todo':
+      return { icon: 'check-square', title: '记待办', sub: '输入标题回车直接记入待办，不用再写前缀；也支持在速查框输入「记待办：…」' };
+    case 'ticket':
+      return { icon: 'clipboard-list', title: '快速建工单', sub: '选择项目、输入标题回车直接创建工单（类型默认需求）；也支持在速查框输入「工单：…」' };
+    case 'find':
+      return { icon: 'search', title: '找资料', sub: '仅本地检索笔记文件 / AI 会话 / 轮次定稿 / 工单，不调用 AI；也支持在速查框输入「找：关键词」' };
+    default:
+      return { icon: 'sparkles', title: '今天想做点什么？', sub: '一句话速查并给出带来源的 AI 总结；也可输入「记待办：…」「工单：…」「找：…」「提醒：…」「coding：…」直接落到对应动作' };
+  }
+});
+const askModeIcon = computed(() => askModeMeta.value.icon);
+const askModeTitle = computed(() => askModeMeta.value.title);
+const askModeSub = computed(() => askModeMeta.value.sub);
+const askModeBoxIcon = computed(() => {
+  if (askMode.value === 'dev') return 'terminal';
+  if (askMode.value === 'reminder') return 'bell-ring';
+  if (askMode.value === 'chat') return 'message-square';
+  if (askMode.value === 'todo') return 'check-square';
+  if (askMode.value === 'ticket') return 'clipboard-list';
+  return 'search';
+});
+const askPlaceholder = computed(() => {
+  switch (askMode.value) {
+    case 'chat':
+      return chatSelectedWs.value
+        ? `在项目「${chatSelectedWs.value.name || '项目'}」里查历史 / 理线索（只读，不改代码），Enter 发送…`
+        : '向笔记库提问，或描述想查的内容，Enter 发送…';
+    case 'dev': return '输入要开发的任务正文，例如：修复供应商列表分页越界并补上单测';
+    case 'reminder': return '输入提醒名称，例如：下午给孟总回电话';
+    case 'todo': return '输入待办标题，例如：给孟总回电话';
+    case 'ticket': return '输入工单标题，例如：供应商登录页报错';
+    case 'find': return '输入关键词，查找笔记文件 / AI 会话 / 工单，例如：报销流程';
+    default: return '例如：昨天做了什么 / 供应商登录报错怎么修的 / 记待办：给孟总回电话 / 工单：供应商登录报错 / 找：报销流程 / 提醒：下午回电话 / coding：修复分页越界';
+  }
+});
+const askGoLabel = computed(() => {
+  if (askMode.value === 'chat') return chatSending.value ? '发送中…' : '发送';
+  if (askLoading.value) return '处理中…';
+  switch (askMode.value) {
+    case 'dev': return '开始开发';
+    case 'reminder': return '建提醒';
+    case 'todo': return '记待办';
+    case 'ticket': return '建工单';
+    case 'find': return '查找';
+    default: return '开始';
+  }
+});
 let noticeTimer: number | undefined;
 
 // 统一输入的 AI 模型选择：记住上次选择，默认跟随 pi 默认模型
@@ -870,9 +1100,8 @@ watch(askModel, (v) => {
   } catch { /* ignore */ }
 });
 
-// 直接开发：借鉴飞书 /开发——输入框内「项目: [下拉，默认最近使用] + 任务正文」，Enter 即用 Claude Code 开工
+// coding（原「直接开发」）：借鉴飞书 /开发——输入框内「项目: [下拉，默认最近使用] + 任务正文」，Enter 即用 Claude Code 开工
 const DEV_PROJECT_KEY = 'today_dev_project';
-const devMode = ref(false);
 const devWorkspaces = ref<any[]>([]);
 const devWorkspacesLoading = ref(false);
 const devWorkspaceId = ref<number | null>(null);
@@ -881,6 +1110,8 @@ const devProjWrap = ref<HTMLElement | null>(null);
 const devStarting = ref(false);
 const devError = ref('');
 const devPermMode = ref<ClaudePermissionMode>(loadDevPermissionMode());
+const devPermOpen = ref(false);
+const devPermWrap = ref<HTMLElement | null>(null);
 const devPermInfo = computed(() => CLAUDE_PERMISSION_MODES.find((m) => m.value === devPermMode.value));
 const devLocalWorkspaces = computed(() => devWorkspaces.value.filter((w: any) => !!localDirOf(w)));
 const devSelected = computed(() => devLocalWorkspaces.value.find((w: any) => Number(w.id) === devWorkspaceId.value) || null);
@@ -923,24 +1154,153 @@ function focusAskInput() {
   });
 }
 
-function enterDevMode(prefill = '') {
+/** 解析「coding / 直接开发 / 开发：」命令前缀；返回 null = 不是该命令，'' = 只有命令词 */
+function matchDevCommand(raw: string): string | null {
+  const s = raw.trim();
+  let m = s.match(/^(?:coding|直接开发|快速开发|项目开发)(?:\s*[:：]\s*|\s+)([\s\S]*)$/i);
+  if (m) return m[1].trim();
+  m = s.match(/^开发\s*[:：]\s*([\s\S]*)$/);
+  if (m) return m[1].trim();
+  if (/^(?:coding|直接开发|项目开发)$/i.test(s)) return '';
+  return null;
+}
+function matchChatCommand(raw: string): string | null {
+  const s = raw.trim();
+  const m = s.match(/^(?:新对话|新开对话|开新对话|开一个新对话)\s*[:：]\s*([\s\S]*)$/);
+  if (m) return m[1].trim();
+  if (/^(?:新对话|新开对话|开新对话)$/.test(s)) return '';
+  return null;
+}
+function matchTodoCommand(raw: string): string | null {
+  const m = raw.trim().match(/^(?:记待办|记个待办|添加待办|待办)\s*[:：]\s*([\s\S]+)$/);
+  return m ? m[1].trim() : null;
+}
+function matchTicketCommand(raw: string): string | null {
+  const m = raw.trim().match(/^(?:建工单|新建工单|提工单|工单)\s*[:：]\s*([\s\S]+)$/);
+  return m ? m[1].trim() : null;
+}
+function matchFindCommand(raw: string): string | null {
+  const m = raw.trim().match(/^(?:找资料|找笔记|找文件|查资料|查笔记|查找|找|查)\s*[:：]\s*([\s\S]+)$/);
+  return m ? m[1].trim() : null;
+}
+function matchReminderCommand(raw: string): string | null {
+  const m = raw.trim().match(/^(?:新建提醒|记提醒|提醒)\s*[:：]\s*([\s\S]+)$/);
+  return m ? m[1].trim() : null;
+}
+function parseTicketInput(raw: string): { title: string; type: string } {
+  return { type: TICKET_TYPE_FIXED, title: raw.trim() };
+}
+async function ensureTicketProjects() {
+  if (ticketProjectsLoaded) return;
+  ticketProjectsLoaded = true;
+  try {
+    const schema: any = await API?.ticket?.settings?.get?.();
+    const opts = (schema?.projectOptions || []).map((x: any) => String(x || '').trim()).filter(Boolean);
+    if (opts.length) {
+      ticketProjects.value = opts;
+      if (!opts.includes(ticketProject.value)) ticketProject.value = opts[0];
+    }
+  } catch { ticketProjectsLoaded = false; }
+}
+
+function resetAskFeedback() {
   askNotice.value = '';
+  askNoticeError.value = false;
   devError.value = '';
-  askAsked.value = false;
+  askError.value = '';
   devProjOpen.value = false;
-  devMode.value = true;
-  if (prefill.trim()) askText.value = prefill.trim();
+  devPermOpen.value = false;
+  ticketProjOpen.value = false;
+  chatWsOpen.value = false;
+}
+
+function enterChatMode(prefill = '') {
+  if (chatSending.value) return;
+  resetAskFeedback();
+  askAsked.value = false;
+  askMode.value = 'chat';
+  askText.value = prefill.trim();
+  void loadDevWorkspaces();
+  void ensureModels().then(() => {
+    if (chatModel.value) return;
+    const saved = localStorage.getItem(CHAT_MODEL_KEY);
+    if (saved && askModels.value.some((m: any) => m.pattern === saved)) {
+      chatModel.value = saved;
+      return;
+    }
+    const first = askModels.value.find((m: any) => m.configured);
+    if (first) chatModel.value = first.pattern;
+  });
+  focusAskInput();
+}
+
+function exitChatMode() {
+  if (chatSending.value) return;
+  askMode.value = 'ask';
+  chatWsOpen.value = false;
+  chatSending.value = false;
+  askText.value = '';
+  askNotice.value = '';
+}
+
+function enterDevMode(prefill = '') {
+  resetAskFeedback();
+  askAsked.value = false;
+  askMode.value = 'dev';
+  askText.value = prefill.trim();
   void loadDevWorkspaces();
   focusAskInput();
 }
 
 function exitDevMode() {
   if (devStarting.value) return;
-  devMode.value = false;
+  askMode.value = 'ask';
   devProjOpen.value = false;
+  devPermOpen.value = false;
   devError.value = '';
   askText.value = '';
   askNotice.value = '';
+}
+function onAskEsc() {
+  if (devMode.value) { exitDevMode(); return; }
+  if (chatMode.value) { exitChatMode(); return; }
+  if (askMode.value !== 'ask') {
+    resetAskFeedback();
+    askMode.value = 'ask';
+    focusAskInput();
+  }
+}
+
+/** 切换输入模式；会把当前输入里的命令前缀剥离/带入对应模式 */
+function switchMode(mode: AskMode) {
+  if (askMode.value === 'dev' && devStarting.value) return;
+  if (askMode.value === 'chat' && chatSending.value) return;
+  const raw = askText.value.trim();
+  const cmdMap: Record<AskMode, string | null> = {
+    ask: null,
+    chat: matchChatCommand(raw),
+    dev: matchDevCommand(raw),
+    todo: matchTodoCommand(raw),
+    reminder: matchReminderCommand(raw),
+    ticket: matchTicketCommand(raw),
+    find: matchFindCommand(raw),
+  };
+  const anyCmd = Object.values(cmdMap).some((v) => v !== null);
+  if (mode === 'ask') {
+    resetAskFeedback();
+    askMode.value = 'ask';
+    if (anyCmd) askText.value = '';
+    focusAskInput();
+    return;
+  }
+  const prefill = cmdMap[mode] !== null ? String(cmdMap[mode]) : (anyCmd ? '' : raw);
+  if (mode === 'chat') { enterChatMode(prefill); return; }
+  if (mode === 'dev') { enterDevMode(prefill); return; }
+  resetAskFeedback();
+  askMode.value = mode;
+  askText.value = prefill;
+  if (mode === 'ticket') void ensureTicketProjects();
+  focusAskInput();
 }
 
 function pickDevProject(w: any) {
@@ -950,15 +1310,41 @@ function pickDevProject(w: any) {
   focusAskInput();
 }
 
-/** 快捷入口「直接开发」：切到开发模式（项目下拉 + 任务正文），再次点击或 Esc 退出 */
+function pickDevPerm(mode: ClaudePermissionMode) {
+  devPermMode.value = mode;
+  saveDevPermissionMode(mode);
+  devPermOpen.value = false;
+  focusAskInput();
+}
+
+function pickTicketProject(p: string) {
+  ticketProject.value = p;
+  ticketProjOpen.value = false;
+  focusAskInput();
+}
+
+/** 模式页签：切到对应模式；点当前模式仅聚焦输入框 */
+function selectMode(mode: AskMode) {
+  if (askMode.value === mode) { focusAskInput(); return; }
+  switchMode(mode);
+}
+
+/** 快捷入口「coding」：切到开发模式（项目下拉 + 任务正文），再次点击或 Esc 退出 */
 function startDevCommand() {
   if (devMode.value) { exitDevMode(); return; }
-  const raw = askText.value.trim();
-  const m = raw.match(/^(?:直接开发|项目开发|开发)\s*[:：]\s*([\s\S]*)$/);
-  if (m) { enterDevMode(m[1] || ''); return; }
-  if (/^(?:直接开发|项目开发)$/.test(raw)) { enterDevMode(); return; }
-  if (raw && !/^(?:记待办|记个待办|添加待办|待办)\s*[:：]?/.test(raw)) { enterDevMode(raw); return; }
-  enterDevMode();
+  switchMode('dev');
+}
+
+function pickChatWorkspace(w: any | null) {
+  chatWorkspaceId.value = w ? Number(w.id) : null;
+  chatWsOpen.value = false;
+  focusAskInput();
+}
+
+/** 快捷入口「新对话」：不跳页，在输入框里选上下文（笔记库 / 项目）+ 模型 + 输入内容，发送后才进入对话页 */
+function startChatCommand() {
+  if (chatMode.value) { exitChatMode(); return; }
+  switchMode('chat');
 }
 
 /** 启动开发：固定 Claude Code + 所选权限模式托管执行，启动后进入项目页右侧的开发对话（/project?run=<会话 id>） */
@@ -989,7 +1375,7 @@ async function startDevInline() {
       // 先按执行中登记，随后 session.updated 会校正真实状态（与项目页/派发任务同一套）
       agentRuns.openSession(res.sessionId, res.session ? { ...res.session, status: 'running' } : undefined);
       const name = String(devSelected.value.name || '项目');
-      devMode.value = false;
+      askMode.value = 'ask';
       devProjOpen.value = false;
       askText.value = '';
       showNotice(`已启动 Claude Code：${name}`);
@@ -1005,10 +1391,11 @@ async function startDevInline() {
 
 type AskHit = {
   key: string;
-  kind: 'note' | 'session' | 'round';
+  kind: 'note' | 'session' | 'round' | 'file' | 'ticket';
   tag: string;
   title: string;
   sub?: string;
+  snippet?: string;
   go: () => void;
 };
 
@@ -1045,25 +1432,28 @@ function shortDir(p: string): string {
   return parts.slice(-2).join('/');
 }
 
-function showNotice(msg: string) {
+function showNotice(msg: string, error = false) {
   askNotice.value = msg;
+  askNoticeError.value = error;
   if (noticeTimer) window.clearTimeout(noticeTimer);
-  noticeTimer = window.setTimeout(() => { askNotice.value = ''; }, 5000);
+  noticeTimer = window.setTimeout(() => { askNotice.value = ''; askNoticeError.value = false; }, 5000);
 }
 
-function quickAsk(text: string) {
-  devMode.value = false;
-  devProjOpen.value = false;
-  devError.value = '';
-  askText.value = text;
-  void submitAsk();
-}
 function startTodoCommand() {
-  devMode.value = false;
-  devProjOpen.value = false;
-  devError.value = '';
-  askText.value = '记待办：';
-  nextTick(() => askInput.value?.focus());
+  if (todoMode.value) { switchMode('ask'); return; }
+  switchMode('todo');
+}
+function startReminderCommand() {
+  if (reminderMode.value) { switchMode('ask'); return; }
+  switchMode('reminder');
+}
+function startTicketCommand() {
+  if (ticketMode.value) { switchMode('ask'); return; }
+  switchMode('ticket');
+}
+function startFindCommand() {
+  if (findMode.value) { switchMode('ask'); return; }
+  switchMode('find');
 }
 
 async function quickAddTodo(title: string) {
@@ -1076,37 +1466,276 @@ async function quickAddTodo(title: string) {
     await loadOverviewData();
   } catch (e: any) {
     askError.value = e?.message || '添加待办失败';
+    showNotice('添加待办失败：' + askError.value, true);
   } finally {
     askLoading.value = false;
   }
 }
 
+async function quickAddReminder(title: string) {
+  const name = String(title || '').trim();
+  if (!name) {
+    askError.value = '请输入提醒名称';
+    showNotice('请输入提醒名称', true);
+    return;
+  }
+  askLoading.value = true;
+  askError.value = '';
+  try {
+    await API.reminder.add({
+      name,
+      message: '',
+      type: 'daily',
+      time: '09:00',
+      day_of_week: 0,
+      day_of_month: 1,
+      month_day: '',
+      date: '',
+      notify_feishu: 1,
+    });
+    askText.value = '';
+    showNotice(`已创建提醒：${name}（每天 09:00）`);
+    await loadOverviewData();
+  } catch (e: any) {
+    askError.value = e?.message || '创建提醒失败';
+    showNotice('创建提醒失败：' + askError.value, true);
+  } finally {
+    askLoading.value = false;
+  }
+}
+
+async function quickAddTicket(raw: string) {
+  const parsed = parseTicketInput(raw);
+  if (!parsed.title) {
+    askError.value = '请输入工单标题';
+    showNotice('请输入工单标题', true);
+    return;
+  }
+  await ensureTicketProjects();
+  const type = TICKET_TYPE_FIXED;
+  const project = ticketProject.value || '';
+  askLoading.value = true;
+  askError.value = '';
+  try {
+    await API.ticket.data.create({ '标题': parsed.title, '类型': type, '项目': project, '状态': '待处理', '承诺时间': '' });
+    askText.value = '';
+    showNotice(`已创建工单（${project || '未指定项目'}）：${parsed.title}`);
+    await loadOverviewData();
+  } catch (e: any) {
+    askError.value = e?.message || '创建工单失败';
+    showNotice('创建工单失败：' + askError.value, true);
+  } finally {
+    askLoading.value = false;
+  }
+}
+
+function pushKnowledgeHits(hits: AskHit[], lr: any, opts: { notes: number; sessions: number; rounds: number; snippet?: boolean }) {
+  const cleanSnippet = (s: any) => String(s || '').replace(/[『』]/g, '').replace(/\s+/g, ' ').trim().slice(0, 120);
+  for (const n of (lr?.notes || []).slice(0, opts.notes)) {
+    hits.push({
+      key: 'note:' + (n.absPath || n.rel),
+      kind: 'note',
+      tag: '笔记',
+      title: String(n.title || n.rel || '（无标题）'),
+      sub: noteWhere(n.rel),
+      snippet: opts.snippet ? cleanSnippet(n.snippet) : undefined,
+      go: () => router.push({ path: '/knowledge/notes', query: { file: n.rel } }),
+    });
+  }
+  for (const s of (lr?.sessions || []).slice(0, opts.sessions)) {
+    hits.push({
+      key: 'session:' + s.tool + '/' + s.sessionId,
+      kind: 'session',
+      tag: toolLabel(s.tool),
+      title: String(s.title || '（无标题）'),
+      sub: s.projectDir ? shortDir(s.projectDir) : '',
+      go: () => openAiSession(s),
+    });
+  }
+  for (const r of (lr?.rounds || []).slice(0, opts.rounds)) {
+    hits.push({
+      key: 'round:' + r.tool + '/' + r.sessionId + '/' + r.roundNo,
+      kind: 'round',
+      tag: '轮次定稿',
+      title: String(r.title || '（无标题）'),
+      sub: `${toolLabel(r.tool)} · 第 ${r.roundNo} 轮`,
+      go: () => openAiSession(r),
+    });
+  }
+}
+
+/** 找资料：只做本地检索（笔记 / 资料文件 / 会话 / 定稿 / 工单），不调用 AI */
+async function runFindQuery(text: string) {
+  const q = String(text || '').trim();
+  if (!q) return;
+  askKind.value = 'find';
+  askSubmitted.value = q;
+  askAsked.value = true;
+  askLoading.value = true;
+  askError.value = '';
+  askAnswer.value = '';
+  askRefs.value = [];
+  askHits.value = [];
+  try {
+    const notesDir = await Promise.resolve(API?.kb?.getDir?.()).catch(() => '');
+    const [lr, kbFiles, allTickets] = await Promise.all([
+      Promise.resolve(API?.knowledge?.search?.(q)).catch((e: any) => ({ ok: false, error: e?.message || String(e) })),
+      notesDir ? Promise.resolve(API?.kb?.search?.(notesDir, q)).catch(() => []) : Promise.resolve([]),
+      Promise.resolve(API?.ticket?.data?.list?.()).catch(() => []),
+    ]);
+    const hits: AskHit[] = [];
+    pushKnowledgeHits(hits, lr, { notes: 5, sessions: 4, rounds: 2, snippet: true });
+    const noteRels = new Set<string>((lr?.notes || []).map((n: any) => String(n.rel || '').replace(/\\/g, '/')));
+    const baseDir = String(notesDir || '').replace(/\\/g, '/').replace(/\/+$/, '');
+    for (const f of (Array.isArray(kbFiles) ? kbFiles : []).slice(0, 6)) {
+      const src = String(f?.source || '').replace(/\\/g, '/');
+      const rel = baseDir && src.startsWith(baseDir + '/') ? src.slice(baseDir.length + 1) : String(f?.title || '');
+      if (!rel || noteRels.has(rel)) continue;
+      noteRels.add(rel);
+      if (hits.length >= 14) break;
+      hits.push({
+        key: 'file:' + rel,
+        kind: 'file',
+        tag: '文件',
+        title: String(f?.title || rel.split('/').pop() || '（文件）'),
+        sub: noteWhere(rel),
+        snippet: String(f?.text || '').replace(/\s+/g, ' ').trim().slice(0, 120),
+        go: () => router.push({ path: '/knowledge/notes', query: { file: rel } }),
+      });
+    }
+    const low = q.toLowerCase();
+    const matchedTickets = (Array.isArray(allTickets) ? allTickets : []).filter((t: any) =>
+      ['标题', '内容', '备注', '处理人', '项目', '类型', '来源', '状态'].some((k) => String(t?.[k] || '').toLowerCase().includes(low))
+    ).slice(0, 4);
+    for (const t of matchedTickets) {
+      hits.push({
+        key: 'ticket:' + t.id,
+        kind: 'ticket',
+        tag: '工单',
+        title: String(t['标题'] || '（无标题）'),
+        sub: [t['类型'], t['状态']].filter(Boolean).join(' · '),
+        go: () => { void router.push('/items'); },
+      });
+    }
+    askHits.value = hits.slice(0, 14);
+    if (lr && lr.ok === false) askError.value = String(lr.error || '本地检索失败');
+  } catch (e: any) {
+    askError.value = e?.message || String(e);
+  } finally {
+    askLoading.value = false;
+  }
+}
+
+async function submitChatInline() {
+  const text = askText.value.trim();
+  if (!text || chatSending.value) return;
+  chatSending.value = true;
+  askError.value = '';
+  try {
+    const id = 'session_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+    const wsId = Number(chatWorkspaceId.value);
+    const isProject = Number.isFinite(wsId) && wsId > 0 && !!chatSelectedWs.value;
+    const title = text.length > 24 ? text.slice(0, 24) + '…' : text;
+    await API.chat.createSession(
+      id,
+      isProject ? wsId : null,
+      title,
+      isProject ? 'project' : 'general',
+      isProject ? 'pi' : 'general',
+      'ui',
+    );
+    try {
+      if (chatModel.value) localStorage.setItem(CHAT_MODEL_KEY, chatModel.value);
+      else localStorage.removeItem(CHAT_MODEL_KEY);
+    } catch { /* ignore */ }
+    sessionStorage.setItem('new_chat_handoff', JSON.stringify({
+      sessionId: id, text, images: [], outputMode: 'chat', outputTarget: '',
+    }));
+    askText.value = '';
+    askMode.value = 'ask';
+    chatWsOpen.value = false;
+    await router.push({ path: '/chat', query: { session: id } });
+  } catch (e: any) {
+    askError.value = e?.message || '创建对话失败';
+    showNotice('创建新对话失败：' + askError.value, true);
+  } finally {
+    chatSending.value = false;
+  }
+}
+
 async function submitAsk() {
   const text = askText.value.trim();
-  if (askLoading.value) return;
+  if (askLoading.value || chatSending.value) return;
   askNotice.value = '';
-  // 已经在「直接开发」模式：选中的项目 + 输入框正文直接开工
+  askNoticeError.value = false;
+  // 当前模式：新对话（内联上下文 + 模型 + 内容，发送后创建会话并进入对话页）
+  if (chatMode.value) {
+    await submitChatInline();
+    return;
+  }
+  // 当前模式：coding 直接开工
   if (devMode.value) {
     await startDevInline();
     return;
   }
-  // 轻量命令：直接开发：xxx / 开发：xxx → 进入开发模式（项目下拉 + 预填正文），默认最近使用的项目
-  const devCmd = text.match(/^(?:直接开发|项目开发|开发)\s*[:：]\s*([\s\S]*)$/);
-  if (devCmd) {
-    enterDevMode(devCmd[1] || '');
+  if (todoMode.value) {
+    if (!text) return;
+    await quickAddTodo(matchTodoCommand(text) || text);
     return;
   }
-  if (/^(?:直接开发|项目开发)$/.test(text)) {
-    enterDevMode();
+  if (reminderMode.value) {
+    if (!text) return;
+    await quickAddReminder(matchReminderCommand(text) || text);
+    return;
+  }
+  if (ticketMode.value) {
+    if (!text) return;
+    await quickAddTicket(text);
+    return;
+  }
+  if (findMode.value) {
+    if (!text) return;
+    await runFindQuery(matchFindCommand(text) || text);
     return;
   }
   if (!text) return;
-  // 轻量命令：记待办 / 待办：xxx
-  const todoMatch = text.match(/^(?:记待办|记个待办|添加待办|待办)\s*[:：]\s*(.+)$/);
-  if (todoMatch) {
-    await quickAddTodo(todoMatch[1].trim());
+  // 轻量命令：新对话：xxx / 新对话 → 进入新对话模式（输入框内选上下文与模型）
+  const chatCmd = matchChatCommand(text);
+  if (chatCmd !== null) {
+    enterChatMode(chatCmd);
     return;
   }
+  // 速查框里的轻量命令：coding：xxx / 开发：xxx → 进入 coding 模式（项目下拉 + 预填正文）
+  const devCmd = matchDevCommand(text);
+  if (devCmd !== null) {
+    enterDevMode(devCmd);
+    return;
+  }
+  // 轻量命令：工单：标题（可前置类型：工单：问题 标题）
+  const ticketCmd = matchTicketCommand(text);
+  if (ticketCmd) {
+    await quickAddTicket(ticketCmd);
+    return;
+  }
+  // 轻量命令：记待办 / 待办：xxx
+  const todoMatch = matchTodoCommand(text);
+  if (todoMatch) {
+    await quickAddTodo(todoMatch);
+    return;
+  }
+  // 轻量命令：找 / 找资料：关键词 → 本地检索，不调用 AI
+  const findCmd = matchFindCommand(text);
+  if (findCmd) {
+    await runFindQuery(findCmd);
+    return;
+  }
+  // 轻量命令：提醒：内容 → 直接创建提醒（每天 09:00，可到事务页调整）
+  const reminderCmd = matchReminderCommand(text);
+  if (reminderCmd) {
+    await quickAddReminder(reminderCmd);
+    return;
+  }
+  askKind.value = 'ask';
   askSubmitted.value = text;
   askAsked.value = true;
   askLoading.value = true;
@@ -1120,36 +1749,7 @@ async function submitAsk() {
       Promise.resolve(API?.radar?.ask?.(text, askModel.value || undefined)).catch((e: any) => ({ ok: false, error: e?.message || String(e) })),
     ]);
     const hits: AskHit[] = [];
-    for (const n of (lr?.notes || []).slice(0, 3)) {
-      hits.push({
-        key: 'note:' + (n.absPath || n.rel),
-        kind: 'note',
-        tag: '笔记',
-        title: String(n.title || n.rel || '（无标题）'),
-        sub: noteWhere(n.rel),
-        go: () => router.push({ path: '/knowledge/notes', query: { file: n.rel } }),
-      });
-    }
-    for (const s of (lr?.sessions || []).slice(0, 3)) {
-      hits.push({
-        key: 'session:' + s.tool + '/' + s.sessionId,
-        kind: 'session',
-        tag: toolLabel(s.tool),
-        title: String(s.title || '（无标题）'),
-        sub: s.projectDir ? shortDir(s.projectDir) : '',
-        go: () => openAiSession(s),
-      });
-    }
-    for (const r of (lr?.rounds || []).slice(0, 2)) {
-      hits.push({
-        key: 'round:' + r.tool + '/' + r.sessionId + '/' + r.roundNo,
-        kind: 'round',
-        tag: '轮次定稿',
-        title: String(r.title || '（无标题）'),
-        sub: `${toolLabel(r.tool)} · 第 ${r.roundNo} 轮`,
-        go: () => openAiSession(r),
-      });
-    }
+    pushKnowledgeHits(hits, lr, { notes: 3, sessions: 3, rounds: 2 });
     askHits.value = hits.slice(0, 7);
     if (ar?.ok) {
       askAnswer.value = String(ar.answer || '');
@@ -1267,10 +1867,22 @@ let offApprovalEvent: (() => void) | undefined;
 let offBriefEvent: (() => void) | undefined;
 function onVisibility() { if (!document.hidden) void loadApprovals(); }
 function onDocMousedown(e: MouseEvent) {
-  if (!devProjOpen.value) return;
-  const el = devProjWrap.value;
-  if (el && e.target instanceof Node && el.contains(e.target)) return;
-  devProjOpen.value = false;
+  if (devProjOpen.value) {
+    const el = devProjWrap.value;
+    if (!(el && e.target instanceof Node && el.contains(e.target))) devProjOpen.value = false;
+  }
+  if (chatWsOpen.value) {
+    const el = chatWsWrap.value;
+    if (!(el && e.target instanceof Node && el.contains(e.target))) chatWsOpen.value = false;
+  }
+  if (devPermOpen.value) {
+    const el = devPermWrap.value;
+    if (!(el && e.target instanceof Node && el.contains(e.target))) devPermOpen.value = false;
+  }
+  if (ticketProjOpen.value) {
+    const el = ticketProjWrap.value;
+    if (!(el && e.target instanceof Node && el.contains(e.target))) ticketProjOpen.value = false;
+  }
 }
 
 onMounted(() => {
@@ -1367,6 +1979,18 @@ onUnmounted(() => {
 }
 .ha-title { margin: 0; font-size: 16px; font-weight: 700; color: var(--text-primary); line-height: 1.35; }
 .ha-sub { margin: 3px 0 0; font-size: 12px; color: var(--text-muted); line-height: 1.55; }
+/* 输入模式切换：位于文本框上方，低对比弱化样式，突出输入框 */
+.ha-modes { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; margin: -4px 0 8px; }
+.ha-mode {
+  display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 9px;
+  border: 1px solid transparent; border-radius: 999px; background: transparent;
+  color: var(--text-muted); font: inherit; font-size: 11.5px; font-weight: 400;
+  cursor: pointer; white-space: nowrap; transition: background 0.15s, color 0.15s;
+}
+.ha-mode svg { opacity: 0.75; }
+.ha-mode:hover { background: var(--hover); color: var(--text-secondary); }
+.ha-mode.active { background: rgba(var(--primary-rgb), 0.07); color: var(--text-secondary); font-weight: 500; }
+.ha-mode.active svg { color: var(--primary); opacity: 0.8; }
 .ha-box {
   display: flex; align-items: center; gap: 9px;
   padding: 7px 8px 7px 13px;
@@ -1396,6 +2020,7 @@ onUnmounted(() => {
   color: var(--text-secondary); font-size: 11.5px; cursor: pointer; transition: all 0.15s;
 }
 .ha-chip:hover { border-color: var(--primary); color: var(--primary); background: var(--primary-soft); }
+.ha-chip.active { border-color: var(--primary); color: var(--primary); background: var(--primary-soft); }
 
 .ask-notice {
   margin-top: 11px; display: flex; align-items: center; gap: 6px;
@@ -1403,6 +2028,7 @@ onUnmounted(() => {
   background: var(--success-soft); color: var(--success);
   font-size: 12.5px; font-weight: 500;
 }
+.ask-notice.error { background: #fef2f2; color: var(--danger); }
 .ask-result {
   margin-top: 14px; border-top: 1px dashed var(--border);
   padding-top: 12px; display: flex; flex-direction: column; gap: 10px;
@@ -1465,8 +2091,13 @@ onUnmounted(() => {
 }
 .ask-hit-tag.k-note { background: var(--warning-soft); color: var(--warning); }
 .ask-hit-tag.k-session { background: var(--primary-soft); color: var(--primary); }
-.ask-hit-title { font-size: 12.5px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ask-hit-sub { font-size: 11px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ask-hit-tag.k-file { background: var(--success-soft); color: var(--success); }
+.ask-hit-tag.k-ticket { background: var(--primary-soft); color: var(--primary); }
+.ask-hit-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ask-hit-top { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.ask-hit-title { flex: 0 1 auto; min-width: 0; font-size: 12.5px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ask-hit-sub { font-size: 11px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 1; }
+.ask-hit-snippet { font-size: 11px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ask-hit > :deep(svg) { margin-left: auto; color: var(--text-muted); flex-shrink: 0; }
 .ask-empty {
   display: flex; align-items: center; gap: 7px; padding: 10px 4px;
@@ -1785,30 +2416,29 @@ onUnmounted(() => {
 /* ========== 直接开发：输入框内「项目: [下拉，默认最近使用] + 任务正文」（借鉴飞书 /开发） ========== */
 .ha-chip-dev { border-color: rgba(var(--primary-rgb), 0.35); color: var(--primary); }
 .ha-chip-dev:hover, .ha-chip-dev.active { background: var(--primary); color: #fff; border-color: var(--primary); }
-.ha-box.dev-on { border-color: var(--primary); box-shadow: 0 0 0 4px var(--primary-soft); }
-.dev-prefix { flex-shrink: 0; font-size: 12.5px; font-weight: 600; color: var(--text-muted); user-select: none; }
+.ha-box.dev-on, .ha-box.mode-on { border-color: var(--primary); box-shadow: 0 0 0 4px var(--primary-soft); }
+.dev-prefix { flex-shrink: 0; font-size: 11px; font-weight: 400; color: var(--text-muted); user-select: none; }
 .dev-proj-pick { position: relative; flex-shrink: 0; }
+/* 输入框内选项（项目 / 权限 / 工单项目）：小号浅色低对比，弱化存在感，突出输入框 */
 .dev-proj-btn {
-  display: inline-flex; align-items: center; gap: 6px;
-  height: 32px; padding: 0 9px; max-width: 230px;
-  border: 1px solid var(--border); border-radius: 9px;
-  background: var(--bg-main); color: var(--text-primary);
-  font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; transition: all 0.15s;
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 26px; padding: 0 7px; max-width: 200px;
+  border: 1px solid transparent; border-radius: 7px;
+  background: transparent; color: var(--text-muted);
+  font: inherit; font-size: 11.5px; font-weight: 500; cursor: pointer; transition: all 0.15s;
 }
-.dev-proj-btn:hover:not(:disabled) { border-color: var(--primary); color: var(--primary); }
-.dev-proj-btn:disabled { opacity: 0.6; cursor: default; }
-.dev-proj-btn b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-.dev-proj-btn :deep(svg) { color: var(--primary); flex-shrink: 0; }
-.dev-proj-btn .dev-proj-caret { color: var(--text-muted); }
-.dev-perm-sel {
-  flex-shrink: 0; height: 32px; padding: 0 8px; max-width: 150px;
-  border: 1px solid var(--border); border-radius: 9px;
-  background: var(--bg-main); color: var(--text-primary);
-  font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; transition: all 0.15s;
+.dev-proj-btn:hover:not(:disabled) { background: var(--hover); color: var(--text-secondary); }
+.dev-proj-btn:disabled { opacity: 0.55; cursor: default; }
+.dev-proj-btn b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.dev-proj-btn :deep(svg) { color: var(--text-muted); opacity: 0.75; flex-shrink: 0; }
+.dev-proj-btn .dev-proj-caret { color: var(--text-muted); opacity: 0.6; }
+.dev-opt-btn { padding-right: 5px; }
+.dev-opt-menu { min-width: 230px; max-width: 300px; padding: 5px; }
+.dev-opt-menu.dev-opt-menu-narrow { min-width: 140px; max-width: 220px; }
+.dev-opt-menu .dev-menu-item { padding: 7px 8px; }
+.dev-menu-main .dev-opt-desc {
+  font-family: inherit; font-size: 10.5px; line-height: 1.4; white-space: normal;
 }
-.dev-perm-sel:hover:not(:disabled) { border-color: var(--primary); }
-.dev-perm-sel:disabled { opacity: 0.6; cursor: default; }
-.dev-perm-sel.danger { border-color: #d97706; color: #b45309; background: rgba(217, 119, 6, 0.08); }
 .dev-proj-menu {
   position: absolute; top: calc(100% + 6px); left: 0; z-index: 40;
   min-width: 300px; max-width: 440px; max-height: 300px; overflow-y: auto;
@@ -1845,7 +2475,7 @@ onUnmounted(() => {
 }
 .dev-mode-hint code { font-family: var(--font-mono); font-size: 11px; background: var(--hover); color: var(--text-secondary); padding: 1px 5px; border-radius: 4px; }
 .dev-hint-err { display: inline-flex; align-items: center; gap: 5px; color: var(--danger); }
-.dev-hint-danger { color: #b45309; }
+.dev-hint-danger { color: var(--text-secondary); font-weight: 600; }
 
 /* ========== 响应式 ========== */
 @media (max-width: 1080px) {

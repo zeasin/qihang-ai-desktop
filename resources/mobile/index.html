@@ -1367,7 +1367,7 @@
   }
   .top-entry svg { width: 13px; height: 13px; }
   .top-entry:active { border-color: var(--primary); color: var(--primary); }
-  /* 每个非首页顶栏都带「今天」按钮：随时一键回今天首页 */
+  /* 每个非首页顶栏都带「首页」按钮：随时一键回首页（统一输入 / 速查） */
   .top-home {
     display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 9px;
     border: 1px solid rgba(var(--primary-rgb), 0.35); border-radius: 8px;
@@ -1582,51 +1582,62 @@
   .ha-title { margin: 0; font-size: 14.5px; font-weight: 600; color: var(--text-primary); }
   .ha-sub { margin: 3px 0 0; font-size: 11.5px; color: var(--text-muted); line-height: 1.55; }
   .ask-modes {
-    display: flex; align-items: center; gap: 3px; margin-bottom: 8px; padding: 3px;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin-bottom: 8px; padding: 3px;
     border: 1px solid var(--border); border-radius: 10px; background: var(--bg-main);
   }
   .ask-mode {
-    flex: 1; min-width: 0; height: 28px; padding: 0 8px; border: 0; border-radius: 7px;
-    background: transparent; color: var(--text-secondary); font-size: 12px; font-weight: 500;
-    display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+    flex: 1 0 auto; min-width: 0; height: 28px; padding: 0 5px; border: 0; border-radius: 7px;
+    background: transparent; color: var(--text-secondary); font-size: 11.5px; font-weight: 500;
+    display: inline-flex; align-items: center; justify-content: center; gap: 3px;
     white-space: nowrap; transition: background .15s, color .15s;
   }
   .ask-mode svg { width: 13px; height: 13px; flex-shrink: 0; }
   .ask-mode.active { background: var(--surface); color: var(--primary); font-weight: 600; box-shadow: var(--shadow-sm); }
   .ask-mode:active { color: var(--primary); }
   .ask-box {
-    display: flex; align-items: flex-end; gap: 6px; padding: 4px 4px 4px 11px;
-    border: 1px solid var(--border); border-radius: 10px; background: var(--bg-main);
+    display: flex; flex-direction: column; gap: 8px; padding: 10px 10px 8px;
+    border: 1px solid var(--border); border-radius: 12px; background: var(--bg-main);
     transition: border-color .15s, box-shadow .15s, background .15s;
   }
   .ask-box:focus-within { border-color: var(--primary); background: var(--surface); box-shadow: 0 0 0 3px var(--primary-soft); }
-  .ask-box.dev-on, .ask-box.todo-on { border-color: var(--primary); background: var(--surface); }
-  .ask-box-ic { width: 16px; height: 16px; color: var(--text-muted); flex-shrink: 0; margin-bottom: 10px; }
+  .ask-box.dev-on, .ask-box.todo-on, .ask-box.reminder-on, .ask-box.ticket-on, .ask-box.find-on, .ask-box.chat-on { border-color: var(--primary); background: var(--surface); }
+  .ask-box-main { display: flex; align-items: flex-start; gap: 8px; }
+  .ask-box-ic { width: 18px; height: 18px; color: var(--text-muted); flex-shrink: 0; margin-top: 8px; }
   .ask-input {
-    flex: 1; min-width: 0; min-height: 36px; max-height: 132px; padding: 7px 0; border: 0; outline: none;
-    background: transparent; font-size: 14px; line-height: 1.45; color: var(--text-primary);
+    flex: 1; min-width: 0; min-height: 84px; max-height: 168px; padding: 4px 0; border: 0; outline: none;
+    background: transparent; font-size: 15px; line-height: 1.55; color: var(--text-primary);
     resize: none; overflow-y: auto; font-family: inherit;
   }
   .ask-input::placeholder { color: var(--text-muted); }
   .ask-clear {
-    flex-shrink: 0; width: 24px; height: 24px; margin-bottom: 5px; padding: 0; border: 0; border-radius: 50%;
+    flex-shrink: 0; width: 26px; height: 26px; margin-top: 4px; padding: 0; border: 0; border-radius: 50%;
     background: var(--hover); color: var(--text-secondary); display: inline-flex; align-items: center; justify-content: center;
   }
   .ask-clear svg { width: 12px; height: 12px; }
   .ask-clear.hidden { display: none; }
+  .ask-box-foot { display: flex; align-items: center; gap: 8px; }
   .ask-model {
-    flex-shrink: 0; max-width: 92px; height: 30px; margin-bottom: 2px; padding: 0 8px;
-    border: 1px solid var(--border); border-radius: 8px; background: var(--surface);
-    color: var(--text-secondary); font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    flex-shrink: 0; max-width: 180px; height: 32px; margin-right: auto; padding: 0 10px;
+    border: 1px solid var(--border); border-radius: 9px; background: var(--surface);
+    color: var(--text-secondary); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   .ask-go {
-    flex-shrink: 0; height: 34px; margin-bottom: 1px; padding: 0 12px; border: 0; border-radius: 8px;
-    background: var(--primary); color: #fff; font-size: 12.5px; font-weight: 600;
+    flex-shrink: 0; height: 36px; min-width: 68px; padding: 0 16px; border: 0; border-radius: 10px;
+    background: var(--primary); color: #fff; font-size: 13px; font-weight: 600;
   }
   .ask-go:active { background: var(--primary-dark); }
   .ask-go:disabled { opacity: .45; }
   .dev-mode-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
   .dev-mode-row.hidden { display: none; }
+  /* coding 模式：项目 / 审核等级收进多行文本框内部，字号更小、颜色更淡，不用红色 */
+  .ask-box-meta { margin-top: 0; gap: 2px 8px; padding-top: 6px; border-top: 1px dashed var(--border); }
+  .ask-box-meta .dev-pill {
+    height: 26px; padding: 0 6px; border-color: transparent; background: transparent;
+    color: var(--text-muted); font-size: 11px; gap: 4px; border-radius: 7px;
+  }
+  .ask-box-meta .dev-pill svg { width: 12px; height: 12px; opacity: .75; }
+  .ask-box-meta .dev-pill:active { background: var(--hover); color: var(--text-secondary); }
+  .ask-box-meta .dev-pill.danger { border-color: transparent; background: transparent; color: var(--text-muted); }
   .dev-pill {
     display: inline-flex; align-items: center; gap: 5px; max-width: 100%; height: 30px; padding: 0 10px;
     border: 1px solid var(--border); border-radius: 8px; background: var(--surface);
@@ -1634,7 +1645,7 @@
   }
   .dev-pill svg { width: 13px; height: 13px; flex-shrink: 0; }
   .dev-pill span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .dev-pill.danger { border-color: var(--danger); color: var(--danger); background: var(--danger-soft); }
+  .dev-pill.danger { border-color: var(--border); color: var(--text-muted); background: var(--bg-main); }
   .dev-hint { margin-top: 7px; font-size: 11px; color: var(--text-muted); line-height: 1.55; }
   .dev-hint.warn { color: var(--warning); }
   .ha-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
@@ -1671,7 +1682,7 @@
   }
   .ask-hits { display: flex; flex-direction: column; gap: 5px; margin-top: 10px; }
   .ask-hit {
-    display: flex; align-items: center; gap: 7px; width: 100%; padding: 7px 9px; text-align: left;
+    display: flex; align-items: center; flex-wrap: wrap; gap: 4px 7px; width: 100%; padding: 7px 9px; text-align: left;
     border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2);
     color: var(--text-primary); font-size: 12px;
   }
@@ -1679,6 +1690,7 @@
   .ask-hit .ah-kind { flex-shrink: 0; padding: 1px 5px; border-radius: 4px; background: var(--primary-soft); color: var(--primary); font-size: 10px; }
   .ask-hit .ah-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ask-hit .ah-meta { flex-shrink: 0; font-size: 10.5px; color: var(--text-muted); }
+  .ask-hit .ah-snippet { flex-basis: 100%; font-size: 11px; color: var(--text-muted); line-height: 1.45; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   .focus-card { padding: 13px 14px; }
   .fc-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
@@ -1885,7 +1897,7 @@
   .topbar .title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 
-  /* ========== 单主页：极简顶部返回条（今天 / 全部入口 / 主题 / 更多） ========== */
+  /* ========== 单主页：极简顶部返回条（首页 / 全部入口 / 主题 / 更多） ========== */
   .tab-bar { display: none !important; }
   .mn-bar {
     flex-shrink: 0; display: flex; align-items: center; gap: 6px;
@@ -1937,25 +1949,23 @@
   .ha-head { margin-bottom: 8px; gap: 8px; }
   .ha-mark { width: 28px; height: 28px; border-radius: 8px; }
   .ha-title { font-size: 14px; }
-  .ha-sub { font-size: 11px; line-height: 1.45; margin-top: 2px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-  .ask-box { padding: 3px 3px 3px 10px; border-radius: 12px; }
-  .ask-box-ic { margin-bottom: 11px; }
-  .ask-input { min-height: 40px; max-height: 128px; padding: 9px 0; font-size: 15px; }
-  .ask-clear { margin-bottom: 7px; }
-  .ask-model { max-width: 78px; height: 32px; margin-bottom: 3px; padding: 0 8px; font-size: 10px; border-radius: 9px; }
-  .ask-go { height: 38px; margin-bottom: 1px; min-width: 54px; padding: 0 12px; border-radius: 10px; font-size: 13px; }
+  .ha-sub { font-size: 11px; line-height: 1.45; margin-top: 2px; }
+  .ask-box { padding: 10px 10px 8px; border-radius: 12px; }
+  .ask-box-ic { margin-top: 8px; }
+  .ask-input { min-height: 84px; max-height: 168px; padding: 4px 0; font-size: 15px; }
+  .ask-clear { margin-top: 4px; }
+  .ask-model { max-width: 180px; height: 32px; padding: 0 10px; font-size: 11.5px; border-radius: 9px; }
+  .ask-go { height: 36px; min-width: 68px; padding: 0 16px; border-radius: 10px; font-size: 13px; }
   .ask-modes { margin-bottom: 8px; }
-  .ask-mode { height: 30px; font-size: 12.5px; }
+  .ask-mode { height: 30px; font-size: 11.5px; padding: 0 5px; }
   .dev-mode-row { margin-top: 8px; }
   .dev-pill { height: 34px; border-radius: 10px; padding: 0 11px; font-size: 12px; }
-  /* 快捷动作改为单行横向滑动，节省首屏高度 */
+  /* 快捷动作平铺换行，完整显示全部按钮，不做横向滚动隐藏 */
   .ha-chips {
-    flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden;
-    margin: 10px -12px 0; padding: 2px 12px 2px;
-    scrollbar-width: none; -webkit-overflow-scrolling: touch;
+    flex-wrap: wrap; overflow: visible;
+    margin: 10px 0 0; padding: 0;
     gap: 7px;
   }
-  .ha-chips::-webkit-scrollbar { display: none; }
   .ha-chips-label { flex-shrink: 0; }
   .ha-chip { flex-shrink: 0; height: 32px; padding: 0 12px; font-size: 12px; gap: 5px; }
   .ha-chip svg { width: 13px; height: 13px; }
@@ -2007,16 +2017,79 @@
   .brief-body { padding: 10px 12px 12px; }
   .brief-md { font-size: 13px; line-height: 1.68; }
 
+  /* ==================== 首页统一输入：借鉴速查页样式继续优化 ==================== */
+  .today-body {
+    background:
+      radial-gradient(900px 340px at 50% -80px, rgba(var(--primary-rgb), .14) 0, rgba(var(--primary-rgb), 0) 65%),
+      var(--m-bg);
+  }
+  .hero-ask {
+    padding: 14px 13px 13px; border-radius: 16px;
+    box-shadow: 0 2px 10px rgba(28, 34, 26, .06);
+  }
+  .ha-head { margin-bottom: 10px; align-items: center; }
+  .ha-mark {
+    width: 34px; height: 34px; border-radius: 11px;
+    background: linear-gradient(150deg, var(--surface), rgba(var(--primary-rgb), .16));
+    border: 1px solid rgba(var(--primary-rgb), .18);
+    box-shadow: 0 8px 18px -10px rgba(var(--primary-rgb), .45);
+  }
+  .ha-mark svg { width: 18px; height: 18px; }
+  .ha-title { font-size: 16px; font-weight: 700; }
+  .ha-sub { font-size: 11.5px; line-height: 1.5; }
+
+  /* 模式页签改为可换行胶囊，全部模式完整显示 */
+  .ask-modes {
+    display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; padding: 0;
+    border: 0; border-radius: 0; background: transparent;
+  }
+  .ask-mode {
+    flex: 0 0 auto; height: 30px; padding: 0 10px; border: 1px solid var(--border); border-radius: 999px;
+    background: var(--surface); color: var(--text-secondary); font-size: 12px; gap: 4px;
+  }
+  .ask-mode.active {
+    border-color: rgba(var(--primary-rgb), .42); background: var(--primary-soft);
+    color: var(--primary); font-weight: 600; box-shadow: none;
+  }
+
+  /* 多行文本框：仿速查卡片（输入区在上、模型 / 发送在下） */
+  .ask-box {
+    padding: 12px 12px 10px; border-radius: 14px; gap: 8px;
+    background: var(--bg-main);
+  }
+  .ask-box:focus-within {
+    border-color: var(--primary); background: var(--surface);
+    box-shadow: 0 0 0 3px var(--primary-soft);
+  }
+  .ask-box-ic { margin-top: 7px; color: var(--primary); opacity: .85; }
+  .ask-input { min-height: 88px; max-height: 180px; padding: 2px 0; font-size: 15px; line-height: 1.6; }
+  .ask-box-foot { padding-top: 2px; justify-content: flex-end; }
+  .ask-model {
+    height: 30px; padding: 0 11px; border-radius: 999px; max-width: 60%;
+    background: var(--surface); font-size: 11.5px;
+  }
+  .ask-go {
+    height: 36px; min-width: 68px; padding: 0 18px; border-radius: 999px;
+    background: linear-gradient(135deg, var(--primary-light), var(--primary));
+    box-shadow: 0 6px 14px -6px rgba(var(--primary-rgb), .55);
+  }
+  .ask-go:disabled { opacity: .42; box-shadow: none; }
+
+  /* 快捷按钮平铺换行 */
+  .ha-chips { gap: 7px; }
+  .ha-chip { height: 30px; padding: 0 11px; border-radius: 999px; background: var(--surface); font-size: 11.5px; }
+  .ha-chip.active { border-color: rgba(var(--primary-rgb), .42); background: var(--primary-soft); color: var(--primary); }
+
   @media (max-width: 360px) {
     .top-home, .top-entry { padding: 0 7px; gap: 3px; }
     .topbar .title { font-size: 14px; }
   }
 
-  /* 根页面顶部单行 AppBar：回今天 + 标题 + 操作，避免两层顶栏 */
+  /* 根页面顶部单行 AppBar：回首页 + 标题 + 操作，避免两层顶栏 */
   .topbar { padding-left: 8px; padding-right: 8px; }
   .tab-bar, .mn-bar { display: none !important; }
 
-  /* Android 内嵌模式：根页面保留单行顶栏，保证无底部菜单时仍可回今天 */
+  /* Android 内嵌模式：根页面保留单行顶栏，保证无底部菜单时仍可回首页 */
   body.app-mode #listView .topbar,
   body.app-mode #projectsView .topbar,
   body.app-mode #itemsView .topbar,
@@ -2055,7 +2128,7 @@
 <div id="listView" class="screen">
   <div class="topbar">
     <div class="title">对话</div>
-    <button class="top-home" type="button" data-go-home title="回到今天（首页）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg><span>今天</span></button>
+    <button class="top-home" type="button" data-go-home title="返回首页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg><span>首页</span></button>
     <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 项目 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
     <button class="icon-btn" type="button" data-toggle-theme title="切换主题"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></svg></button>
   </div>
@@ -2069,7 +2142,7 @@
   <div class="topbar">
     <button id="backBtn" class="icon-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
     <div id="chatTitle" class="title">对话</div>
-    <button class="top-home" type="button" data-go-home title="回到今天（首页）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg><span>今天</span></button>
+    <button class="top-home" type="button" data-go-home title="返回首页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg><span>首页</span></button>
     <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 项目 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
   </div>
   <button id="backBtnFloat" class="float-back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
@@ -2093,7 +2166,7 @@
   <div class="topbar">
     <button id="composeBackBtn" class="icon-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
     <div class="title">新建对话</div>
-    <button class="top-home" type="button" data-go-home title="回到今天（首页）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg><span>今天</span></button>
+    <button class="top-home" type="button" data-go-home title="返回首页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg><span>首页</span></button>
     <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 项目 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
   </div>
   <button id="composeBackBtnFloat" class="float-back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
@@ -2127,7 +2200,7 @@
   <div class="topbar">
     <button id="notesBackBtn" class="icon-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
     <div class="title" id="notesTitle">知识库</div>
-    <button class="top-home" type="button" data-go-home title="回到今天（首页）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg><span>今天</span></button>
+    <button class="top-home" type="button" data-go-home title="返回首页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg><span>首页</span></button>
     <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 项目 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
     <button class="icon-btn" type="button" data-toggle-theme title="切换主题"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></svg></button>
     <button id="notesStatsBtn" class="icon-btn" type="button" title="知识库概览"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></button>
@@ -2158,12 +2231,12 @@
   <div id="notesHandle" class="notes-handle" title="唤出笔记树"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></div>
 </div>
 
-<!-- 今天页（首页）：对齐桌面 OverviewView —— 统一输入 / 今天重点 / 昨天干了什么 / 需要时再打开 -->
+<!-- 首页：手机端只保留统一输入（速查 / 新对话 / 记待办 / 新建提醒 / 建工单 / coding / 找资料）与结果，不展示今天重点 / 昨日简报 -->
 <div id="homeView" class="screen">
   <div class="today-top">
     <div class="tt-main">
       <div class="tt-date-row"><span id="homeDate" class="tt-date"></span><span id="homeWeek" class="tt-week"></span></div>
-      <div class="tt-greet"><span id="homeGreet">早上好</span><span id="todaySummary" class="tt-summary">今天暂时没有紧要事项</span></div>
+      <div class="tt-greet"><span id="homeGreet">早上好</span></div>
     </div>
     <div class="tt-actions">
       <button id="homePaletteBtn" class="tt-entry" type="button" title="全部入口：页面 / 笔记 / 会话 / 项目 / 问 AI">
@@ -2192,89 +2265,87 @@
         </span>
         <div>
           <h2 id="askTitle" class="ha-title">今天想做点什么？</h2>
-          <p id="askSub" class="ha-sub">一句话即可：回顾昨天、问一个具体问题、查笔记 / 会话 / 项目；也可以输入「记待办：…」直接落到事务，或点「直接开发」用 Claude Code 开工</p>
+          <p id="askSub" class="ha-sub">速查（AI 汇总）· 新对话 · coding · 找资料 · 建工单 · 记待办 · 新建提醒；也可直接输入「新对话：…」「coding：…」「找：…」「工单：…」「记待办：…」「提醒：…」</p>
         </div>
       </div>
       <div id="askModes" class="ask-modes" role="tablist" aria-label="输入模式">
         <button class="ask-mode active" type="button" role="tab" data-ask-mode="ask">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg>速查
         </button>
+        <button class="ask-mode" type="button" role="tab" data-ask-mode="chat">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/></svg>新对话
+        </button>
+        <button class="ask-mode" type="button" role="tab" data-ask-mode="dev">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 17 6-5-6-5"/><path d="M12 19h8"/></svg>coding
+        </button>
+        <button class="ask-mode" type="button" role="tab" data-ask-mode="find">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><circle cx="11.5" cy="14.5" r="2.5"/><path d="m13.5 16.5 2 2"/></svg>找资料
+        </button>
+        <button class="ask-mode" type="button" role="tab" data-ask-mode="ticket">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M8 11h8M8 16h5"/></svg>建工单
+        </button>
         <button class="ask-mode" type="button" role="tab" data-ask-mode="todo">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 11 3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>记待办
         </button>
-        <button class="ask-mode" type="button" role="tab" data-ask-mode="dev">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/></svg>直接开发
+        <button class="ask-mode" type="button" role="tab" data-ask-mode="reminder">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></svg>提醒
         </button>
       </div>
       <div id="askBox" class="ask-box">
-        <svg id="askBoxIcon" class="ask-box-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg>
-        <textarea id="askInput" class="ask-input" rows="1" spellcheck="false" autocomplete="off" placeholder="例如：昨天做了什么 / 供应商登录报错怎么修的 / 记待办：给孟总回电话 / 直接开发：修复分页越界"></textarea>
-        <button id="askClearBtn" class="ask-clear hidden" type="button" title="清空" aria-label="清空输入">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
-        </button>
-        <button id="askModelBtn" class="ask-model" type="button">默认模型</button>
-        <button id="askGoBtn" class="ask-go" type="button" disabled>开始</button>
-      </div>
-      <div id="devModeRow" class="dev-mode-row hidden">
-        <button id="todayDevProjectBtn" class="dev-pill" type="button">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
-          <span id="todayDevProjectLabel">选择项目</span><span>▾</span>
-        </button>
-        <button id="todayDevPermBtn" class="dev-pill" type="button">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-3.5 8-10V5l-8-3-8 3v7c0 6.5 8 10 8 10z"/></svg>
-          <span id="todayDevPermLabel">自动接受编辑</span><span>▾</span>
-        </button>
+        <div class="ask-box-main">
+          <svg id="askBoxIcon" class="ask-box-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg>
+          <textarea id="askInput" class="ask-input" rows="3" spellcheck="false" autocomplete="off" placeholder="问点什么，或输入「记待办：…」「提醒：…」「coding：…」"></textarea>
+          <button id="askClearBtn" class="ask-clear hidden" type="button" title="清空" aria-label="清空输入">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+        <div id="devModeRow" class="dev-mode-row ask-box-meta hidden">
+          <button id="todayDevProjectBtn" class="dev-pill" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+            <span id="todayDevProjectLabel">选择项目</span><span>▾</span>
+          </button>
+          <button id="todayDevPermBtn" class="dev-pill" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-3.5 8-10V5l-8-3-8 3v7c0 6.5 8 10 8 10z"/></svg>
+            <span id="todayDevPermLabel">自动接受编辑</span><span>▾</span>
+          </button>
+        </div>
+        <div id="chatModeRow" class="dev-mode-row ask-box-meta hidden">
+          <button id="todayChatProjectBtn" class="dev-pill" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+            <span id="todayChatProjectLabel">笔记库（默认）</span><span>▾</span>
+          </button>
+          <button id="todayChatModelBtn" class="dev-pill" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z"/></svg>
+            <span>模型：<b id="todayChatModelLabel">默认模型</b></span><span>▾</span>
+          </button>
+        </div>
+        <div id="ticketModeRow" class="dev-mode-row ask-box-meta hidden">
+          <button id="todayTicketProjectBtn" class="dev-pill" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+            <span>项目：<b id="todayTicketProjectLabel">未指定</b></span><span>▾</span>
+          </button>
+          <button id="todayTicketFullBtn" class="dev-pill" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
+            <span>完整表单</span>
+          </button>
+        </div>
+        <div class="ask-box-foot">
+          <button id="askModelBtn" class="ask-model" type="button">默认模型</button>
+          <button id="askGoBtn" class="ask-go" type="button" disabled>开始</button>
+        </div>
       </div>
       <div id="todayDevHint" class="dev-hint hidden"></div>
       <div id="todayTodoHint" class="dev-hint hidden">输入待办标题，回车 / 点「记待办」直接记入事务（本地待办）</div>
-      <div class="ha-chips">
-        <span class="ha-chips-label">快捷</span>
-        <button class="ha-chip" type="button" data-quick="昨天做了什么"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>昨天做了什么</button>
-        <button class="ha-chip" type="button" data-quick="focus"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9z"/></svg>今天先做什么</button>
-        <button class="ha-chip" type="button" data-quick="todo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 11 3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>记待办</button>
-        <button class="ha-chip" type="button" data-quick="newchat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>开一个新对话</button>
-        <button class="ha-chip" type="button" data-quick="dev"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"/><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/></svg>直接开发</button>
-        <button class="ha-chip" type="button" data-quick="dispatch"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/></svg>派发任务</button>
-        <button class="ha-chip" type="button" data-quick="ticket"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M8 11h8M8 16h5"/></svg>新建工单</button>
-        <button class="ha-chip" type="button" data-quick="reminder"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></svg>新建提醒</button>
-        <button class="ha-chip" type="button" data-quick="todos"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 5h8M13 12h8M13 19h8"/><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/></svg>待办清单</button>
-        <button class="ha-chip" type="button" data-quick="palette"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg>找笔记 / 会话 / 项目</button>
-      </div>
+      <div id="todayReminderHint" class="dev-hint hidden">输入提醒名称，回车 / 点「建提醒」直接创建（默认每天 09:00），需要改时间 / 重复规则可到事项页调整</div>
+      <div id="todayTicketHint" class="dev-hint hidden">输入工单标题，回车 / 点「建工单」直接创建（类型：需求）；可切换项目，需要填内容 / 处理人点「完整表单」</div>
+      <div id="todayChatHint" class="dev-hint hidden">选择上下文与模型，输入内容回车创建新对话并发送；发送后进入聊天页继续聊</div>
+      <div id="todayFindHint" class="dev-hint hidden">仅本地检索笔记文件 / 资料文件 / AI 会话 / 工单，不调用 AI；也支持直接输入「找：关键词」</div>
+      <!-- 快捷按钮已移除：上方模式页签（速查 / 新对话 / coding / 找资料 / 建工单 / 记待办 / 提醒）已覆盖同样的切换，避免重复 -->
       <div id="askNotice" class="ask-notice hidden"></div>
       <div id="askResult" class="ask-result hidden"></div>
     </section>
 
-    <!-- 今天重点 -->
-    <section id="focusSection" class="focus-card">
-      <div class="fc-head">
-        <div class="fc-title-wrap">
-          <span class="fc-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9z"/></svg></span>
-          <h2 class="fc-title">今天重点</h2>
-          <span id="focusCount" class="count-pill accent hidden">0</span>
-        </div>
-        <span class="fc-sub">按优先级排好<br>从哪里开始一眼看到</span>
-      </div>
-      <div id="focusList" class="fc-list"></div>
-    </section>
-
-    <!-- 昨天干了什么 -->
-    <section class="today-card brief-card">
-      <div class="card-head">
-        <span class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg></span>
-        <div class="card-head-text">
-          <h2 class="card-title">昨天干了什么</h2>
-          <p id="homeBriefMeta" class="card-sub">AI 汇总昨日动态与待办，帮你快速回顾</p>
-        </div>
-        <div class="card-tools">
-          <button id="homeBriefRefresh" class="tool-icon" type="button" title="重新生成昨日简报">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>
-          </button>
-        </div>
-      </div>
-      <div class="brief-body"><div id="homeBrief"></div></div>
-    </section>
-
-    <!-- 需要时再打开：已收进页头「全部入口」菜单（不再固定在首页平铺） -->
+    <!-- 今天重点 / 昨天干了什么已从手机首页移除：手机端首页只保留统一输入（速查 / 新对话 / 记待办 / 新建提醒 / 建工单 / coding / 找资料），与桌面端信息层级区分开 -->
   </div>
 </div>
 
@@ -2283,7 +2354,7 @@
   <div class="topbar">
     <button id="rdBackBtn" class="icon-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
     <div class="title" id="rdTitle">会话</div>
-    <button class="top-home" type="button" data-go-home title="回到今天（首页）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg><span>今天</span></button>
+    <button class="top-home" type="button" data-go-home title="返回首页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg><span>首页</span></button>
     <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 项目 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
   </div>
   <button id="rdBackBtnFloat" class="float-back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
@@ -2304,7 +2375,7 @@
   <div class="topbar">
     <button id="searchBackBtn" class="icon-btn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
     <div class="title">速查</div>
-    <button class="top-home" type="button" data-go-home title="回到今天（首页）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg><span>今天</span></button>
+    <button class="top-home" type="button" data-go-home title="返回首页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg><span>首页</span></button>
     <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 项目 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
   </div>
   <button id="searchBackBtnFloat" class="float-back" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
@@ -2337,7 +2408,7 @@
   <div class="topbar">
     <button id="kbStatsBackBtn" class="icon-btn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
     <div class="title">知识库统计</div>
-    <button class="top-home" type="button" data-go-home title="回到今天（首页）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg><span>今天</span></button>
+    <button class="top-home" type="button" data-go-home title="返回首页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg><span>首页</span></button>
     <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 项目 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
     <button id="kbStatsRefreshBtn" class="icon-btn" type="button" title="刷新"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.5-4.5L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.5 4.5L20 16"/><path d="M20 20v-4h-4"/></svg></button>
   </div>
@@ -2349,7 +2420,7 @@
 <div id="projectsView" class="screen">
   <div class="topbar">
     <div class="title">项目</div>
-    <button class="top-home" type="button" data-go-home title="回到今天（首页）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg><span>今天</span></button>
+    <button class="top-home" type="button" data-go-home title="返回首页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg><span>首页</span></button>
     <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 项目 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
     <button class="icon-btn" type="button" data-toggle-theme title="切换主题"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></svg></button>
   </div>
@@ -2367,7 +2438,7 @@
   <div class="topbar">
     <button id="wsBackBtn" class="icon-btn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
     <div class="title" id="wsTitle">项目</div>
-    <button class="top-home" type="button" data-go-home title="回到今天（首页）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg><span>今天</span></button>
+    <button class="top-home" type="button" data-go-home title="返回首页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg><span>首页</span></button>
     <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 项目 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
   </div>
   <button id="wsBackBtnFloat" class="float-back" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
@@ -2379,7 +2450,7 @@
   <div class="topbar">
     <button id="devCreateBackBtn" class="icon-btn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
     <div class="title">新建开发任务</div>
-    <button class="top-home" type="button" data-go-home title="回到今天（首页）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg><span>今天</span></button>
+    <button class="top-home" type="button" data-go-home title="返回首页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg><span>首页</span></button>
     <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 项目 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
   </div>
   <button id="devCreateBackBtnFloat" class="float-back" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
@@ -2416,7 +2487,7 @@
   <div class="topbar">
     <button id="devDetailBackBtn" class="icon-btn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
     <div class="title" id="devDetailTitle">远程开发</div>
-    <button class="top-home" type="button" data-go-home title="回到今天（首页）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg><span>今天</span></button>
+    <button class="top-home" type="button" data-go-home title="返回首页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg><span>首页</span></button>
     <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 项目 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
   </div>
   <button id="devDetailBackBtnFloat" class="float-back" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
@@ -2431,7 +2502,7 @@
 <div id="itemsView" class="screen">
   <div class="topbar">
     <div class="title">事项</div>
-    <button class="top-home" type="button" data-go-home title="回到今天（首页）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg><span>今天</span></button>
+    <button class="top-home" type="button" data-go-home title="返回首页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg><span>首页</span></button>
     <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 项目 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
     <button class="icon-btn" type="button" data-toggle-theme title="切换主题"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></svg></button>
     <button id="itemsAddBtn" class="icon-btn" type="button" title="新建"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
@@ -2450,7 +2521,7 @@
   <div class="topbar">
     <button id="todosBackBtn" class="icon-btn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
     <div class="title">待办</div>
-    <button class="top-home" type="button" data-go-home title="回到今天（首页）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg><span>今天</span></button>
+    <button class="top-home" type="button" data-go-home title="返回首页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg><span>首页</span></button>
     <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 项目 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
     <button class="icon-btn" type="button" data-toggle-theme title="切换主题"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></svg></button>
   </div>
@@ -2463,7 +2534,7 @@
   <div class="topbar">
     <button id="ticketBackBtn" class="icon-btn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
     <div class="title">工单详情</div>
-    <button class="top-home" type="button" data-go-home title="回到今天（首页）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg><span>今天</span></button>
+    <button class="top-home" type="button" data-go-home title="返回首页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg><span>首页</span></button>
     <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 项目 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
     <button id="ticketEditBtn" class="icon-btn" type="button" title="编辑"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
   </div>
@@ -2703,7 +2774,6 @@
   var homeDate = document.getElementById('homeDate');
   var homeWeek = document.getElementById('homeWeek');
   var homeGreet = document.getElementById('homeGreet');
-  var todaySummaryEl = document.getElementById('todaySummary');
   var homePaletteBtn = document.getElementById('homePaletteBtn');
   var todayRemindBtn = document.getElementById('todayRemindBtn');
   var todayRemindBadge = document.getElementById('todayRemindBadge');
@@ -2725,14 +2795,21 @@
   var todayDevPermLabel = document.getElementById('todayDevPermLabel');
   var todayDevHint = document.getElementById('todayDevHint');
   var todayTodoHint = document.getElementById('todayTodoHint');
+  var ticketModeRow = document.getElementById('ticketModeRow');
+  var todayTicketProjectBtn = document.getElementById('todayTicketProjectBtn');
+  var todayTicketProjectLabel = document.getElementById('todayTicketProjectLabel');
+  var todayTicketFullBtn = document.getElementById('todayTicketFullBtn');
+  var todayTicketHint = document.getElementById('todayTicketHint');
+  var chatModeRow = document.getElementById('chatModeRow');
+  var todayChatProjectBtn = document.getElementById('todayChatProjectBtn');
+  var todayChatProjectLabel = document.getElementById('todayChatProjectLabel');
+  var todayChatModelBtn = document.getElementById('todayChatModelBtn');
+  var todayChatModelLabel = document.getElementById('todayChatModelLabel');
+  var todayChatHint = document.getElementById('todayChatHint');
+  var todayReminderHint = document.getElementById('todayReminderHint');
+  var todayFindHint = document.getElementById('todayFindHint');
   var askNoticeEl = document.getElementById('askNotice');
   var askResultEl = document.getElementById('askResult');
-  var focusSection = document.getElementById('focusSection');
-  var focusList = document.getElementById('focusList');
-  var focusCount = document.getElementById('focusCount');
-  var homeBrief = document.getElementById('homeBrief');
-  var homeBriefMeta = document.getElementById('homeBriefMeta');
-  var homeBriefRefresh = document.getElementById('homeBriefRefresh');
   var todosView = document.getElementById('todosView');
   var todosBody = document.getElementById('todosBody');
   var todosBackBtn = document.getElementById('todosBackBtn');
@@ -2903,7 +2980,7 @@
     [].slice.call(document.querySelectorAll('.screen')).forEach(function (el) { el.classList.remove('active'); });
     if (!view) return;
     view.classList.add('active');
-    // 单主页：没有底部菜单，非「今天」页面统一由顶部极简返回条（今天 / 全部入口 / 主题 / 更多）导航
+    // 单主页：没有底部菜单，非首页统一由顶部极简返回条（首页 / 全部入口 / 主题 / 更多）导航
     if (kbTabNotes) {
       kbTabNotes.classList.toggle('active', view === notesView);
       kbTabOverview.classList.remove('active');
@@ -4277,7 +4354,6 @@
 
   function onEvent(event, data) {
     if (event === 'approver:event') return onApproverEvent(data);
-    if (event === 'brief:event') { onBriefEvent(data); return; }
 
     var sid = String(data && data.sessionId || '');
     if (!sid) return;
@@ -4393,9 +4469,13 @@
   var todayReloadTimer = null;
   var todayAsk = { q: '', loading: false, answer: '', refs: [], hits: null, error: '', seq: 0, hitActions: [] };
   var todayModel = state.todayModel || '';
-  var todayAskMode = 'ask'; // ask（速查）| todo（记待办）| dev（直接开发）
+  var todayAskMode = 'ask'; // ask（速查）| chat（新对话）| todo（记待办）| reminder（新建提醒）| ticket（建工单）| dev（coding）| find（找资料）
   var todayDevWorkspaces = [];
   var todayDevWsId = 0;
+  var todayChatProjectId = '';
+  var todayChatModelPattern = '';
+  try { todayChatProjectId = localStorage.getItem('today_chat_project') || ''; } catch (e) { todayChatProjectId = ''; }
+  try { todayChatModelPattern = localStorage.getItem('today_chat_model') || ''; } catch (e) { todayChatModelPattern = ''; }
   var todayDevPerm = 'acceptEdits';
   var DEV_PERM_OPTIONS = [
     { value: 'acceptEdits', label: '自动接受编辑', short: '编辑自动通过，其它走审批；推荐' },
@@ -4407,7 +4487,6 @@
     var savedPerm = localStorage.getItem('dev_permission_mode');
     if (DEV_PERM_OPTIONS.some(function (m) { return m.value === savedPerm; })) todayDevPerm = savedPerm;
   } catch (e) { /* ignore */ }
-  var todayBrief = { loading: false, timer: null, md: '', generatedAt: '', empty: false, error: '' };
 
   function devPermInfo(v) {
     for (var i = 0; i < DEV_PERM_OPTIONS.length; i++) if (DEV_PERM_OPTIONS[i].value === v) return DEV_PERM_OPTIONS[i];
@@ -4459,29 +4538,64 @@
     todayReloadTimer = setTimeout(function () { todayReloadTimer = null; loadToday(); }, 350);
   }
 
-  // ---------- 统一输入：速查 / 记待办 / 直接开发（模式切换 + 命令前缀兼容桌面端） ----------
+  // ---------- 统一输入：速查 / 新对话 / 记待办 / 建工单 / coding / 找资料（模式切换 + 命令前缀兼容桌面端） ----------
+  var TICKET_PROJECTS_FALLBACK = ['金箔雲'];
+  var TICKET_TYPE_FIXED = '需求';
+  var todayTicketProject = '';
+  try { todayTicketProject = localStorage.getItem('today_ticket_project') || ''; } catch (e) { todayTicketProject = ''; }
+  var todayTicketMetaLoaded = false;
   var ASK_MODE_PLACEHOLDERS = {
-    ask: '例如：昨天做了什么？',
-    todo: '例如：给孟总回电话',
-    dev: '输入要开发的任务正文…'
+    ask: '问点什么，或输入「记待办：…」「提醒：…」「coding：…」',
+    chat: '输入内容，回车创建新对话并发送首条消息',
+    todo: '输入待办标题，例如：给孟总回电话',
+    reminder: '输入提醒名称，例如：下午给孟总回电话',
+    ticket: '输入工单标题，例如：供应商登录页报错',
+    dev: '输入 coding 任务正文，例如：修复供应商列表分页越界',
+    find: '输入关键词，找笔记文件 / 资料 / 会话 / 工单'
   };
   var ASK_MODE_META = {
-    ask: { title: '今天想做点什么？', sub: '一句话回顾昨天 / 提问 / 查笔记会话项目；也可直接输入「记待办：…」「直接开发：…」' },
+    ask: { title: '今天想做点什么？', sub: '速查（AI 汇总）· 新对话 · coding · 找资料 · 建工单 · 记待办 · 新建提醒；也可直接输入「记待办：…」「提醒：…」「coding：…」' },
+    chat: { title: '新对话', sub: '选择上下文（笔记库或项目）与模型，输入内容回车创建新对话并发送；发送后进入聊天页继续聊' },
     todo: { title: '记待办', sub: '输入标题回车直接记入事务里的本地待办，不用再写前缀' },
-    dev: { title: '直接开发', sub: '选项目、写正文，用 Claude Code 直接开工；也支持「@项目名 任务」' }
+    reminder: { title: '新建提醒', sub: '输入提醒名称回车直接创建（默认每天 09:00）；需要改时间 / 重复规则可到事项页提醒里调整' },
+    ticket: { title: '快速建工单', sub: '选择项目、输入标题回车直接创建工单（类型默认需求）；也支持「工单：…」' },
+    dev: { title: 'coding', sub: '选项目、写正文，用 Claude Code 直接开工；也支持「@项目名 任务」' },
+    find: { title: '找资料', sub: '仅本地检索笔记文件 / 资料文件 / AI 会话 / 工单，不调用 AI' }
   };
+  function todayTicketProjects() {
+    var list = (state.ticketMeta && state.ticketMeta.projectOptions) || [];
+    var out = list.map(function (p) { return String(p || '').trim(); }).filter(Boolean);
+    return out.length ? out : TICKET_PROJECTS_FALLBACK.slice();
+  }
+  function ensureTodayTicketMeta() {
+    if (todayTicketMetaLoaded) return Promise.resolve();
+    todayTicketMetaLoaded = true;
+    return request('/api/tickets').then(function (r) {
+      if (r && r.meta) {
+        state.ticketMeta = r.meta;
+        var projects = todayTicketProjects();
+        if (projects.indexOf(todayTicketProject) < 0) setTodayTicketProject(projects[0] || '');
+        updateTodayDevUi();
+      }
+    }).catch(function () { todayTicketMetaLoaded = false; });
+  }
   function autoGrowAskInput() {
     if (!askInput) return;
     if (!askInput.value) { askInput.style.height = ''; return; }
     askInput.style.height = 'auto';
-    askInput.style.height = Math.max(40, Math.min(128, askInput.scrollHeight)) + 'px';
+    askInput.style.height = Math.max(84, Math.min(168, askInput.scrollHeight)) + 'px';
   }
   function updateTodayAskUi() {
     var busy = todayAsk.loading;
     var text = askInput.value;
     if (askClearBtn) askClearBtn.classList.toggle('hidden', !text);
     askGoBtn.disabled = busy || !text.trim();
-    var idleLabel = todayAskMode === 'dev' ? '开始开发' : (todayAskMode === 'todo' ? '记待办' : '开始');
+    var idleLabel = todayAskMode === 'chat' ? '发送'
+      : todayAskMode === 'dev' ? '开始开发'
+      : todayAskMode === 'reminder' ? '建提醒'
+      : todayAskMode === 'todo' ? '记待办'
+        : todayAskMode === 'ticket' ? '建工单'
+          : todayAskMode === 'find' ? '查找' : '开始';
     askGoBtn.textContent = busy ? '处理中…' : idleLabel;
     askInput.placeholder = ASK_MODE_PLACEHOLDERS[todayAskMode] || ASK_MODE_PLACEHOLDERS.ask;
     autoGrowAskInput();
@@ -4497,21 +4611,41 @@
   }
   function updateTodayDevUi() {
     var dev = todayAskMode === 'dev';
+    var chat = todayAskMode === 'chat';
+    var reminder = todayAskMode === 'reminder';
     var todo = todayAskMode === 'todo';
+    var ticket = todayAskMode === 'ticket';
+    var find = todayAskMode === 'find';
     devModeRow.classList.toggle('hidden', !dev);
+    if (chatModeRow) chatModeRow.classList.toggle('hidden', !chat);
+    if (ticketModeRow) ticketModeRow.classList.toggle('hidden', !ticket);
     todayDevHint.classList.toggle('hidden', !dev);
+    if (todayChatHint) todayChatHint.classList.toggle('hidden', !chat);
+    if (todayReminderHint) todayReminderHint.classList.toggle('hidden', !reminder);
     if (todayTodoHint) todayTodoHint.classList.toggle('hidden', !todo);
+    if (todayTicketHint) todayTicketHint.classList.toggle('hidden', !ticket);
+    if (todayFindHint) todayFindHint.classList.toggle('hidden', !find);
     askBox.classList.toggle('dev-on', dev);
+    askBox.classList.toggle('chat-on', chat);
+    askBox.classList.toggle('reminder-on', reminder);
     askBox.classList.toggle('todo-on', todo);
-    if (askModelBtn) askModelBtn.classList.toggle('hidden', dev || todo);
+    askBox.classList.toggle('ticket-on', ticket);
+    askBox.classList.toggle('find-on', find);
+    if (askModelBtn) askModelBtn.classList.toggle('hidden', dev || chat || reminder || todo || ticket || find);
     var meta = ASK_MODE_META[todayAskMode] || ASK_MODE_META.ask;
     askTitleEl.textContent = meta.title;
     askSubEl.textContent = meta.sub;
-    askMarkEl.innerHTML = iconHtml(dev ? 'rocket' : (todo ? 'check' : 'sparkles'));
-    var boxIcon = dev ? 'terminal' : (todo ? 'check' : 'search');
+    var markIcon = chat ? 'message' : (reminder ? 'bell' : (dev ? 'rocket' : (todo ? 'check' : (ticket ? 'ticket' : (find ? 'search' : 'sparkles')))));
+    askMarkEl.innerHTML = iconHtml(markIcon);
+    var boxIcon = chat ? 'message' : (reminder ? 'bell' : (dev ? 'terminal' : (todo ? 'check' : (ticket ? 'ticket' : 'search'))));
     askBoxIcon.outerHTML = '<svg id="askBoxIcon" class="ask-box-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICON_PATHS[boxIcon] || ICON_PATHS.search || '') + '</svg>';
     askBoxIcon = document.getElementById('askBoxIcon');
-    if (dev) {
+    if (chat) {
+      var cws = null;
+      for (var ci = 0; ci < todayDevWorkspaces.length; ci++) if (String(todayDevWorkspaces[ci].id) === String(todayChatProjectId)) { cws = todayDevWorkspaces[ci]; break; }
+      if (todayChatProjectLabel) todayChatProjectLabel.textContent = cws ? '项目 · ' + (cws.name || ('项目 ' + cws.id)) : '笔记库（默认）';
+      if (todayChatModelLabel) todayChatModelLabel.textContent = todayChatModelPattern ? modelLabel(todayChatModelPattern) : '默认模型';
+    } else if (dev) {
       var ws = null;
       for (var i = 0; i < todayDevWorkspaces.length; i++) if (Number(todayDevWorkspaces[i].id) === Number(todayDevWsId)) { ws = todayDevWorkspaces[i]; break; }
       todayDevProjectLabel.textContent = ws ? (ws.name || ('项目 ' + ws.id)) : '选择项目';
@@ -4534,6 +4668,7 @@
       askTitleEl.dataset.dev = '';
       todayDevHint.classList.add('hidden');
     }
+    if (todayTicketProjectLabel) todayTicketProjectLabel.textContent = todayTicketProject || '未指定';
     if (askModeBtns && askModeBtns.length) {
       askModeBtns.forEach(function (b) {
         var on = b.getAttribute('data-ask-mode') === todayAskMode;
@@ -4542,8 +4677,19 @@
       });
     }
     [].slice.call(document.querySelectorAll('[data-quick="dev"]')).forEach(function (b) { b.classList.toggle('active', dev); });
+    [].slice.call(document.querySelectorAll('[data-quick="newchat"]')).forEach(function (b) { b.classList.toggle('active', chat); });
+    [].slice.call(document.querySelectorAll('[data-quick="reminder"]')).forEach(function (b) { b.classList.toggle('active', reminder); });
     [].slice.call(document.querySelectorAll('[data-quick="todo"]')).forEach(function (b) { b.classList.toggle('active', todo); });
+    [].slice.call(document.querySelectorAll('[data-quick="ticket"]')).forEach(function (b) { b.classList.toggle('active', ticket); });
+    [].slice.call(document.querySelectorAll('[data-quick="find"]')).forEach(function (b) { b.classList.toggle('active', find); });
     updateTodayAskUi();
+    if (chat && askInput) {
+      var chatWs = null;
+      for (var cj = 0; cj < todayDevWorkspaces.length; cj++) if (String(todayDevWorkspaces[cj].id) === String(todayChatProjectId)) { chatWs = todayDevWorkspaces[cj]; break; }
+      askInput.placeholder = chatWs
+        ? '在项目「' + (chatWs.name || ('项目 ' + chatWs.id)) + '」中新对话，输入内容回车发送'
+        : '在笔记库中新对话，输入内容回车发送';
+    }
   }
   function ensureTodayDevWorkspaces(force) {
     return loadWorkspaces(force).then(function () {
@@ -4561,10 +4707,17 @@
       return todayDevWorkspaces;
     }).catch(function () { todayDevWorkspaces = []; return []; });
   }
-  /** 解析「直接开发 / 快速开发 / 项目开发 / 开发：」命令前缀（兼容桌面端写法） */
+  /** 解析「新对话 / 新开对话 / 开新对话 / 开一个新对话：」命令前缀（兼容桌面端写法） */
+  function matchChatCommand(raw) {
+    var s = String(raw || '').trim();
+    var m = s.match(/^(?:新对话|新开对话|开新对话|开一个新对话)\s*[:：]\s*([\s\S]*)$/);
+    if (m) return String(m[1] || '').trim();
+    if (/^(?:新对话|新开对话|开新对话)$/.test(s)) return '';
+    return null;
+  }
   function matchDevCommand(raw) {
     var s = String(raw || '').trim();
-    var m = s.match(/^(?:直接开发|快速开发|项目开发)(?:\s*[:：]\s*|\s+|$)([\s\S]*)$/);
+    var m = s.match(/^(?:coding|直接开发|快速开发|项目开发)(?:\s*[:：]\s*|\s+|$)([\s\S]*)$/i);
     if (!m) m = s.match(/^开发\s*[:：]\s*([\s\S]*)$/);
     if (!m) return null;
     return { text: String(m[1] || '').trim() };
@@ -4572,6 +4725,21 @@
   function matchTodoCommand(raw) {
     var m = String(raw || '').trim().match(/^(?:记待办|记个待办|添加待办|待办)\s*[:：]\s*([\s\S]+)$/);
     return m ? m[1].trim() : null;
+  }
+  function matchTicketCommand(raw) {
+    var m = String(raw || '').trim().match(/^(?:建工单|新建工单|提工单|工单)\s*[:：]\s*([\s\S]+)$/);
+    return m ? m[1].trim() : null;
+  }
+  function matchFindCommand(raw) {
+    var m = String(raw || '').trim().match(/^(?:找资料|找笔记|找文件|查资料|查笔记|查找|找|查)\s*[:：]\s*([\s\S]+)$/);
+    return m ? m[1].trim() : null;
+  }
+  function matchReminderCommand(raw) {
+    var m = String(raw || '').trim().match(/^(?:新建提醒|记提醒|提醒)\s*[:：]\s*([\s\S]+)$/);
+    return m ? m[1].trim() : null;
+  }
+  function parseTicketInput(raw) {
+    return { title: String(raw || '').trim() };
   }
   function stripTodoPrefix(raw) {
     var s = String(raw || '').trim();
@@ -4623,15 +4791,39 @@
     todayAskMode = 'ask';
     updateTodayDevUi();
   }
+  function enterChatMode(initialText) {
+    todayAskMode = 'chat';
+    if (typeof initialText === 'string') askInput.value = initialText;
+    setTodayNotice('');
+    updateTodayDevUi();
+    ensureTodayDevWorkspaces().then(function () {
+      updateTodayDevUi();
+    });
+    ensureModels().then(function () {
+      updateTodayDevUi();
+    }).catch(function () {});
+    setTimeout(function () { askInput.focus(); }, 40);
+  }
+  function isAnyCommand(raw) {
+    return matchChatCommand(raw) !== null || matchDevCommand(raw) !== null || matchTodoCommand(raw) !== null || matchTicketCommand(raw) !== null
+      || matchFindCommand(raw) !== null || matchReminderCommand(raw) !== null;
+  }
   function switchAskMode(mode) {
-    if (mode !== 'ask' && mode !== 'todo' && mode !== 'dev') mode = 'ask';
+    if (mode !== 'ask' && mode !== 'chat' && mode !== 'todo' && mode !== 'reminder' && mode !== 'ticket' && mode !== 'dev' && mode !== 'find') mode = 'ask';
     if (todayAskMode === mode) { setTimeout(function () { askInput.focus(); }, 20); return; }
     var raw = askInput.value.trim();
     setTodayNotice('');
+    if (mode === 'chat') {
+      var chatCmd = matchChatCommand(raw);
+      var chatText = chatCmd !== null ? chatCmd : (isAnyCommand(raw) ? '' : raw);
+      askInput.value = chatText;
+      enterChatMode();
+      return;
+    }
     if (mode === 'dev') {
       var cmd = matchDevCommand(raw);
-      if (cmd) askInput.value = cmd.text;
-      else if (matchTodoCommand(raw)) askInput.value = '';
+      var devText = cmd ? cmd.text : (isAnyCommand(raw) ? '' : raw);
+      askInput.value = devText;
       enterDevMode();
       return;
     }
@@ -4639,25 +4831,208 @@
     if (mode === 'todo') {
       var todoVal = matchTodoCommand(raw);
       if (todoVal) askInput.value = todoVal;
-      else if (matchDevCommand(raw)) askInput.value = '';
-      updateTodayDevUi();
-      setTimeout(function () { askInput.focus(); }, 30);
-      return;
+      else if (isAnyCommand(raw)) askInput.value = '';
+    } else if (mode === 'reminder') {
+      var remVal = matchReminderCommand(raw);
+      if (remVal) askInput.value = remVal;
+      else if (isAnyCommand(raw)) askInput.value = '';
+    } else if (mode === 'ticket') {
+      var ticketVal = matchTicketCommand(raw);
+      if (ticketVal) askInput.value = ticketVal;
+      else if (isAnyCommand(raw)) askInput.value = '';
+      ensureTodayTicketMeta();
+    } else if (mode === 'find') {
+      var findVal = matchFindCommand(raw);
+      if (findVal) askInput.value = findVal;
+      else if (isAnyCommand(raw)) askInput.value = '';
     }
     updateTodayDevUi();
     setTimeout(function () { askInput.focus(); }, 30);
   }
+  function startChatCommand() {
+    if (todayAskMode === 'chat') { switchAskMode('ask'); return; }
+    switchAskMode('chat');
+  }
+  function startReminderCommand() {
+    if (todayAskMode === 'reminder') { switchAskMode('ask'); return; }
+    switchAskMode('reminder');
+  }
   function startDevCommand() {
     if (todayAskMode === 'dev') { exitDevMode(); return; }
-    var raw = askInput.value.trim();
-    var cmd = matchDevCommand(raw);
-    if (cmd) { enterDevMode(cmd.text); return; }
-    if (raw && !matchTodoCommand(raw)) { enterDevMode(raw); return; }
-    if (raw && matchTodoCommand(raw)) askInput.value = '';
-    enterDevMode();
+    switchAskMode('dev');
   }
   function startTodoCommand() {
     switchAskMode('todo');
+  }
+  function startTicketCommand() {
+    switchAskMode('ticket');
+  }
+  function startFindCommand() {
+    switchAskMode('find');
+  }
+  function setTodayTicketProject(project) {
+    todayTicketProject = String(project || '');
+    try {
+      if (todayTicketProject) localStorage.setItem('today_ticket_project', todayTicketProject);
+      else localStorage.removeItem('today_ticket_project');
+    } catch (e) { /* ignore */ }
+    if (todayTicketProjectLabel) todayTicketProjectLabel.textContent = todayTicketProject || '未指定';
+  }
+  function setTodayChatProject(id) {
+    todayChatProjectId = id ? String(id) : '';
+    try {
+      if (todayChatProjectId) localStorage.setItem('today_chat_project', todayChatProjectId);
+      else localStorage.removeItem('today_chat_project');
+    } catch (e) { /* ignore */ }
+    updateTodayDevUi();
+  }
+  function setTodayChatModel(pattern) {
+    todayChatModelPattern = pattern || '';
+    try {
+      if (todayChatModelPattern) localStorage.setItem('today_chat_model', todayChatModelPattern);
+      else localStorage.removeItem('today_chat_model');
+    } catch (e) { /* ignore */ }
+    updateTodayDevUi();
+  }
+  function openTodayChatProjectSheet() {
+    ensureTodayDevWorkspaces().then(function () {
+      composePickTitle.textContent = '选择对话上下文';
+      composePickList.innerHTML = '';
+      composePickList.appendChild(composePickRow({
+        icon: '📚', warm: true, name: '笔记库', desc: '默认 · 对所有笔记与资料提问',
+        current: !todayChatProjectId,
+        onPick: function () { setTodayChatProject(''); }
+      }));
+      if (todayDevWorkspaces.length) {
+        var cap = document.createElement('div');
+        cap.className = 'pick-cap';
+        cap.textContent = '项目工作区 · 只读查项目历史与线索';
+        composePickList.appendChild(cap);
+        todayDevWorkspaces.forEach(function (w) {
+          composePickList.appendChild(composePickRow({
+            icon: '📁', name: w.name || ('项目 ' + w.id), desc: (w.localDirs || [])[0] || '',
+            current: String(w.id) === String(todayChatProjectId),
+            onPick: function () { setTodayChatProject(String(w.id)); }
+          }));
+        });
+      } else {
+        var none = document.createElement('div');
+        none.className = 'pick-empty';
+        none.textContent = '还没有登记的项目，到桌面端「项目」页从雷达采集的会话里认领或手动登记。';
+        composePickList.appendChild(none);
+      }
+      var foot = document.createElement('div');
+      foot.className = 'pick-foot';
+      foot.textContent = '项目只在「项目」页认领 / 登记，这里只做选择。';
+      composePickList.appendChild(foot);
+      composePickSheet.classList.add('show');
+    });
+  }
+  function openTodayChatModelSheet() {
+    composePickTitle.textContent = '选择模型';
+    composePickList.innerHTML = '<div class="pick-empty">加载中…</div>';
+    composePickSheet.classList.add('show');
+    ensureModels().then(function (models) {
+      composePickList.innerHTML = '';
+      composePickList.appendChild(composePickRow({
+        icon: '✨', name: '默认模型', desc: '跟随系统默认接入点',
+        current: !todayChatModelPattern,
+        onPick: function () { setTodayChatModel(''); }
+      }));
+      (models || []).forEach(function (m) {
+        composePickList.appendChild(composePickRow({
+          icon: '🤖', name: m.name || m.pattern,
+          desc: (m.providerLabel ? m.providerLabel + ' · ' : '') + m.pattern,
+          current: m.pattern === todayChatModelPattern,
+          onPick: function () { setTodayChatModel(m.pattern); }
+        }));
+      });
+      if (!models || !models.length) {
+        var none = document.createElement('div');
+        none.className = 'pick-empty';
+        none.textContent = '暂无可用模型，可在桌面端「设置 → 对话模型配置」中添加。';
+        composePickList.appendChild(none);
+      }
+    }).catch(function (e) {
+      composePickList.innerHTML = '';
+      var err = document.createElement('div');
+      err.className = 'pick-empty';
+      err.textContent = e.message || '模型列表加载失败';
+      composePickList.appendChild(err);
+    });
+  }
+  function submitTodayChat() {
+    var text = askInput.value.trim();
+    if (!text || todayAsk.loading) return;
+    todayAsk.loading = true;
+    setTodayNotice('');
+    updateTodayAskUi();
+    var title = text.length > 24 ? text.slice(0, 24) + '…' : text;
+    var payload = { title: title };
+    var wsId = Number(todayChatProjectId);
+    var chatProjectValid = !!todayChatProjectId && todayDevWorkspaces.some(function (w) { return Number(w.id) === wsId; });
+    if (chatProjectValid) {
+      payload.projectId = wsId;
+      payload.mode = 'project';
+    }
+    if (todayChatModelPattern) payload.modelId = todayChatModelPattern;
+    postJson('/api/sessions', payload).then(function (data) {
+      var s = data && data.session;
+      todayAsk.loading = false;
+      if (!s || !s.sessionId) {
+        updateTodayAskUi();
+        setTodayNotice('创建对话失败', true);
+        return;
+      }
+      state.sessions.unshift(s);
+      askInput.value = '';
+      todayAskMode = 'ask';
+      updateTodayDevUi();
+      openSession(s.sessionId, s.title, true, s.modelId, '');
+      inputEl.value = text;
+      resizeInput();
+      sendMessage();
+      loadSessions();
+    }).catch(function (e) {
+      todayAsk.loading = false;
+      updateTodayAskUi();
+      setTodayNotice(e.message || '创建对话失败', true);
+      askInput.focus();
+    });
+  }
+  function quickAddTodayReminder(name) {
+    var title = String(name || '').trim();
+    if (!title) { setTodayNotice('请输入提醒名称', true); askInput.focus(); return; }
+    todayAsk.loading = true;
+    setTodayNotice('');
+    updateTodayAskUi();
+    postJson('/api/reminders/save', {
+      reminder: {
+        name: title,
+        message: '',
+        type: 'daily',
+        time: '09:00',
+        date: '',
+        day_of_week: 1,
+        day_of_month: 1,
+        month_day: '1-1',
+        notify_feishu: false,
+        enabled: true
+      }
+    }).then(function (r) {
+      todayAsk.loading = false;
+      updateTodayAskUi();
+      if (!r || !r.ok) { setTodayNotice((r && r.error) || '创建提醒失败', true); return; }
+      askInput.value = '';
+      updateTodayAskUi();
+      setTodayNotice('已创建提醒：' + title + '（每天 09:00）');
+      loadToday();
+      setTimeout(function () { askInput.focus(); }, 30);
+    }).catch(function (e) {
+      todayAsk.loading = false;
+      updateTodayAskUi();
+      setTodayNotice(e.message || '创建提醒失败', true);
+    });
   }
   function quickAddTodayTodo(title) {
     todayAsk.loading = true;
@@ -4675,6 +5050,75 @@
       todayAsk.loading = false;
       updateTodayAskUi();
       setTodayNotice(e.message || '添加待办失败', true);
+    });
+  }
+  function quickAddTodayTicket(raw) {
+    var title = parseTicketInput(raw).title;
+    if (!title) { setTodayNotice('请输入工单标题', true); askInput.focus(); return; }
+    var type = TICKET_TYPE_FIXED;
+    todayAsk.loading = true;
+    setTodayNotice('');
+    updateTodayAskUi();
+    ensureTodayTicketMeta().then(function () {
+      var project = todayTicketProject || '';
+      return postJson('/api/tickets/create', {
+        form: { '标题': title, '类型': type, '项目': project, '来源': '手机端', '状态': '待处理', '承诺时间': '' }
+      }).then(function (r) {
+        todayAsk.loading = false;
+        if (!r || !r.ok) { updateTodayAskUi(); setTodayNotice((r && r.error) || '创建工单失败', true); return; }
+        askInput.value = '';
+        updateTodayAskUi();
+        setTodayNotice('已创建工单（' + (project || '未指定项目') + '）：' + title);
+        loadToday();
+        setTimeout(function () { askInput.focus(); }, 30);
+      });
+    }).catch(function (e) {
+      todayAsk.loading = false;
+      updateTodayAskUi();
+      setTodayNotice(e.message || '创建工单失败', true);
+    });
+  }
+  /** 找资料：只做本地检索（笔记 / 资料文件 / 会话 / 定稿 / 工单），不调用 AI */
+  function runTodayFind(q) {
+    var text = String(q || '').trim();
+    if (!text) return;
+    var seq = todayAsk.seq + 1;
+    todayAsk = { q: text, loading: true, answer: '', refs: [], hits: null, error: '', seq: seq, hitActions: [], kind: 'find' };
+    renderTodayAskResult();
+    var pProjects = (cachedProjects && cachedProjects.length) ? Promise.resolve() : loadProjects();
+    pProjects.then(function () {
+      var proj = (cachedProjects && cachedProjects[0]) || null;
+      var dir = proj && proj.dir ? String(proj.dir) : '';
+      var filesReq = dir
+        ? request('/api/notes/search?dir=' + encodeURIComponent(dir) + '&q=' + encodeURIComponent(text)).catch(function () { return { ok: false, results: [] }; })
+        : Promise.resolve({ ok: false, results: [] });
+      return Promise.all([
+        postJson('/api/knowledge/search', { q: text }).catch(function (e) { return { ok: false, error: e.message || '检索失败' }; }),
+        filesReq,
+        request('/api/tickets?q=' + encodeURIComponent(text)).catch(function () { return { ok: false, tickets: [] }; })
+      ]);
+    }).then(function (arr) {
+      if (todayAsk.seq !== seq) return;
+      todayAsk.loading = false;
+      var ks = arr[0] || {};
+      var fsr = arr[1] || {};
+      var tr = arr[2] || {};
+      todayAsk.hits = {
+        ok: ks.ok !== false,
+        error: ks.error || '',
+        notes: ks.notes || [],
+        sessions: ks.sessions || [],
+        rounds: ks.rounds || [],
+        files: fsr.results || [],
+        tickets: tr.tickets || []
+      };
+      if (ks.ok === false) todayAsk.error = ks.error || '本地检索失败';
+      renderTodayAskResult();
+    }).catch(function (e) {
+      if (todayAsk.seq !== seq) return;
+      todayAsk.loading = false;
+      todayAsk.error = e.message || '本地检索失败';
+      renderTodayAskResult();
     });
   }
   function startTodayDev() {
@@ -4710,29 +5154,58 @@
   function submitTodayAsk() {
     var text = askInput.value.trim();
     if (todayAsk.loading) return;
+    if (todayAskMode === 'chat') { submitTodayChat(); return; }
     if (todayAskMode === 'dev') { startTodayDev(); return; }
-    if (!text) return;
-    setTodayNotice('');
     if (todayAskMode === 'todo') {
+      if (!text) return;
       var title = matchTodoCommand(text) || stripTodoPrefix(text);
       if (!title) return;
+      setTodayNotice('');
       quickAddTodayTodo(title);
       return;
     }
+    if (todayAskMode === 'reminder') {
+      if (!text) return;
+      setTodayNotice('');
+      quickAddTodayReminder(matchReminderCommand(text) || text);
+      return;
+    }
+    if (todayAskMode === 'ticket') {
+      if (!text) return;
+      setTodayNotice('');
+      quickAddTodayTicket(matchTicketCommand(text) || text);
+      return;
+    }
+    if (todayAskMode === 'find') {
+      if (!text) return;
+      setTodayNotice('');
+      runTodayFind(matchFindCommand(text) || text);
+      return;
+    }
+    if (!text) return;
+    setTodayNotice('');
+    var chatCmd = matchChatCommand(text);
+    if (chatCmd !== null) { enterChatMode(chatCmd); return; }
     var devCmd = matchDevCommand(text);
     if (devCmd) { enterDevMode(devCmd.text); return; }
+    var ticketCmd = matchTicketCommand(text);
+    if (ticketCmd) { quickAddTodayTicket(ticketCmd); return; }
     var todoMatch = matchTodoCommand(text);
     if (todoMatch) { quickAddTodayTodo(todoMatch); return; }
+    var findCmd = matchFindCommand(text);
+    if (findCmd) { runTodayFind(findCmd); return; }
+    var reminderCmd = matchReminderCommand(text);
+    if (reminderCmd) { quickAddTodayReminder(reminderCmd); return; }
     runTodayAsk(text);
   }
   function closeTodayAskResult() {
-    todayAsk = { q: '', loading: false, answer: '', refs: [], hits: null, error: '', seq: todayAsk.seq + 1, hitActions: [] };
+    todayAsk = { q: '', loading: false, answer: '', refs: [], hits: null, error: '', seq: todayAsk.seq + 1, hitActions: [], kind: 'ask' };
     askResultEl.classList.add('hidden');
     askResultEl.innerHTML = '';
   }
   function runTodayAsk(q) {
     var seq = todayAsk.seq + 1;
-    todayAsk = { q: q, loading: true, answer: '', refs: [], hits: null, error: '', seq: seq, hitActions: [] };
+    todayAsk = { q: q, loading: true, answer: '', refs: [], hits: null, error: '', seq: seq, hitActions: [], kind: 'ask' };
     renderTodayAskResult();
     postJson('/api/knowledge/search', { q: q }).then(function (r) {
       if (todayAsk.seq !== seq) return;
@@ -4790,6 +5263,7 @@
       return;
     }
     askResultEl.classList.remove('hidden');
+    var isFind = todayAsk.kind === 'find';
     var head = document.createElement('div');
     head.className = 'ask-result-head';
     var qEl = document.createElement('span');
@@ -4799,15 +5273,18 @@
     head.appendChild(qEl);
     var acts = document.createElement('div');
     acts.className = 'ask-result-actions';
-    var contBtn = document.createElement('button');
-    contBtn.type = 'button';
-    contBtn.className = 'tool-pill ask-continue';
-    contBtn.innerHTML = iconHtml('message') + '<span>在对话中继续</span>';
-    contBtn.addEventListener('click', function () { continueInTodayChat(todayAsk.q); });
+    if (!isFind) {
+      var contBtn = document.createElement('button');
+      contBtn.type = 'button';
+      contBtn.className = 'tool-pill ask-continue';
+      contBtn.innerHTML = iconHtml('message') + '<span>在对话中继续</span>';
+      contBtn.addEventListener('click', function () { continueInTodayChat(todayAsk.q); });
+      acts.appendChild(contBtn);
+    }
     var fullBtn = document.createElement('button');
     fullBtn.type = 'button';
     fullBtn.className = 'tool-pill ask-full';
-    fullBtn.innerHTML = iconHtml('search') + '<span>完整速查</span>';
+    fullBtn.innerHTML = iconHtml('search') + '<span>' + (isFind ? '用 AI 速查' : '完整速查') + '</span>';
     fullBtn.addEventListener('click', function () { openFullQueryFromToday(todayAsk.q); });
     var closeBtn = document.createElement('button');
     closeBtn.type = 'button';
@@ -4815,7 +5292,6 @@
     closeBtn.title = '收起';
     closeBtn.innerHTML = iconHtml('x');
     closeBtn.addEventListener('click', closeTodayAskResult);
-    acts.appendChild(contBtn);
     acts.appendChild(fullBtn);
     acts.appendChild(closeBtn);
     head.appendChild(acts);
@@ -4824,14 +5300,14 @@
     if (todayAsk.loading) {
       var think = document.createElement('div');
       think.className = 'ask-thinking';
-      think.innerHTML = '<span class="spin">◌</span><span>正在检索笔记与 AI 会话，并汇总答案…</span>';
+      think.innerHTML = '<span class="spin">◌</span><span>' + (isFind ? '正在本地检索笔记文件、会话与工单…' : '正在检索笔记与 AI 会话，并汇总答案…') + '</span>';
       askResultEl.appendChild(think);
     }
     if (todayAsk.error) {
       var warn = document.createElement('div');
       warn.className = 'ask-warn';
       warn.innerHTML = iconHtml('alert') + '<span></span>';
-      warn.lastChild.textContent = 'AI 汇总失败：' + todayAsk.error + '（下方为本地检索结果）';
+      warn.lastChild.textContent = isFind ? ('本地检索失败：' + todayAsk.error) : ('AI 汇总失败：' + todayAsk.error + '（下方为本地检索结果）');
       askResultEl.appendChild(warn);
     }
     if (todayAsk.answer) {
@@ -4861,10 +5337,11 @@
     var hits = todayAsk.hits;
     if (hits && hits.ok !== false) {
       var hitActions = [];
+      var maxHits = isFind ? 10 : 6;
       var box = document.createElement('div');
       box.className = 'ask-hits';
-      function addHit(kind, title, meta, onClick) {
-        if (hitActions.length >= 6) return;
+      function addHit(kind, title, meta, onClick, snippet) {
+        if (hitActions.length >= maxHits) return;
         var b = document.createElement('button');
         b.type = 'button';
         b.className = 'ask-hit';
@@ -4880,16 +5357,36 @@
         b.appendChild(k);
         b.appendChild(t);
         b.appendChild(m);
+        if (snippet) {
+          var sn = document.createElement('span');
+          sn.className = 'ah-snippet';
+          sn.textContent = String(snippet).replace(/[『』]/g, '').replace(/\s+/g, ' ').trim().slice(0, 120);
+          b.appendChild(sn);
+        }
         b.addEventListener('click', onClick);
         box.appendChild(b);
         hitActions.push(onClick);
       }
-      (hits.notes || []).slice(0, 3).forEach(function (n) {
+      var seenNoteRels = {};
+      (hits.notes || []).slice(0, isFind ? 4 : 3).forEach(function (n) {
+        var rel = String(n.rel || '').replace(/\\/g, '/');
+        if (rel) seenNoteRels[rel] = true;
         addHit('笔记', n.title || String(n.rel || '').split(/[\\/]/).pop(), n.project || '', function () {
           openHomeDoc({ projectId: n.libId || 0, rel: n.rel, projectName: n.project || '' });
-        });
+        }, isFind ? (n.snippet || '') : '');
       });
-      (hits.sessions || []).slice(0, 3).forEach(function (s) {
+      if (isFind) {
+        (hits.files || []).slice(0, 4).forEach(function (f) {
+          var rel = String(f.path || f.name || '').replace(/\\/g, '/');
+          if (!rel || seenNoteRels[rel]) return;
+          seenNoteRels[rel] = true;
+          addHit('文件', f.name || rel.split('/').pop() || '（文件）', '', function () {
+            var proj = (cachedProjects && cachedProjects[0]) || {};
+            openHomeDoc({ projectId: proj.id || 0, rel: rel, projectName: proj.name || '' });
+          }, f.text || '');
+        });
+      }
+      (hits.sessions || []).slice(0, isFind ? 3 : 3).forEach(function (s) {
         addHit('会话', s.title || '（无标题会话）', s.tool || '', function () {
           openRadarSession(s.tool, s.sessionId, s.title, 'home');
         });
@@ -4899,6 +5396,13 @@
           openRadarSession(rd.tool, rd.sessionId, rd.title, 'home');
         });
       });
+      if (isFind) {
+        (hits.tickets || []).slice(0, 3).forEach(function (tk) {
+          addHit('工单', tk.title || '（无标题）', [tk.type, tk.status].filter(Boolean).join(' · '), function () {
+            openTicketDetail(tk.id, 'home');
+          });
+        });
+      }
       if (hitActions.length) {
         var hitsTitle = document.createElement('div');
         hitsTitle.className = 'ask-refs-label';
@@ -4909,7 +5413,9 @@
       } else if (!todayAsk.loading && !todayAsk.answer && !todayAsk.error) {
         var empty = document.createElement('div');
         empty.className = 'ask-thinking';
-        empty.textContent = '本地没有直接匹配，已尝试 AI 汇总；也可以点「完整速查」换个范围。';
+        empty.textContent = isFind
+          ? '本地没有找到相关笔记文件、资料、会话或工单。换个关键词试试，或点「用 AI 速查」。'
+          : '本地没有直接匹配，已尝试 AI 汇总；也可以点「完整速查」换个范围。';
         askResultEl.appendChild(empty);
       }
     } else if (hits && hits.ok === false && hits.error && !todayAsk.loading) {
@@ -4920,174 +5426,29 @@
     }
   }
 
-  // ---------- 今天重点 ----------
-  function renderTodayFocus(data) {
-    var items = [];
-    var approvals = data.approvals || [];
-    var apprCount = Number(data.approvalsPending) || approvals.length || 0;
-    var devs = data.devSessions || [];
-    var liveDevs = devs.filter(function (d) {
-      return d && (d.running || d.status === 'running' || d.status === 'waiting_approval' || d.status === 'waiting_answer');
-    }).slice(0, 2);
-    var tickets = (data.tickets || []).filter(function (t) { return t && !t.closed; });
-    var reminders = data.reminders || [];
-    var counts = data.todoCounts || {};
-    var localCount = Number(counts.local);
-    if (!isFinite(localCount)) localCount = (data.todos || []).length;
-    var digestCount = Number(counts.digest);
-    if (!isFinite(digestCount)) digestCount = (data.digestTodos || []).length;
-    var totalTodos = Number(counts.total);
-    if (!isFinite(totalTodos)) totalTodos = localCount + digestCount;
-
-    if (apprCount > 0) {
-      var first = approvals[0] || {};
-      var agentName = first.agent === 'claude' ? 'Claude Code' : (first.agent === 'dsh' ? 'DSH' : (first.agent || '智能体'));
-      items.push({
-        key: 'approvals', level: 'danger', icon: 'alert',
-        title: apprCount + ' 个操作等你审批',
-        sub: [agentName, first.tool, first.inputSummary].filter(Boolean).join(' · ') || '智能体请求了权限确认',
-        actionLabel: '去审批',
-        onRun: openApprovalsTab
-      });
-    }
-    liveDevs.forEach(function (d) {
-      var waiting = d.status === 'waiting_approval';
-      var waitingAns = d.status === 'waiting_answer';
-      items.push({
-        key: 'run:' + d.id, level: (waiting || waitingAns) ? 'warn' : 'run', icon: 'cpu',
-        title: (waiting ? '等待审批：' : waitingAns ? '等待回答：' : '运行中：') + (d.title || '开发任务'),
-        sub: [d.projectName || dirName(d.cwd), d.permissionMode].filter(Boolean).join(' · '),
-        actionLabel: '查看过程',
-        onRun: (function (dd) { return function () { openDevDetail(dd.id, 'home'); }; })(d)
-      });
-    });
-    var urgentTickets = tickets.filter(function (t) {
-      var p = fmtPromiseLabel(t.promiseTime);
-      return p && p.urgent;
-    }).slice(0, 2);
-    var urgentIds = {};
-    urgentTickets.forEach(function (t) {
-      urgentIds[t.id] = true;
-      var pinfo = fmtPromiseLabel(t.promiseTime);
-      items.push({
-        key: 'ticket:' + t.id, level: 'danger', icon: 'ticket',
-        title: '工单临期：' + (t.title || '(无标题)'),
-        sub: [t.type, t.status, pinfo ? pinfo.label : '', t.owner].filter(Boolean).join(' · '),
-        actionLabel: '去处理',
-        onRun: (function (tt) { return function () { openTicketDetail(tt.id, 'home'); }; })(t)
-      });
-    });
-    tickets.filter(function (t) { return !urgentIds[t.id]; }).slice(0, 4).forEach(function (t) {
-      var pinfo = fmtPromiseLabel(t.promiseTime);
-      items.push({
-        key: 'ticket:' + t.id, level: 'normal', icon: 'ticket',
-        title: '工单：' + (t.title || '(无标题)'),
-        sub: [t.type, t.status, pinfo ? pinfo.label : '', t.owner].filter(Boolean).join(' · '),
-        actionLabel: '去处理',
-        onRun: (function (tt) { return function () { openTicketDetail(tt.id, 'home'); }; })(t)
-      });
-    });
-    var now0 = new Date();
-    reminders.filter(function (r) {
-      if (!r || !r.nextAt) return false;
-      return new Date(Number(r.nextAt)).toDateString() === now0.toDateString();
-    }).slice(0, 1).forEach(function (r) {
-      items.push({
-        key: 'reminder:' + r.id, level: 'warn', icon: 'bell',
-        title: '今天提醒：' + (r.name || '提醒'),
-        sub: r.when || '',
-        actionLabel: '查看事务',
-        onRun: function () { enterItems('reminders'); }
-      });
-    });
-    items.push({
-      key: 'todos', level: 'normal', icon: 'list',
-      title: totalTodos > 0 ? '还有 ' + totalTodos + ' 项待办待勾选' : '待办清单',
-      sub: '本地 ' + localCount + ' 项 · 笔记 ' + digestCount + ' 项',
-      actionLabel: '打开待办',
-      onRun: function () { openTodos('home'); }
-    });
-    items = items.slice(0, 8);
-
-    focusList.innerHTML = '';
-    focusCount.textContent = String(items.length);
-    focusCount.classList.toggle('hidden', !items.length);
-    if (!items.length) {
-      var emp = document.createElement('div');
-      emp.className = 'fc-empty';
-      emp.innerHTML = iconHtml('check') + '<span>今天没有紧要事项，可以从下面回顾昨天，或开一个新对话。</span>';
-      focusList.appendChild(emp);
-    } else {
-      items.forEach(function (f) {
-        var row = document.createElement('button');
-        row.type = 'button';
-        row.className = 'fc-item lv-' + f.level;
-        row.title = f.actionLabel || '';
-        row.setAttribute('aria-label', (f.title || '') + ' · ' + (f.actionLabel || ''));
-        var ic = document.createElement('span');
-        ic.className = 'fc-ic';
-        ic.innerHTML = iconHtml(f.icon);
-        var main = document.createElement('div');
-        main.className = 'fc-main';
-        var b = document.createElement('b');
-        b.textContent = f.title;
-        var small = document.createElement('small');
-        small.textContent = f.sub || '';
-        main.appendChild(b);
-        main.appendChild(small);
-        var go = document.createElement('span');
-        go.className = 'fc-arrow';
-        go.innerHTML = iconHtml('arrow');
-        row.appendChild(ic);
-        row.appendChild(main);
-        row.appendChild(go);
-        row.addEventListener('click', f.onRun);
-        focusList.appendChild(row);
-      });
-    }
-
-    // 页头概况
-    var parts = [];
-    if (apprCount) parts.push(apprCount + ' 个审批待处理');
-    var activeDevCount = devs.filter(function (d) { return d && (d.running || d.status === 'running' || d.status === 'waiting_approval' || d.status === 'waiting_answer'); }).length;
-    if (activeDevCount) parts.push(activeDevCount + ' 个智能体在跑');
-    var urgentCount = tickets.filter(function (t) { var p = fmtPromiseLabel(t.promiseTime); return p && p.urgent; }).length;
-    if (urgentCount) parts.push(urgentCount + ' 个工单临期');
-    if (totalTodos) parts.push(totalTodos + ' 项待办');
-    todaySummaryEl.textContent = parts.length ? parts.join(' · ') : '今天暂时没有紧要事项';
-
-    // 提醒角标
+  // ---------- 首页（统一输入 / 速查）：手机端只同步提醒角标与审批数，不再展示今天重点 / 昨日简报 ----------
+  function renderToday(data) {
+    todayData = data || {};
+    renderTodayClock();
+    var reminders = todayData.reminders || [];
     if (reminders.length) {
       todayRemindBadge.textContent = reminders.length > 99 ? '99+' : String(reminders.length);
       todayRemindBadge.classList.remove('hidden');
     } else {
       todayRemindBadge.classList.add('hidden');
     }
-    state.approvalsPendingCount = apprCount;
+    var approvals = todayData.approvals || [];
+    state.approvalsPendingCount = Number(todayData.approvalsPending) || approvals.length || 0;
     renderApprovalBadges();
-    setQuickBadge(tabProjectsBadge, activeDevCount);
-  }
-  function renderToday(data) {
-    todayData = data || {};
-    renderTodayClock();
-    renderTodayFocus(todayData);
   }
   function loadToday() {
     if (todayLoading) return;
     todayLoading = true;
-    if (!todayData) {
-      focusList.innerHTML = '';
-      focusList.appendChild(emptyNode('加载中…'));
-    }
     request('/api/today').then(function (data) {
       todayLoading = false;
       renderToday(data || {});
-    }).catch(function (e) {
+    }).catch(function () {
       todayLoading = false;
-      if (!todayData) {
-        focusList.innerHTML = '';
-        focusList.appendChild(emptyNode(e.message || '加载失败，点刷新重试'));
-      }
     });
   }
   function enterHome() {
@@ -5096,107 +5457,10 @@
     updateTodayModelChip();
     updateTodayDevUi();
     loadToday();
-    loadTodayBrief(false);
   }
   function refreshToday() {
     todayData = null;
     loadToday();
-    loadTodayBrief(false);
-  }
-
-  // ---------- 昨日简报（异步生成 + SSE 推送 + 轮询兜底，与桌面同链路） ----------
-  function setBriefSpinning(on) {
-    var svg = homeBriefRefresh && homeBriefRefresh.querySelector('svg');
-    if (svg) svg.classList.toggle('spin', !!on);
-  }
-  function renderTodayBrief() {
-    homeBrief.innerHTML = '';
-    if (todayBrief.loading && !todayBrief.md) {
-      homeBriefMeta.textContent = '生成中…';
-      homeBrief.appendChild(emptyNode('正在后台汇总昨日 AI 工具动态、笔记库与工单，生成昨日简报…（首次约十几秒，不阻塞页面，可先做别的事）'));
-      return;
-    }
-    if (todayBrief.md) {
-      var src = String(todayBrief.md).replace(/^\s*#{1,3}\s*(?:昨天|昨日)[^\n]*\n+/, '');
-      var body = document.createElement('div');
-      body.className = 'brief-md';
-      body.innerHTML = mdRender(src);
-      decorateCode(body);
-      homeBrief.appendChild(body);
-      homeBriefMeta.textContent = 'AI 生成的昨日回顾' + (todayBrief.generatedAt ? ' · ' + todayBrief.generatedAt : '');
-      return;
-    }
-    if (todayBrief.empty) {
-      homeBriefMeta.textContent = '';
-      homeBrief.appendChild(emptyNode('昨天没有 AI 会话、笔记更新、工单动态或外部消息。开始工作后，明天早上这里会生成昨日简报。'));
-      return;
-    }
-    if (todayBrief.error) {
-      homeBriefMeta.textContent = '生成失败';
-      homeBrief.appendChild(emptyNode('昨日简报生成失败：' + todayBrief.error));
-      return;
-    }
-    homeBrief.appendChild(emptyNode('正在准备昨日简报…'));
-  }
-  function stopBriefPoll() {
-    if (todayBrief.timer) { clearInterval(todayBrief.timer); todayBrief.timer = null; }
-  }
-  function applyBriefResult(r) {
-    if (!r) return;
-    todayBrief.loading = false;
-    stopBriefPoll();
-    setBriefSpinning(false);
-    if (r.ok && r.brief) {
-      todayBrief.md = r.brief;
-      todayBrief.generatedAt = r.generatedAt || '';
-      todayBrief.empty = false;
-      todayBrief.error = '';
-    } else if (r.ok && r.empty) {
-      todayBrief.md = '';
-      todayBrief.generatedAt = '';
-      todayBrief.empty = true;
-      todayBrief.error = '';
-    } else {
-      todayBrief.error = r.error || '未知错误';
-    }
-    renderTodayBrief();
-  }
-  function startBriefPoll() {
-    if (todayBrief.timer) return;
-    todayBrief.timer = setInterval(function () {
-      request('/api/brief/status').then(function (s) {
-        if (!s || s.pending || s.running) return;
-        if (s.idle) {
-          stopBriefPoll();
-          todayBrief.loading = false;
-          setBriefSpinning(false);
-          loadTodayBrief(false);
-          return;
-        }
-        applyBriefResult(s);
-      }).catch(function () { /* 下一轮再试 */ });
-    }, 2500);
-  }
-  function loadTodayBrief(force) {
-    if (todayBrief.loading && !force) return;
-    todayBrief.loading = true;
-    todayBrief.error = '';
-    setBriefSpinning(true);
-    if (!todayBrief.md) renderTodayBrief();
-    else homeBriefMeta.textContent = '生成中…';
-    request('/api/brief' + (force ? '?force=1' : '')).then(function (r) {
-      if (r && r.pending) { startBriefPoll(); return; }
-      applyBriefResult(r);
-    }).catch(function (e) {
-      todayBrief.loading = false;
-      todayBrief.error = e.message || '简报加载失败';
-      setBriefSpinning(false);
-      renderTodayBrief();
-    });
-  }
-  function onBriefEvent(evt) {
-    if (!evt || evt.type === 'started') return;
-    if (evt.result) applyBriefResult(evt.result);
   }
 
   // ---------- 独立待办页（对齐桌面 TodosView） ----------
@@ -5598,7 +5862,7 @@
     { key: 'projects', label: '项目', sub: '工作区 · 远程开发', icon: 'folder', run: function () { enterProjects('ws'); } },
     { key: 'dispatch', label: '派发任务', sub: '远程开发与派发记录', icon: 'rocket', run: function () { enterProjects('dev'); } },
     { key: 'search', label: '完整速查', sub: '完整检索与 AI 问答', icon: 'search', run: function () { openSearchView(''); } },
-    { key: 'today', label: '今天', sub: '昨日回顾 · 今日重点 · 统一输入', icon: 'calendar', run: function () { enterHome(); } },
+    { key: 'today', label: '首页', sub: '统一输入 · 速查 / 新对话 / 记待办 / 新建提醒 / 建工单 / coding / 找资料', icon: 'home', run: function () { enterHome(); } },
     { key: 'new', label: '新建对话', sub: '开一个新会话', icon: 'plus', run: function () { enterCompose(); } },
     { key: 'theme', label: '切换浅色 / 暗色主题', sub: '外观设置', icon: 'moon', run: function () { toggleTheme(); } },
     { key: 'logout', label: '退出配对', sub: '需要重新输入配对码才能使用', icon: 'logout', run: function () {
@@ -5862,7 +6126,7 @@
   // ---------- 单主页：「更多」只保留页面级动作，所有页面入口统一走「全部入口」 ----------
   function openMobileMoreSheet() {
     openActionSheet('更多', [
-      { label: '刷新今天', onClick: refreshToday },
+      { label: '刷新', onClick: refreshToday },
       { label: currentTheme() === 'dark' ? '切换到浅色模式' : '切换到暗色模式', onClick: toggleTheme },
       { label: '退出配对', danger: true, onClick: function () {
         askConfirm('退出配对', '退出后需要重新输入桌面端配对码才能使用手机端。', '退出').then(function (ok) { if (ok) logout(); });
@@ -5888,7 +6152,6 @@
   askModelBtn.addEventListener('click', function () { openModelSheet('today'); });
   homePaletteBtn.addEventListener('click', function () { openPalette(''); });
   todayRemindBtn.addEventListener('click', function () { enterItems('reminders'); });
-  homeBriefRefresh.addEventListener('click', function () { loadTodayBrief(true); });
   todayDevProjectBtn.addEventListener('click', function () {
     ensureTodayDevWorkspaces().then(function () {
       composePickTitle.textContent = '选择项目';
@@ -5938,25 +6201,41 @@
     composePickList.appendChild(foot2);
     composePickSheet.classList.add('show');
   });
+  if (todayTicketProjectBtn) todayTicketProjectBtn.addEventListener('click', function () {
+    composePickTitle.textContent = '选择工单项目';
+    composePickList.innerHTML = '';
+    composePickList.appendChild(composePickRow({
+      icon: '—', name: '未指定', desc: '不关联项目',
+      current: !todayTicketProject,
+      onPick: function () { setTodayTicketProject(''); updateTodayDevUi(); }
+    }));
+    todayTicketProjects().forEach(function (p) {
+      composePickList.appendChild(composePickRow({
+        icon: '📁', name: p,
+        current: p === todayTicketProject,
+        onPick: function () { setTodayTicketProject(p); updateTodayDevUi(); }
+      }));
+    });
+    var pfoot = document.createElement('div');
+    pfoot.className = 'pick-foot';
+    pfoot.textContent = '项目选项在桌面端「工单设置」里维护；默认记住上次选择。';
+    composePickList.appendChild(pfoot);
+    composePickSheet.classList.add('show');
+  });
+  if (todayChatProjectBtn) todayChatProjectBtn.addEventListener('click', openTodayChatProjectSheet);
+  if (todayChatModelBtn) todayChatModelBtn.addEventListener('click', openTodayChatModelSheet);
+  if (todayTicketFullBtn) todayTicketFullBtn.addEventListener('click', function () {
+    ensureTodayTicketMeta().then(function () { openTicketForm(null); });
+  });
   [].slice.call(document.querySelectorAll('[data-quick]')).forEach(function (btn) {
     btn.addEventListener('click', function () {
       var q = btn.getAttribute('data-quick');
-      if (q === '昨天做了什么') { switchAskMode('ask'); askInput.value = '昨天做了什么'; updateTodayAskUi(); submitTodayAsk(); return; }
-      if (q === 'focus') { focusSection.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
       if (q === 'todo') { startTodoCommand(); return; }
-      if (q === 'newchat') { enterCompose(); return; }
+      if (q === 'reminder') { startReminderCommand(); return; }
+      if (q === 'newchat') { startChatCommand(); return; }
       if (q === 'dev') { startDevCommand(); return; }
-      if (q === 'dispatch') { if (todayAskMode === 'dev') exitDevMode(); enterProjects('dev'); return; }
-      if (q === 'ticket') {
-        request('/api/tickets').then(function (r) {
-          if (r && r.meta) state.ticketMeta = r.meta;
-          openTicketForm(null);
-        }).catch(function () { openTicketForm(null); });
-        return;
-      }
-      if (q === 'reminder') { openReminderForm(null); return; }
-      if (q === 'todos') { openTodos('home'); return; }
-      if (q === 'palette') { openPalette(''); return; }
+      if (q === 'ticket') { startTicketCommand(); return; }
+      if (q === 'find') { startFindCommand(); return; }
     });
   });
   [].slice.call(document.querySelectorAll('[data-open-palette]')).forEach(function (btn) {
@@ -8113,9 +8392,9 @@
       }).catch(function (e) { toast(e.message || '删除失败'); });
     });
   }
-  function openReminderForm(r) {
+  function openReminderForm(r, presetName) {
     var isEdit = !!r;
-    var cur = r || { name: '', message: '', type: 'daily', time: '09:00', date: '', day_of_week: 1, day_of_month: 1, month_day: '1-1', notify_feishu: false, enabled: true };
+    var cur = r || { name: presetName || '', message: '', type: 'daily', time: '09:00', date: '', day_of_week: 1, day_of_month: 1, month_day: '1-1', notify_feishu: false, enabled: true };
     var typeOpts = [['once', '仅一次'], ['daily', '每天'], ['weekly', '每周'], ['monthly', '每月'], ['quarterly', '每季度'], ['yearly', '每年']];
     var html = ''
       + '<div class="form-field"><label>名称</label><input data-field="name" type="text" maxlength="100" value="' + escAttr(cur.name) + '"></div>'

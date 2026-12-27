@@ -14,7 +14,7 @@
         </button>
         <button class="btn btn-sm btn-secondary" title="工单设置（类型/来源/状态枚举与自定义字段）" @click="showTicketSettings = true"><AppIcon name="settings" :size="13" />工单设置</button>
         <button class="btn btn-sm btn-secondary" title="新建工单；类型选「需求」即为原始需求（可在工单里 AI 整理并拆成工单）" @click="openTicketCreate"><AppIcon name="clipboard-list" :size="13" />新建工单</button>
-        <button class="btn btn-primary btn-sm" @click="createReminder"><AppIcon name="bell" :size="13" />新建提醒</button>
+        <button class="btn btn-primary btn-sm" @click="createReminder()"><AppIcon name="bell" :size="13" />新建提醒</button>
       </div>
     </header>
 
@@ -770,10 +770,10 @@ async function loadFeishuReady() {
   try { const cfg = await API.config.get(); feishuReady.value = !!cfg.feishuWebhookUrl; } catch { feishuReady.value = false; }
 }
 
-function createReminder() {
+function createReminder(presetName = '') {
   isEditingReminder.value = false;
   editingReminder.value = {
-    id: '', name: '', message: '', type: 'daily', time: '09:00',
+    id: '', name: String(presetName || ''), message: '', type: 'daily', time: '09:00',
     date: '', day_of_week: 1, day_of_month: 1,
     month_day: '', enabled: true, created_at: '', notify_feishu: true
   };
@@ -908,7 +908,8 @@ onMounted(() => {
   if (route.query.action === 'new-ticket') {
     window.setTimeout(() => openTicketCreate(), 120);
   } else if (route.query.action === 'new-reminder') {
-    window.setTimeout(() => createReminder(), 120);
+    const presetName = Array.isArray(route.query.name) ? String(route.query.name[0] || '') : String(route.query.name || '');
+    window.setTimeout(() => createReminder(presetName), 120);
   }
 });
 // 工单表一变（含外部写入：AI/飞书/移动端）→ 待办映射跟着重建

@@ -15,8 +15,8 @@
         </p>
       </div>
       <div class="page-actions">
-        <button class="btn btn-sm btn-secondary" type="button" title="返回今天页" @click="router.push('/overview')">
-          <AppIcon name="calendar" :size="13" />回今天
+        <button class="btn btn-sm btn-secondary" type="button" title="返回首页" @click="router.push('/overview')">
+          <AppIcon name="home" :size="13" />首页
         </button>
         <button class="btn btn-sm btn-secondary" type="button" :disabled="refreshing" @click="refreshAll">
           <AppIcon name="refresh-cw" :size="13" :class="{ spin: refreshing }" />{{ refreshing ? '刷新中…' : '刷新' }}
