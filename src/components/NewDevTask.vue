@@ -65,14 +65,14 @@
           <span class="nd-modes-label">权限模式</span>
           <div class="nd-mode-list">
             <button
-              v-for="m in MODES"
+              v-for="m in CLAUDE_PERMISSION_MODES"
               :key="m.value"
               type="button"
               class="nd-mode"
-              :class="{ on: mode === m.value }"
+              :class="{ on: mode === m.value, danger: m.danger }"
               :disabled="sending"
               :title="m.desc"
-              @click="mode = m.value as any"
+              @click="pickMode(m.value)"
             >
               <b>{{ m.label }}</b>
               <span>{{ m.short }}</span>
@@ -91,6 +91,8 @@
 import { nextTick, onMounted, ref } from 'vue';
 import AppIcon from '@/components/AppIcon.vue';
 import type { AgentRunImage } from '@/stores/agent-runs';
+import { CLAUDE_PERMISSION_MODES, loadDevPermissionMode, saveDevPermissionMode } from '@/composables/dev-permission';
+import type { ClaudePermissionMode } from '@/composables/dev-permission';
 
 const API: any = (window as any).electronAPI;
 const props = defineProps<{
@@ -105,14 +107,13 @@ const emit = defineEmits<{
 }>();
 
 const MAX_IMAGES = 8;
-const MODES = [
-  { value: 'acceptEdits', label: '自动接受编辑', short: '编辑自动通过，其它走审批（推荐）', desc: 'acceptEdits：文件编辑自动接受，其它敏感操作走审批' },
-  { value: 'default', label: '全部审批', short: '每个敏感操作都先问一下', desc: 'default：所有需要权限的操作都走审批' },
-  { value: 'plan', label: '只出计划', short: '只分析并给方案，不改文件', desc: 'plan：只输出执行计划，不修改代码' },
-];
 
 const text = ref('');
-const mode = ref<'acceptEdits' | 'default' | 'plan'>('acceptEdits');
+const mode = ref<ClaudePermissionMode>(loadDevPermissionMode());
+function pickMode(m: ClaudePermissionMode) {
+  mode.value = m;
+  saveDevPermissionMode(m);
+}
 const focused = ref(false);
 const sending = ref(false);
 const error = ref('');
@@ -306,6 +307,9 @@ onMounted(() => {
 .nd-mode:hover:not(:disabled) { border-color: var(--primary); }
 .nd-mode.on { border-color: var(--primary); background: var(--primary-soft); }
 .nd-mode.on b { color: var(--primary); }
+.nd-mode.danger b { color: #d97706; }
+.nd-mode.danger.on { border-color: #d97706; background: rgba(217, 119, 6, 0.08); }
+.nd-mode.danger.on b { color: #b45309; }
 .nd-mode:disabled { opacity: 0.6; cursor: default; }
 
 .nd-error { font-size: 12px; color: #dc2626; line-height: 1.5; }

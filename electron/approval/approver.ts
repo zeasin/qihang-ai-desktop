@@ -251,8 +251,8 @@ class ApproverService {
       await this.ensureStarted();
       if (!this.manager) return { ok: false, error: '智能体会话运行时未就绪' };
       const permRaw = String(input?.permissionMode || '').trim();
-      // 与手机端「远程开发」一致的三种 Claude Code 权限模式；其它值不传，由适配器按默认处理
-      const permissionMode = agent === 'claude' && ['acceptEdits', 'default', 'plan'].includes(permRaw) ? permRaw : undefined;
+      // 与手机端「远程开发」一致的 Claude Code 权限模式；bypassPermissions 跳过全部权限检查（免审批，高风险）
+      const permissionMode = agent === 'claude' && ['acceptEdits', 'default', 'plan', 'bypassPermissions'].includes(permRaw) ? permRaw : undefined;
       const session = await this.manager.createSession(
         agent,
         cwd,
@@ -1274,7 +1274,8 @@ class ApproverService {
       if (!prompt) return { ok: false, error: '任务内容为空' };
       await this.ensureStarted();
       if (!this.manager) return { ok: false, error: '智能体会话运行时未就绪' };
-      const permissionMode = String(opts.permissionMode || appConfig.getConfig('claudeDevPermissionMode') || '').trim() || 'acceptEdits';
+      const permRaw = String(opts.permissionMode || appConfig.getConfig('claudeDevPermissionMode') || '').trim();
+      const permissionMode = ['acceptEdits', 'default', 'plan', 'bypassPermissions'].includes(permRaw) ? permRaw : 'acceptEdits';
       const model = String(opts.model || appConfig.getConfig('claudeDevModel') || '').trim() || undefined;
       const title = String(opts.title || prompt.replace(/\s+/g, ' ').slice(0, 40) || '远程开发任务').slice(0, 80);
       const checkpoint = createCheckpoint(cwd);

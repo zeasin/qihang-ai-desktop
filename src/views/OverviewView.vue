@@ -106,6 +106,16 @@
                 </button>
               </div>
             </div>
+            <select
+              v-model="devPermMode"
+              class="dev-perm-sel"
+              :class="{ danger: devPermInfo?.danger }"
+              :disabled="devStarting"
+              :title="devPermInfo?.desc || 'Claude Code 权限模式'"
+              @change="saveDevPermissionMode(devPermMode)"
+            >
+              <option v-for="m in CLAUDE_PERMISSION_MODES" :key="m.value" :value="m.value">{{ m.danger ? '免审批（高风险）' : m.label }}</option>
+            </select>
           </template>
           <input
             ref="askInput"
@@ -154,7 +164,7 @@
           </template>
           <template v-else-if="devSelected">
             <AppIcon name="info" :size="12" />
-            <span>将在 <code>{{ localDirOf(devSelected) }}</code> 用 Claude Code 执行，默认 acceptEdits（自动接受编辑，其它操作走审批）；启动后进入项目页右侧的开发对话。</span>
+            <span>将在 <code>{{ localDirOf(devSelected) }}</code> 用 Claude Code 执行，权限模式：<b :class="{ 'dev-hint-danger': devPermInfo?.danger }">{{ devPermInfo?.label }}</b>（{{ devPermInfo?.short }}）；启动后进入项目页右侧的开发对话。</span>
           </template>
           <template v-else-if="!devWorkspacesLoading">
             <span class="dev-hint-err"><AppIcon name="alert-triangle" :size="12" />还没有本机可用的代码项目，请先到项目页登记工作区</span>
@@ -330,6 +340,8 @@ import AppIcon from '@/components/AppIcon.vue';
 import ModelPicker from '@/components/ModelPicker.vue';
 import { renderMarkdown } from '@/utils/md-render';
 import { openCommandPalette } from '@/composables/command-palette';
+import { CLAUDE_PERMISSION_MODES, loadDevPermissionMode, saveDevPermissionMode } from '@/composables/dev-permission';
+import type { ClaudePermissionMode } from '@/composables/dev-permission';
 import { toggleTheme, useTheme } from '@/composables/theme';
 import { isLiveAgentStatus, useAgentRunsStore } from '@/stores/agent-runs';
 
@@ -868,6 +880,8 @@ const devProjOpen = ref(false);
 const devProjWrap = ref<HTMLElement | null>(null);
 const devStarting = ref(false);
 const devError = ref('');
+const devPermMode = ref<ClaudePermissionMode>(loadDevPermissionMode());
+const devPermInfo = computed(() => CLAUDE_PERMISSION_MODES.find((m) => m.value === devPermMode.value));
 const devLocalWorkspaces = computed(() => devWorkspaces.value.filter((w: any) => !!localDirOf(w)));
 const devSelected = computed(() => devLocalWorkspaces.value.find((w: any) => Number(w.id) === devWorkspaceId.value) || null);
 
@@ -947,7 +961,7 @@ function startDevCommand() {
   enterDevMode();
 }
 
-/** 启动开发：固定 Claude Code + acceptEdits 托管执行，启动后进入项目页右侧的开发对话（/project?run=<会话 id>） */
+/** 启动开发：固定 Claude Code + 所选权限模式托管执行，启动后进入项目页右侧的开发对话（/project?run=<会话 id>） */
 async function startDevInline() {
   const prompt = askText.value.trim();
   if (devStarting.value) return;
@@ -967,7 +981,7 @@ async function startDevInline() {
       workspaceId: devWorkspaceId.value,
       agent: 'claude',
       mode: 'managed',
-      permissionMode: 'acceptEdits',
+      permissionMode: devPermMode.value,
       title: prompt.replace(/\s+/g, ' ').slice(0, 40),
       summary: prompt,
     });
@@ -1786,6 +1800,15 @@ onUnmounted(() => {
 .dev-proj-btn b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .dev-proj-btn :deep(svg) { color: var(--primary); flex-shrink: 0; }
 .dev-proj-btn .dev-proj-caret { color: var(--text-muted); }
+.dev-perm-sel {
+  flex-shrink: 0; height: 32px; padding: 0 8px; max-width: 150px;
+  border: 1px solid var(--border); border-radius: 9px;
+  background: var(--bg-main); color: var(--text-primary);
+  font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; transition: all 0.15s;
+}
+.dev-perm-sel:hover:not(:disabled) { border-color: var(--primary); }
+.dev-perm-sel:disabled { opacity: 0.6; cursor: default; }
+.dev-perm-sel.danger { border-color: #d97706; color: #b45309; background: rgba(217, 119, 6, 0.08); }
 .dev-proj-menu {
   position: absolute; top: calc(100% + 6px); left: 0; z-index: 40;
   min-width: 300px; max-width: 440px; max-height: 300px; overflow-y: auto;
@@ -1822,6 +1845,7 @@ onUnmounted(() => {
 }
 .dev-mode-hint code { font-family: var(--font-mono); font-size: 11px; background: var(--hover); color: var(--text-secondary); padding: 1px 5px; border-radius: 4px; }
 .dev-hint-err { display: inline-flex; align-items: center; gap: 5px; color: var(--danger); }
+.dev-hint-danger { color: #b45309; }
 
 /* ========== 响应式 ========== */
 @media (max-width: 1080px) {

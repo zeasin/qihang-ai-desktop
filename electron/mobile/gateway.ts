@@ -1113,7 +1113,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
         return sendJson(res, 200, { ok: false, error: (target && target.error) || '该项目没有本机可用的代码目录' });
       }
       const permRaw = String(body?.permissionMode || '').trim();
-      const permissionMode = ['acceptEdits', 'default', 'plan'].includes(permRaw) ? permRaw : undefined;
+      const permissionMode = ['acceptEdits', 'default', 'plan', 'bypassPermissions'].includes(permRaw) ? permRaw : undefined;
       const model = String(body?.model || '').trim() || undefined;
       const title = String(body?.title || '').trim().slice(0, 80) || prompt.replace(/\s+/g, ' ').slice(0, 40);
       const r = await approver.startDevSession({

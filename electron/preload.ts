@@ -200,7 +200,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('project:memory:save', payload),
     dispatchPrepare: (payload: { workspaceId: number; sessionId: string; messageId?: number }) =>
       ipcRenderer.invoke('project:dispatch:prepare', payload),
-    dispatchStart: (payload: { workspaceId: number; agent: 'claude' | 'dsh'; title?: string; summary: string; mode?: 'managed' | 'terminal'; permissionMode?: 'acceptEdits' | 'default' | 'plan'; images?: Array<{ mimeType: string; data: string }> }) =>
+    dispatchStart: (payload: { workspaceId: number; agent: 'claude' | 'dsh'; title?: string; summary: string; mode?: 'managed' | 'terminal'; permissionMode?: 'acceptEdits' | 'default' | 'plan' | 'bypassPermissions'; images?: Array<{ mimeType: string; data: string }> }) =>
       ipcRenderer.invoke('project:dispatch:start', {
         ...payload,
         images: Array.isArray(payload?.images)

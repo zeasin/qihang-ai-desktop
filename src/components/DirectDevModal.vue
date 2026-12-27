@@ -54,25 +54,17 @@
 
       <label class="dd-label">权限模式 <span class="dd-hint">与手机端「远程开发」一致：{{ agent === 'claude' ? '决定 Claude Code 哪些操作需要审批' : '仅对 Claude Code 生效，DSH 走自身 ACP 审批' }}</span></label>
       <div class="dd-perms" :class="{ off: agent !== 'claude' }">
-        <label class="dd-perm" :class="{ on: permissionMode === 'acceptEdits' }" title="acceptEdits：自动接受文件编辑，其它工具走审批">
-          <input v-model="permissionMode" type="radio" value="acceptEdits" :disabled="starting || agent !== 'claude'" />
+        <label
+          v-for="m in CLAUDE_PERMISSION_MODES"
+          :key="m.value"
+          class="dd-perm"
+          :class="{ on: permissionMode === m.value, danger: m.danger }"
+          :title="m.desc"
+        >
+          <input v-model="permissionMode" type="radio" :value="m.value" :disabled="starting || agent !== 'claude'" @change="saveDevPermissionMode(permissionMode)" />
           <div>
-            <b>acceptEdits <i>推荐</i></b>
-            <span>自动接受编辑，其它走审批</span>
-          </div>
-        </label>
-        <label class="dd-perm" :class="{ on: permissionMode === 'default' }">
-          <input v-model="permissionMode" type="radio" value="default" :disabled="starting || agent !== 'claude'" />
-          <div>
-            <b>default</b>
-            <span>所有敏感操作都审批</span>
-          </div>
-        </label>
-        <label class="dd-perm" :class="{ on: permissionMode === 'plan' }">
-          <input v-model="permissionMode" type="radio" value="plan" :disabled="starting || agent !== 'claude'" />
-          <div>
-            <b>plan</b>
-            <span>只出计划，不直接改文件</span>
+            <b>{{ m.label }} <i>{{ m.value }}</i><em v-if="m.danger" class="dd-danger">高风险</em></b>
+            <span>{{ m.short }}</span>
           </div>
         </label>
       </div>
@@ -98,6 +90,8 @@
 import { ref } from 'vue';
 import AppIcon from '@/components/AppIcon.vue';
 import { useAgentRunsStore } from '@/stores/agent-runs';
+import { CLAUDE_PERMISSION_MODES, loadDevPermissionMode, saveDevPermissionMode } from '@/composables/dev-permission';
+import type { ClaudePermissionMode } from '@/composables/dev-permission';
 
 const API: any = window.electronAPI;
 const runs = useAgentRunsStore();
@@ -111,7 +105,7 @@ const emit = defineEmits<{ (e: 'close'): void }>();
 const title = ref('');
 const prompt = ref('');
 const agent = ref<'claude' | 'dsh'>('claude');
-const permissionMode = ref<'acceptEdits' | 'default' | 'plan'>('acceptEdits');
+const permissionMode = ref<ClaudePermissionMode>(loadDevPermissionMode());
 const starting = ref(false);
 const error = ref('');
 
@@ -214,7 +208,7 @@ function close() {
 .dd-textarea { line-height: 1.65; font-family: var(--font-mono); font-size: 12px; }
 .dd-input:focus, .dd-textarea:focus { border-color: var(--primary); }
 .dd-agents { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.dd-perms { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.dd-perms { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; }
 .dd-perms.off { opacity: 0.55; }
 .dd-perm {
   display: flex;
@@ -233,6 +227,9 @@ function close() {
 .dd-perm b { font-size: 12px; color: var(--text-primary); font-family: var(--font-mono); }
 .dd-perm b i { font-style: normal; font-family: inherit; font-size: 10px; color: var(--primary); margin-left: 3px; }
 .dd-perm span { font-size: 11px; color: var(--text-muted); line-height: 1.5; }
+.dd-perm.danger b { color: #b45309; }
+.dd-perm.danger.on { border-color: #d97706; background: rgba(217, 119, 6, 0.08); }
+.dd-danger { font-style: normal; font-family: inherit; font-size: 10px; color: #b45309; background: rgba(217, 119, 6, 0.12); padding: 1px 4px; border-radius: 4px; margin-left: 4px; }
 .dd-agent {
   display: flex;
   align-items: flex-start;
