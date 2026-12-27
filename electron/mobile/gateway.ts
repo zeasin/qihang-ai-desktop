@@ -15,9 +15,11 @@ import * as db from '../services/database';
 import * as ticketStore from '../services/tickets';
 import { listPiModels } from '../services/pi-agent';
 import { askRadar } from '../radar/radar-ask';
-import { getBrief } from '../radar/radar-brief';
+import { requestBrief, getBriefStatus } from '../radar/radar-brief';
 import { agentRadar } from '../services/agent-radar';
-import { checkDigestTodo } from '../services/note-digest';
+import { checkDigestTodo, syncCheckedDone } from '../services/note-digest';
+import * as noteTodo from '../services/note-todo';
+import * as recurringTodo from '../services/recurring-todo';
 import * as pageData from '../services/page-data';
 import { getNoteLibrary } from '../radar/note-layout';
 import * as ticketTracker from '../services/ticket-tracker';
@@ -839,6 +841,50 @@ async function handleSendMessage(
   })();
 }
 
+/** 本地待办（类型「待办」的未完结工单）→ 手机端统一形状 */
+function localTodoRows(): any[] {
+  try {
+    return ticketStore.list({ type: '待办' })
+      .filter((t: any) => !ticketStore.isClosed(t['状态']))
+      .map((t: any) => ({
+        id: Number(t.id),
+        title: String(t['标题'] || '(无标题)'),
+        description: String(t['内容'] || ''),
+        status: 'pending',
+        due_date: String(t['承诺时间'] || '').slice(0, 10),
+        promiseTime: String(t['承诺时间'] || ''),
+      }));
+  } catch {
+    return [];
+  }
+}
+
+/** 独立待办页聚合：本地待办 + 笔记库提炼的待办 / 循环待办（与桌面 /todos 同口径） */
+async function buildTodosPayload(force: boolean): Promise<any> {
+  const digest: any = await pageData.getDigest(force);
+  const todayTodos = Array.isArray(digest?.todayTodos)
+    ? digest.todayTodos
+    : (digest?.todos || []).filter((t: any) => !t.done);
+  const hiddenTodos = Array.isArray(digest?.hiddenTodos) ? digest.hiddenTodos : [];
+  const localTodos = localTodoRows();
+  return {
+    ok: true,
+    localTodos,
+    digest: {
+      todayTodos,
+      hiddenTodos,
+      scannedFiles: Number(digest?.scannedFiles) || 0,
+      filteredTodos: Number(digest?.filteredTodos) || 0,
+      generated_at: String(digest?.generated_at || ''),
+    },
+    counts: {
+      local: localTodos.length,
+      digest: todayTodos.length,
+      total: localTodos.length + todayTodos.length,
+    },
+  };
+}
+
 async function handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
   const url = new URL(req.url || '/', 'http://127.0.0.1');
   const pathname = url.pathname;
@@ -919,22 +965,91 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
     }
   }
 
-  // ---------- 首页（今天页聚合）：待办 + 笔记提炼 + 雷达动态 + 最近会话 + 工作日志 ----------
+  // ---------- 独立待办页（对齐桌面 /todos）：本地待办 + 笔记库提炼待办 / 循环待办 ----------
+  if (req.method === 'GET' && pathname === '/api/todos') {
+    const force = url.searchParams.get('force') === '1';
+    try {
+      return sendJson(res, 200, await buildTodosPayload(force));
+    } catch (e: any) {
+      return sendJson(res, 200, { ok: false, error: e?.message || String(e) });
+    }
+  }
+  if (req.method === 'POST' && pathname === '/api/todos/snooze') {
+    const body = await readBody(req);
+    const r = noteTodo.setTodoState('snoozed', {
+      projectId: Number(body?.projectId),
+      file: String(body?.file || ''),
+      line: Number(body?.line) || 0,
+      text: String(body?.text || ''),
+    });
+    return sendJson(res, 200, r);
+  }
+  if (req.method === 'POST' && pathname === '/api/todos/ignore') {
+    const body = await readBody(req);
+    const r = noteTodo.setTodoState('ignored', {
+      projectId: Number(body?.projectId),
+      file: String(body?.file || ''),
+      line: Number(body?.line) || 0,
+      text: String(body?.text || ''),
+    });
+    return sendJson(res, 200, r);
+  }
+  if (req.method === 'POST' && pathname === '/api/todos/restore') {
+    const body = await readBody(req);
+    const key = String(body?.key || '');
+    if (!key) return sendJson(res, 400, { ok: false, error: '缺少待办 key' });
+    const r = noteTodo.restoreTodo(key);
+    if (body?.occurrence) recurringTodo.restoreOccurrence(key, String(body.occurrence));
+    return sendJson(res, 200, r);
+  }
+  if (req.method === 'POST' && pathname === '/api/todos/recurring-done') {
+    const body = await readBody(req);
+    const r = recurringTodo.markOccurrenceDone({
+      key: String(body?.key || ''),
+      occurrence: String(body?.occurrence || ''),
+      text: String(body?.text || ''),
+    });
+    return sendJson(res, 200, r);
+  }
+  if (req.method === 'POST' && pathname === '/api/todos/sync-done') {
+    try {
+      const digest = await pageData.getDigest();
+      const touched = syncCheckedDone(digest);
+      if (touched.length) {
+        try { scheduler.reloadTasks(); } catch { /* 调度器未启动时忽略 */ }
+      }
+      return sendJson(res, 200, { ok: true, touched: touched.length });
+    } catch (e: any) {
+      return sendJson(res, 200, { ok: false, error: e?.message || String(e) });
+    }
+  }
+
+  // ---------- 首页（今天页聚合）：待办 + 笔记提炼 + 审批 / 开发 / 工单 / 提醒 ----------
   if (req.method === 'GET' && pathname === '/api/today') {
     const out: any = { ok: true };
-    // 2026-11-21 待办并入工单：今天页待办 = 类型'待办'的未完结 tickets，映射回旧形状供移动端渲染
-    try {
-      out.todos = ticketStore.list({ type: '待办' })
-        .map((t: any) => ({ id: t.id, title: t['标题'], description: t['内容'], status: ticketStore.isClosed(t['状态']) ? 'done' : 'pending', scheduled_start: t['承诺时间'] }))
-        .filter((t: any) => t.status !== 'done').slice(0, 8);
-    } catch { out.todos = []; }
+    const localTodos = localTodoRows();
+    out.todos = localTodos.slice(0, 8);
+    let digestPending: any[] = [];
     try {
       const d: any = await pageData.getDigest();
       // 与今天页同口径：过滤掉过时/已办/被忽略/稍后的条目
-      const pending = Array.isArray(d?.todayTodos) ? d.todayTodos : (d?.todos || []).filter((t: any) => !t.done);
-      // 移动端暂只展示普通笔记待办（循环待办需记录本轮完成，走桌面今天页勾选）
-      out.digestTodos = pending.filter((t: any) => !t.recurring).slice(0, 20);
-    } catch { out.digestTodos = []; }
+      digestPending = Array.isArray(d?.todayTodos) ? d.todayTodos : (d?.todos || []).filter((t: any) => !t.done);
+      // 移动端首页只列普通笔记待办（循环待办在独立待办页处理）
+      out.digestTodos = digestPending.filter((t: any) => !t.recurring).slice(0, 20);
+      out.digestMeta = {
+        scannedFiles: Number(d?.scannedFiles) || 0,
+        filteredTodos: Number(d?.filteredTodos) || 0,
+        generated_at: String(d?.generated_at || ''),
+      };
+    } catch {
+      out.digestTodos = [];
+      out.digestMeta = { scannedFiles: 0, filteredTodos: 0, generated_at: '' };
+    }
+    out.todoCounts = {
+      local: localTodos.length,
+      digest: digestPending.length,
+      total: localTodos.length + digestPending.length,
+    };
     try { out.recentFiles = await pageData.getRecentFiles(10); } catch { out.recentFiles = []; }
     try {
       const d2 = agentRadar.dashboard();
@@ -964,15 +1079,30 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
     try {
       out.devSessions = approver.listDevSessions(10).map(devSessionRow).slice(0, 5);
     } catch { out.devSessions = []; }
-    try { out.approvalsPending = approver.listPending().length; } catch { out.approvalsPending = 0; }
+    try {
+      const pending = approver.listPending();
+      out.approvalsPending = pending.length;
+      out.approvals = pending.slice(0, 3).map(approvalRow);
+    } catch {
+      out.approvalsPending = 0;
+      out.approvals = [];
+    }
     return sendJson(res, 200, out);
   }
 
-  // ---------- 昨日简报：与桌面今天页共用同一生成/缓存链路（内存 → 落盘恢复 → 生成；?force=1 重新生成） ----------
+  // ---------- 昨日简报：与桌面今天页共用同一异步生成/缓存链路（有缓存即回；无缓存后台生成后事件推送 / 轮询） ----------
   if (req.method === 'GET' && pathname === '/api/brief') {
     const force = url.searchParams.get('force') === '1';
+    const model = String(url.searchParams.get('model') || '').trim() || undefined;
     try {
-      return sendJson(res, 200, await getBrief(force));
+      return sendJson(res, 200, requestBrief(force, model));
+    } catch (e: any) {
+      return sendJson(res, 200, { ok: false, error: e?.message || String(e) });
+    }
+  }
+  if (req.method === 'GET' && pathname === '/api/brief/status') {
+    try {
+      return sendJson(res, 200, getBriefStatus());
     } catch (e: any) {
       return sendJson(res, 200, { ok: false, error: e?.message || String(e) });
     }

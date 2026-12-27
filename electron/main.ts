@@ -433,9 +433,10 @@ function sendToRenderer(channel, data) {
   }
 }
 
-// 昨日简报后台任务事件 → 渲染层（首页不再 await 生成长请求，完成即推送）
+// 昨日简报后台任务事件 → 渲染层 + 手机端（首页不再 await 生成长请求，完成即推送）
 onBriefEvent((evt) => {
   try { sendToRenderer('radar:brief:event', evt); } catch { /* 窗口未就绪 */ }
+  try { broadcastMobileEvent('brief:event', evt); } catch { /* 网关未启动 */ }
 });
 
 // ========== 飞书消息 → 项目路由 ==========
