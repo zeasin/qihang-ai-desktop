@@ -2894,7 +2894,7 @@
     devCreateReturn: 'projects',
     devCreateWsId: 0,
     wsId: 0,
-    wsTab: 'dispatch',
+    wsTab: 'chat',
     wsDetail: null,
     wsRows: [],
     wsDevSessions: [],
@@ -8106,7 +8106,7 @@
     return el;
   }
 
-  // ---------- 工作区详情（头部 + 分区时间线 + 工作区问答 + 远程开发任务） ----------
+  // ---------- 工作区详情（头部 + 工作区问答 / 其他会话 + 远程开发任务） ----------
   function leaveWsDetail() {
     show(projectsView);
     setProjectsTab(state.projectsTab);
@@ -8127,7 +8127,7 @@
       return;
     }
     state.wsId = wid;
-    state.wsTab = 'dispatch';
+    state.wsTab = 'chat';
     state.wsDetail = null;
     state.wsRows = [];
     state.wsDevSessions = [];
@@ -8163,11 +8163,11 @@
         state.wsDetail = Object.assign({}, state.wsDetail || {}, { loaded: d.loaded, sessions: d.sessions, sessionsAll: d.sessionsAll, scopes: d.scopes || (state.wsDetail && state.wsDetail.scopes) });
       }
       state.wsLoadedMore = state.wsRows.length < Number((d && d.sessions) || 0);
-      // 默认分区没内容时，自动切到有内容的分区（派发任务 → 工作区问答 → 其他会话）
+      // 默认分区没内容时，自动切到有内容的分区（工作区问答 → 其他会话）
       if (!offset && !state.wsAutoPicked && !state.wsRows.length) {
         var scopes = d.scopes || {};
         if (!Number(scopes[scope] || 0)) {
-          var alt = ['dispatch', 'chat', 'radar'].filter(function (k) { return Number(scopes[k] || 0) > 0; })[0];
+          var alt = ['chat', 'radar'].filter(function (k) { return Number(scopes[k] || 0) > 0; })[0];
           if (alt && alt !== scope) {
             state.wsAutoPicked = true;
             state.wsTab = alt;
@@ -8251,7 +8251,7 @@
     // 分区 tabs
     var tabs = document.createElement('div');
     tabs.style.cssText = 'display:flex;background:#fff;border-radius:12px;overflow:hidden;margin-bottom:10px;box-shadow:0 2px 10px rgba(15,23,42,.06);';
-    [['dispatch', '派发任务', scopes.dispatch], ['chat', '工作区问答', scopes.chat], ['radar', '其他会话', scopes.radar]].forEach(function (t) {
+    [['chat', '工作区问答', scopes.chat], ['radar', '其他会话', scopes.radar]].forEach(function (t) {
       var b = document.createElement('button');
       b.type = 'button';
       b.className = 'pane-tab' + (state.wsTab === t[0] ? ' active' : '');
@@ -8326,7 +8326,6 @@
     var rows = state.wsRows || [];
     if (!rows.length) {
       wsDetailBody.appendChild(emptyNode(state.wsTab === 'chat' ? '还没有工作区问答\n在上方输入问题，开始第一次工作区问答'
-        : state.wsTab === 'dispatch' ? '还没有派发的任务\n点「派发远程开发」让 Claude Code 在这个工作区里干活'
         : '还没有采集到该工作区的其他会话'));
     } else {
       var box = document.createElement('div');

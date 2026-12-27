@@ -76,7 +76,7 @@
     <!-- 概要条：这个项目有多少真实对话，以及知识库里已经提炼好的东西 -->
     <div class="pj-kv">
       <span>真实对话 <b>{{ w.sessionsAll }}</b></span>
-      <span v-if="w.running || dispatchLiveCount"><i class="pj-dot run"></i>进行中 <b>{{ Math.max(w.running, dispatchLiveCount) }}</b></span>
+      <span v-if="w.running"><i class="pj-dot run"></i>进行中 <b>{{ w.running }}</b></span>
       <span v-if="w.memory" class="pj-link" title="在笔记中打开" @click="openNote(w.memory.rel)">
         项目记忆 <b>{{ w.memory.entries }}</b> 条 ›
       </span>
@@ -89,14 +89,8 @@
       <span v-if="!w.memory && !w.archive && !w.tickets.length" class="pj-dim">知识库里还没有这个工作区的记忆、档案或工单</span>
     </div>
 
-    <!-- 三个分区：派发任务 / 项目对话 / 其他智能体采集 —— 各看各的，不混在一条列表里 -->
+    <!-- 两个分区：工作区问答 / 其他智能体采集 —— 各看各的，不混在一条列表里 -->
     <div class="pj-tabs" role="tablist">
-      <button class="pj-tab" :class="{ on: tab === 'dispatch' }" role="tab" @click="setTab('dispatch')">
-        <AppIcon name="rocket" :size="14" />
-        <span>派发任务</span>
-        <i>{{ dispatchCount }}</i>
-        <em v-if="dispatchLiveCount" class="pj-tab-live">{{ dispatchLiveCount }} 运行中</em>
-      </button>
       <button class="pj-tab" :class="{ on: tab === 'chat' }" role="tab" @click="setTab('chat')">
         <AppIcon name="message-square" :size="14" />
         <span>工作区问答</span>
@@ -109,48 +103,8 @@
       </button>
     </div>
 
-    <!-- 派发任务：派给 Claude Code / DSH 去干的任务（受管会话点开在项目页右侧打开开发对话，原生界面运行的点开采集记录） -->
-    <div v-if="tab === 'dispatch'" class="pj-pane">
-      <div class="pj-pane-hint">
-        从工作区问答派发给 Claude Code / DSH 的任务。受管任务点开在右侧「开发对话」看实时过程、工具调用与审批（支持粘贴截图与复制图片）；在原生界面 / 终端里运行的任务点开看采集到的记录。
-      </div>
-      <div v-if="dispatchItems.length" class="pj-tasks">
-        <template v-for="it in dispatchItems" :key="it.key">
-          <div v-if="it.run" class="pj-task managed" :class="{ live: it.live }" @click="agentRuns.openSession(it.run.id)">
-            <span class="pj-task-state" :class="runStateKey(it.run)">{{ runLabel(it.run) }}</span>
-            <span class="pj-task-agent">{{ it.run.agent === 'dsh' ? 'DSH' : 'Claude Code' }}</span>
-            <div class="pj-task-main">
-              <div class="pj-task-title" :title="it.run.title">{{ it.run.title || '工作区派发任务' }}</div>
-              <div class="pj-task-sub">
-                <span>受管会话 · {{ fmtRunTime(it.run.createdAt) }}</span>
-                <span v-if="it.run.lastError" class="pj-task-err">错误：{{ it.run.lastError }}</span>
-                <span v-else-if="it.run.resumable === false" class="pj-dim">应用重启前的历史记录，可回看</span>
-                <span v-else class="pj-dim">可打开开发对话看过程 / 审批 / 追问</span>
-              </div>
-            </div>
-            <span class="pj-task-go">打开开发对话 ›</span>
-          </div>
-          <div v-else-if="it.row" class="pj-task" :class="{ live: it.live }" @click="openSession(it.row)">
-            <span class="pj-task-state" :class="it.live ? 'run' : 'ok'">{{ it.live ? '进行中' : '已记录' }}</span>
-            <span class="pj-task-agent">{{ toolLabel(it.row.tool) }}</span>
-            <div class="pj-task-main">
-              <div class="pj-task-title" :title="it.row.title || it.row.firstUser">{{ dispatchTitle(it.row) }}</div>
-              <div class="pj-task-sub" :title="rowSub(it.row)">{{ rowSub(it.row) }}</div>
-            </div>
-            <span class="pj-task-meta">{{ fmtTime(it.row.sourceUpdatedAt) }} · {{ it.row.messageCount }} 消息</span>
-          </div>
-        </template>
-      </div>
-      <div v-else-if="!loading" class="pj-empty small">
-        <p class="pj-dim">还没有派发给智能体的任务。在「工作区问答」里得到回答后，点回答下方的「派发给其他智能体」即可派活。</p>
-      </div>
-      <button v-if="rows.length < (w.sessions || 0)" class="pj-more" :disabled="loading" @click="loadMore">
-        {{ loading ? '加载中…' : `加载更多（还有 ${w.sessions - rows.length} 个）` }}
-      </button>
-    </div>
-
     <!-- 项目对话：应用内 / 飞书的项目对话，点开可继续聊 -->
-    <div v-else-if="tab === 'chat'" class="pj-pane">
+    <div v-if="tab === 'chat'" class="pj-pane">
       <div class="pj-pane-hint">应用内 / 飞书的工作区问答（只读查历史、理线索，不改代码）。点开可继续对话；底部输入框可发起新的工作区问答。</div>
       <div v-if="rows.length" class="pj-chats">
         <div v-for="s in rows" :key="s.tool + '/' + s.sessionId" class="pj-chat-item" @click="openSession(s)">
@@ -270,8 +224,7 @@ import ProjectChatPanel from '@/components/ProjectChatPanel.vue';
 import AgentRunPanel from '@/components/AgentRunPanel.vue';
 import NewDevTask from '@/components/NewDevTask.vue';
 import { toolLabel, shortPath, fmtTime, firstLine } from '@/utils/workspace';
-import { isLiveAgentStatus, useAgentRunsStore } from '@/stores/agent-runs';
-import type { AgentRunSession } from '@/stores/agent-runs';
+import { useAgentRunsStore } from '@/stores/agent-runs';
 import '@/styles/project.css';
 
 const props = defineProps<{ workspaceId?: number; embedded?: boolean }>();
@@ -284,9 +237,9 @@ const router = useRouter();
 const PAGE = 30;
 const w = ref<WorkspaceDetail | null>(null);
 const rows = ref<WorkspaceSession[]>([]);
-type ProjectTab = 'dispatch' | 'chat' | 'radar';
-/** 当前分区：派发任务 / 工作区问答 / 其他智能体采集 */
-const tab = ref<ProjectTab>('dispatch');
+type ProjectTab = 'chat' | 'radar';
+/** 当前分区：工作区问答 / 其他智能体采集 */
+const tab = ref<ProjectTab>('chat');
 const tool = ref('');
 const loading = ref(false);
 const error = ref('');
@@ -310,7 +263,7 @@ function onDevStarted(payload: { sessionId: string; session?: any }) {
   agentRuns.openSession(payload.sessionId, payload.session, { navigate: false });
   void router.replace({ path: '/project', query: { id: String(wsId.value), run: payload.sessionId } });
 }
-/** 首次进入工作区时若「派发任务」为空，自动切到有内容的分区（每换一个工作区重置） */
+/** 首次进入工作区时若「工作区问答」为空，自动切到有内容的分区（每换一个工作区重置） */
 const autoPick = ref(true);
 
 /** 取一页对话；offset > 0 为续拉。请求期间切了工作区（wsId 变了）就丢弃这次结果 */
@@ -336,14 +289,9 @@ async function fetchPage(offset: number) {
     if (!offset && autoPick.value) {
       autoPick.value = false;
       const sc = res.detail.scopes;
-      if (tab.value === 'dispatch' && sc && sc.dispatch === 0 && projectRuns.value.length === 0) {
-        if (sc.chat > 0) {
-          tab.value = 'chat';
-          window.setTimeout(() => fetchPage(0), 0);
-        } else if (sc.radar > 0) {
-          tab.value = 'radar';
-          window.setTimeout(() => fetchPage(0), 0);
-        }
+      if (tab.value === 'chat' && sc && sc.chat === 0 && sc.radar > 0) {
+        tab.value = 'radar';
+        window.setTimeout(() => fetchPage(0), 0);
       }
     }
   } catch (e: any) {
@@ -472,83 +420,7 @@ function rowSub(s: WorkspaceSession): string {
 const offEvents: Array<() => void> = [];
 
 const agentRuns = useAgentRunsStore();
-function normPath(p: string): string {
-  return String(p || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
-}
-/** 这个工作区登记的目录（本机 + 仅档案）：派发出去的会话 cwd 落在目录内即归本工作区 */
-const projectDirs = computed(() => {
-  const wv = w.value as any;
-  const dirs = [...(wv?.localDirs || []), ...(wv?.dirs || [])];
-  return [...new Set(dirs.map(normPath).filter(Boolean))];
-});
-const projectRuns = computed(() => {
-  const dirs = projectDirs.value;
-  if (!dirs.length) return [];
-  return agentRuns.list.filter((r) => {
-    const cwd = normPath(r.cwd);
-    return !!cwd && dirs.some((d) => cwd === d || cwd.startsWith(d + '/'));
-  });
-});
-function isRunLive(r: AgentRunSession): boolean {
-  return isLiveAgentStatus(r.status) || (agentRuns.approvals[r.id]?.length || 0) > 0;
-}
-function runLabel(r: AgentRunSession): string {
-  if ((agentRuns.approvals[r.id]?.length || 0) > 0 && isLiveAgentStatus(r.status)) return '等待审批';
-  return ({ starting: '启动中', running: '执行中', idle: '已完成', failed: '失败', aborted: '已中止' } as Record<string, string>)[r.status] || r.status;
-}
 
-function runStateKey(r: AgentRunSession): string {
-  if ((agentRuns.approvals[r.id]?.length || 0) > 0 && isLiveAgentStatus(r.status)) return 'wait';
-  return ({ starting: 'run', running: 'run', idle: 'ok', failed: 'err', aborted: 'warn' } as Record<string, string>)[r.status] || 'run';
-}
-
-function fmtRunTime(iso?: string): string {
-  const ms = Date.parse(String(iso || ''));
-  return Number.isFinite(ms) ? fmtTime(ms) : '';
-}
-
-/** 派发任务的展示标题：去掉「请先完整阅读文件 …task-N.md」这类指令壳，只留可读的任务名 */
-function dispatchTitle(s: WorkspaceSession): string {
-  const raw = String(s.title || s.firstUser || '');
-  const m = raw.match(/dispatch[\\/](task-\d+)\.md/i);
-  if (m && /(?:请先完整阅读文件|完整阅读文件)/.test(raw)) return `派发任务 · ${m[1]}`;
-  const cleaned = raw.replace(/^#+\s*/, '').trim();
-  return cleaned || '派发任务';
-}
-
-interface DispatchItem {
-  key: string;
-  live: boolean;
-  time: number;
-  run?: AgentRunSession;
-  row?: WorkspaceSession;
-}
-
-/** 「派发任务」分区：本机受管会话（可开开发对话）+ 雷达采集到的派发任务（原生界面 / 终端运行） */
-const dispatchItems = computed<DispatchItem[]>(() => {
-  const items: DispatchItem[] = [];
-  for (const r of projectRuns.value) {
-    const t = Date.parse(String(r.createdAt || ''));
-    items.push({ key: 'run:' + r.id, live: isRunLive(r), time: Number.isFinite(t) ? t : 0, run: r });
-  }
-  for (const s of rows.value) {
-    if (s.tool === 'qihang') continue;
-    items.push({
-      key: 'row:' + s.tool + '/' + s.sessionId,
-      live: s.state === 'running' || !!activeSessions.value[s.sessionId],
-      time: Number(s.sourceUpdatedAt) || 0,
-      row: s,
-    });
-  }
-  return items.sort((a, b) => Number(b.live) - Number(a.live) || b.time - a.time);
-});
-
-const dispatchLiveCount = computed(() => dispatchItems.value.filter((i) => i.live).length);
-const dispatchCount = computed(() => {
-  const scoped = w.value?.scopes?.dispatch;
-  const n = scoped != null ? scoped : 0;
-  return Math.max(n, projectRuns.value.length);
-});
 const chatCount = computed(() => w.value?.scopes?.chat ?? 0);
 const radarCount = computed(() => w.value?.scopes?.radar ?? 0);
 
@@ -625,7 +497,7 @@ onUnmounted(() => {
 });
 watch(wsId, () => {
   tool.value = '';
-  tab.value = 'dispatch';
+  tab.value = 'chat';
   autoPick.value = true;
   rows.value = [];
   w.value = null;

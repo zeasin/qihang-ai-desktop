@@ -77,13 +77,12 @@ export interface WorkspaceDetail extends WorkspaceOverview {
   /** 不带工具筛选的对话总数（当前按了工具筛选时，sessions 只是该工具的数） */
   sessionsAll: number;
   tools: Array<{ tool: string; count: number }>;
-  /** 按用途分区的总数（传 scope 时返回）：派发给智能体的任务（含受管运行）/ 项目对话 / 其他智能体采集 */
+  /** 按用途分区的总数（传 scope 时返回）：工作区问答 / 其他智能体采集 */
   scopes?: WorkspaceScopes;
   tickets: WorkspaceTicket[];
 }
 
 export interface WorkspaceScopes {
-  dispatch: number;
   chat: number;
   radar: number;
 }
@@ -245,18 +244,6 @@ function conversationsOf(ws: Workspace): SessionRow[] {
   }) as any);
 }
 
-/**
- * 判断一条雷达采集的会话是不是从本应用「派发」给智能体的任务会话：
- *   - 原生界面派发（claude 终端）：首条消息是「请先完整阅读文件 …dispatch\task-N.md…」
- *   - 托管派发 / DSH 原生界面 / 早期版本：首条消息或标题以「# 任务上下文摘要 · …」/「# 项目派发：…」开头
- */
-export function isDispatchedSession(row: { title?: unknown; firstUser?: unknown }): boolean {
-  const text = `${String(row?.title || '')}\n${String(row?.firstUser || '')}`;
-  if (/(?:请先完整阅读文件|完整阅读文件)[\s\S]{0,200}dispatch[\\/]task-\d+\.md/i.test(text)) return true;
-  if (/^\s*(?:#\s*)?(?:项目派发|任务上下文摘要)\s*[·:：]/m.test(text)) return true;
-  return false;
-}
-
 /** 本机托管派发（智能体运行窗口那批）落在项目目录里的会话：用 external_id 把雷达里同一会话去重 */
 function managedRunsOf(dirs: string[]): Array<{ id: string; cwd: string; externalId: string }> {
   if (!dirs.length) return [];
@@ -272,7 +259,7 @@ function managedRunsOf(dirs: string[]): Array<{ id: string; cwd: string; externa
  * 项目对话的合并时间线：雷达采集的外部工具会话（按目录及子目录）+ 应用内项目对话（按 project_id），
  * 按最近活动时间倒序，同一分页口径返回总数 / 工具分布 / 进行中数。
  * 两个关键口径：不带工具筛选时的总数与分布用于顶部概要条；过滤只影响返回的行与本工具的总数。
- * 传 scope 时按用途分区返回（chat / dispatch / radar），并带回三个分区的总数 scopes。
+ * 传 scope 时按用途分区返回（chat / radar），并带回两个分区的总数 scopes。
  */
 function activityOf(ws: Workspace, index: ReturnType<RadarModule['agentRadar']['projectIndex']>, opts: { limit: number; offset?: number; tool?: string; scope?: string }) {
   const dirs = coveredDirs(ws, index);
@@ -284,10 +271,10 @@ function activityOf(ws: Workspace, index: ReturnType<RadarModule['agentRadar']['
   const rowTime0 = (r: any) => Number(r.sourceUpdatedAt) || 0;
   const byTime0 = (a: any, b: any) => rowTime0(b) - rowTime0(a);
 
-  // 分区视图：派发任务 / 项目对话 / 其他智能体采集
-  if (scope === 'chat' || scope === 'dispatch' || scope === 'radar') {
+  // 分区视图：工作区问答 / 其他智能体采集
+  if (scope === 'chat' || scope === 'radar') {
     const radarAll = radar().projectSessions(dirs, { limit: 1, offset: 0 });
-    // 拉全量雷达行（按 200 条分块，最多 20 块防极端情况）用来按用途归类——项目页按需分页，归类计数需要看全
+    // 拉全量雷达行（按 200 条分块，最多 20 块防极端情况）用来归类计数——工作区页按需分页，计数需要看全
     const radarRows: SessionRow[] = [];
     for (let i = 0, guard = 0; i < radarAll.totalAll && guard < 20; guard++) {
       const chunk = radar().projectSessions(dirs, { limit: 200, offset: i });
@@ -296,12 +283,10 @@ function activityOf(ws: Workspace, index: ReturnType<RadarModule['agentRadar']['
       i += chunk.rows.length;
       if (chunk.rows.length < 200) break;
     }
-    // 受管派发的会话已经在智能体运行窗口（run-store）里进了「派发任务」，雷达里的同一会话不再重复出现
+    // 受管派发的会话已经在左侧「开发对话」树里出现，雷达里的同一会话不再重复出现在其他智能体采集
     const managed = managedRunsOf(ws.dirs);
     const managedExt = new Set(managed.map(m => m.externalId).filter(Boolean));
-    const deduped = radarRows.filter(r => !managedExt.has(String(r.sessionId || '')));
-    const dispatchRows = deduped.filter(r => isDispatchedSession(r)).sort(byTime0);
-    const otherRows = deduped.filter(r => !isDispatchedSession(r)).sort(byTime0);
+    const radarSorted = radarRows.filter(r => !managedExt.has(String(r.sessionId || ''))).sort(byTime0);
     const chatSorted = appAll.slice().sort(byTime0);
     const toolCounts = (list: SessionRow[]) => {
       const m = new Map<string, number>();
@@ -309,25 +294,21 @@ function activityOf(ws: Workspace, index: ReturnType<RadarModule['agentRadar']['
       return [...m.entries()].map(([t, count]) => ({ tool: t, count })).sort((a, b) => b.count - a.count);
     };
     const scopes: WorkspaceScopes = {
-      dispatch: dispatchRows.length + managed.length,
       chat: appAll.length,
-      radar: otherRows.length,
+      radar: radarSorted.length,
     };
     let picked: SessionRow[];
     let toolsOut: Array<{ tool: string; count: number }>;
     if (scope === 'chat') {
       picked = tool && tool !== PROJECT_CHAT_TOOL ? [] : chatSorted;
       toolsOut = appAll.length ? [{ tool: PROJECT_CHAT_TOOL, count: appAll.length }] : [];
-    } else if (scope === 'dispatch') {
-      picked = tool ? dispatchRows.filter(r => r.tool === tool) : dispatchRows;
-      toolsOut = toolCounts(dispatchRows);
     } else {
-      toolsOut = toolCounts(otherRows);
-      picked = tool ? otherRows.filter(r => r.tool === tool) : otherRows;
+      toolsOut = toolCounts(radarSorted);
+      picked = tool ? radarSorted.filter(r => r.tool === tool) : radarSorted;
     }
     return {
       total: picked.length,
-      totalAll: scopes.dispatch + scopes.chat + scopes.radar,
+      totalAll: scopes.chat + scopes.radar,
       running: picked.filter(r => String(r.state || '') === 'running').length,
       lastAt: Math.max(radarAll.lastAt, chatSorted[0] ? rowTime0(chatSorted[0]) : 0),
       rows: picked.slice(offset, offset + limit),

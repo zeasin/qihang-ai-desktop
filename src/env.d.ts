@@ -203,8 +203,8 @@ interface WorkspaceDetail extends WorkspaceOverview {
   /** 不带工具筛选的对话总数（按了工具筛选时，继承来的 sessions 只是该工具的数） */
   sessionsAll: number;
   tools: Array<{ tool: string; count: number }>;
-  /** 按用途分区的总数（传 scope 时返回）：派发任务 / 项目对话 / 其他智能体采集 */
-  scopes?: { dispatch: number; chat: number; radar: number };
+  /** 按用途分区的总数（传 scope 时返回）：工作区问答 / 其他智能体采集 */
+  scopes?: { chat: number; radar: number };
   tickets: Array<{ id: number; title: string; type: string; status: string }>;
 }
 

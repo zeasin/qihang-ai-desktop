@@ -2,7 +2,7 @@
   DirectDevModal —— Coding 工作区页「直接开发」：不经过工作区问答，直接把开发任务派给 Claude Code / DSH 执行
   走现有派发管线（project.dispatchStart 托管模式）：在工作区真实代码目录里干活，
   启动后进入 Coding 工作区页右侧的「开发对话」（/project?run=<会话 id>）看实时过程 / 工具调用 / 审批 / 追问；
-  任务同时出现在该工作区的「派发任务」列表里。
+  任务同时出现在该工作区左侧的「开发对话」列表里。
 -->
 <template>
   <div class="dd-mask" @click.self="close">
@@ -21,7 +21,7 @@
         <code class="dd-cwd" :title="cwd">{{ cwd }}</code>
       </div>
 
-      <label class="dd-label">任务标题 <span class="dd-hint">选填，用于开发对话与派发任务列表</span></label>
+      <label class="dd-label">任务标题 <span class="dd-hint">选填，用于左侧开发对话列表</span></label>
       <input v-model="title" class="dd-input" type="text" maxlength="80" placeholder="如：修复供应商列表分页边界问题" :disabled="starting" />
 
       <label class="dd-label">要做什么 <span class="dd-hint">写清目标、范围与验收标准；智能体会先读工作区代码与仓库约定</span></label>
@@ -76,7 +76,7 @@
       <div v-if="error" class="dd-error">❌ {{ error }}</div>
 
       <div class="dd-foot">
-        <span class="dd-tip">任务会同时出现在本工作区的「派发任务」列表</span>
+        <span class="dd-tip">任务会同时出现在本工作区左侧「开发对话」列表</span>
         <button class="btn btn-secondary btn-sm" type="button" :disabled="starting" @click="close">取消</button>
         <button class="btn btn-primary btn-sm" type="button" :disabled="starting || !prompt.trim()" @click="start">
           {{ starting ? '正在启动…' : '启动开发' }}
