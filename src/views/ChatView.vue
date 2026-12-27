@@ -6,11 +6,8 @@
     <ChatListPanel />
     <!-- ========== 对话区 ========== -->
     <div class="chat-main">
-      <!-- 对话页「派发任务」：派给 Claude Code / DSH 的任务汇总（工作区问答仍在上方「对话」列表） -->
-      <DispatchTasksPanel v-if="isDispatchView" />
-
       <!-- 未添加笔记库：AI 功能门禁（工作区问答自带工作目录，不受笔记库门禁限制） -->
-      <NotesGate v-else-if="kbLoaded && !kbLibraries.length && !currentProject" @ready="onGateReady" />
+      <NotesGate v-if="kbLoaded && !kbLibraries.length && !currentProject" @ready="onGateReady" />
 
       <!-- 有会话：对话详情 -->
       <template v-else-if="currentSessionId">
@@ -278,7 +275,6 @@ import NotesGate from '@/components/NotesGate.vue';
 import ChatListPanel from '@/components/ChatListPanel.vue';
 import AppIcon from '@/components/AppIcon.vue';
 import ModelPicker from '@/components/ModelPicker.vue';
-import DispatchTasksPanel from '@/components/DispatchTasksPanel.vue';
 import DispatchAgentModal from '@/components/DispatchAgentModal.vue';
 
 // 配置 marked 以启用换行和 GFM
@@ -290,9 +286,6 @@ marked.setOptions({
 const API = window.electronAPI;
 const route = useRoute();
 const router = useRouter();
-/** 对话页「派发任务」主视图（/chat?view=dispatch）：左侧 ChatListPanel 切换「对话 / 派发任务」 */
-const isDispatchView = computed(() => route.path === '/chat' && String(route.query.view || '') === 'dispatch');
-
 // ========== 状态 ==========
 const sessions = ref<any[]>([]);
 const currentSessionId = ref('');
@@ -310,18 +303,6 @@ async function openFromQuery(sid: string) {
 }
 watch(() => route.query.session, (v) => {
   if (typeof v === 'string' && v) void openFromQuery(v);
-});
-// 从「派发任务」视图切回对话（如点侧栏「对话」只到 /chat）：没带 session 时落到最近活跃会话
-watch(isDispatchView, async (on) => {
-  if (on) return;
-  if (typeof route.query.session === 'string' && route.query.session) return;
-  if (currentSessionId.value) return;
-  if (sessions.value.length) {
-    const latest = [...sessions.value].sort((a, b) => sessionTime(b) - sessionTime(a))[0];
-    await selectSession(latest);
-  } else {
-    router.replace({ path: '/new' });
-  }
 });
 const messages = ref<any[]>([]);
 const inputText = ref('');
@@ -952,7 +933,6 @@ onMounted(async () => {
   await Promise.all([loadKbLibraries(), loadSessions(), loadPiModels(), loadTasks()]);
 
   // 对话事件全程只绑这一次：桌面自己发的、移动端发的都走同一套缓冲
-  // （先绑定再分支：派发任务视图切到会话时不用重新挂载）
   bindChatEvents();
   API.on('chat:remote', onRemoteMessage);
   API.on('feishu:message', onFeishuMessage);
@@ -960,9 +940,6 @@ onMounted(async () => {
   API.on('nav:open-session', onOpenSession);
   // 任务执行/变更（对话与任务合并）：刷新任务条与对话列表，当前会话是任务会话时刷新消息
   API.on('task:changed', onTaskChanged);
-
-  // 派发任务视图：不自动选中/跳转会话
-  if (isDispatchView.value) return;
 
   const qs = typeof route.query.session === 'string' ? route.query.session : '';
   if (qs) {

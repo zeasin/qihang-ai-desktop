@@ -2,7 +2,7 @@
   DirectDevModal —— Coding 工作区页「直接开发」：不经过工作区问答，直接把开发任务派给 Claude Code / DSH 执行
   走现有派发管线（project.dispatchStart 托管模式）：在工作区真实代码目录里干活，
   启动后进入 Coding 工作区页右侧的「开发对话」（/project?run=<会话 id>）看实时过程 / 工具调用 / 审批 / 追问；
-  任务同时出现在「对话 → 派发任务」列表里。
+  任务同时出现在该工作区的「派发任务」列表里。
 -->
 <template>
   <div class="dd-mask" @click.self="close">
@@ -76,7 +76,7 @@
       <div v-if="error" class="dd-error">❌ {{ error }}</div>
 
       <div class="dd-foot">
-        <span class="dd-tip">任务会同时汇总到「对话 → 派发任务」</span>
+        <span class="dd-tip">任务会同时出现在本工作区的「派发任务」列表</span>
         <button class="btn btn-secondary btn-sm" type="button" :disabled="starting" @click="close">取消</button>
         <button class="btn btn-primary btn-sm" type="button" :disabled="starting || !prompt.trim()" @click="start">
           {{ starting ? '正在启动…' : '启动开发' }}

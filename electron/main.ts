@@ -2414,8 +2414,6 @@ ipcMain.handle('project:dispatch:start', async (_, { workspaceId, agent, title, 
 });
 ipcMain.handle('project:dispatch:status', (_, { sessionId }) => approver.taskStatus(sessionId));
 ipcMain.handle('project:dispatch:abort', (_, { sessionId }) => approver.abortTask(sessionId));
-// 对话页「派发任务」：汇总各项目雷达采集到的派发会话
-ipcMain.handle('project:dispatch:list', () => workspace.dispatchTasks());
 
 // --- Agent Status ---
 ipcMain.handle('agent:status', async () => {

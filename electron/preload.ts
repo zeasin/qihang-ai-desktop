@@ -208,7 +208,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
           ? payload.images.filter((i) => i && typeof i.mimeType === 'string' && typeof i.data === 'string').map((i) => ({ mimeType: i.mimeType, data: i.data }))
           : undefined,
       }),
-    dispatchList: () => ipcRenderer.invoke('project:dispatch:list'),
     dispatchStatus: (sessionId: string) => ipcRenderer.invoke('project:dispatch:status', { sessionId }),
     dispatchAbort: (sessionId: string) => ipcRenderer.invoke('project:dispatch:abort', { sessionId }),
   },

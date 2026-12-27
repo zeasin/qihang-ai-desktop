@@ -201,7 +201,6 @@ const NAV: Entry[] = [
   { key: 'nav:brief', kind: 'nav', label: '昨日简报', sub: '首页弹层 · 昨天干了什么', icon: 'history', path: '/overview', query: { open: 'brief' } },
   { key: 'nav:chat', kind: 'nav', label: '对话', sub: '工作区问答 / 笔记库对话', icon: 'workflow', path: '/chat' },
   { key: 'nav:new', kind: 'nav', label: '新建对话', sub: '开一个新会话', icon: 'plus', path: '/new', hint: 'Ctrl N' },
-  { key: 'nav:dispatch', kind: 'nav', label: '派发任务', sub: '受管会话与派发记录', icon: 'rocket', path: '/chat', query: { view: 'dispatch' } },
   { key: 'nav:items', kind: 'nav', label: '工单与审批', sub: '工单 · 审批', icon: 'list-checks', path: '/items' },
   { key: 'nav:todos', kind: 'nav', label: '待办清单', sub: '笔记库待办 / 循环待办（Markdown 复选框）', icon: 'check-square', path: '/todos' },
   { key: 'nav:project', kind: 'nav', label: 'Coding 工作区', sub: '本地代码目录 · 直接开发', icon: 'folder', path: '/project' },

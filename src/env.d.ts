@@ -411,8 +411,6 @@ interface ElectronAPI {
     /** 把摘要派发给 Claude Code / DSH(ACP) 在项目目录里执行 */
     dispatchStart: (payload: { workspaceId: number; agent: 'claude' | 'dsh'; title?: string; summary: string; mode?: 'managed' | 'terminal'; permissionMode?: 'acceptEdits' | 'default' | 'plan' | 'bypassPermissions' }) =>
       Promise<{ ok: boolean; error?: string; sessionId?: string; session?: any }>;
-    /** 对话页「派发任务」：各项目雷达采集到的派发会话（受管运行另有本地 store） */
-    dispatchList: () => Promise<{ ok: boolean; error?: string; tasks: any[] }>;
     dispatchStatus: (sessionId: string) =>
       Promise<{ ok: boolean; error?: string; session?: any; transcript?: Array<{ ts: string; kind: string; text: string }> }>;
     dispatchAbort: (sessionId: string) => Promise<{ ok: boolean; error?: string }>;

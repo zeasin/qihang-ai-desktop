@@ -7,7 +7,7 @@ const routes = [
     redirect: '/overview'
   },
   {
-    // 对话中心：纯对话 / 回答存为笔记 / 项目对话（按项目分组）/ 派发任务（?view=dispatch）/ 自动任务
+    // 对话中心：纯对话 / 回答存为笔记 / 工作区问答（按工作区分组）/ 自动任务
     path: '/chat',
     name: 'Chat',
     component: () => import('@/views/ChatView.vue')
@@ -46,9 +46,9 @@ const routes = [
     component: () => import('@/views/ProjectDetailView.vue')
   },
   {
-    // 远程开发并入「对话」页的「派发任务」（不再单独占页面）；旧路径重定向过去
+    // 旧「远程开发」路径重定向到 Coding 工作区页（派发与直接开发统一在工作区里）
     path: '/dev',
-    redirect: (to) => ({ path: '/chat', query: { ...to.query, view: 'dispatch' } })
+    redirect: '/project'
   },
   {
     // 审批并入「事项」页（不做独立菜单）；旧路径重定向到事项页审核区

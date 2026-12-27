@@ -252,14 +252,6 @@ if (import.meta.env.DEV && !(window as any).electronAPI) {
           if (idx >= 0) workspaces.splice(idx, 1);
           return { ok: true };
         },
-        // 对话页「派发任务」示例（dev:web 浏览器预览用）
-        dispatchList: async () => ({
-          ok: true,
-          tasks: [
-            { workspaceId: 9, workspaceName: 'qihang-erp-pro', tool: 'claude-code', sessionId: 'demo-dispatch-1', title: '项目派发：修复供应商分页边界问题', firstUser: '# 任务上下文摘要 · qihang-erp-pro', sourceUpdatedAt: now - 25 * 60000, messageCount: 18, state: 'running' },
-            { workspaceId: 9, workspaceName: 'qihang-erp-pro', tool: 'dsh', sessionId: 'demo-dispatch-2', title: '项目派发：梳理订单导出超时', firstUser: '# 任务上下文摘要 · qihang-erp-pro', sourceUpdatedAt: now - 3 * 3600000, messageCount: 12, state: 'idle' },
-          ],
-        }),
         // dev 预览：一条受管 Claude Code 开发对话（带图片转录），方便查看项目页记忆对话树与运行面板
         dispatchStatus: async () => ({
           ok: true,
