@@ -4,12 +4,17 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as db from './database';
 import { walkMd, splitIgnore } from './project-scan';
+import { parseTodoLine, type NoteTodoReminder } from './todo-syntax';
 import logger from './logger';
 
 // 锚点文件（TODO 清单、日期命名的日志）优先排在前面（重复文本优先取清单/新日志），但不再截断数量
 
 // mtime：条目所在文件的最后修改时间（判断条目新鲜度）；section：条目所属的最近标题（判断条目属于哪个主题块）
-export interface DigestTodo { project_id: number; project: string; file: string; line: number; text: string; done: boolean; mtime: number; section: string; }
+// due / dueTime / reminder 来自行内约定（@2026-12-31 / @提醒 … / @每天09:00），text 为剥离标记后的干净标题
+export interface DigestTodo {
+  project_id: number; project: string; file: string; line: number; text: string; done: boolean; mtime: number; section: string;
+  due?: string; dueTime?: string; reminder?: NoteTodoReminder | null;
+}
 // resolvable=true 表示来自专门的跟进清单（跟进.md），可在今天页一键结清（回写 [x]）
 export interface DigestFollowup { project_id: number; project: string; file: string; line: number; text: string; resolvable?: boolean; mtime: number; section: string; }
 export interface DigestLogSection { project_id: number; project: string; file: string; line: number; date: string; heading: string; preview: string; kind?: 'log' | 'doc'; }
@@ -71,9 +76,10 @@ function stripFrontmatter(lines: string[]): string[] {
   return lines;
 }
 
-/** 条目行归一成纯文本（去掉 bullet/复选框记号），勾选回写时按文本匹配用 */
+/** 条目行归一成纯文本（去掉 bullet/复选框记号与行内日期/提醒标记），勾选回写时按文本匹配用 */
 function normItemText(raw: string): string {
-  return cleanText(String(raw).replace(TODO_RE, '$2').replace(/^\s*[-*+]\s+(\[[ xX]\]\s*)?/, '')).toLowerCase();
+  const body = String(raw).replace(TODO_RE, '$2').replace(/^\s*[-*+]\s+(\[[ xX]\]\s*)?/, '');
+  return cleanText(parseTodoLine(body).text).toLowerCase();
 }
 
 function pushLog(logs: DigestLogSection[], proj: any, rel: string, lines: string[], date: string, line: number, kind: 'log' | 'doc' = 'log') {
@@ -169,10 +175,14 @@ export function extractDigest(projects?: any[]): DigestResult {
         }
         const todoMatch = line.match(TODO_RE);
         if (todoMatch) {
-          const text = cleanText(todoMatch[2]);
+          const parsed = parseTodoLine(todoMatch[2]);
+          const text = cleanText(parsed.text);
           if (text) {
             const done = todoMatch[1] !== ' ';
-            todos.push({ project_id: proj.id, project: proj.name, file: rel, line: i + 1, text, done, mtime: cand.m, section: sectionForAge() });
+            todos.push({
+              project_id: proj.id, project: proj.name, file: rel, line: i + 1, text, done, mtime: cand.m, section: sectionForAge(),
+              due: parsed.due || '', dueTime: parsed.dueTime || '', reminder: parsed.reminder,
+            });
             // 只留近期的已勾项：更早的勾选不可能把任何条目判成「旧账」，留着只会撑大 IPC 载荷
             if (done && nowTs - Math.max(cand.m, fileDateTs(rel)) <= doneWindowMs) {
               doneItems.push({ project_id: proj.id, project: proj.name, file: rel, line: i + 1, text, mtime: cand.m });
@@ -183,7 +193,12 @@ export function extractDigest(projects?: any[]): DigestResult {
         if (isTodoFile) {
           if (/^#{1,4}\s/.test(line)) { inTodoSection = true; continue; }
           if (inTodoSection && /^[-*]\s+\S/.test(line) && !NOISE_LINE_RE.test(line) && line.length > 6) {
-            todos.push({ project_id: proj.id, project: proj.name, file: rel, line: i + 1, text: cleanText(line.replace(/^[-*]\s+/, '')), done: false, mtime: cand.m, section: currentSection });
+            const parsed = parseTodoLine(line.replace(/^[-*]\s+/, ''));
+            const text = cleanText(parsed.text);
+            if (text) todos.push({
+              project_id: proj.id, project: proj.name, file: rel, line: i + 1, text, done: false, mtime: cand.m, section: currentSection,
+              due: parsed.due || '', dueTime: parsed.dueTime || '', reminder: parsed.reminder,
+            });
           }
         }
         // 日期分节跟踪：同级或更高级的标题结束该日期段，更深的日期标题接续该段

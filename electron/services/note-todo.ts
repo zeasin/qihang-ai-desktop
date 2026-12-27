@@ -32,6 +32,10 @@ export interface TodayTodo {
   schedule?: string;
   occurrence?: string;
   recurring?: boolean;
+  /** 行内约定解析出的到期日期 / 时间 / 提醒（普通笔记待办才有） */
+  due?: string;
+  dueTime?: string;
+  reminder?: any;
 }
 
 export interface HiddenTodo extends TodayTodo {
@@ -293,6 +297,9 @@ export function buildTodayView(
       section: t.section || '',
       key,
       source: listFile ? 'list' : 'note',
+      due: t.due || '',
+      dueTime: t.dueTime || '',
+      reminder: t.reminder || null,
     };
     const ov = overlay.get(key);
     if (ov?.state === 'ignored') {
