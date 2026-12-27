@@ -66,7 +66,7 @@ import * as noteTodo from './services/note-todo';
 import * as recurringTodo from './services/recurring-todo';
 import { agentRadar } from './services/agent-radar';
 import { askRadar } from './radar/radar-ask';
-import { getBrief } from './radar/radar-brief';
+import { requestBrief, getBriefStatus, onBriefEvent } from './radar/radar-brief';
 import { startRadarDigest, backfillSummaries, requestDigest, requestDigestForce, requestDigestForceBatch } from './radar/radar-digest';
 import { getWeekly } from './radar/radar-weekly';
 import { resumeCards, distillProjectsManual } from './radar/radar-project-memory';
@@ -432,6 +432,11 @@ function sendToRenderer(channel, data) {
     mainWindow.webContents.send(channel, data);
   }
 }
+
+// 昨日简报后台任务事件 → 渲染层（首页不再 await 生成长请求，完成即推送）
+onBriefEvent((evt) => {
+  try { sendToRenderer('radar:brief:event', evt); } catch { /* 窗口未就绪 */ }
+});
 
 // ========== 飞书消息 → 项目路由 ==========
 // 统一走 services/feishu-router.ts 的 resolveFeishuTarget：
@@ -1928,7 +1933,8 @@ ipcMain.handle('radar:scan-now', async () => {
   }
 });
 ipcMain.handle('radar:tool-stats', () => agentRadar.toolStats());
-ipcMain.handle('radar:brief', (_, force, model) => getBrief(force === true, typeof model === 'string' ? model : undefined));
+ipcMain.handle('radar:brief', (_, force, model) => requestBrief(force === true, typeof model === 'string' && model ? model : undefined));
+ipcMain.handle('radar:briefStatus', () => getBriefStatus());
 ipcMain.handle('radar:dashboard', () => agentRadar.dashboard());
 // 断点续接卡片：每个项目最近一轮定稿，解析「结果与遗留」（今天页雷达区展示）
 ipcMain.handle('radar:resume', () => resumeCards(8));

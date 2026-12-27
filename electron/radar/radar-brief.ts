@@ -56,6 +56,23 @@ let cacheGeneratedAt = '';
 let pushedDate = '';
 let inflight: Promise<any> | null = null;
 let inflightDate = '';
+let cacheEmpty = false;
+let lastJobDate = '';
+let lastJobResult: any = null;
+let preambleRunning = false;
+let preambleDate = '';
+export interface BriefEvent { type: 'started' | 'done' | 'error'; date: string; result?: any; ts: number; }
+const briefListeners = new Set<(evt: BriefEvent) => void>();
+/** 主进程订阅简报后台任务事件（用于推送给渲染层，避免页面等长请求） */
+export function onBriefEvent(cb: (evt: BriefEvent) => void): () => void {
+  briefListeners.add(cb);
+  return () => { briefListeners.delete(cb); };
+}
+function emitBrief(evt: BriefEvent): void {
+  for (const cb of Array.from(briefListeners)) {
+    try { cb(evt); } catch { /* 单个监听器异常不影响生成 */ }
+  }
+}
 
 /** 本地日期键 YYYY-MM-DD（本机时区，不用 toISOString） */
 function dateKey(d = new Date()): string {
@@ -753,54 +770,122 @@ function resolveBriefModel(override?: string): string | undefined {
   return brief || undefined;
 }
 
-/**
- * 昨日简报主入口。force=true 手动刷新（重新生成并覆盖落盘，不重推）。
- * model 可选：本次生成临时指定模型（优先于设置页「昨日简报模型」；未设置时走 pi 默认模型）。
- * 回顾昨日 AI/笔记动态，附今日待办（实时）。
- * 缓存两级：内存 → 落盘文件恢复（重启后）→ 生成。同一天生成中并发请求复用同一任务。
- * 返回 { ok, brief?, generatedAt?, fromCache?, empty?, error? }；brief 为空且 empty=true 表示昨日无活动。
- */
-export async function getBrief(force = false, model?: string): Promise<any> {
-  const range = yesterdayRange();
-  const dk = range.key; // 缓存/落盘/推送都按「昨日」日期键
-  if (!force && cacheDate === dk && cacheBrief) {
-    return { ok: true, brief: cacheBrief, generatedAt: cacheGeneratedAt, fromCache: true };
+/** 把「前置闭合 + 项目记忆蒸馏」挪到后台，不再阻塞简报本身（以前最坏要等 90s + 90s） */
+function kickBriefPreamble(dk: string): void {
+  if (preambleRunning || preambleDate === dk) return;
+  preambleRunning = true;
+  preambleDate = dk;
+  void (async () => {
+    try {
+      try {
+        const closed = await flushRoundClosures(90_000);
+        if (closed) logger.info('[RadarBrief] 简报前置闭合 %s 个未闭合轮次', closed);
+      } catch (e: any) {
+        logger.warn('[RadarBrief] 前置闭合轮次失败（忽略）: %s', e?.message || e);
+      }
+      try {
+        const distilled = await distillProjectMemories();
+        if (distilled) logger.info('[RadarBrief] 简报前置蒸馏 %s 个项目档案', distilled);
+      } catch (e: any) {
+        logger.warn('[RadarBrief] 项目记忆蒸馏失败（忽略）: %s', e?.message || e);
+      }
+    } finally {
+      preambleRunning = false;
+    }
+  })();
+}
+
+function cachedBriefStatus(): any {
+  const running = !!(inflight && inflightDate === yesterdayRange().key);
+  if (cacheBrief) {
+    return { ok: true, brief: cacheBrief, generatedAt: cacheGeneratedAt, fromCache: true, pending: false, running };
   }
-  if (!force && inflightDate === dk && inflight) {
-    return inflight;
+  return { ok: true, empty: true, brief: '', fromCache: true, pending: false, running };
+}
+
+/**
+ * 轻量状态查询（不触发 AI）：已缓存 / 后台生成中 / 上次失败结果 / 尚未开始。
+ * 首页轮询它即可，不需要发会挂住几十秒的长请求。
+ */
+export function getBriefStatus(): any {
+  const dk = yesterdayRange().key;
+  if (inflight && inflightDate === dk) {
+    return { ok: true, pending: true, running: true, date: dk };
+  }
+  if (cacheDate === dk && (cacheBrief || cacheEmpty)) return cachedBriefStatus();
+  if (lastJobDate === dk && lastJobResult) {
+    return { ...lastJobResult, pending: false, running: false };
+  }
+  const fromFile = loadBriefFromFile(dk);
+  if (fromFile) {
+    cacheDate = dk;
+    cacheBrief = fromFile.brief;
+    cacheGeneratedAt = fromFile.generatedAt;
+    cacheEmpty = false;
+    logger.info('[RadarBrief] 从落盘文件恢复缓存: %s', dk);
+    return cachedBriefStatus();
+  }
+  return { ok: true, idle: true, pending: false, running: false, date: dk };
+}
+
+/**
+ * 首页异步入口：立即返回。
+ * - 有缓存（内存 / 落盘）直接返回缓存结果；
+ * - 没缓存 / force=true 时在后台启动生成并立刻返回 { pending: true }，
+ *   生成完成后通过 onBriefEvent 推送，渲染层也可用 getBriefStatus 轮询兜底。
+ */
+export function requestBrief(force = false, model?: string): any {
+  const dk = yesterdayRange().key;
+  if (inflight && inflightDate === dk) {
+    return { ok: true, pending: true, running: true, started: false, date: dk };
   }
   if (!force) {
+    if (cacheDate === dk && (cacheBrief || cacheEmpty)) return cachedBriefStatus();
     const fromFile = loadBriefFromFile(dk);
     if (fromFile) {
       cacheDate = dk;
       cacheBrief = fromFile.brief;
       cacheGeneratedAt = fromFile.generatedAt;
+      cacheEmpty = false;
       logger.info('[RadarBrief] 从落盘文件恢复缓存: %s', dk);
-      return { ok: true, brief: fromFile.brief, generatedAt: fromFile.generatedAt, fromCache: true };
+      return cachedBriefStatus();
+    }
+  }
+  void getBrief(force, model);
+  return { ok: true, pending: true, running: true, started: true, date: dk };
+}
+
+/**
+ * 昨日简报生成（完整等待版，移动端网关等仍可直接 await）。
+ * force=true 手动刷新（重新生成并覆盖落盘，不重推）。
+ * model 可选：本次生成临时指定模型（优先于设置页「昨日简报模型」；未设置时走 pi 默认模型）。
+ * 缓存两级：内存 → 落盘文件恢复（重启后）→ 生成。同一天生成中并发请求复用同一任务。
+ * 桌面端首页不再直接 await 本函数，而是走 requestBrief（后台生成 + 事件通知）。
+ */
+export async function getBrief(force = false, model?: string): Promise<any> {
+  const range = yesterdayRange();
+  const dk = range.key; // 缓存/落盘/推送都按「昨日」日期键
+  if (!force) {
+    if (cacheDate === dk && (cacheBrief || cacheEmpty)) return cachedBriefStatus();
+    if (inflightDate === dk && inflight) {
+      return inflight;
+    }
+    const fromFile = loadBriefFromFile(dk);
+    if (fromFile) {
+      cacheDate = dk;
+      cacheBrief = fromFile.brief;
+      cacheGeneratedAt = fromFile.generatedAt;
+      cacheEmpty = false;
+      logger.info('[RadarBrief] 从落盘文件恢复缓存: %s', dk);
+      return cachedBriefStatus();
     }
   }
   const job = (async () => {
     const modelPattern = resolveBriefModel(model);
+    let res: any;
     try {
-      // 前置闭合：把昨天及更早结束、还没闭合的轮次先定稿并落盘笔记库。
-      // 失败/超时只记日志，不阻塞简报生成。
-      try {
-        const closed = await flushRoundClosures(90_000);
-        if (closed) logger.info('[RadarBrief] 简报前置闭合 %s 个未闭合轮次', closed);
-      } catch (e: any) {
-        logger.warn('[RadarBrief] 前置闭合轮次失败（忽略，继续生成简报）: %s', e?.message || e);
-      }
-      // 项目记忆蒸馏：前置闭合落了新定稿，正好喂给项目档案（去重游标挡住无新定稿的项目）。
-      // 逐项目串行可能较慢，超时不阻塞简报；未完成的蒸馏在后台继续，下次触发自然续上。
-      try {
-        const distilled = await Promise.race([
-          distillProjectMemories(),
-          new Promise<number>((r) => setTimeout(() => r(0), 90_000)),
-        ]);
-        if (distilled) logger.info('[RadarBrief] 简报前置蒸馏 %s 个项目档案', distilled);
-      } catch (e: any) {
-        logger.warn('[RadarBrief] 项目记忆蒸馏失败（忽略，继续生成简报）: %s', e?.message || e);
-      }
+      // 前置闭合 / 项目记忆蒸馏挪到后台独立跑，不让简报等它们（它们仍会照常落盘补齐）
+      kickBriefPreamble(dk);
       const ai = collectAiSide(range);
       logger.info('[RadarBrief] 昨日会话：mtime 命中 %s 个，实际昨日有消息 %s 个（%s 个项目）', ai.touched, ai.count, ai.groups.length);
       // digest 只采集一次：待办筛选与笔记动态共用同一份口径
@@ -816,27 +901,42 @@ export async function getBrief(force = false, model?: string): Promise<any> {
       const todos = collectTodayTodos(digest, [...ai.docs, ...note.dayDocs], range.start);
       if (!ai.count && !note.userFiles.length && !tickets.lines.length
         && !(site.available && (site.totalCreated || site.totalUpdated)) && !external.count) {
-        return { ok: true, empty: true, brief: '' };
+        res = { ok: true, empty: true, brief: '' };
+      } else {
+        const brief = await generateBrief(dk, ai, note, tickets, site, external, todos.items, todos.dropped, modelPattern);
+        const generatedAt = dateKey() + ' ' + timeLabel();
+        // 先回填内存缓存，渲染层可立刻看到结果；落盘与飞书推送随后完成
+        cacheDate = dk;
+        cacheBrief = brief;
+        cacheGeneratedAt = generatedAt;
+        cacheEmpty = false;
+        const saved = saveToNote(brief, dk);
+        const pushed = await pushFeishu(brief, dk);
+        if (saved.ok) logger.info('[RadarBrief] 落盘成功: %s（推送: %s）', saved.rel, pushed.ok ? '是' : '否(' + (pushed.error || '') + ')');
+        else logger.warn('[RadarBrief] 落盘失败: ' + saved.error);
+        res = { ok: true, brief, generatedAt, fromCache: false, savedRel: saved.rel || '', savedError: saved.error || '', pushed: !!pushed.ok, model: modelPattern || '' };
       }
-
-      const brief = await generateBrief(dk, ai, note, tickets, site, external, todos.items, todos.dropped, modelPattern);
-      const generatedAt = dateKey() + ' ' + timeLabel();
-      cacheDate = dk;
-      cacheBrief = brief;
-      cacheGeneratedAt = generatedAt;
-
-      const saved = saveToNote(brief, dk);
-      const pushed = await pushFeishu(brief, dk);
-      if (saved.ok) logger.info('[RadarBrief] 落盘成功: %s（推送: %s）', saved.rel, pushed.ok ? '是' : '否(' + (pushed.error || '') + ')');
-      else logger.warn('[RadarBrief] 落盘失败: ' + saved.error);
-      return { ok: true, brief, generatedAt, fromCache: false, savedRel: saved.rel || '', savedError: saved.error || '', pushed: !!pushed.ok, model: modelPattern || '' };
     } catch (e: any) {
       logger.warn('[RadarBrief] 生成失败（模型 %s）: %s', modelPattern || '默认', e?.message || e);
-      return { ok: false, error: e?.message || String(e), model: modelPattern || '' };
+      res = { ok: false, error: e?.message || String(e), model: modelPattern || '' };
     }
+    if (res?.ok) {
+      cacheDate = dk;
+      if (res.empty) {
+        cacheBrief = '';
+        cacheGeneratedAt = '';
+        cacheEmpty = true;
+        cacheDate = dk;
+      }
+    }
+    lastJobDate = dk;
+    lastJobResult = res;
+    emitBrief({ type: res?.ok ? 'done' : 'error', date: dk, result: res, ts: Date.now() });
+    return res;
   })();
   inflight = job;
   inflightDate = dk;
+  emitBrief({ type: 'started', date: dk, result: { model: resolveBriefModel(model) || '' }, ts: Date.now() });
   // 手动刷新会顶掉 inflight，旧任务结束时不得清掉新任务的登记
   void job.then(() => {
     if (inflight === job) { inflight = null; inflightDate = ''; }

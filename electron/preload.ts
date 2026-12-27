@@ -5,7 +5,7 @@ const VALID_CHANNELS = [
   'chat:remote', 'chat:created', 'nav:open-session',
   'service:status', 'service:toggle', 'feishu:message',
   'aitool:delta', 'task:changed', 'tickets:changed',
-  'radar:event', 'win:maximized', 'approver:event',
+  'radar:event', 'radar:brief:event', 'win:maximized', 'approver:event',
 ];
 
 contextBridge.exposeInMainWorld('electronAPI', {
@@ -123,6 +123,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     scanNow: () => ipcRenderer.invoke('radar:scan-now'),
     toolStats: () => ipcRenderer.invoke('radar:tool-stats'),
     brief: (force?: boolean, model?: string) => ipcRenderer.invoke('radar:brief', force === true, model || ''),
+    briefStatus: () => ipcRenderer.invoke('radar:briefStatus'),
     dashboard: () => ipcRenderer.invoke('radar:dashboard'),
     resume: () => ipcRenderer.invoke('radar:resume'),
     usage: (days?: number) => ipcRenderer.invoke('radar:usage', days || 14),
