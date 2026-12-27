@@ -161,17 +161,46 @@ function start() {
 
 
 
+function linkedTicketId(r: any): number {
+  if (!r || r.ticket_dataset_id !== 'tickets') return 0;
+  const id = Number(r.source_record_id);
+  return Number.isFinite(id) && id > 0 ? id : 0;
+}
+function linkedTicketStillOpen(ticketId: number): boolean {
+  try {
+    const store = require('./tickets');
+    const t = store.get(ticketId);
+    return !!(t && !store.isClosed(String(t['状态'] || '')));
+  } catch { return true; }
+}
+function reminderMessage(r: any): { title: string; body: string; msg: string } {
+  const isTodo = !!linkedTicketId(r) || r.ticket_dataset_id === 'note_todos';
+  const label = isTodo ? '⏰ 待办提醒：' + r.name : '⏰ ' + r.name;
+  const msg = label + (r.message ? '\n' + r.message : '') + (isTodo ? '\n—— 来自 启航AI工作台' : '');
+  return { title: label, body: r.message || '', msg };
+}
+
 function scheduleReminder(r) {
   const cronExpr = getCronFromReminder(r);
   if (!cronExpr || !cron.validate(cronExpr)) return;
   const job = cron.schedule(cronExpr, async () => {
     try {
-      const msg = '⏰ ' + r.name + (r.message ? '\n' + r.message : '');
-      sendNotification('⏰ ' + r.name, r.message || '');
-      if (r.notify_feishu) await sendFeishu(msg);
+      const tid = linkedTicketId(r);
+      if (tid && !linkedTicketStillOpen(tid)) {
+        db.reminder.setEnabled(r.id, false);
+        removeReminder(r.id);
+        return;
+      }
+      const m = reminderMessage(r);
+      sendNotification(m.title, m.body);
+      if (r.notify_feishu) await sendFeishu(m.msg);
       logger.info(`[Scheduler] reminder triggered: ${r.name}`);
       if (r.type === 'once') {
-        // 一次性提醒：触发后自动禁用并停止调度
+        // 一次性提醒：触发后自动禁用并停止调度；关联事项的「提醒」开关同步关掉，避免重存复活
+        // （笔记库待办的行内 @提醒 一次性标记过了时间点后不再被同步回 projection，无需改文件）
+        if (tid) {
+          try { require('./tickets').update(tid, { '提醒': false }, { source: 'app' }); } catch (e) { logger.warn('[Scheduler] 关闭事项提醒失败: ' + (e && e.message)); }
+        }
         db.reminder.setEnabled(r.id, false);
         removeReminder(r.id);
       }
@@ -434,9 +463,9 @@ function executeTaskNow(id: number, overrideModel?: string) {
 function triggerReminderNow(id: string) {
   const r = db.reminder.get(id);
   if (!r) return false;
-  const msg = '⏰ ' + r.name + (r.message ? '\n' + r.message : '');
-  sendNotification('⏰ ' + r.name, r.message || '');
-  (async () => { if (r.notify_feishu) await sendFeishu(msg); })();
+  const m = reminderMessage(r);
+  sendNotification(m.title, m.body);
+  (async () => { if (r.notify_feishu) await sendFeishu(m.msg); })();
   return true;
 }
 

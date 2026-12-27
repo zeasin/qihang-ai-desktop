@@ -46,7 +46,7 @@ import * as appConfig from './services/app-config';
 import { runPi, listPiModels, listBuiltinModelConfigs, saveBuiltinModelConfigs, testBuiltinModelConnection, syncDefaultModelSettings, abortSession, resetPiSession, resetAllPiSessions } from './services/pi-agent';
 import * as mcpManager from './services/mcp-manager';
 import { agentVersions } from './services/agent-versions';
-import { buildDataToolDefs, appendTodoNote } from './services/tools';
+import { buildDataToolDefs } from './services/tools';
 import { followUpFeishuSession, buildKbPrompt } from './services/task-runner';
 import * as aitool from './services/ai-tools';
 import { getSearchConfig, saveSearchConfig, webSearch } from './services/search';
@@ -58,11 +58,12 @@ import * as workspace from './services/workspace';
 import * as userStore from './services/users';
 import { resolveFeishuTarget, listRoutingProjects, bindChatToProject, buildProjectChoiceText, stashPendingBody, takePendingBody, markAskedChoice, isAwaitingChoice, clearAskedChoice, buildProjectButtons, boundProjectId, needsProjectChoice, stashPendingFollowup, peekPendingFollowup, clearPendingFollowup, resolveFeishuAsker, buildAskerNote, describeFeishuAsker, buildFeishuAckText, isFeishuAccessAllowed } from './services/feishu-router';
 import * as scheduler from './services/scheduler';
-import { registerTicketLink } from './services/ticket-link';
+import * as ticketLink from './services/ticket-link';
 import * as tracker from './services/ticket-tracker';
 import * as ticketFlow from './services/ticket-flow';
 import * as pageData from './services/page-data';
 import * as noteTodo from './services/note-todo';
+import * as todoFile from './services/todo-file';
 import * as recurringTodo from './services/recurring-todo';
 import { agentRadar } from './services/agent-radar';
 import { askRadar } from './radar/radar-ask';
@@ -1473,16 +1474,9 @@ ipcMain.handle('kb:search', async (_, { dir, query }) => {
   }
 });
 // ---- 工单数据（tickets 专表，2026-11-21 起 datasetId 不再存在） ----
+// 2026-12 起应用只保留工单（待办改由笔记库 md 复选框承担，见 todo-file.ts）
 ipcMain.handle('ticket:data:list', () => ticketStore.list());
-ipcMain.handle('ticket:data:create', (_, form) => {
-  const id = ticketStore.create(form || {});
-  // 待办快加（事项页「添加待办」）保持旧行为：同步追加进项目根 待办.md
-  if (form && String(form['类型'] || '') === '待办') {
-    const note = appendTodoNote(form?.project_id ?? null, form?.['标题'] || '');
-    if (!note.ok) logger.warn('[ticket:create] 待办落笔记失败: ' + note.error);
-  }
-  return id;
-});
+ipcMain.handle('ticket:data:create', (_, form) => ticketStore.create(form || {}));
 ipcMain.handle('ticket:data:update', (_, { id, form }) => ticketStore.update(Number(id), form || {}));
 ipcMain.handle('ticket:data:remove', (_, { id }) => ticketStore.remove(Number(id)));
 ipcMain.handle('ticket:settings:get', () => ticketStore.getSettings());
@@ -2456,28 +2450,25 @@ ipcMain.handle('service:reloadScheduler', () => {
   return true;
 });
 
-ipcMain.handle('reminder:list', () => db.reminder.list());
+// 提醒已并入待办/工单属性（2026-12）：旧 reminder:* IPC 作为兼容层，读笔记待办提醒投影 / 新建写进行内 @提醒
+ipcMain.handle('reminder:list', () => ticketLink.listLegacyReminders());
 ipcMain.handle('reminder:add', (_, data) => {
-  const r = db.reminder.add(data);
-  const rem = db.reminder.get(r.id);
-  if (rem && rem.enabled) scheduler.addReminder(rem);
-  return r;
+  const r = ticketLink.saveLegacyReminder(data);
+  if (!r.ok) throw new Error(r.error || '创建提醒失败');
+  refreshNoteTodoDigest();
+  return { id: r.reminder?.id, ticket_id: r.reminder?.ticket_id };
 });
 ipcMain.handle('reminder:update', (_, id, data) => {
-  db.reminder.update(id, data);
-  scheduler.removeReminder(id);
-  const rem = db.reminder.get(id);
-  if (rem && rem.enabled) scheduler.addReminder(rem);
+  const r = ticketLink.saveLegacyReminder({ ...(data || {}), id });
+  if (!r.ok) throw new Error(r.error || '更新提醒失败');
   return true;
 });
 ipcMain.handle('reminder:remove', (_, id) => {
-  db.reminder.remove(id);
-  scheduler.removeReminder(id);
+  ticketLink.removeLegacyReminder(id);
   return true;
 });
 ipcMain.handle('reminder:setEnabled', (_, id, enabled) => {
-  db.reminder.setEnabled(id, enabled);
-  scheduler.reload();
+  ticketLink.setLegacyReminderEnabled(id, !!enabled);
   return true;
 });
 ipcMain.handle('noteDigest:syncDone', async () => {
@@ -2511,6 +2502,32 @@ ipcMain.handle('noteDigest:restore', (_, key, occurrence) => {
 });
 // 循环待办：勾选 = 记录本轮（到期日）已完成，下个周期自动重新出现
 ipcMain.handle('noteDigest:recurringDone', (_, item) => recurringTodo.markOccurrenceDone(item || {}));
+// ---- 笔记库待办（qihang-work/待办.md 的 - [ ] 行）：增 / 改 / 删 / 转为工单 ----
+function refreshNoteTodoDigest(): void {
+  try { pageData.invalidateDigest(); } catch { /* ignore */ }
+  try { pageData.getDigest(true).then(() => {}).catch(() => {}); } catch { /* ignore */ }
+}
+ipcMain.handle('noteTodo:info', () => ({ file: todoFile.getTodoFileRel() }));
+ipcMain.handle('noteTodo:add', (_, input) => {
+  const r = todoFile.appendNoteTodo(input || {});
+  if (r.ok) refreshNoteTodoDigest();
+  return r;
+});
+ipcMain.handle('noteTodo:update', (_, input) => {
+  const r = todoFile.updateNoteTodo(input || {});
+  if (r.ok) refreshNoteTodoDigest();
+  return r;
+});
+ipcMain.handle('noteTodo:remove', (_, input) => {
+  const r = todoFile.removeNoteTodo(input || {});
+  if (r.ok) refreshNoteTodoDigest();
+  return r;
+});
+ipcMain.handle('noteTodo:toTicket', (_, input) => {
+  const r = todoFile.noteTodoToTicket(input || {});
+  if (r.ok) refreshNoteTodoDigest();
+  return r;
+});
 
 // --- AI 自执行任务 ---
 ipcMain.handle('task:list', () => db.task.list());
@@ -2533,7 +2550,14 @@ ipcMain.handle('task:execute', (_, id, model) => scheduler.executeTaskNow(id, St
 ipcMain.handle('task:executions', (_, taskId) => db.taskExecution.listByTask(taskId));
 ipcMain.handle('task:execution:list', (_, page, pageSize) => db.taskExecution.list(page, pageSize));
 ipcMain.handle('task:execution:get', (_, id) => db.taskExecution.get(id));
-ipcMain.handle('reminder:test', (_, id) => scheduler.triggerReminderNow(id));
+ipcMain.handle('reminder:test', (_, id) => {
+  // 兼容旧 id：T_<ticketId> 或内部投影 id 都可用；只触发一次通知，不改提醒属性
+  const raw = String(id || '');
+  const m = raw.match(/^T_(\d+)$/);
+  const tid = m ? Number(m[1]) : 0;
+  const pid = tid ? `TR_${tid}` : raw;
+  return scheduler.triggerReminderNow(pid);
+});
 
 // --- 综合日报已下线（2026-11-24）---
 /** 清理旧版本遗留的「生成综合日报」任务与已生成的日报数据 */
@@ -2778,6 +2802,8 @@ ipcMain.handle('config:get', () => {
     dshPath: appConfig.getConfig('dshPath') || '',
     claudePath: appConfig.getConfig('claudePath') || '',
     opencodeEscalateActions: appConfig.getConfig('opencodeEscalateActions') || '',
+    // 笔记库待办文件（相对笔记库根目录）
+    todoFilePath: appConfig.getConfig('todoFilePath') || todoFile.DEFAULT_TODO_REL,
   };
 });
 ipcMain.handle('config:set', (_, cfg) => {
@@ -2988,11 +3014,15 @@ app.whenReady().then(async () => {
   // Agent 偏好记忆：确保笔记库根目录有 Agent偏好.md（首次自动建模板；无笔记库则跳过）
   try { agentPrefs.ensurePrefsFile(); } catch (e: any) { logger.warn('[AgentPrefs] 初始化失败: %s', e?.message || e); }
   // 工单联动：工单承诺时间 → 一次性提醒（挂在 tickets.onSave 上，覆盖所有写入路径）
-  try { registerTicketLink(); } catch (e: any) { logger.warn('[TicketLink] 注册失败: %s', e?.message || e); }
+  try { ticketLink.registerTicketLink(); } catch (e: any) { logger.warn('[TicketLink] 注册失败: %s', e?.message || e); }
   // 工单追踪：处理记录流水 + 工单↔待办终态联动（同样挂在保存回调上）
   try { tracker.registerTicketTracker(); } catch (e: any) { logger.warn('[TicketTracker] 注册失败: %s', e?.message || e); }
   // 工单流转：节点账 + 处理人变更通知（挂在同一钩子链）
   try { ticketFlow.registerTicketFlow(); } catch (e: any) { logger.warn('[TicketFlow] 注册失败: %s', e?.message || e); }
+  // 提醒合并到待办：清理存量待办工单、旧独立提醒迁入笔记库待办文件，并同步工单提醒投影
+  try { ticketLink.migrateLegacyReminders(); } catch (e: any) { logger.warn('[TicketLink] 旧提醒迁移失败: %s', e?.message || e); }
+  // 笔记库待办行内 @提醒 同步成调度投影（不阻塞启动，扫描完成后自动补上）
+  setTimeout(() => { pageData.getDigest().catch(() => {}); }, 1200);
   // 工单内容正本在笔记库（qihang-work/工单/*.md），写 md 由 tickets 服务内置完成；
   // 流转节点/处理记录仍在本机 SQLite。这里只保留数据变更广播。
   // 工单数据变更广播：任何写入路径（页面 / AI / 飞书 / 移动端 / 笔记库正本回填）落库后通知渲染层实时刷新

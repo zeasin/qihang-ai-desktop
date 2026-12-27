@@ -79,133 +79,37 @@ export function addManualLog(recordId: number, note: string): boolean {
   return true;
 }
 
-// ==================== 工单 ↔ 待办（待办=类型'待办'的工单） ====================
+// ==================== 工单 ↔ 待办（已下线：2026-12 起待办只来自笔记库 md 复选框） ====================
+// 旧接口保留为空实现，避免旧引用报错；工单处理记录（ticket_logs）照常记录。
 
-/**
- * 工单关联的待办。待办行来自 tickets 表；status 映射回 done/pending
- * （渲染层勾选逻辑认这个口径），due 为承诺时间。
- */
-export function listLinkedTodos(recordId: number): any[] {
-  try {
-    // 待办内容同样从笔记库正本 md 读取（SQLite 只存工单↔待办关联）
-    const links = db.q<{ todo_id: number }>('SELECT todo_id FROM ticket_todos WHERE record_id = ? ORDER BY todo_id DESC', recordId);
-    const out: any[] = [];
-    for (const l of links) {
-      const t = tickets.get(Number(l.todo_id));
-      if (!t) continue;
-      out.push({
-        id: Number(t.id),
-        title: String(t['标题'] || ''),
-        status: isTerminalStatus(t['状态']) ? 'done' : 'pending',
-        due: String(t['承诺时间'] || ''),
-        created_at: t.created_at || '',
-      });
-    }
-    return out;
-  } catch (e) {
-    logger.warn('[TicketTracker] 读关联待办失败: ' + (e && e.message));
-    return [];
-  }
+export function listLinkedTodos(_recordId: number): any[] {
+  return [];
 }
 
-/** 各工单关联的待办数量（卡片上显示 🔗 N 用） */
 export function linkedCounts(): Record<string, number> {
-  const out: Record<string, number> = {};
-  try {
-    const rows = db.q<{ record_id: number; c: number }>(
-      'SELECT record_id, COUNT(*) c FROM ticket_todos GROUP BY record_id'
-    );
-    for (const r of rows) out[String(r.record_id)] = r.c;
-  } catch (e) { logger.warn('[TicketTracker] 读关联数量失败: ' + (e && e.message)); }
-  return out;
+  return {};
 }
 
-/** 关联一条已有待办（todoId = tickets.id） */
-export function linkTodo(recordId: number, todoId: number): boolean {
-  try {
-    const exists = db.qOne<{ c: number }>(
-      'SELECT COUNT(*) c FROM ticket_todos WHERE record_id = ? AND todo_id = ?',
-      recordId, todoId
-    );
-    if (exists && exists.c > 0) return false;
-    db.run('INSERT INTO ticket_todos (record_id, todo_id) VALUES (?, ?)', recordId, todoId);
-    const todo = tickets.get(todoId);
-    addLog(recordId, 'link_todo', { to: todo ? String(todo['标题'] || '') : String(todoId), note: '关联待办' });
-    return true;
-  } catch (e) {
-    logger.warn('[TicketTracker] 关联待办失败: ' + (e && e.message));
-    return false;
-  }
+export function linkTodo(_recordId: number, _todoId: number): boolean {
+  return false;
 }
 
-/** 解除关联 */
-export function unlinkTodo(recordId: number, todoId: number): boolean {
-  try {
-    const todo = tickets.get(todoId);
-    db.run('DELETE FROM ticket_todos WHERE record_id = ? AND todo_id = ?', recordId, todoId);
-    addLog(recordId, 'unlink_todo', { from: todo ? String(todo['标题'] || '') : String(todoId), note: '解除关联待办' });
-    return true;
-  } catch (e) {
-    logger.warn('[TicketTracker] 解除关联待办失败: ' + (e && e.message));
-    return false;
-  }
+export function unlinkTodo(_recordId: number, _todoId: number): boolean {
+  return false;
 }
 
-/** 由工单拆出一条待办工单并关联 */
-export function createTodoForTicket(recordId: number, data: { title: string; priority?: string; scheduled_start?: string }): any {
-  const title = String(data.title || '').trim();
-  if (!title) return null;
-  const todoId = tickets.create({
-    '标题': title,
-    '类型': '待办',
-    '状态': '待处理',
-    '承诺时间': data.scheduled_start || '',
-  });
-  if (!todoId) return null;
-  linkTodo(recordId, todoId);
-  return { id: todoId, title };
+export function createTodoForTicket(_recordId: number, _data: { title: string; priority?: string; scheduled_start?: string }): any {
+  return null;
 }
 
-/** 切换关联待办的完成状态（手工勾选 → 待办工单 状态流转） */
-export function toggleLinkedTodo(todoId: number, done: boolean): boolean {
-  try {
-    const todo = tickets.get(todoId);
-    if (!todo) return false;
-    tickets.update(todoId, { '状态': done ? '已完成' : '待处理' });
-    return true;
-  } catch (e) {
-    logger.warn('[TicketTracker] 切换待办状态失败: ' + (e && e.message));
-    return false;
-  }
-}
-
-/**
- * 终态联动：工单进终态 → 关联待办自动收尾；工单退回流转态 → 待办复活。
- * 只在状态真的变了的时候动待办，避免重复保存时来回翻。
- */
-function syncLinkedTodosOnStatusChange(recordId: number, fromStatus: string, toStatus: string): void {
-  const fromTerm = isTerminalStatus(fromStatus);
-  const toTerm = isTerminalStatus(toStatus);
-  if (fromTerm === toTerm) return;
-  const links = db.q<{ todo_id: number }>('SELECT todo_id FROM ticket_todos WHERE record_id = ?', recordId);
-  for (const l of links) {
-    try {
-      const todo = tickets.get(l.todo_id);
-      if (!todo) continue;
-      // 已经处于目标状态就别动
-      const curDone = isTerminalStatus(todo['状态']);
-      const wantDone = toTerm;
-      if (curDone === wantDone) continue;
-      tickets.update(l.todo_id, { '状态': wantDone ? '已完成' : '待处理' });
-    } catch (e) { logger.warn('[TicketTracker] 待办联动失败: ' + (e && e.message)); }
-  }
+export function toggleLinkedTodo(_todoId: number, _done: boolean): boolean {
+  return false;
 }
 
 // ==================== 记录钩子 ====================
 
 /**
  * 记录保存回调：新建 / 状态变化 / 关键字段流转，全部落 ticket_logs。
- * 同时驱动工单↔待办的终态联动。
  */
 function onRecordSave(kind: 'insert' | 'update' | 'delete', recordId: number | null, data: any, prev?: any, meta?: tickets.TicketSaveMeta): void {
   if (recordId == null) return;
@@ -228,7 +132,6 @@ function onRecordSave(kind: 'insert' | 'update' | 'delete', recordId: number | n
     if (from === to) continue;
     if (f.field === '状态') {
       addLog(recordId, 'status', { field: f.label, from, to, note: '状态变化', at });
-      syncLinkedTodosOnStatusChange(recordId, from, to);
     } else {
       addLog(recordId, 'update', { field: f.label, from, to, note: f.label + '变更', at });
     }
@@ -241,5 +144,5 @@ export function registerTicketTracker(): void {
   if (registered) return;
   registered = true;
   tickets.onSave(onRecordSave);
-  logger.info('[TicketTracker] 已注册：处理记录 + 工单↔待办联动');
+  logger.info('[TicketTracker] 已注册：处理记录流水');
 }

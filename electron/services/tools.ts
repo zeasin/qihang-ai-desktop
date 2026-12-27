@@ -4,6 +4,8 @@ import * as os from 'os';
 import * as db from './database';
 import * as pageData from './page-data';
 import * as tickets from './tickets';
+import * as ticketLink from './ticket-link';
+import * as todoFile from './todo-file';
 import * as prefDrafts from './pref-drafts';
 import { agentRadar } from './agent-radar';
 import { getDefaultNoteRoot, getNoteLibrary } from '../radar/note-layout';
@@ -99,37 +101,37 @@ function notFoundHint(rootDir, relPath) {
   return `文件不存在: ${relPath}。\n${hint}请先用 bash（ls/find）查看目录结构，确认准确的文件路径后重试。`;
 }
 
-// ========== 待办落笔记（方案：新建待办自动追加到项目根 待办.md，笔记保持事实超集） ==========
+// ========== 待办落笔记（2026-12：待办唯一事实源是笔记库 md 复选框，统一走 todo-file） ==========
 
-const TODO_NOTE_NAME = '待办.md';
-const TODO_NOTE_HEADER = '# 待办\n\n> 本文件由应用自动同步：新建待办会追加一行 `- [ ] 标题`；勾掉即完成。\n';
+function appendTodoNote(_projectId: any, title: string): { ok: boolean; rel?: string; error?: string } {
+  return todoFile.appendNoteTodo({ title });
+}
 
-function appendTodoNote(projectId: any, title: string): { ok: boolean; rel?: string; error?: string } {
-  try {
-    const t = String(title || '').replace(/\s+/g, ' ').trim();
-    if (!t) return { ok: false, error: '标题为空' };
-    const n = Number(projectId);
-    const pid = Number.isFinite(n) ? Math.trunc(n) : 0;
-    let proj: any = pid ? db.project.get(pid) : null;
-    if (!proj || !proj.dir || !fs.existsSync(proj.dir)) {
-      const root = getDefaultNoteRoot();
-      proj = root ? { dir: root } : null;
-    }
-    if (!proj) return { ok: false, error: '没有可用的项目目录' };
-    const target = safeNotePath(proj.dir, TODO_NOTE_NAME);
-    if (!target) return { ok: false, error: '待办文件路径越权' };
-    const line = `- [ ] ${t}`;
-    let text = fs.existsSync(target) ? fs.readFileSync(target, 'utf-8') : '';
-    if (text.split(/\r?\n/).some((l: string) => l.trim() === line)) {
-      return { ok: true, rel: path.relative(proj.dir, target) };
-    }
-    if (!text) text = TODO_NOTE_HEADER;
-    if (!text.endsWith('\n')) text += '\n';
-    fs.writeFileSync(target, text + line + '\n', 'utf-8');
-    return { ok: true, rel: path.relative(proj.dir, target) };
-  } catch (e: any) {
-    return { ok: false, error: e?.message || String(e) };
-  }
+/** 工具参数 → 笔记待办行内提醒（once/daily/weekly/monthly/yearly；quarterly 近似为 monthly） */
+function noteReminderFromArgs(args: any): any | null {
+  const a = args || {};
+  const has = ['repeat', 'remind_time', 'remind_weekday', 'remind_day', 'remind_month_day', 'date']
+    .some(k => a[k] !== undefined && a[k] !== null && String(a[k]).trim() !== '');
+  if (!has) return null;
+  if (a.remind !== undefined && a.remind !== null && String(a.remind).trim() !== '' && !truthyFlag(a.remind)) return null;
+  let type = String(a.repeat || (a.date ? 'once' : 'daily')).trim();
+  if (type === 'quarterly') type = 'monthly';
+  if (!['once', 'daily', 'weekly', 'monthly', 'yearly'].includes(type)) type = 'once';
+  const rem: any = {
+    type,
+    time: String(a.remind_time || a.time || '09:00').trim(),
+    date: type === 'once' ? String(a.date || '').trim() : '',
+    day_of_week: Number(a.remind_weekday || a.day_of_week) || 1,
+    day_of_month: Number(a.remind_day || a.day_of_month) || 1,
+    month_day: String(a.remind_month_day || a.month_day || '1-1').trim(),
+  };
+  if (type === 'once' && !/^\d{4}-\d{2}-\d{2}$/.test(rem.date)) return null;
+  return rem;
+}
+
+function refreshDigestSoon(): void {
+  try { pageData.invalidateDigest(); } catch { /* ignore */ }
+  try { pageData.getDigest(true).catch(() => {}); } catch { /* ignore */ }
 }
 
 // ========== 本地数据工具 ==========
@@ -157,38 +159,78 @@ function getChinaDate(offsetDays = 0) {
   return china.toISOString().slice(0, 10);
 }
 
+function truthyFlag(v: any): boolean {
+  return v === true || v === 1 || ['1', 'true', 'yes', 'on', '是'].includes(String(v ?? '').trim().toLowerCase());
+}
+
+/** 把提醒参数归一为事项属性（提醒 = 待办/工单的可选属性） */
+function reminderPatchFromArgs(args: any): Record<string, any> {
+  const out: Record<string, any> = {};
+  const hasReminderArgs = ['remind', 'repeat', 'remind_time', 'remind_weekday', 'remind_day', 'remind_month_day', 'feishu_notify']
+    .some(k => args && args[k] !== undefined && args[k] !== null && String(args[k]).trim() !== '');
+  if (!hasReminderArgs) return out;
+  const typeRaw = String(args.repeat || 'once').trim();
+  const type = ticketLink.REMINDER_TYPES.includes(typeRaw) ? typeRaw : 'once';
+  if (args.remind !== undefined && args.remind !== null && String(args.remind).trim() !== '') out['提醒'] = truthyFlag(args.remind);
+  else out['提醒'] = true;
+  out['提醒周期'] = type;
+  if (args.remind_time) out['提醒时间'] = String(args.remind_time).trim();
+  if (args.remind_weekday) out['提醒星期'] = Number(args.remind_weekday) || 1;
+  if (args.remind_day) out['提醒日期号'] = Number(args.remind_day) || 1;
+  if (args.remind_month_day) out['提醒月日'] = String(args.remind_month_day).trim();
+  if (args.feishu_notify !== undefined && args.feishu_notify !== null && String(args.feishu_notify).trim() !== '') {
+    out['飞书通知'] = truthyFlag(args.feishu_notify);
+  }
+  return out;
+}
+
 async function addReminderTool({ name, message, type, time, day_of_week, day_of_month, date, notify_feishu }) {
   if (!name || !name.trim()) return '请提供提醒名称（name）';
-  const r = db.reminder.add({
-    name: name.trim(),
-    message: message || '',
-    type: type || 'daily',
-    time: time || '09:00',
-    day_of_week: day_of_week || 0,
-    day_of_month: day_of_month || 1,
-    date: date || '',
-    notify_feishu: notify_feishu == null ? undefined : (notify_feishu ? 1 : 0),
+  const title = String(name).trim() + (message ? ' — ' + String(message).trim() : '');
+  const reminder = noteReminderFromArgs({ repeat: type || 'daily', time: time || '09:00', day_of_week, day_of_month, date });
+  const r = todoFile.appendNoteTodo({
+    title,
+    due: reminder?.type === 'once' ? reminder.date : '',
+    dueTime: reminder?.type === 'once' ? reminder.time : '',
+    reminder: reminder || { type: 'daily', time: time || '09:00', date: '', day_of_week: 1, day_of_month: 1, month_day: '1-1' },
   });
-  logger.info('[Tools] add_reminder: %s → id %s', name, r.id);
-  return `已创建提醒 "${name}" (id: ${r.id}, 类型: ${type || 'daily'}, 时间: ${time || '09:00'})`;
+  if (!r.ok) return r.error || '创建提醒失败';
+  refreshDigestSoon();
+  logger.info('[Tools] add_reminder: %s → %s', name, r.rel);
+  return `已写入笔记库待办「${String(name).trim()}」（${r.rel}，行内提醒 ${reminder?.type || 'daily'} ${reminder?.time || time || '09:00'}，默认推飞书）`;
 }
 
 async function updateReminderTool({ id, name, message, time, enabled, type, day_of_week, day_of_month, date, notify_feishu }) {
-  const exists = db.reminder.get(id);
-  if (!exists) return `提醒 id=${id} 不存在。可先用 query_reminders 查询提醒 id。`;
-  const patch: any = {};
-  if (name !== undefined && name !== null) patch.name = name;
-  if (message !== undefined && message !== null) patch.message = message;
-  if (time !== undefined && time !== null) patch.time = time;
-  if (enabled !== undefined && enabled !== null) patch.enabled = enabled === 'true' || enabled === true;
-  if (type !== undefined && type !== null) patch.type = type;
-  if (day_of_week !== undefined && day_of_week !== null) patch.day_of_week = Number(day_of_week);
-  if (day_of_month !== undefined && day_of_month !== null) patch.day_of_month = Number(day_of_month);
-  if (date !== undefined && date !== null) patch.date = date;
-  if (notify_feishu !== undefined && notify_feishu !== null) patch.notify_feishu = Number(notify_feishu) ? 1 : 0;
-  if (!Object.keys(patch).length) return '没有需要更新的字段';
-  db.reminder.update(id, patch);
-  return `已更新提醒 id=${id}：${Object.keys(patch).join(', ')}`;
+  const row: any = db.qOne(
+    'SELECT source_record_id FROM plan_reminders WHERE id = ? AND ticket_dataset_id = ?',
+    String(id || ''), 'note_todos'
+  );
+  const key = row && row.source_record_id ? String(row.source_record_id) : '';
+  if (!key) return `提醒 id=${id} 不存在（可先用 query_reminders 查询 id）`;
+  const digest = await pageData.getDigest(false);
+  const item = (digest?.todayTodos || []).find((t: any) => String(t.key) === key);
+  if (!item) return '提醒对应的待办已不可见（可能已勾掉或删除），请重新扫描';
+  const cur = item.reminder || {};
+  const next: any = {
+    type: cur.type || 'once', time: cur.time || '09:00', date: cur.date || '',
+    day_of_week: cur.day_of_week || 1, day_of_month: cur.day_of_month || 1, month_day: cur.month_day || '1-1',
+  };
+  if (type) next.type = String(type) === 'quarterly' ? 'monthly' : String(type);
+  if (time) next.time = String(time);
+  if (day_of_week !== undefined && day_of_week !== null) next.day_of_week = Number(day_of_week) || 1;
+  if (day_of_month !== undefined && day_of_month !== null) next.day_of_month = Number(day_of_month) || 1;
+  if (date) next.date = String(date);
+  if (next.type === 'once' && !/^\d{4}-\d{2}-\d{2}$/.test(next.date)) return '一次性提醒需要 date（YYYY-MM-DD）';
+  const wantReminder = enabled === undefined || enabled === null ? true : truthyFlag(enabled);
+  let title = name || undefined;
+  if (message) title = String(name || item.text) + ' — ' + String(message).trim();
+  const r = todoFile.updateNoteTodo({
+    file: item.file, line: item.line, text: item.text,
+    title, reminder: wantReminder ? next : null,
+  });
+  if (!r.ok) return r.error || '更新提醒失败';
+  refreshDigestSoon();
+  return `已更新笔记待办提醒（${item.file}:${r.line || item.line}）`;
 }
 
 async function queryMessagesTool({ date_from, date_to, role, limit }) {
@@ -206,8 +248,8 @@ async function queryMessagesTool({ date_from, date_to, role, limit }) {
 // query_data_records 已随 data_center 通用层退役：结构化查询由 query_tickets 承担
 
 async function queryRemindersTool() {
-  const rows = db.q("SELECT * FROM plan_reminders WHERE enabled = 1 ORDER BY created_at DESC");
-  return rows.length ? JSON.stringify(rows, null, 2) : '暂无提醒';
+  const rows = ticketLink.listLegacyReminders();
+  return rows.length ? JSON.stringify(rows, null, 2) : '暂无启用中的提醒（提醒是笔记待办/工单的行内或属性标记）';
 }
 
 // 智能体雷达：本机 AI 工具会话（含提炼层②的 AI 摘要），日报/周报汇总「AI 工具干了什么」用
@@ -342,9 +384,20 @@ function ticketStatusOptions(): string[] {
   return Array.isArray(s && s.statusOptions) && s.statusOptions.length ? s.statusOptions : ['待处理', '处理中', '已完成', '已关闭'];
 }
 
-async function createTicketTool({ title, content, handler, type, source, project, status, promise_time, remark, creator }) {
+async function createTicketTool({ title, content, handler, type, source, project, status, promise_time, remark, creator, ...remArgs }) {
   const t = String(title || '').trim();
   if (!t) return '请提供工单标题（title）';
+  // 「待办」不再是工单类型：写进笔记库待办文件（行内 @提醒）
+  if (String(type || '').trim() === '待办') {
+    const pt = String(promise_time || '').trim();
+    const due = pt ? pt.slice(0, 10) : '';
+    const dueTime = pt && pt.length > 10 ? pt.slice(11, 16) : '';
+    const reminder = noteReminderFromArgs(remArgs) || (pt && !remArgs.repeat ? { type: 'once', time: dueTime || '09:00', date: due, day_of_week: 1, day_of_month: 1, month_day: '1-1' } : null);
+    const res = todoFile.appendNoteTodo({ title: t, due, dueTime, reminder });
+    if (!res.ok) return res.error || '写入笔记库待办失败';
+    refreshDigestSoon();
+    return `已写入笔记库待办「${t}」（${res.rel}${reminder ? `，行内提醒 ${reminder.type} ${reminder.time}` : ''}）`;
+  }
   const statusOptions = ticketStatusOptions();
   const st = String(status || '').trim();
   if (st && !statusOptions.includes(st)) return `状态「${st}」不在工单状态枚举里，可用：${statusOptions.join(' / ')}`;
@@ -357,6 +410,7 @@ async function createTicketTool({ title, content, handler, type, source, project
   if (creator) form['新建人'] = String(creator).trim();
   if (promise_time) form['承诺时间'] = String(promise_time).trim();   // 纯日期由服务层补 18:00
   if (remark) form['备注'] = String(remark).trim();
+  Object.assign(form, reminderPatchFromArgs(remArgs));
   const id = tickets.create(form);
   // 偏好自动沉淀：登记 AI 建单，之后被人工修改时才触发偏好判断
   try { prefDrafts.markAiCreatedTicket(id); } catch {}
@@ -398,7 +452,7 @@ async function queryTicketsTool({ status, handler, project, keyword, limit }) {
   ).join('\n');
 }
 
-async function updateTicketTool({ id, status, handler, remark, promise_time }) {
+async function updateTicketTool({ id, status, handler, remark, promise_time, ...remArgs }) {
   const recId = toNumber(id, 0);
   const cur = tickets.get(recId);
   if (!cur) return `工单 #${id} 不存在。可先用 query_tickets 查询工单 id。`;
@@ -418,6 +472,7 @@ async function updateTicketTool({ id, status, handler, remark, promise_time }) {
     // 追加而非覆盖（对齐编辑弹窗「处理结果并入备注尾部」的口径）；状态变更时钩子会拿它当节点处理结果
     patch['备注'] = cur['备注'] ? `${String(cur['备注']).trim()}\n${rk}` : rk;
   }
+  Object.assign(patch, reminderPatchFromArgs(remArgs));
   if (!Object.keys(patch).length) return `工单 #${recId}「${cur['标题'] || ''}」没有需要变更的字段`;
   // tickets.update 触发钩子链：状态变 → 关旧节点+开新节点；处理人变 → 指派通知
   // 置 AI 写入标记：偏好自动沉淀的钩子里要区分「AI 自己改」与「人工修改」
@@ -442,16 +497,23 @@ async function buildTicketToolDefs() {
   return [
     {
       name: 'create_ticket', label: 'create_ticket',
-      description: '创建一条工单/事项（挂在事项页时间线上）。当用户说"记个工单 / 加个需求 / 建个工单 / 这件事要跟进 / 帮我记一下要处理"等要求登记待跟进事项时应调用本工具。标题要短（一句话），详情放 content；填了 handler（处理人）会触发飞书指派通知，填了 promise_time 到点自动提醒。类型可选：待办/需求/问题/咨询/跟进；project 填项目名（可选项见工单设置）。',
+      description: '创建一条工单（挂在事项页）。当用户说"记个工单 / 加个需求 / 建个工单 / 这件事要跟进 / 帮我记一下要处理"等要求登记待跟进事项时应调用本工具。标题要短（一句话），详情放 content；填了 handler（处理人）会触发飞书指派通知；填了 promise_time 到点自动提醒；提醒是事项的可选属性，用 remind/repeat/remind_time/feishu_notify 设置（默认推送飞书）。类型用 需求/问题/咨询/跟进；如果用户说"记个待办/待办事项"则把 type 设为 待办（会写进笔记库待办文件）；project 填项目名（可选项见工单设置）。',
       parameters: Type.Object({
         title: Type.String({ description: '工单标题，一句话概括，如 "按月统计销售员提成"' }),
         content: optStr('详细描述：需求背景、具体要求等'),
         handler: optStr('处理人名字（须与工单设置里的处理人节点对齐才能定向通知，如 "老齐"）'),
-        type: optStr('类型：待办 / 需求 / 问题 / 咨询 / 跟进'),
+        type: optStr('类型：需求 / 问题 / 咨询 / 跟进；写 待办 则写入笔记库待办文件'),
         source: optStr('来源：微信 / 电话 / 官网 / 邮件 / 会议 / 其他（飞书里说的一般填 "其他" 或 "会议"）'),
         project: optStr('归属项目名（与工单设置里的项目枚举对齐，如 "金箔雲"；用户说"XX项目的需求"时填 XX）'),
         status: optStr('初始状态，默认 "待处理"'),
         promise_time: optStr('承诺完成时间 YYYY-MM-DD HH:MM（只给日期则默认当天 18:00），到点自动提醒'),
+        remind: Type.Optional(Type.Union([Type.Boolean(), Type.String(), Type.Null()], { description: '是否开启提醒（默认不开启；只给 repeat 等提醒字段时自动开启）' })),
+        repeat: optStr('提醒重复规则：once（一次性，按承诺时间）/ daily / weekly / monthly / quarterly / yearly'),
+        remind_time: optStr('循环提醒时间 HH:MM（默认 09:00）'),
+        remind_weekday: optNum('每周提醒：星期几 1-7（7=周日）'),
+        remind_day: optNum('每月 / 每季 / 每年提醒：几号 1-31'),
+        remind_month_day: optStr('每年提醒：月-日，如 3-15'),
+        feishu_notify: Type.Optional(Type.Union([Type.Boolean(), Type.String(), Type.Null()], { description: '到点是否推送飞书，默认 true' })),
         remark: optStr('备注'),
         creator: optStr('新建人（谁提的，如飞书消息里的发送人名字）'),
       }),
@@ -477,6 +539,13 @@ async function buildTicketToolDefs() {
         status: optStr('新状态：待处理 / 处理中 / 已完成 / 已关闭'),
         handler: optStr('新处理人名字'),
         promise_time: optStr('承诺完成时间 YYYY-MM-DD HH:MM'),
+        remind: Type.Optional(Type.Union([Type.Boolean(), Type.String(), Type.Null()], { description: '开启 / 关闭该事项的提醒' })),
+        repeat: optStr('提醒重复规则：once / daily / weekly / monthly / quarterly / yearly'),
+        remind_time: optStr('循环提醒时间 HH:MM'),
+        remind_weekday: optNum('每周提醒：星期几 1-7'),
+        remind_day: optNum('每月 / 每季 / 每年提醒：几号 1-31'),
+        remind_month_day: optStr('每年提醒：月-日，如 3-15'),
+        feishu_notify: Type.Optional(Type.Union([Type.Boolean(), Type.String(), Type.Null()], { description: '到点是否推送飞书' })),
         remark: optStr('要追加的备注/处理结果，如 "提成算法已上线"'),
       }),
       execute: exec(updateTicketTool),
@@ -514,9 +583,9 @@ async function buildReportToolDefs(kbId) {
   const optNum = (description?: string) => Type.Optional(Type.Union([Type.Number({ description }), Type.String(), Type.Null()]));
   return [
     { name: 'query_messages', label: 'query_messages', description: '查询聊天/对话记录（prj_messages）。可过滤日期范围、角色( user / assistant )。', parameters: Type.Object({ date_from: optStr('起始日期 YYYY-MM-DD'), date_to: optStr('结束日期 YYYY-MM-DD'), role: optStr('角色: user / assistant'), limit: optNum('返回条数上限，默认20') }), execute: exec((args) => queryMessagesTool({ ...args, limit: toNumber(args.limit, 20) })) },
-    { name: 'query_reminders', label: 'query_reminders', description: '查询已启用的提醒事项（plan_reminders）。', parameters: Type.Object({}), execute: exec(() => queryRemindersTool()) },
-    { name: 'add_reminder', label: 'add_reminder', description: '创建一条定时提醒。类型: daily(每天)/weekly(每周，需 day_of_week)/monthly(每月，需 day_of_month)/quarterly(每季度 1/4/7/10 月，需 day_of_month)/once(一次性，需 date YYYY-MM-DD)。', parameters: Type.Object({ name: Type.String({ description: '提醒名称，如 "喝水"' }), message: optStr('提醒内容'), type: optStr('类型: daily / weekly / monthly / quarterly / once，默认 daily'), time: optStr('时间 HH:MM，默认 09:00'), day_of_week: optNum('weekly 用: 1-7，7=周日'), day_of_month: optNum('monthly / quarterly 用: 1-31'), date: optStr('once 用: 日期 YYYY-MM-DD'), notify_feishu: optNum('是否推送飞书通知: 1 / 0，默认 1') }), execute: exec(addReminderTool) },
-    { name: 'update_reminder', label: 'update_reminder', description: '更新提醒（名称、内容、时间、启用状态等）。先调用 query_reminders 获取提醒 id。', parameters: Type.Object({ id: Type.String({ description: '提醒 id（如 R1712345678901）' }), name: optStr('新名称'), message: optStr('新内容'), time: optStr('时间 HH:MM'), enabled: optStr('是否启用: true / false'), type: optStr('类型: daily / weekly / monthly / quarterly / once'), day_of_week: optNum('weekly 用: 1-7，7=周日'), day_of_month: optNum('monthly / quarterly 用: 1-31'), date: optStr('once 用: YYYY-MM-DD'), notify_feishu: optNum('是否推送飞书通知: 1 / 0') }), execute: exec(updateReminderTool) },
+    { name: 'query_reminders', label: 'query_reminders', description: '查询已启用的提醒（笔记待办行内 @提醒 / 工单提醒属性）。', parameters: Type.Object({}), execute: exec(() => queryRemindersTool()) },
+    { name: 'add_reminder', label: 'add_reminder', description: '往笔记库待办文件加一条带行内提醒的待办（到点系统通知 + 默认推送飞书）。类型: once(需 date YYYY-MM-DD)/daily/weekly(需 day_of_week 1-7)/monthly(需 day_of_month 1-31)/yearly(需 month_day 如 3-15)。', parameters: Type.Object({ name: Type.String({ description: '提醒/待办标题，如 "喝水"' }), message: optStr('提醒内容'), type: optStr('类型: once / daily / weekly / monthly / yearly，默认 daily'), time: optStr('时间 HH:MM，默认 09:00'), day_of_week: optNum('weekly 用: 1-7，7=周日'), day_of_month: optNum('monthly 用: 1-31'), month_day: optStr('yearly 用: 月-日，如 3-15'), date: optStr('once 用: 日期 YYYY-MM-DD'), notify_feishu: optNum('是否推送飞书通知: 1 / 0，默认 1') }), execute: exec(addReminderTool) },
+    { name: 'update_reminder', label: 'update_reminder', description: '更新笔记待办的行内提醒（标题、时间、启用状态等）。先调用 query_reminders 获取 id。', parameters: Type.Object({ id: Type.String({ description: '提醒 id（如 NT_xxx）' }), name: optStr('新名称'), message: optStr('新内容'), time: optStr('时间 HH:MM'), enabled: optStr('是否启用: true / false'), type: optStr('类型: once / daily / weekly / monthly / yearly'), day_of_week: optNum('weekly 用: 1-7，7=周日'), day_of_month: optNum('monthly 用: 1-31'), date: optStr('once 用: YYYY-MM-DD'), notify_feishu: optNum('是否推送飞书通知: 1 / 0') }), execute: exec(updateReminderTool) },
     { name: 'query_tasks', label: 'query_tasks', description: '查询任务（plan_tasks），可按状态( pending / in_progress / done )、优先级过滤。', parameters: Type.Object({ status: optStr('过滤状态: pending / in_progress / done'), priority: optStr('过滤优先级: high / mid / low'), limit: optNum('返回条数上限，默认20') }), execute: exec((args) => queryTasksTool({ ...args, limit: toNumber(args.limit, 20) })) },
     { name: 'create_task', label: 'create_task', description: '创建一条任务（挂在笔记库下）。当用户要求"定时执行/自动执行/记录一件事"（如每天生成日报、每周总结、定时整理数据）时应调用本工具。trigger_type: now(立即执行)/once(一次性定时，需 scheduled_start YYYY-MM-DD HH:MM)/cycle(循环，需 cycle_type+cycle_time)。', parameters: Type.Object({ title: Type.String({ description: '任务标题' }), prompt: optStr('任务详细说明，AI 将据此自主执行'), project_name: optStr('项目名称（笔记库名），不传则用当前上下文'), trigger_type: optStr('触发类型: now / once / cycle，默认 now'), scheduled_start: optStr('once 用: 执行时间 YYYY-MM-DD HH:MM'), cycle_type: optStr('cycle 用: daily / weekly / monthly / cron'), cycle_value: optStr('cycle 用: weekly 为星期(逗号分隔)或 cron 表达式；daily 可为空'), cycle_time: optStr('cycle 用: 执行时间 HH:MM，如 09:00'), notify_feishu: optNum('是否推送飞书通知: 1 / 0'), output_target: optStr('结果保存路径（相对笔记库），默认存到 任务输出/ 目录') }), execute: exec(createTaskTool) },
     { name: 'update_task', label: 'update_task', description: '更新任务（标题、说明、触发配置、状态）。先调用 query_tasks 获取任务 id。', parameters: Type.Object({ id: Type.Number({ description: '任务 id' }), title: optStr('新标题'), prompt: optStr('新说明'), status: optStr('状态: pending / in_progress / done'), trigger_type: optStr('触发类型: now / once / cycle'), scheduled_start: optStr('once 用: YYYY-MM-DD HH:MM'), cycle_type: optStr('cycle 用: daily / weekly / monthly / cron'), cycle_value: optStr('cycle 用'), cycle_time: optStr('cycle 用: HH:MM') }), execute: exec(updateTaskTool) },

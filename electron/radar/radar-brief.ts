@@ -492,9 +492,8 @@ function collectTicketSide(range: { start: number; end: number }, dk: string): {
  * 再按「与昨日动态的相关度」排序，只把候选交给 AI，避免整条待办都是陈年旧账。
  */
 function collectTodayTodos(digest: any, contextDocs: TodoContextDoc[], activeSince: number): { items: PickedTodo[]; dropped: number } {
-  let localTasks: any[] = [];
-  // 2026-11-21 待办并入工单：类型='待办' 的 tickets 行，映射回旧待办形状（title/status/created_at）
-  try { localTasks = ticketStore.list({ type: '待办' }).map((t: any) => ({ id: t.id, title: t['标题'], status: ticketStore.isClosed(t['状态']) ? 'done' : 'pending', created_at: t.created_at })); } catch { localTasks = []; }
+  // 2026-12 起应用不保留本地待办：全部待办来自笔记库 md 复选框（digest.todos）
+  const localTasks: any[] = [];
   // 时效窗口默认 14 天，可在 config.json 里用 briefTodoWindowDays 调整
   let windowDays = 0;
   try { windowDays = Number(appConfig.getConfig('briefTodoWindowDays') || 0); } catch { windowDays = 0; }

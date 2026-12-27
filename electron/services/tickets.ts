@@ -42,7 +42,7 @@ const DEFAULT_SCHEMA = {
   ],
   statusOptions: ['待处理', '处理中', '已完成', '已关闭'],
   terminalStatuses: ['已完成', '已关闭'],
-  typeOptions: ['待办', '需求', '问题', '咨询', '跟进'],
+  typeOptions: ['需求', '问题', '咨询', '跟进'],
   sourceOptions: ['微信', '电话', '官网', '邮件', '会议', '其他'],
 };
 
@@ -68,12 +68,22 @@ function normalizePromiseTime(v: any): string {
 
 // ========== 枚举/字段定义（ticket_settings 单行） ==========
 
+/** 应用只保留工单：历史设置里的「待办」类型清掉（待办改由笔记库 md 复选框承担） */
+function sanitizeSettings(schema: any): any {
+  if (!schema || typeof schema !== 'object') return DEFAULT_SCHEMA;
+  if (Array.isArray(schema.typeOptions) && schema.typeOptions.includes('待办')) {
+    const next = schema.typeOptions.filter((t: any) => String(t) !== '待办');
+    return { ...schema, typeOptions: next.length ? next : DEFAULT_SCHEMA.typeOptions };
+  }
+  return schema;
+}
+
 /** 取枚举定义（不存在则 bootstrap 默认值） */
 export function getSettings(): any {
   try {
     const row = qOne<{ schema_json: string }>('SELECT schema_json FROM ticket_settings WHERE id = 1');
     if (row && row.schema_json) {
-      try { return JSON.parse(row.schema_json); } catch {}
+      try { return sanitizeSettings(JSON.parse(row.schema_json)); } catch {}
     }
     saveSettings(DEFAULT_SCHEMA);
     return DEFAULT_SCHEMA;
@@ -85,7 +95,8 @@ export function getSettings(): any {
 
 /** 保存枚举/字段定义（事项页「工单设置」写入） */
 export function saveSettings(schema: any): void {
-  const json = typeof schema === 'string' ? schema : JSON.stringify(schema || DEFAULT_SCHEMA);
+  const clean = sanitizeSettings(schema || DEFAULT_SCHEMA);
+  const json = typeof clean === 'string' ? clean : JSON.stringify(clean);
   run(`INSERT INTO ticket_settings (id, schema_json, updated_at) VALUES (1, ?, ?)
        ON CONFLICT(id) DO UPDATE SET schema_json = excluded.schema_json, updated_at = excluded.updated_at`, json, nowLocal());
 }
