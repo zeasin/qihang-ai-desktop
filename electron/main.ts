@@ -66,7 +66,7 @@ import * as noteTodo from './services/note-todo';
 import * as recurringTodo from './services/recurring-todo';
 import { agentRadar } from './services/agent-radar';
 import { askRadar } from './radar/radar-ask';
-import { requestBrief, getBriefStatus, onBriefEvent } from './radar/radar-brief';
+import { requestBrief, getBriefStatus, getBriefCounts, onBriefEvent } from './radar/radar-brief';
 import { startRadarDigest, backfillSummaries, requestDigest, requestDigestForce, requestDigestForceBatch } from './radar/radar-digest';
 import { getWeekly } from './radar/radar-weekly';
 import { resumeCards, distillProjectsManual } from './radar/radar-project-memory';
@@ -1917,6 +1917,7 @@ ipcMain.handle('radar:scan-now', async () => {
 ipcMain.handle('radar:tool-stats', () => agentRadar.toolStats());
 ipcMain.handle('radar:brief', (_, force, model) => requestBrief(force === true, typeof model === 'string' && model ? model : undefined));
 ipcMain.handle('radar:briefStatus', () => getBriefStatus());
+ipcMain.handle('radar:briefCounts', (_, force) => getBriefCounts(force === true));
 ipcMain.handle('radar:dashboard', () => agentRadar.dashboard());
 // 断点续接卡片：每个项目最近一轮定稿，解析「结果与遗留」（今天页雷达区展示）
 ipcMain.handle('radar:resume', () => resumeCards(8));
@@ -2554,13 +2555,15 @@ ipcMain.handle('insights:stats', async () => {
   const todoPending = (db.qOne("SELECT COUNT(*) as c FROM plan_tasks WHERE status IN ('pending','in_progress') AND IFNULL(task_type, '') != 'coding'") || {}).c || 0;
   const todoOverdue = (db.qOne("SELECT COUNT(*) as c FROM plan_tasks WHERE scheduled_start != '' AND scheduled_start < datetime('now', '+8 hours') AND status IN ('pending','in_progress') AND IFNULL(task_type, '') != 'coding'") || {}).c || 0;
   const remindersActive = (db.qOne("SELECT COUNT(*) as c FROM plan_reminders WHERE enabled = 1") || {}).c || 0;
+  let radarSessions = 0;
+  try { radarSessions = Number(agentRadar.status()?.stats?.sessions) || 0; } catch { /* 雷达未启用 / 未初始化 */ }
   // 2026-11-21 数据中心退役：今日新增记录改为统计今日新增工单（tickets）
   const todayDataRecords = ticketStore.list().filter((t: any) => String(t.created_at || '').startsWith(ticketStore.nowLocal().slice(0, 10))).length;
   return {
     fileCount: scan.fileCount,
     notesFileCount: scan.fileCount,
     todayModified: scan.todayModified,
-    totalChats, projectCount, todoPending, todoOverdue, remindersActive, todayDataRecords,
+    totalChats, projectCount, todoPending, todoOverdue, remindersActive, radarSessions, todayDataRecords,
   };
 });
 ipcMain.handle('insights:recentFiles', (_, limit?: number) =>

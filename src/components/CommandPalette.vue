@@ -197,7 +197,8 @@ let searchTimer: number | undefined;
 let searchSeq = 0;
 
 const NAV: Entry[] = [
-  { key: 'nav:today', kind: 'nav', label: '首页', sub: '昨日回顾 · 今日重点 · 统一输入', icon: 'calendar', path: '/overview' },
+  { key: 'nav:today', kind: 'nav', label: '首页', sub: '快速入口 · 昨日简报 · 统一输入', icon: 'calendar', path: '/overview' },
+  { key: 'nav:brief', kind: 'nav', label: '昨日简报', sub: '首页弹层 · 昨天干了什么', icon: 'history', path: '/overview', query: { open: 'brief' } },
   { key: 'nav:chat', kind: 'nav', label: '对话', sub: '项目对话 / 笔记库对话', icon: 'workflow', path: '/chat' },
   { key: 'nav:new', kind: 'nav', label: '新建对话', sub: '开一个新会话', icon: 'plus', path: '/new', hint: 'Ctrl N' },
   { key: 'nav:dispatch', kind: 'nav', label: '派发任务', sub: '受管会话与派发记录', icon: 'rocket', path: '/chat', query: { view: 'dispatch' } },

@@ -795,6 +795,54 @@ function kickBriefPreamble(dk: string): void {
   })();
 }
 
+let countsDate = '';
+let countsCache: any = null;
+let countsInflight: Promise<any> | null = null;
+
+/**
+ * 轻量统计昨日动态数量（不调用 AI、不生成简报）：首页图标角标用。
+ * total = 昨日 AI 会话 + 昨日更新笔记 + 昨日工单动态（新建/流转/完结）+ 昨日外部消息。
+ */
+export async function getBriefCounts(force = false): Promise<any> {
+  const range = yesterdayRange();
+  const dk = range.key;
+  if (!force && countsDate === dk && countsCache) return countsCache;
+  if (!force && countsInflight) return countsInflight;
+  const task = (async () => {
+    try {
+      const ai = collectAiSide(range);
+      let digest: any = null;
+      try { digest = await pageData.getDigest(); } catch { digest = null; }
+      const [note, external] = await Promise.all([
+        collectNoteSide(range, digest, dk).catch(() => ({ userFiles: [] } as any)),
+        collectExternalSide(range, dk).catch(() => ({ count: 0 } as any)),
+      ]);
+      const tickets = collectTicketSide(range, dk);
+      const sessions = Number(ai?.count) || 0;
+      const notes = Array.isArray((note as any)?.userFiles) ? (note as any).userFiles.length : 0;
+      const ticketEvents = (Number(tickets.created) || 0) + (Number(tickets.flowed) || 0) + (Number(tickets.closed) || 0);
+      const externalCount = Number((external as any)?.count) || 0;
+      const out = {
+        ok: true,
+        date: dk,
+        sessions,
+        notes,
+        tickets: ticketEvents,
+        external: externalCount,
+        total: sessions + notes + ticketEvents + externalCount,
+        generatedAt: cacheDate === dk ? cacheGeneratedAt : '',
+      };
+      countsDate = dk;
+      countsCache = out;
+      return out;
+    } catch (e: any) {
+      return { ok: false, date: dk, sessions: 0, notes: 0, tickets: 0, external: 0, total: 0, error: e?.message || String(e) };
+    }
+  })();
+  countsInflight = task;
+  try { return await task; } finally { if (countsInflight === task) countsInflight = null; }
+}
+
 function cachedBriefStatus(): any {
   const running = !!(inflight && inflightDate === yesterdayRange().key);
   if (cacheBrief) {

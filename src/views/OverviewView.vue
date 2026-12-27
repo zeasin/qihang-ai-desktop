@@ -8,7 +8,7 @@
     5. 需要时再打开：笔记库 / 知识库 / AI 会话 / 项目 / 完整速查（历史类页面不再占主导航）
 -->
 <template>
-  <div class="page today-view">
+  <div class="page today-view" :class="{ 'is-idle': homeIdle }">
     <!-- ========== 页头 ========== -->
     <header class="today-top">
       <div class="tt-main">
@@ -25,11 +25,6 @@
           <AppIcon name="search" :size="13" />
           <span>全部入口</span>
           <kbd>Ctrl K</kbd>
-        </button>
-        <button class="tt-entry tt-remind" type="button" :title="reminderTitle" @click="goReminders">
-          <AppIcon name="bell-ring" :size="13" />
-          <span>提醒</span>
-          <span v-if="upcomingReminders.length" class="tt-badge">{{ upcomingReminders.length }}</span>
         </button>
         <button class="tt-icon" type="button" :disabled="refreshing" :title="refreshing ? '刷新中…' : '刷新首页'" @click="refreshToday">
           <AppIcon name="refresh-cw" :size="14" :class="{ spin: refreshing }" />
@@ -50,6 +45,7 @@
     />
 
     <template v-else>
+      <div class="today-center">
       <!-- ========== 统一输入 ========== -->
       <section class="hero-ask">
         <div class="ha-head">
@@ -433,6 +429,45 @@
         </div>
       </section>
 
+      <!-- ========== 快速入口：图标 + 角标数字 ========== -->
+      <div class="today-stats" role="navigation" aria-label="快速入口">
+        <button class="ts-chip" type="button" title="打开待办清单" @click="goTodos">
+          <span class="ts-ic"><AppIcon name="list-checks" :size="15" /></span>
+          <span class="ts-label">待办</span>
+          <span class="ts-num" :class="{ zero: !todoStats.total }">{{ todoStats.total }}</span>
+        </button>
+        <button class="ts-chip" type="button" title="打开工单列表" @click="goItemsTickets">
+          <span class="ts-ic"><AppIcon name="clipboard-list" :size="15" /></span>
+          <span class="ts-label">工单</span>
+          <span class="ts-num" :class="{ zero: !openTicketsTotal }">{{ openTicketsTotal }}</span>
+        </button>
+        <button class="ts-chip" type="button" title="查看待审批操作" @click="goItemsApprovals">
+          <span class="ts-ic" :class="{ danger: approvalsPending.length }"><AppIcon name="alert-triangle" :size="15" /></span>
+          <span class="ts-label">审批</span>
+          <span class="ts-num" :class="{ zero: !approvalsPending.length, danger: approvalsPending.length }">{{ approvalsPending.length }}</span>
+        </button>
+        <button class="ts-chip" type="button" :title="'查看定时提醒（启用 ' + activeReminderCount + ' 条）'" @click="goReminders">
+          <span class="ts-ic"><AppIcon name="bell-ring" :size="15" /></span>
+          <span class="ts-label">提醒</span>
+          <span class="ts-num" :class="{ zero: !activeReminderCount }">{{ activeReminderCount }}</span>
+        </button>
+        <button class="ts-chip" type="button" :title="'笔记库：' + (stats.notesFileCount || 0) + ' 个文件' + (stats.todayModified ? ' · 今日更新 ' + stats.todayModified : '')" @click="openNotes">
+          <span class="ts-ic"><AppIcon name="book-open" :size="15" /></span>
+          <span class="ts-label">笔记</span>
+          <span class="ts-num" :class="{ zero: !stats.notesFileCount }">{{ stats.notesFileCount }}</span>
+        </button>
+        <button class="ts-chip" type="button" :title="'AI 会话档案：' + (stats.radarSessions || 0) + ' 个会话'" @click="goSessions">
+          <span class="ts-ic"><AppIcon name="message-square" :size="15" /></span>
+          <span class="ts-label">会话</span>
+          <span class="ts-num" :class="{ zero: !stats.radarSessions }">{{ stats.radarSessions }}</span>
+        </button>
+        <button class="ts-chip" type="button" :title="briefCountsTitle" @click="openBriefModal">
+          <span class="ts-ic"><AppIcon name="history" :size="15" /></span>
+          <span class="ts-label">昨日</span>
+          <span class="ts-num" :class="{ zero: briefCounts && !briefCounts.total }">{{ briefCounts ? briefCounts.total : '…' }}</span>
+        </button>
+      </div>
+
       <!-- ========== 需要时再打开 ========== -->
       <footer class="today-more">
         <span class="tm-label">需要时再打开</span>
@@ -446,75 +481,45 @@
         <button class="tm-link" type="button" @click="goProjects"><AppIcon name="folder" :size="13" />项目</button>
         <button class="tm-link" type="button" @click="goFullQuery"><AppIcon name="search" :size="13" />完整速查</button>
       </footer>
+      </div>
 
-      <!-- ========== 今天重点 ========== -->
-      <section class="focus-card">
-        <div class="fc-head">
-          <div class="fc-title-wrap">
-            <span class="fc-mark"><AppIcon name="zap" :size="14" /></span>
-            <h2 class="fc-title">今日重点</h2>
-            <span v-if="focusItems.length" class="count-pill accent">{{ focusItems.length }}</span>
+      <!-- ========== 昨日简报弹层 ========== -->
+      <div v-if="briefModalOpen" class="home-modal-mask" @click.self="briefModalOpen = false">
+        <div class="home-modal brief-modal" role="dialog" aria-modal="true" aria-label="昨天干了什么">
+          <div class="card-head">
+            <span class="card-icon icon-primary"><AppIcon name="history" :size="15" /></span>
+            <div class="card-head-text">
+              <h2 class="card-title">昨天干了什么</h2>
+              <p class="card-sub">{{ briefMetaText }}</p>
+            </div>
+            <div class="card-tools">
+              <button class="tool-pill" type="button" :disabled="briefLoading" title="查看历史简报（笔记库「日报/AI活动」目录）" @click="goBriefHistory">
+                <AppIcon name="history" :size="12" />历史
+              </button>
+              <button class="tool-icon" type="button" :disabled="briefLoading" :title="briefLoading ? '生成中…' : '重新生成（覆盖落盘文件，不重推飞书）'" @click="regenBrief">
+                <AppIcon name="refresh-cw" :size="12" :class="{ spin: briefLoading }" />
+              </button>
+              <button class="tool-icon" type="button" title="关闭" @click="briefModalOpen = false"><AppIcon name="x" :size="13" /></button>
+            </div>
           </div>
-          <span class="fc-sub">按优先级排好，从哪里开始一眼看到</span>
-        </div>
-        <div v-if="focusItems.length" class="fc-list">
-          <div v-for="(f, idx) in focusItems" :key="f.key" class="fc-item" :class="'lv-' + f.level">
-            <span class="fc-rank">{{ idx + 1 }}</span>
-            <span class="fc-ic"><AppIcon :name="f.icon" :size="15" /></span>
-            <div class="fc-main" role="button" tabindex="0" @click="f.onRun()" @keydown.enter="f.onRun()">
-              <b>{{ f.title }}</b>
-              <small>{{ f.sub }}</small>
+          <div class="home-modal-body brief-modal-body">
+            <div v-if="briefLoading && !briefMd" class="brief-body"><p>正在后台汇总昨日 AI 工具动态（按项目）、用户笔记、官网数据与外部消息，生成昨日简报…（首次约十几秒，不阻塞页面，可先做别的事）</p></div>
+            <div v-else-if="briefMd" class="brief-body brief-md" v-html="briefHtml"></div>
+            <div v-else-if="briefEmpty" class="brief-body"><p>昨天没有 AI 会话、用户笔记更新、官网数据或外部消息。开始工作后，明天早上这里会生成昨日简报。</p></div>
+            <div v-else class="brief-body">
+              <p v-for="(line, i) in briefLines" :key="i" v-html="line"></p>
             </div>
-            <button class="btn btn-secondary btn-xs fc-go" type="button" @click="f.onRun()">
-              {{ f.actionLabel }}<AppIcon name="arrow-right" :size="11" />
-            </button>
+            <div v-if="briefError" class="brief-error">
+              <div class="brief-error-msg">❌ 昨日简报生成失败：{{ briefError }}</div>
+              <div class="brief-error-actions">
+                <select v-model="briefModel" class="brief-model-select" :disabled="briefLoading" title="选择本次重试使用的大模型">
+                  <option value="">默认{{ briefDefaultModelLabel || '（pi 默认模型）' }}</option>
+                  <option v-for="m in briefModels" :key="m.pattern" :value="m.pattern">{{ m.providerLabel }} · {{ m.name }}</option>
+                </select>
+                <button class="btn btn-sm btn-primary" type="button" :disabled="briefLoading" @click="regenBrief">{{ briefLoading ? '生成中…' : '用所选模型重试' }}</button>
+              </div>
+            </div>
           </div>
-        </div>
-        <div v-else class="fc-empty">
-          <AppIcon name="circle-check" :size="16" />
-          <span>暂无紧要事项，可以从下面回顾昨天，或开个新对话。</span>
-        </div>
-      </section>
-
-      <!-- ========== 主体：昨天回顾（工单、待办、提醒已在「今天重点」与页头展示，不再重复卡片） ========== -->
-      <div class="today-grid solo">
-        <!-- 左栏：昨天干了什么 -->
-        <div class="today-main">
-          <section ref="briefEl" class="today-card brief-card">
-            <div class="card-head">
-              <span class="card-icon icon-primary"><AppIcon name="history" :size="15" /></span>
-              <div class="card-head-text">
-                <h2 class="card-title">昨天干了什么</h2>
-                <p class="card-sub">{{ briefMetaText }}</p>
-              </div>
-              <div class="card-tools">
-                <button class="tool-pill" type="button" :disabled="briefLoading" title="查看历史简报（笔记库「日报/AI活动」目录）" @click="goBriefHistory">
-                  <AppIcon name="history" :size="12" />历史
-                </button>
-                <button class="tool-icon" type="button" :disabled="briefLoading" :title="briefLoading ? '生成中…' : '重新生成（覆盖落盘文件，不重推飞书）'" @click="regenBrief">
-                  <AppIcon name="refresh-cw" :size="12" :class="{ spin: briefLoading }" />
-                </button>
-              </div>
-            </div>
-            <div class="card-body">
-              <div v-if="briefLoading && !briefMd" class="brief-body"><p>正在后台汇总昨日 AI 工具动态（按项目）、用户笔记、官网数据与外部消息，生成昨日简报…（首次约十几秒，不阻塞页面，可先做别的事）</p></div>
-              <div v-else-if="briefMd" class="brief-body brief-md brief-scroll" v-html="briefHtml"></div>
-              <div v-else-if="briefEmpty" class="brief-body"><p>昨天没有 AI 会话、用户笔记更新、官网数据或外部消息。开始工作后，明天早上这里会生成昨日简报。</p></div>
-              <div v-else class="brief-body">
-                <p v-for="(line, i) in briefLines" :key="i" v-html="line"></p>
-              </div>
-              <div v-if="briefError" class="brief-error">
-                <div class="brief-error-msg">❌ 昨日简报生成失败：{{ briefError }}</div>
-                <div class="brief-error-actions">
-                  <select v-model="briefModel" class="brief-model-select" :disabled="briefLoading" title="选择本次重试使用的大模型">
-                    <option value="">默认{{ briefDefaultModelLabel || '（pi 默认模型）' }}</option>
-                    <option v-for="m in briefModels" :key="m.pattern" :value="m.pattern">{{ m.providerLabel }} · {{ m.name }}</option>
-                  </select>
-                  <button class="btn btn-sm btn-primary" type="button" :disabled="briefLoading" @click="regenBrief">{{ briefLoading ? '生成中…' : '用所选模型重试' }}</button>
-                </div>
-              </div>
-            </div>
-          </section>
         </div>
       </div>
 
@@ -524,7 +529,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import { marked } from 'marked';
 import NotesGate from '@/components/NotesGate.vue';
 import AppIcon from '@/components/AppIcon.vue';
@@ -534,9 +539,10 @@ import { openCommandPalette } from '@/composables/command-palette';
 import { CLAUDE_PERMISSION_MODES, loadDevPermissionMode, saveDevPermissionMode } from '@/composables/dev-permission';
 import type { ClaudePermissionMode } from '@/composables/dev-permission';
 import { toggleTheme, useTheme } from '@/composables/theme';
-import { isLiveAgentStatus, useAgentRunsStore } from '@/stores/agent-runs';
+import { useAgentRunsStore } from '@/stores/agent-runs';
 
 const API: any = window.electronAPI;
+const route = useRoute();
 const router = useRouter();
 const agentRuns = useAgentRunsStore();
 const theme = useTheme();
@@ -549,6 +555,8 @@ const refreshing = ref(false);
 const openNotes = () => router.push('/knowledge/notes');
 const openConfig = () => router.push('/config');
 const goItems = () => router.push('/items');
+const goItemsTickets = () => router.push({ path: '/items', query: { section: 'tickets' } });
+const goItemsApprovals = () => router.push({ path: '/items', query: { section: 'approvals' } });
 const goChatCenter = () => router.push('/chat');
 const goReminders = () => router.push({ path: '/items', query: { section: 'reminders' } });
 const goKnowledge = () => router.push('/knowledge/overview');
@@ -561,7 +569,7 @@ const goNewTicket = () => router.push({ path: '/items', query: { action: 'new-ti
 const goItemsReminders = () => router.push({ path: '/items', query: { section: 'reminders' } });
 
 const stats = ref({
-  fileCount: 0, notesFileCount: 0, chunkCount: 0, todayModified: 0, projectCount: 0, totalChats: 0, todoPending: 0, todoOverdue: 0, remindersActive: 0, todayDataRecords: 0
+  fileCount: 0, notesFileCount: 0, chunkCount: 0, todayModified: 0, projectCount: 0, totalChats: 0, todoPending: 0, todoOverdue: 0, remindersActive: 0, radarSessions: 0, todayDataRecords: 0
 });
 
 const todos = ref<any[]>([]);
@@ -620,6 +628,35 @@ const briefMetaText = computed(() => {
 });
 
 let modelsRequested = false;
+// ========== 首页快速入口：昨日动态计数（不生成简报）+ 弹层开关 ==========
+const briefCounts = ref<{ total: number; sessions: number; notes: number; tickets: number; external: number } | null>(null);
+const briefCountsLoading = ref(false);
+const briefModalOpen = ref(false);
+const briefCountsTitle = computed(() => {
+  const c = briefCounts.value;
+  if (!c) return '查看昨日简报';
+  return `昨日动态：AI 会话 ${c.sessions} · 笔记 ${c.notes} · 工单 ${c.tickets} · 外部消息 ${c.external}`;
+});
+async function loadBriefCounts(force = false) {
+  if (briefCountsLoading.value && !force) return;
+  briefCountsLoading.value = true;
+  try {
+    const r: any = await API.radar.briefCounts(force);
+    if (r?.ok) briefCounts.value = {
+      total: Number(r.total) || 0,
+      sessions: Number(r.sessions) || 0,
+      notes: Number(r.notes) || 0,
+      tickets: Number(r.tickets) || 0,
+      external: Number(r.external) || 0,
+    };
+  } catch { /* 保持上次结果 */ }
+  finally { briefCountsLoading.value = false; }
+}
+function openBriefModal() {
+  briefModalOpen.value = true;
+  if (!briefMd.value && !briefLoading.value && !briefEmpty.value && !briefError.value) void loadBrief(false);
+}
+
 /** 模型列表懒加载：不在今天页首屏拉（pi SDK 冷加载会占住主进程），点开模型下拉或需要重试时再加载 */
 function ensureModels(): Promise<void> {
   if (modelsRequested) return Promise.resolve();
@@ -722,91 +759,13 @@ async function goBriefHistory() {
 // ========== 提醒日程 ==========
 const reminders = ref<any[]>([]);
 
-function nextReminderTime(r: any, now: Date): number | null {
-  const [hh, mm] = String(r.time || '09:00').split(':').map((x: string) => Number(x) || 0);
-  const at = (y: number, m: number, d: number) => new Date(y, m, d, hh, mm, 0, 0).getTime();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const candidates: number[] = [];
-  const type = String(r.type || 'once');
-  if (type === 'daily') {
-    for (let k = 0; k <= 1; k++) {
-      const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() + k);
-      candidates.push(at(d.getFullYear(), d.getMonth(), d.getDate()));
-    }
-  } else if (type === 'weekly') {
-    const target = Number(r.day_of_week) || 1;
-    const jsTarget = target === 7 ? 0 : target;
-    let diff = jsTarget - now.getDay();
-    if (diff < 0) diff += 7;
-    for (let k = 0; k <= 7; k += 7) {
-      const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() + diff + k);
-      candidates.push(at(d.getFullYear(), d.getMonth(), d.getDate()));
-    }
-  } else if (type === 'monthly') {
-    const day = Math.max(1, Number(r.day_of_month) || 1);
-    for (let k = 0; k <= 2; k++) {
-      const first = new Date(today.getFullYear(), today.getMonth() + k, 1);
-      const lastDay = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
-      candidates.push(at(first.getFullYear(), first.getMonth(), Math.min(day, lastDay)));
-    }
-  } else if (type === 'quarterly') {
-    const day = Math.max(1, Number(r.day_of_month) || 1);
-    for (const y of [today.getFullYear(), today.getFullYear() + 1]) {
-      for (const m of [0, 3, 6, 9]) {
-        const lastDay = new Date(y, m + 1, 0).getDate();
-        if (day <= lastDay) candidates.push(at(y, m, day));
-      }
-    }
-  } else if (type === 'yearly') {
-    const parts = String(r.month_day || '1-1').split('-').map((x: string) => Number(x) || 1);
-    const month = Math.min(12, Math.max(1, parts[0] || 1));
-    const day = Math.max(1, parts[1] || 1);
-    for (let k = 0; k <= 1; k++) {
-      const y = today.getFullYear() + k;
-      const lastDay = new Date(y, month, 0).getDate();
-      candidates.push(at(y, month - 1, Math.min(day, lastDay)));
-    }
-  } else if (type === 'once') {
-    const m = String(r.date || '').match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
-    if (!m) return null;
-    candidates.push(at(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
-  }
-  const future = candidates.filter((ts) => ts >= now.getTime()).sort((a, b) => a - b);
-  return future.length ? future[0] : null;
-}
-
-function formatReminderWhen(ts: number, now: Date): string {
-  const d = new Date(ts);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  const dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const diff = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() - dayStart) / 86_400_000);
-  if (diff === 0) return `今天 ${hm}`;
-  if (diff === 1) return `明天 ${hm}`;
-  if (diff > 1 && diff < 7) return `周${'日一二三四五六'[d.getDay()]} ${hm}`;
-  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hm}`;
-}
-
-const upcomingReminders = computed(() => {
-  const now = new Date();
-  const list: any[] = [];
-  for (const r of reminders.value) {
-    if (!r || r.enabled === 0 || r.enabled === false || String(r.enabled) === '0') continue;
-    const ts = nextReminderTime(r, now);
-    if (ts == null) continue;
-    list.push({ id: r.id, name: r.name || r.message || '提醒', when: formatReminderWhen(ts, now), ts });
-  }
-  return list.sort((a, b) => a.ts - b.ts).slice(0, 3);
-});
-
-const reminderTitle = computed(() => {
-  const list = upcomingReminders.value;
-  if (!list.length) return '暂无启用的提醒，点击去事务页添加';
-  return '即将到来的提醒（点击去事务页查看全部）：\n' + list.map((r: any) => `${r.when}  ${r.name}`).join('\n');
-});
+const activeReminderCount = computed(() =>
+  reminders.value.filter((r: any) => r && r.enabled !== 0 && r.enabled !== false && String(r.enabled) !== '0').length
+);
 
 // ========== 未处理工单（非「待办」类型、未完结） ==========
 const openTickets = ref<any[]>([]);
+const openTicketsTotal = ref(0);
 
 function ticketPromiseInfo(p: string): { label: string; urgent: boolean } | null {
   const s = String(p || '').trim();
@@ -838,12 +797,6 @@ function openAiSession(s: any) {
 function openSessionRef(r: any) {
   if (r?.tool && r?.sessionId) openAiSession(r);
 }
-function agentLabel(agent: string): string {
-  if (agent === 'claude') return 'Claude Code';
-  if (agent === 'dsh') return 'DSH';
-  return agent || '智能体';
-}
-
 async function toggleTodo(t: any) {
   const done = t.status === 'done';
   const nextStatus = done ? '待处理' : '已完成';
@@ -906,120 +859,6 @@ const todoStats = computed(() => {
   return { local, note, total: local + (note ?? 0) };
 });
 
-// ========== 今天重点（按优先级合并） ==========
-const briefEl = ref<HTMLElement | null>(null);
-
-function scrollToBrief() { briefEl.value?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
-
-const focusItems = computed<any[]>(() => {
-  const items: any[] = [];
-  // 1. 待审批
-  if (approvalsPending.value.length) {
-    const first: any = approvalsPending.value[0];
-    items.push({
-      key: 'approvals',
-      level: 'danger',
-      icon: 'alert-triangle',
-      title: `${approvalsPending.value.length} 个操作等你审批`,
-      sub: [agentLabel(first?.agent), first?.tool, first?.inputSummary].filter(Boolean).join(' · ') || '智能体请求了权限确认',
-      actionLabel: '去审批',
-      onRun: () => router.push('/items'),
-    });
-  }
-  // 2. 运行中的受管智能体（等待审批 / 执行中）
-  const liveSessions = agentRuns.list
-    .filter((s) => isLiveAgentStatus(s.status) || (agentRuns.approvals[s.id]?.length || 0) > 0)
-    .slice(0, 2);
-  for (const s of liveSessions) {
-    const waiting = (agentRuns.approvals[s.id]?.length || 0) > 0;
-    items.push({
-      key: 'run:' + s.id,
-      level: waiting ? 'warn' : 'run',
-      icon: 'cpu',
-      title: `${waiting ? '等待审批' : '运行中'}：${s.title || '项目派发任务'}`,
-      sub: [agentLabel(s.agent), s.cwd].filter(Boolean).join(' · '),
-      actionLabel: '查看过程',
-      onRun: () => agentRuns.openSession(s.id),
-    });
-  }
-  // 3. 工单：临期 / 逾期优先，其余未处理工单也纳入今天重点（不只看有没有承诺时间）
-  const urgentTickets = openTickets.value.filter((x) => x.promiseUrgent).slice(0, 2);
-  const urgentIds = new Set(urgentTickets.map((x) => x.id));
-  for (const t of urgentTickets) {
-    items.push({
-      key: 'ticket:' + t.id,
-      level: 'danger',
-      icon: 'clipboard-list',
-      title: `工单临期：${t.title}`,
-      sub: [t.type, t.status, t.promiseLabel, t.owner].filter(Boolean).join(' · '),
-      actionLabel: '去处理',
-      onRun: goItems,
-    });
-  }
-  for (const t of openTickets.value.filter((x) => !urgentIds.has(x.id)).slice(0, 4)) {
-    items.push({
-      key: 'ticket:' + t.id,
-      level: 'normal',
-      icon: 'clipboard-list',
-      title: `工单：${t.title}`,
-      sub: [t.type, t.status, t.promiseLabel, t.owner].filter(Boolean).join(' · '),
-      actionLabel: '去处理',
-      onRun: goItems,
-    });
-  }
-  // 4. 今天到期的提醒
-  const now = new Date();
-  for (const r of upcomingReminders.value.filter((x) => new Date(x.ts).toDateString() === now.toDateString()).slice(0, 1)) {
-    items.push({
-      key: 'reminder:' + r.id,
-      level: 'warn',
-      icon: 'bell-ring',
-      title: `今日提醒：${r.name}`,
-      sub: r.when,
-      actionLabel: '查看事务',
-      onRun: goItems,
-    });
-  }
-  // 5. 待办统计（始终展示，点击去独立待办页；笔记待办数量来自缓存 / 后台刷新，不阻塞首屏）
-  {
-    const local = todoStats.value.local;
-    const note = todoStats.value.note;
-    items.push({
-      key: 'todos',
-      level: 'normal',
-      icon: 'list-checks',
-      title: todoStats.value.total > 0 ? `还有 ${todoStats.value.total} 项待办待勾选` : '待办清单',
-      sub: note == null
-        ? `本地 ${local} 项 · 笔记待办${noteTodoLoading.value ? '扫描中…' : '打开待办页查看'}`
-        : `本地 ${local} 项 · 笔记 ${note} 项`,
-      actionLabel: '打开待办',
-      onRun: () => router.push('/todos'),
-    });
-  }
-  // 空态：给一个起点
-  if (!items.length) {
-    items.push({
-      key: 'start-brief',
-      level: 'normal',
-      icon: 'sparkles',
-      title: '先回顾昨天，再决定今天从哪开始',
-      sub: briefMd.value ? '昨日回顾已生成，往下看一眼' : '昨天没有活动时，可以先开个新对话',
-      actionLabel: '看昨天回顾',
-      onRun: scrollToBrief,
-    });
-    items.push({
-      key: 'start-chat',
-      level: 'normal',
-      icon: 'plus',
-      title: '新对话',
-      sub: '把今天要做的第一件事直接说出来',
-      actionLabel: '新对话',
-      onRun: startChatCommand,
-    });
-  }
-  return items.slice(0, 8);
-});
-
 const focusSummary = computed(() => {
   const parts: string[] = [];
   if (approvalsPending.value.length) parts.push(`${approvalsPending.value.length} 个审批待处理`);
@@ -1046,6 +885,8 @@ const askText = ref('');
 const askFocused = ref(false);
 const askAsked = ref(false);
 const askLoading = ref(false);
+// 与速查页一致：还没有提交结果时，输入区在页面中垂直居中
+const homeIdle = computed(() => !askAsked.value && !askLoading.value);
 const askSubmitted = ref('');
 const askAnswer = ref('');
 const askRefs = ref<any[]>([]);
@@ -2159,7 +2000,7 @@ async function loadOverviewData() {
       const d = new Date(s);
       return isNaN(d.getTime()) ? Number.MAX_SAFE_INTEGER : d.getTime();
     };
-    openTickets.value = all
+    const openList = all
       .filter((t: any) => t['类型'] !== '待办' && !isClosed(t))
       .map((t: any) => {
         const pinfo = ticketPromiseInfo(String(t['承诺时间'] || ''));
@@ -2175,8 +2016,9 @@ async function loadOverviewData() {
           _created: String(t.created_at || ''),
         };
       })
-      .sort((a: any, b: any) => (a._sort - b._sort) || b._created.localeCompare(a._created))
-      .slice(0, 5);
+      .sort((a: any, b: any) => (a._sort - b._sort) || b._created.localeCompare(a._created));
+    openTicketsTotal.value = openList.length;
+    openTickets.value = openList.slice(0, 5);
   } catch {}
   try { reminders.value = (await API.reminder.list()) || []; } catch { reminders.value = []; }
 }
@@ -2194,7 +2036,8 @@ async function refreshToday() {
     await Promise.all([
       loadOverviewData(),
       loadApprovals(),
-      loadBrief(false),
+      loadBriefCounts(true),
+      briefModalOpen.value ? loadBrief(false) : Promise.resolve(),
     ]);
   } finally {
     refreshing.value = false;
@@ -2205,12 +2048,30 @@ async function onGateReady() {
   await loadKbCount();
   await loadOverviewData();
   void loadTodoStatsSilent();
-  await Promise.all([loadApprovals(), loadBrief(false)]);
+  await Promise.all([loadApprovals(), loadBriefCounts()]);
 }
 
 let offApprovalEvent: (() => void) | undefined;
 let offBriefEvent: (() => void) | undefined;
-function onVisibility() { if (!document.hidden) void loadApprovals(); }
+function onVisibility() {
+  if (document.hidden) return;
+  void loadApprovals();
+  void loadBriefCounts();
+}
+function onHomeKeydown(e: KeyboardEvent) {
+  if (e.key !== 'Escape') return;
+  if (briefModalOpen.value) { e.preventDefault(); briefModalOpen.value = false; }
+}
+function applyRouteOpen() {
+  const open = String(route.query.open || '');
+  if (open === 'brief') openBriefModal();
+  if (open) {
+    const q = { ...route.query };
+    delete q.open;
+    void router.replace({ path: route.path, query: q });
+  }
+}
+watch(() => route.query.open, (v) => { if (v) applyRouteOpen(); });
 function onDocMousedown(e: MouseEvent) {
   if (devProjOpen.value) {
     const el = devProjWrap.value;
@@ -2235,11 +2096,13 @@ onMounted(() => {
   void loadTodoStatsSilent();
   loadKbCount();
   loadApprovals();
-  loadBrief();
+  loadBriefCounts();
+  applyRouteOpen();
   offApprovalEvent = API?.on?.('approver:event', onApprovalEvent);
   offBriefEvent = API?.on?.('radar:brief:event', onBriefEvent);
   document.addEventListener('visibilitychange', onVisibility);
   document.addEventListener('mousedown', onDocMousedown);
+  window.addEventListener('keydown', onHomeKeydown);
 });
 
 onUnmounted(() => {
@@ -2248,6 +2111,7 @@ onUnmounted(() => {
   stopBriefPoll();
   document.removeEventListener('visibilitychange', onVisibility);
   document.removeEventListener('mousedown', onDocMousedown);
+  window.removeEventListener('keydown', onHomeKeydown);
   if (noticeTimer) window.clearTimeout(noticeTimer);
   if (approvalDebounce) window.clearTimeout(approvalDebounce);
 });
@@ -2256,11 +2120,17 @@ onUnmounted(() => {
 <style scoped>
 .today-view { display: flex; flex-direction: column; gap: 16px; }
 .today-view > * { flex-shrink: 0; }
+/* 与速查页一致：内容居中，未提交查询时输入区在页面中垂直居中 */
+.today-center {
+  width: 100%; max-width: 900px; margin: 0 auto;
+  display: flex; flex-direction: column; gap: 16px;
+}
+.today-view.is-idle .today-center { margin-top: auto; margin-bottom: auto; padding-bottom: 8vh; }
 .spin { animation: today-spin 1s linear infinite; }
 @keyframes today-spin { to { transform: rotate(360deg); } }
 
 /* ========== 页头 ========== */
-.today-top { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.today-top { width: 100%; max-width: 900px; margin: 0 auto; display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .tt-main { min-width: 0; }
 .tt-date-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .tt-date { font-size: 12px; font-weight: 600; color: var(--primary); }
@@ -2776,6 +2646,51 @@ onUnmounted(() => {
 }
 .tm-link:hover { color: var(--primary); border-color: var(--primary); background: var(--primary-soft); }
 
+/* ========== 首页快速入口：图标 + 角标数字 ========== */
+.today-stats { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ts-chip {
+  display: inline-flex; align-items: center; gap: 8px;
+  height: 40px; padding: 0 12px 0 7px;
+  border: 1px solid var(--border); border-radius: 12px;
+  background: var(--surface); color: var(--text-secondary);
+  font: inherit; font-size: 12.5px; cursor: pointer;
+  box-shadow: var(--shadow-sm); transition: all 0.15s;
+}
+.ts-chip:hover { color: var(--primary); border-color: var(--primary); background: var(--primary-soft); transform: translateY(-1px); }
+.ts-ic {
+  width: 26px; height: 26px; border-radius: 8px; flex-shrink: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--primary-soft); color: var(--primary);
+}
+.ts-ic.danger { background: var(--danger-soft, rgba(239, 68, 68, 0.12)); color: var(--danger); }
+.ts-label { font-weight: 500; white-space: nowrap; }
+.ts-num {
+  min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--hover); color: var(--text-primary);
+  font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.ts-num.zero { background: var(--surface-2); color: var(--text-muted); font-weight: 500; }
+.ts-num.danger { background: var(--danger-soft, rgba(239, 68, 68, 0.12)); color: var(--danger); }
+
+/* ========== 首页弹层（今日重点 / 昨日简报） ========== */
+.home-modal-mask {
+  position: fixed; inset: 0; z-index: 1000;
+  display: flex; align-items: center; justify-content: center; padding: 24px;
+  background: rgba(15, 23, 42, 0.45);
+}
+.home-modal {
+  width: 680px; max-width: 94vw; max-height: 84vh;
+  display: flex; flex-direction: column; overflow: hidden;
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.28);
+}
+.home-modal.brief-modal { width: 820px; }
+.home-modal-body { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 0; }
+.brief-modal-body { padding: 16px 20px 20px; }
+.home-modal-tools { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+
 /* ========== 直接开发：输入框内「项目: [下拉，默认最近使用] + 任务正文」（借鉴飞书 /开发） ========== */
 .ha-chip-dev { border-color: rgba(var(--primary-rgb), 0.35); color: var(--primary); }
 .ha-chip-dev:hover, .ha-chip-dev.active { background: var(--primary); color: #fff; border-color: var(--primary); }
@@ -2851,5 +2766,8 @@ onUnmounted(() => {
   .yday-col + .yday-col { border-left: none; border-top: 1px solid var(--border); }
   .hero-ask { padding: 16px 14px; }
   .fc-go { display: none; }
+  .ts-chip { flex: 1 1 calc(33.33% - 8px); min-width: 0; padding-right: 8px; }
+  .home-modal-mask { padding: 12px; }
+  .home-modal { max-height: 88vh; }
 }
 </style>

@@ -336,6 +336,7 @@ interface ElectronAPI {
     scanNow: () => Promise<{ ok: boolean; skipped?: boolean; round?: any; error?: string }>;
     toolStats: () => Promise<{ tool: string; sessions: number; running: number; lastActivity: number }[]>;
     brief: (force?: boolean, model?: string) => Promise<{ ok: boolean; brief?: string; generatedAt?: string; fromCache?: boolean; empty?: boolean; savedRel?: string; pushed?: boolean; model?: string; error?: string }>;
+    briefCounts: (force?: boolean) => Promise<{ ok: boolean; date?: string; sessions?: number; notes?: number; tickets?: number; external?: number; total?: number; generatedAt?: string; error?: string }>;
     dashboard: () => Promise<{ cards: any[]; events: any[]; sessions: any[]; stats: any; lastRound: any }>;
     sessions: (opts?: { tool?: string; q?: string; page?: number; pageSize?: number }) =>
       Promise<{ total: number; rows: any[] }>;
@@ -643,7 +644,7 @@ interface ElectronAPI {
     stats: () => Promise<{
       fileCount: number; notesFileCount: number; todayModified: number;
       projectCount: number; totalChats: number; todoPending: number; todoOverdue: number;
-      remindersActive: number; todayDataRecords: number;
+      remindersActive: number; radarSessions: number; todayDataRecords: number;
     }>;
     /** 最近更新的笔记文件（跳过代码仓库，按修改时间倒序） */
     recentFiles: (limit?: number) => Promise<Array<{ projectId: number; projectName: string; rel: string; mtime: number }>>;

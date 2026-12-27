@@ -15,7 +15,7 @@ import * as db from '../services/database';
 import * as ticketStore from '../services/tickets';
 import { listPiModels } from '../services/pi-agent';
 import { askRadar } from '../radar/radar-ask';
-import { requestBrief, getBriefStatus } from '../radar/radar-brief';
+import { requestBrief, getBriefStatus, getBriefCounts } from '../radar/radar-brief';
 import { agentRadar } from '../services/agent-radar';
 import { checkDigestTodo, syncCheckedDone } from '../services/note-digest';
 import * as noteTodo from '../services/note-todo';
@@ -1048,6 +1048,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
       out.digestTodos = [];
       out.digestMeta = { scannedFiles: 0, filteredTodos: 0, generated_at: '' };
     }
+    try { out.notesCount = kbIndex.countNotes(); } catch { out.notesCount = 0; }
     out.todoCounts = {
       local: localTodos.length,
       digest: digestPending.length,
@@ -1055,29 +1056,31 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
     };
     try { out.recentFiles = await pageData.getRecentFiles(10); } catch { out.recentFiles = []; }
     try {
+      const st = agentRadar.status();
       const d2 = agentRadar.dashboard();
+      out.radarSessions = Number(st?.stats?.sessions) || 0;
       out.radar = {
-        enabled: !!agentRadar.status()?.enabled,
+        enabled: !!st?.enabled,
         cards: agentRadar.toolStats(),
         sessions: (d2.sessions || []).slice(0, 8),
       };
-    } catch { out.radar = { enabled: false, cards: [], sessions: [] }; }
+    } catch { out.radarSessions = 0; out.radar = { enabled: false, cards: [], sessions: [] }; }
     // 未处理工单（非「待办」类型，与桌面今天页同一口径）
     try {
-      out.tickets = ticketStore.list({ openOnly: true })
-        .filter((t: any) => String(t['类型'] || '') !== '待办')
-        .map(toTicket)
-        .filter(Boolean)
-        .slice(0, 8);
-    } catch { out.tickets = []; }
-    // 即将到来的提醒（启用中，按最近触发时间排序）
+      const openRows = ticketStore.list({ openOnly: true })
+        .filter((t: any) => String(t['类型'] || '') !== '待办');
+      out.openTickets = openRows.length;
+      out.tickets = openRows.map(toTicket).filter(Boolean).slice(0, 8);
+    } catch { out.openTickets = 0; out.tickets = []; }
+    // 即将到来的提醒（启用中，按最近触发时间排序）；remindersActive 为启用的提醒总数
     try {
-      out.reminders = db.reminder.list()
-        .map(toReminder)
-        .filter((r: any) => r.enabled && r.nextAt)
+      const activeReminders = db.reminder.list().map(toReminder).filter((r: any) => r.enabled);
+      out.remindersActive = activeReminders.length;
+      out.reminders = activeReminders
+        .filter((r: any) => r.nextAt)
         .sort((a: any, b: any) => Number(a.nextAt) - Number(b.nextAt))
         .slice(0, 5);
-    } catch { out.reminders = []; }
+    } catch { out.remindersActive = 0; out.reminders = []; }
     // 远程开发会话（最近 5 条，运行/等待中的优先）
     try {
       out.devSessions = approver.listDevSessions(10).map(devSessionRow).slice(0, 5);
@@ -1106,6 +1109,13 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
   if (req.method === 'GET' && pathname === '/api/brief/status') {
     try {
       return sendJson(res, 200, getBriefStatus());
+    } catch (e: any) {
+      return sendJson(res, 200, { ok: false, error: e?.message || String(e) });
+    }
+  }
+  if (req.method === 'GET' && pathname === '/api/brief/counts') {
+    try {
+      return sendJson(res, 200, await getBriefCounts(url.searchParams.get('force') === '1'));
     } catch (e: any) {
       return sendJson(res, 200, { ok: false, error: e?.message || String(e) });
     }

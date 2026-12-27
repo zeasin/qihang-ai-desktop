@@ -124,6 +124,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     toolStats: () => ipcRenderer.invoke('radar:tool-stats'),
     brief: (force?: boolean, model?: string) => ipcRenderer.invoke('radar:brief', force === true, model || ''),
     briefStatus: () => ipcRenderer.invoke('radar:briefStatus'),
+    briefCounts: (force?: boolean) => ipcRenderer.invoke('radar:briefCounts', force === true),
     dashboard: () => ipcRenderer.invoke('radar:dashboard'),
     resume: () => ipcRenderer.invoke('radar:resume'),
     usage: (days?: number) => ipcRenderer.invoke('radar:usage', days || 14),

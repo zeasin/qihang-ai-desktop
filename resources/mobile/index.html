@@ -1568,6 +1568,41 @@
   }
   /* 关键：flex 列里的子卡片禁止收缩，否则长简报会被压扁截断、整页也无法滚动 */
   .today-body > * { flex-shrink: 0; }
+  /* 快速入口：图标 + 角标数字 */
+  .today-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .ts-chip {
+    display: flex; flex-direction: column; align-items: center; gap: 5px;
+    padding: 8px 2px 6px; border: 1px solid var(--border); border-radius: 12px;
+    background: var(--surface); color: var(--text-secondary); font: inherit; box-shadow: var(--shadow-sm);
+    min-width: 0;
+  }
+  .ts-chip:active { border-color: var(--primary); background: var(--primary-soft); color: var(--primary); }
+  .ts-ic-wrap { position: relative; display: inline-flex; }
+  .ts-ic {
+    width: 30px; height: 30px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center;
+    background: var(--primary-soft); color: var(--primary);
+  }
+  .ts-ic svg { width: 16px; height: 16px; }
+  .ts-ic.danger { background: var(--danger-soft, rgba(239, 68, 68, 0.12)); color: var(--danger); }
+  .ts-num {
+    position: absolute; top: -6px; right: -10px; min-width: 17px; height: 17px; padding: 0 4px;
+    border-radius: 999px; border: 2px solid var(--surface);
+    background: var(--primary); color: #fff; font-size: 9.5px; font-weight: 700;
+    line-height: 13px; text-align: center; font-variant-numeric: tabular-nums; white-space: nowrap;
+  }
+  .ts-num.zero { background: var(--hover); color: var(--text-muted); }
+  .ts-num.danger { background: var(--danger); color: #fff; }
+  .ts-label { font-size: 11.5px; font-weight: 500; line-height: 1.2; }
+  .brief-sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .brief-sheet-head h3 { margin: 0; }
+  .brief-regen {
+    height: 30px; padding: 0 11px; border: 1px solid var(--border); border-radius: 999px;
+    background: var(--surface); color: var(--text-secondary); font-size: 11.5px; font-weight: 500;
+  }
+  .brief-regen:active { border-color: var(--primary); color: var(--primary); background: var(--primary-soft); }
+  .brief-regen:disabled { opacity: .5; }
+  .brief-meta { margin: 4px 0 8px; font-size: 11px; color: var(--text-muted); min-height: 14px; }
+  .brief-sheet .brief-body { max-height: 50vh; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 4px 0 2px; }
   .hero-ask, .focus-card, .today-card {
     background: var(--surface); border: 1px solid var(--border);
     border-radius: var(--radius-lg); box-shadow: var(--shadow-sm);
@@ -2260,10 +2295,6 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg>
         <span>全部入口</span>
       </button>
-      <button id="todayRemindBtn" class="tt-icon" type="button" title="提醒日程">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></svg>
-        <span id="todayRemindBadge" class="tt-badge hidden">0</span>
-      </button>
       <button id="homeThemeBtn" class="tt-icon" type="button" data-toggle-theme title="切换主题">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></svg>
       </button>
@@ -2364,7 +2395,60 @@
       <div id="askResult" class="ask-result hidden"></div>
     </section>
 
-    <!-- 今天重点 / 昨天干了什么已从手机首页移除：手机端首页只保留统一输入（速查 / 新对话 / 记待办 / 新建提醒 / 建工单 / coding / 找资料），与桌面端信息层级区分开 -->
+    <!-- 快速入口：图标 + 角标数字 -->
+    <div id="todayQuickStats" class="today-stats" role="navigation" aria-label="快速入口">
+      <button class="ts-chip" type="button" data-home-stat="todos" title="待办清单">
+        <span class="ts-ic-wrap">
+          <span class="ts-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 5h8M13 12h8M13 19h8"/><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/></svg></span>
+          <b id="tsNumTodos" class="ts-num">…</b>
+        </span>
+        <span class="ts-label">待办</span>
+      </button>
+      <button class="ts-chip" type="button" data-home-stat="tickets" title="工单列表">
+        <span class="ts-ic-wrap">
+          <span class="ts-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M8 11h8M8 16h5"/></svg></span>
+          <b id="tsNumTickets" class="ts-num">…</b>
+        </span>
+        <span class="ts-label">工单</span>
+      </button>
+      <button class="ts-chip" type="button" data-home-stat="approvals" title="待审批操作">
+        <span class="ts-ic-wrap">
+          <span id="tsIcApprovals" class="ts-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg></span>
+          <b id="tsNumApprovals" class="ts-num">…</b>
+        </span>
+        <span class="ts-label">审批</span>
+      </button>
+      <button class="ts-chip" type="button" data-home-stat="reminders" title="定时提醒">
+        <span class="ts-ic-wrap">
+          <span class="ts-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></svg></span>
+          <b id="tsNumReminders" class="ts-num">…</b>
+        </span>
+        <span class="ts-label">提醒</span>
+      </button>
+      <button class="ts-chip" type="button" data-home-stat="notes" title="笔记库">
+        <span class="ts-ic-wrap">
+          <span class="ts-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></svg></span>
+          <b id="tsNumNotes" class="ts-num">…</b>
+        </span>
+        <span class="ts-label">笔记</span>
+      </button>
+      <button class="ts-chip" type="button" data-home-stat="sessions" title="AI 会话档案">
+        <span class="ts-ic-wrap">
+          <span class="ts-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/></svg></span>
+          <b id="tsNumSessions" class="ts-num">…</b>
+        </span>
+        <span class="ts-label">会话</span>
+      </button>
+      <button class="ts-chip" type="button" data-home-stat="brief" title="昨天干了什么">
+        <span class="ts-ic-wrap">
+          <span class="ts-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg></span>
+          <b id="tsNumBrief" class="ts-num">…</b>
+        </span>
+        <span class="ts-label">昨日</span>
+      </button>
+    </div>
+
+    <!-- 首页只保留统一输入、图标 + 角标快速入口与昨日简报弹层 -->
   </div>
 </div>
 
@@ -2570,6 +2654,21 @@
     <div id="composePickList" class="pick-list"></div>
     <div class="row">
       <button id="composePickCancel" class="btn-cancel" type="button">关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- 昨日简报弹层 -->
+<div id="briefSheet" class="sheet-mask">
+  <div class="sheet brief-sheet">
+    <div class="brief-sheet-head">
+      <h3>昨天干了什么</h3>
+      <button id="briefRegenBtn" class="brief-regen" type="button">重新生成</button>
+    </div>
+    <div id="briefMeta" class="brief-meta"></div>
+    <div id="briefBody" class="brief-body"></div>
+    <div class="row">
+      <button id="briefCloseBtn" class="btn-cancel" type="button">关闭</button>
     </div>
   </div>
 </div>
@@ -2794,8 +2893,19 @@
   var homeWeek = document.getElementById('homeWeek');
   var homeGreet = document.getElementById('homeGreet');
   var homePaletteBtn = document.getElementById('homePaletteBtn');
-  var todayRemindBtn = document.getElementById('todayRemindBtn');
-  var todayRemindBadge = document.getElementById('todayRemindBadge');
+  var tsNumTodos = document.getElementById('tsNumTodos');
+  var tsNumTickets = document.getElementById('tsNumTickets');
+  var tsNumApprovals = document.getElementById('tsNumApprovals');
+  var tsNumReminders = document.getElementById('tsNumReminders');
+  var tsNumNotes = document.getElementById('tsNumNotes');
+  var tsNumSessions = document.getElementById('tsNumSessions');
+  var tsNumBrief = document.getElementById('tsNumBrief');
+  var tsIcApprovals = document.getElementById('tsIcApprovals');
+  var briefSheet = document.getElementById('briefSheet');
+  var briefRegenBtn = document.getElementById('briefRegenBtn');
+  var briefMeta = document.getElementById('briefMeta');
+  var briefBody = document.getElementById('briefBody');
+  var briefCloseBtn = document.getElementById('briefCloseBtn');
   var homeThemeBtn = document.getElementById('homeThemeBtn');
   var askInput = document.getElementById('askInput');
   var askClearBtn = document.getElementById('askClearBtn');
@@ -5820,20 +5930,134 @@
     }
   }
 
-  // ---------- 首页（统一输入 / 速查）：手机端只同步提醒角标与审批数，不再展示今天重点 / 昨日简报 ----------
+  // ---------- 首页：图标 + 角标快速入口；昨日简报弹层 ----------
+  var todayBriefCounts = null;
+  var todayBriefCountsLoading = false;
+  var briefState = { timer: null, seq: 0 };
+
+  function setTsNum(el, n, opts) {
+    if (!el) return;
+    var v = Number(n) || 0;
+    el.textContent = v > 99 ? '99+' : String(v);
+    opts = opts || {};
+    el.classList.toggle('zero', !!opts.zero && v === 0);
+    el.classList.toggle('danger', !!opts.danger && v > 0);
+  }
+  function renderTodayStats() {
+    var d = todayData || {};
+    var tc = d.todoCounts || {};
+    setTsNum(tsNumTodos, tc.total, { zero: true });
+    setTsNum(tsNumTickets, d.openTickets, { zero: true });
+    var approvals = Number(d.approvalsPending) || (d.approvals || []).length || 0;
+    setTsNum(tsNumApprovals, approvals, { zero: true, danger: true });
+    if (tsIcApprovals) tsIcApprovals.classList.toggle('danger', approvals > 0);
+    setTsNum(tsNumReminders, d.remindersActive, { zero: true });
+    setTsNum(tsNumNotes, d.notesCount, { zero: true });
+    setTsNum(tsNumSessions, d.radarSessions, { zero: true });
+    if (tsNumBrief) {
+      if (todayBriefCounts) setTsNum(tsNumBrief, todayBriefCounts.total, { zero: true });
+      else tsNumBrief.textContent = '…';
+    }
+  }
+  function loadBriefCounts(force) {
+    if (todayBriefCountsLoading && !force) return;
+    todayBriefCountsLoading = true;
+    request('/api/brief/counts' + (force ? '?force=1' : '')).then(function (r) {
+      todayBriefCountsLoading = false;
+      if (r && r.ok) {
+        todayBriefCounts = {
+          total: Number(r.total) || 0, sessions: Number(r.sessions) || 0, notes: Number(r.notes) || 0,
+          tickets: Number(r.tickets) || 0, external: Number(r.external) || 0
+        };
+        renderTodayStats();
+      }
+    }).catch(function () { todayBriefCountsLoading = false; });
+  }
+  function stopBriefTimer() {
+    if (briefState.timer) { clearTimeout(briefState.timer); briefState.timer = null; }
+  }
+  function fetchBriefSheet(force, seq) {
+    request('/api/brief' + (force ? '?force=1' : '')).then(function (r) {
+      if (seq !== briefState.seq) return;
+      if (r && r.pending) {
+        briefMeta.textContent = '生成中…';
+        briefRegenBtn.disabled = true;
+        briefState.timer = setTimeout(function () {
+          briefState.timer = null;
+          fetchBriefSheet(false, seq);
+        }, 2000);
+        return;
+      }
+      briefState.timer = null;
+      briefRegenBtn.disabled = false;
+      if (r && r.ok && r.brief) {
+        briefMeta.textContent = r.generatedAt ? ('AI 生成的昨日回顾 · ' + r.generatedAt) : 'AI 生成的昨日回顾';
+        var body = document.createElement('div');
+        body.className = 'brief-md';
+        body.innerHTML = mdRender(String(r.brief).replace(/^\s*#{1,3}\s*(?:昨天|昨日)[^\n]*\n+/, ''));
+        briefBody.innerHTML = '';
+        briefBody.appendChild(body);
+        decorateCode(briefBody);
+      } else if (r && r.ok && r.empty) {
+        briefMeta.textContent = '';
+        briefBody.innerHTML = '<div class="pick-empty">昨天没有 AI 会话、用户笔记更新、官网数据或外部消息。开始工作后，明天早上这里会生成昨日简报。</div>';
+      } else {
+        briefMeta.textContent = '';
+        briefBody.innerHTML = '<div class="pick-empty">昨日简报生成失败：' + escHtml((r && r.error) || '未知错误') + '</div>';
+      }
+    }).catch(function (e) {
+      if (seq !== briefState.seq) return;
+      briefRegenBtn.disabled = false;
+      briefState.timer = null;
+      briefMeta.textContent = '';
+      briefBody.innerHTML = '<div class="pick-empty">昨日简报生成失败：' + escHtml((e && e.message) || String(e)) + '</div>';
+    });
+  }
+  function openBriefSheet() {
+    stopBriefTimer();
+    briefState.seq++;
+    briefSheet.classList.add('show');
+    briefRegenBtn.disabled = true;
+    briefMeta.textContent = '生成中…';
+    briefBody.innerHTML = '<div class="pick-empty">正在汇总昨日动态，生成昨日简报…（首次约十几秒）</div>';
+    fetchBriefSheet(false, briefState.seq);
+  }
+  function regenBriefSheet() {
+    stopBriefTimer();
+    briefState.seq++;
+    briefRegenBtn.disabled = true;
+    briefMeta.textContent = '生成中…';
+    briefBody.innerHTML = '<div class="pick-empty">正在重新生成昨日简报…</div>';
+    fetchBriefSheet(true, briefState.seq);
+  }
+  function closeBriefSheet() {
+    stopBriefTimer();
+    briefState.seq++;
+    briefSheet.classList.remove('show');
+  }
+  document.getElementById('todayQuickStats').addEventListener('click', function (e) {
+    var btn = e.target && e.target.closest ? e.target.closest('[data-home-stat]') : null;
+    if (!btn) return;
+    var k = btn.getAttribute('data-home-stat');
+    if (k === 'todos') openTodos('home');
+    else if (k === 'tickets') enterItems('tickets');
+    else if (k === 'approvals') enterItems('approvals');
+    else if (k === 'reminders') enterItems('reminders');
+    else if (k === 'notes') enterNotes();
+    else if (k === 'sessions') openKbStats('home');
+    else if (k === 'brief') openBriefSheet();
+  });
+  briefCloseBtn.addEventListener('click', closeBriefSheet);
+  briefRegenBtn.addEventListener('click', regenBriefSheet);
+  briefSheet.addEventListener('click', function (e) { if (e.target === briefSheet) closeBriefSheet(); });
+
   function renderToday(data) {
     todayData = data || {};
     renderTodayClock();
-    var reminders = todayData.reminders || [];
-    if (reminders.length) {
-      todayRemindBadge.textContent = reminders.length > 99 ? '99+' : String(reminders.length);
-      todayRemindBadge.classList.remove('hidden');
-    } else {
-      todayRemindBadge.classList.add('hidden');
-    }
     var approvals = todayData.approvals || [];
     state.approvalsPendingCount = Number(todayData.approvalsPending) || approvals.length || 0;
     renderApprovalBadges();
+    renderTodayStats();
   }
   function loadToday() {
     if (todayLoading) return;
@@ -5841,6 +6065,7 @@
     request('/api/today').then(function (data) {
       todayLoading = false;
       renderToday(data || {});
+      loadBriefCounts(false);
     }).catch(function () {
       todayLoading = false;
     });
@@ -5854,7 +6079,9 @@
   }
   function refreshToday() {
     todayData = null;
+    todayBriefCounts = null;
     loadToday();
+    loadBriefCounts(true);
   }
 
   // ---------- 独立待办页（对齐桌面 TodosView） ----------
@@ -6257,6 +6484,7 @@
     { key: 'dispatch', label: '派发任务', sub: '远程开发与派发记录', icon: 'rocket', run: function () { enterProjects('dev'); } },
     { key: 'search', label: '完整速查', sub: '完整检索与 AI 问答', icon: 'search', run: function () { openSearchView(''); } },
     { key: 'today', label: '首页', sub: '统一输入 · 速查 / 新对话 / 记待办 / 新建提醒 / 建工单 / coding / 找资料', icon: 'home', run: function () { enterHome(); } },
+    { key: 'brief', label: '昨日简报', sub: '昨天干了什么', icon: 'history', run: function () { enterHome(); openBriefSheet(); } },
     { key: 'new', label: '新建对话', sub: '开一个新会话', icon: 'plus', run: function () { enterCompose(); } },
     { key: 'theme', label: '切换浅色 / 暗色主题', sub: '外观设置', icon: 'moon', run: function () { toggleTheme(); } },
     { key: 'logout', label: '退出配对', sub: '需要重新输入配对码才能使用', icon: 'logout', run: function () {
@@ -6554,7 +6782,6 @@
   askGoBtn.addEventListener('click', submitTodayAsk);
   askModelBtn.addEventListener('click', function () { openModelSheet('today'); });
   homePaletteBtn.addEventListener('click', function () { openPalette(''); });
-  todayRemindBtn.addEventListener('click', function () { enterItems('reminders'); });
   todayDevProjectBtn.addEventListener('click', function () {
     ensureTodayDevWorkspaces().then(function () {
       composePickTitle.textContent = '选择项目';

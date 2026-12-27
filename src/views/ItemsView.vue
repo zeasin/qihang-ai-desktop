@@ -60,7 +60,7 @@
     <div v-else class="empty-row">没有待办，用上方输入框添加</div>
 
     <!-- ========== 工单 ========== -->
-    <div class="sec-label"><AppIcon name="clipboard-list" :size="13" />工单<em>{{ openTicketCount }} 件未关闭 · {{ ticketHistoryCount }} 件历史</em>
+    <div id="items-tickets" ref="ticketsEl" class="sec-label"><AppIcon name="clipboard-list" :size="13" />工单<em>{{ openTicketCount }} 件未关闭 · {{ ticketHistoryCount }} 件历史</em>
       <select v-model="ticketScope" class="tl-filter" title="按状态范围筛选工单">
         <option value="all">全部（含已完成）</option>
         <option value="open">只看未关闭</option>
@@ -406,6 +406,7 @@ const API = window.electronAPI;
 const router = useRouter();
 const route = useRoute();
 const remindersEl = ref<HTMLElement | null>(null);
+const ticketsEl = ref<HTMLElement | null>(null);
 
 // ========== 审批（并入事项页；审批通道默认关闭时只给引导） ==========
 const approvalsEl = ref<HTMLElement | null>(null);
@@ -891,6 +892,15 @@ function getScheduleText(reminder: Reminder): string {
   }
 }
 
+function scrollBySectionQuery() {
+  const section = String(route.query.section || '');
+  if (!section) return;
+  const target = section === 'reminders' ? remindersEl : section === 'tickets' ? ticketsEl : section === 'approvals' ? approvalsEl : null;
+  if (!target) return;
+  window.setTimeout(() => target.value?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 180);
+}
+watch(() => route.query.section, () => scrollBySectionQuery());
+
 onMounted(() => {
   loadTodos();
   loadReminders();
@@ -900,10 +910,8 @@ onMounted(() => {
   offApprovalEvent = API.on('approver:event', onApprovalEvent);
   approvalsTimer = window.setInterval(() => { if (!document.hidden) void loadApprovals(true); }, 8000);
   window.addEventListener('keydown', onKeydown);
-  // 从今天页页头「提醒」进入：定位到定时提醒区
-  if (route.query.section === 'reminders') {
-    window.setTimeout(() => remindersEl.value?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 180);
-  }
+  // 首页快速入口进入：定位到定时提醒 / 工单 / 审批分区
+  scrollBySectionQuery();
   // 今天页快捷入口：直接打开新建工单 / 新建提醒
   if (route.query.action === 'new-ticket') {
     window.setTimeout(() => openTicketCreate(), 120);
