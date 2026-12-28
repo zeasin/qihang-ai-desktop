@@ -111,6 +111,7 @@
             </div>
             <div class="preview-actions">
               <button v-if="!editing && canEdit" class="btn-action" @click="startEdit">编辑</button>
+              <button v-if="!editing && !draftMode && canEdit" class="btn-action" title="以此新建或打开工作项" :disabled="workBusy" @click="openAsWorkItem"><AppIcon name="link" :size="13" />{{ workBusy ? '处理中…' : '工作项' }}</button>
               <template v-if="!editing">
                 <button v-if="selectedNodeForAction" class="btn-action" @click="openRename(selectedNodeForAction)">重命名</button>
                 <button v-if="selectedNodeForAction" class="btn-action danger" @click="askDelete(selectedNodeForAction)">删除</button>
@@ -312,6 +313,26 @@ const isMarkdown = computed(() => /\.(md|markdown)$/i.test(fileName.value));
 /** 可编辑：Markdown / 纯文本 */
 const canEdit = computed(() => /\.(md|markdown|txt)$/i.test(fileName.value));
 const editDirty = computed(() => editing.value && editContent.value !== editInitial.value);
+
+const workBusy = ref(false);
+
+/** 以当前笔记新建工作项：已有归属就打开原工作项，否则创建一个并关联这篇笔记。 */
+async function openAsWorkItem() {
+  if (!selectedRel.value || workBusy.value) return;
+  workBusy.value = true;
+  try {
+    const existing = await API.work.byEntity('note', selectedRel.value);
+    const title = String(selectedFile.value?.name || '').replace(/\.[^.]+$/, '');
+    const item = Array.isArray(existing) && existing.length
+      ? existing[0]
+      : await API.work.fromNote(selectedRel.value, title);
+    await router.push(`/work/${item.id}`);
+  } catch (e: any) {
+    window.alert(e?.message || String(e));
+  } finally {
+    workBusy.value = false;
+  }
+}
 
 const selectedNodeForAction = computed<TreeNode | null>(() => {
   if (!selectedFile.value) return null;

@@ -246,6 +246,7 @@
       <div class="modal-footer">
         <span class="draft-hint" v-if="draftSavedAt">草稿已自动保存 {{ draftSavedAt }} · 停止输入后约 1 秒落盘</span>
         <span class="note-file-hint" v-if="noteFilePath" :title="'笔记库内相对路径：' + noteFilePath">笔记库：{{ noteFilePath }}</span>
+        <button v-if="editingId" class="btn btn-secondary" :disabled="workBusy" @click="openWorkItem"><AppIcon name="link" :size="13" />{{ workBusy ? '处理中…' : '归入工作项' }}</button>
         <button class="btn btn-secondary" @click="close">取消</button>
         <button class="btn btn-primary" :disabled="!form.标题?.trim()" @click="save">保存</button>
       </div>
@@ -260,12 +261,16 @@
  * 这里只管表单状态与弹窗开关。
  */
 import { ref, watch, computed } from 'vue';
+import { useRouter } from 'vue-router';
 import AppIcon from '@/components/AppIcon.vue';
 import MarkdownEditor from '@/components/MarkdownEditor.vue';
 import { useTickets, ticketReminderOf, REMINDER_TYPE_OPTIONS } from '@/composables/useTickets';
 
 const props = defineProps<{ show: boolean; editingId: number | null; initial?: Record<string, any> | null }>();
 const emit = defineEmits<{ (e: 'close'): void }>();
+
+const router = useRouter();
+const workBusy = ref(false);
 
 const {
   customFields, statusOptions, typeOptions, sourceOptions, projectOptions,
@@ -351,6 +356,24 @@ watch(form, () => {
 
 // ========== 需求闭环（类型=需求的工单） ==========
 const API = window.electronAPI;
+
+/** 从已保存工单归入工作项：已有归属就打开原工作项，没有就新建一个并挂上本工单 */
+async function openWorkItem() {
+  if (!props.editingId || workBusy.value) return;
+  workBusy.value = true;
+  try {
+    const existing = await API.work.byEntity('ticket', String(props.editingId));
+    const item = Array.isArray(existing) && existing.length
+      ? existing[0]
+      : await API.work.fromTicket(props.editingId);
+    emit('close');
+    await router.push(`/work/${item.id}`);
+  } catch (e: any) {
+    window.alert(e?.message || String(e));
+  } finally {
+    workBusy.value = false;
+  }
+}
 
 // ========== 内容里的图片（Markdown 图文） ==========
 /** 内容里引用的图片 → dataURL（预览用；上传后由编辑器自己的预览缓存先顶上） */
