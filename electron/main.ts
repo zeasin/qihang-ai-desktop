@@ -56,6 +56,7 @@ import * as feishu from './services/feishu';
 import { recordInboxMessage } from './services/inbox-store';
 import * as emailImap from './services/email-imap';
 import * as workspace from './services/workspace';
+import * as workItems from './services/work-items';
 import * as userStore from './services/users';
 import { resolveFeishuTarget, listRoutingProjects, bindChatToProject, buildProjectChoiceText, stashPendingBody, takePendingBody, markAskedChoice, isAwaitingChoice, clearAskedChoice, buildProjectButtons, boundProjectId, needsProjectChoice, stashPendingFollowup, peekPendingFollowup, clearPendingFollowup, resolveFeishuAsker, buildAskerNote, describeFeishuAsker, buildFeishuAckText, isFeishuAccessAllowed } from './services/feishu-router';
 import * as scheduler from './services/scheduler';
@@ -2488,18 +2489,92 @@ ipcMain.handle('project:dispatch:start', async (_, { workspaceId, agent, title, 
   }
   const text = String(summary || '').trim();
   if (!text) return { ok: false, error: '任务上下文摘要不能为空' };
-  return approver.dispatchTask({
+  const taskTitle = String(title || '').trim() || `项目派发：${target.workspace.name}`;
+  const res = await approver.dispatchTask({
     agent: agent === 'dsh' ? 'dsh' : 'claude',
     cwd: target.cwd,
-    title: String(title || '').trim() || `项目派发：${target.workspace.name}`,
+    title: taskTitle,
     prompt: text,
     mode,
     permissionMode,
     images: Array.isArray(images) ? images : undefined,
   });
+  // Coding 是工作项下的执行：工作区直接开发也自动建一个最小工作项，避免出现无归属的受管开发。
+  if (!res || !res.ok || !res.sessionId) return res;
+  try {
+    const wsId = Number(target.workspace.id) || Number(workspaceId) || null;
+    const item = workItems.createItem({
+      title: taskTitle,
+      goal: text.slice(0, 6000),
+      workspaceId: wsId,
+    });
+    workItems.recordRunStart({
+      workItemId: item.id,
+      runId: res.sessionId,
+      workspaceId: wsId,
+      title: taskTitle,
+      goal: item.goal,
+      contextText: text,
+    });
+    return { ...res, workItemId: item.id };
+  } catch (e: any) {
+    logger.warn('[WorkItems] 直接开发自动建工作项失败: %s', e?.message || e);
+    return res;
+  }
 });
 ipcMain.handle('project:dispatch:status', (_, { sessionId }) => approver.taskStatus(sessionId));
 ipcMain.handle('project:dispatch:abort', (_, { sessionId }) => approver.abortTask(sessionId));
+
+// --- 工作项（一件事的上下文容器）---
+ipcMain.handle('work:list', (_, opts) => workItems.listItems(opts || {}));
+ipcMain.handle('work:get', (_, { id }) => workItems.getItem(Number(id)));
+ipcMain.handle('work:create', (_, input) => workItems.createItem(input || {}));
+ipcMain.handle('work:update', (_, { id, patch }) => workItems.updateItem(Number(id), patch || {}));
+ipcMain.handle('work:link', (_, { workItemId, entityType, entityRef, role, title }) =>
+  workItems.linkEntity(Number(workItemId), entityType, entityRef, role, title));
+ipcMain.handle('work:unlink', (_, { workItemId, linkId }) => workItems.unlinkEntity(Number(workItemId), Number(linkId)));
+ipcMain.handle('work:byEntity', (_, { entityType, entityRef }) => workItems.byEntity(entityType, entityRef));
+ipcMain.handle('work:fromTicket', (_, { ticketId }) => workItems.fromTicket(Number(ticketId)));
+ipcMain.handle('work:fromNote', (_, { entityRef, title }) => workItems.fromNote({ entityRef: String(entityRef || ''), title: title ? String(title) : '' }));
+ipcMain.handle('work:context', (_, { id }) => workItems.contextFor(Number(id)));
+ipcMain.handle('work:image:upload', (_, { dataUrl }) => workItems.uploadImage(String(dataUrl || '')));
+ipcMain.handle('work:readAssets', (_, { content }) => workItems.readAssets(String(content || '')));
+ipcMain.handle('work:dispatch:start', async (_, payload) => {
+  const workItemId = Number(payload?.workItemId);
+  const workspaceId = Number(payload?.workspaceId);
+  const item = workItems.getItem(workItemId);
+  if (!item) return { ok: false, error: '工作项不存在' };
+  const target = workspace.resolveChatProject(workspaceId);
+  if (!target || !target.ok || !target.cwd || !target.workspace) {
+    return { ok: false, error: (target && target.error) || '本机没有这个项目的目录，无法派发任务' };
+  }
+  const text = String(payload?.prompt || '').trim();
+  if (!text) return { ok: false, error: '任务上下文摘要不能为空' };
+  const title = String(payload?.title || '').trim() || item.title;
+  const res = await approver.dispatchTask({
+    agent: payload?.agent === 'dsh' ? 'dsh' : 'claude',
+    cwd: target.cwd,
+    title,
+    prompt: text,
+    mode: 'managed',
+    permissionMode: payload?.permissionMode,
+  });
+  if (!res || !res.ok || !res.sessionId) return res;
+  try {
+    workItems.recordRunStart({
+      workItemId,
+      runId: res.sessionId,
+      workspaceId,
+      title,
+      goal: item.goal,
+      contextText: text,
+    });
+    if (item.workspaceId == null) workItems.updateItem(workItemId, { workspaceId });
+  } catch (e: any) {
+    logger.warn('[WorkItems] 记录开发执行失败: %s', e?.message || e);
+  }
+  return res;
+});
 
 // --- Agent Status ---
 ipcMain.handle('agent:status', async () => {
@@ -3261,6 +3336,9 @@ app.whenReady().then(async () => {
   }
   // 审批与托管会话事件：桌面待审批面板 / 智能体运行窗口实时刷新
   approver.onEvent((e) => {
+    if (e?.type === 'session.started' || e?.type === 'session.updated' || e?.type === 'task-done') {
+      try { workItems.handleApproverEvent(e); } catch (err: any) { logger.warn('[WorkItems] 事件回写失败: %s', err?.message || err); }
+    }
     if (e?.type === 'open-session') {
       // 点击桌面完成通知：唤醒主窗口并让运行窗口聚焦到该会话
       sendToRenderer('approver:event', e);

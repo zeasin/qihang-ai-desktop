@@ -221,6 +221,27 @@ contextBridge.exposeInMainWorld('electronAPI', {
     dispatchAbort: (sessionId: string) => ipcRenderer.invoke('project:dispatch:abort', { sessionId }),
   },
 
+  // 工作项（一件事的上下文容器）
+  work: {
+    list: (opts?: { status?: string; q?: string; workspaceId?: number | null }) => ipcRenderer.invoke('work:list', opts || {}),
+    get: (id: number) => ipcRenderer.invoke('work:get', { id }),
+    create: (input: Record<string, any>) => ipcRenderer.invoke('work:create', input || {}),
+    update: (id: number, patch: Record<string, any>) => ipcRenderer.invoke('work:update', { id, patch: patch || {} }),
+    link: (payload: { workItemId: number; entityType: string; entityRef: string; role?: string; title?: string }) =>
+      ipcRenderer.invoke('work:link', payload),
+    unlink: (workItemId: number, linkId: number) => ipcRenderer.invoke('work:unlink', { workItemId, linkId }),
+    byEntity: (entityType: string, entityRef: string) => ipcRenderer.invoke('work:byEntity', { entityType, entityRef }),
+    fromTicket: (ticketId: number) => ipcRenderer.invoke('work:fromTicket', { ticketId }),
+    fromNote: (entityRef: string, title?: string) => ipcRenderer.invoke('work:fromNote', { entityRef, title }),
+    context: (id: number) => ipcRenderer.invoke('work:context', { id }),
+    image: {
+      upload: (dataUrl: string) => ipcRenderer.invoke('work:image:upload', { dataUrl }),
+    },
+    readAssets: (content: string) => ipcRenderer.invoke('work:readAssets', { content }),
+    dispatchStart: (payload: { workItemId: number; workspaceId: number; agent: 'claude' | 'dsh'; title?: string; prompt: string; permissionMode?: 'acceptEdits' | 'default' | 'plan' | 'bypassPermissions' }) =>
+      ipcRenderer.invoke('work:dispatch:start', payload),
+  },
+
   // Agent
   agent: {
     status: () => ipcRenderer.invoke('agent:status'),

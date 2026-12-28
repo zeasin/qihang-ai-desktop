@@ -34,6 +34,7 @@ export const PROJECTS_DIR = 'qihang-work/项目';
 export const BRIEFS_DIR = 'qihang-work/简报';
 export const WEEKLIES_DIR = 'qihang-work/周报';
 export const TICKETS_DIR = 'qihang-work/工单';
+export const WORK_ITEMS_DIR = 'qihang-work/工作项';
 export const MEMORY_DIR = 'qihang-work/项目记忆';
 export const PROCESS_DIR = 'qihang-work/过程记忆';
 export const USER_MEMORY_FILE = 'qihang-work/用户记忆.md';
@@ -153,6 +154,7 @@ const README_TEMPLATE = `# qihang-work · 启航 AI 工作区
 | 简报/ | 昨日 AI 活动简报 | 日期 + 设备名 |
 | 周报/ | 本周开发动态 | 周一日期 |
 | 工单/ | 工单/待办正本（内容数据源，App 读取并索引；可手工编辑字段/状态/正文） | 工单号（frontmatter 与文件名前缀） |
+| 工作项/ | 一件事的卷宗：目标、下一步、关联与开发结果摘要 | 工作项号（frontmatter 与文件名前缀） |
 | 项目记忆/ | 各 AI 工具与工作台沉淀的项目长期记忆（MCP memory_* 工具读写） | 项目名 |
 | 过程记忆/ | 随手记与会话交接摘要（按时间追加，一条一节） | 项目名 |
 | 用户记忆.md | 用户级全局记忆（跨项目跨工具共享） | 分节名称 |
@@ -209,7 +211,7 @@ export function ensureNoteLayout(): EnsureResult {
     if (!root) return { ...res, error: '没有可用的笔记库' };
     res.root = root;
 
-    for (const rel of [WORK_ROOT, SESSIONS_DIR, PROJECTS_DIR, BRIEFS_DIR, WEEKLIES_DIR, TICKETS_DIR, MEMORY_DIR, PROCESS_DIR]) {
+    for (const rel of [WORK_ROOT, SESSIONS_DIR, PROJECTS_DIR, BRIEFS_DIR, WEEKLIES_DIR, TICKETS_DIR, WORK_ITEMS_DIR, MEMORY_DIR, PROCESS_DIR]) {
       const abs = path.resolve(root, rel);
       if (!abs.startsWith(root)) continue;
       if (!fs.existsSync(abs)) {

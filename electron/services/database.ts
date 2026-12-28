@@ -451,6 +451,58 @@ function initSchema() {
     );
     CREATE INDEX IF NOT EXISTS idx_agent_run_entries_session ON agent_run_entries(session_id, seq);
 
+    -- 工作项（一件事的上下文容器）：工单、笔记、对话、开发会话通过通用关联表挂在它下面。
+    CREATE TABLE IF NOT EXISTS work_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT NOT NULL DEFAULT '',
+      goal TEXT DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'active',
+      next_action TEXT DEFAULT '',
+      workspace_id INTEGER DEFAULT NULL,
+      project_name TEXT DEFAULT '',
+      owner TEXT DEFAULT '',
+      due TEXT DEFAULT '',
+      note_rel TEXT DEFAULT '',
+      created_at TEXT DEFAULT (datetime('now', '+8 hours')),
+      updated_at TEXT DEFAULT (datetime('now', '+8 hours'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_work_items_status ON work_items(status, updated_at);
+
+    -- 通用关联：对象本身仍是正本，这里只记「谁属于哪件事、扮演什么角色」。
+    CREATE TABLE IF NOT EXISTS work_item_links (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      work_item_id INTEGER NOT NULL,
+      entity_type TEXT NOT NULL DEFAULT '',
+      entity_ref TEXT NOT NULL DEFAULT '',
+      role TEXT NOT NULL DEFAULT 'related',
+      title TEXT DEFAULT '',
+      created_by TEXT DEFAULT 'user',
+      created_at TEXT DEFAULT (datetime('now', '+8 hours')),
+      UNIQUE(work_item_id, entity_type, entity_ref)
+    );
+    CREATE INDEX IF NOT EXISTS idx_work_item_links_entity ON work_item_links(entity_type, entity_ref);
+    CREATE INDEX IF NOT EXISTS idx_work_item_links_item ON work_item_links(work_item_id);
+
+    -- 开发执行关系：比普通关联多一份结构化上下文与结果；消息正文仍由 agent_run_sessions / entries 保存。
+    CREATE TABLE IF NOT EXISTS work_item_runs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      work_item_id INTEGER NOT NULL,
+      run_id TEXT NOT NULL UNIQUE,
+      workspace_id INTEGER DEFAULT NULL,
+      title TEXT DEFAULT '',
+      goal TEXT DEFAULT '',
+      context_text TEXT DEFAULT '',
+      status TEXT DEFAULT 'starting',
+      result_summary TEXT DEFAULT '',
+      result_text TEXT DEFAULT '',
+      error TEXT DEFAULT '',
+      created_at TEXT DEFAULT (datetime('now', '+8 hours')),
+      updated_at TEXT DEFAULT (datetime('now', '+8 hours')),
+      ended_at TEXT DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS idx_work_item_runs_item ON work_item_runs(work_item_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_work_item_runs_run ON work_item_runs(run_id);
+
   `);
   // ai_analysis 表已废弃（2026-12-18）：写入方全部下线（综合日报 2026-11-24 下线、模块分析下线、
   // 周报改走 radar-weekly 落盘笔记库 qihang-work/周报/），死代码一并清除，存量表直接 DROP。
