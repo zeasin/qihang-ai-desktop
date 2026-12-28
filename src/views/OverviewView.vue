@@ -61,7 +61,8 @@
           <button class="ha-mode" :class="{ active: chatMode }" type="button" role="tab" :aria-selected="chatMode" title="在输入框里选上下文与模型，直接输入内容开始新对话" @click="selectMode('chat')"><AppIcon name="message-square" :size="12" />新对话</button>
           <button class="ha-mode" :class="{ active: devMode }" type="button" role="tab" :aria-selected="devMode" title="选工作区、写正文，用 Claude Code 直接开工" @click="selectMode('dev')"><AppIcon name="terminal" :size="12" />coding</button>
           <button class="ha-mode" :class="{ active: findMode }" type="button" role="tab" :aria-selected="findMode" title="本地查找笔记文件 / 资料 / 会话 / 工单，不调用 AI" @click="selectMode('find')"><AppIcon name="search" :size="12" />找资料</button>
-          <button class="ha-mode" :class="{ active: ticketMode }" type="button" role="tab" :aria-selected="ticketMode" title="快速建工单；需要完整表单可进工单页" @click="selectMode('ticket')"><AppIcon name="clipboard-list" :size="12" />建工单</button>
+          <button v-if="SHOW_TICKETS" class="ha-mode" :class="{ active: ticketMode }" type="button" role="tab" :aria-selected="ticketMode" title="快速建工单；需要完整表单可进工单页" @click="selectMode('ticket')"><AppIcon name="clipboard-list" :size="12" />建工单</button>
+          <button class="ha-mode" :class="{ active: workMode }" type="button" role="tab" :aria-selected="workMode" title="快速登记一件事为工作项；详细内容可进工作项页写" @click="selectMode('work')"><AppIcon name="link" :size="12" />登记事项</button>
           <button class="ha-mode" :class="{ active: noteMode }" type="button" role="tab" :aria-selected="noteMode" title="快速记一条笔记，追加到今日收件箱" @click="selectMode('note')"><AppIcon name="square-pen" :size="12" />记笔记</button>
           <button class="ha-mode" :class="{ active: todoMode }" type="button" role="tab" :aria-selected="todoMode" title="快捷记待办" @click="selectMode('todo')"><AppIcon name="check-square" :size="12" />记待办</button>
         </div>
@@ -337,6 +338,9 @@
         </div>
         <div v-else-if="todoMode" class="dev-mode-hint">
           <AppIcon name="info" :size="12" /><span>输入待办标题，回车直接写入笔记库待办文件；也支持在速查框输入「记待办：…」</span>
+        </div>
+        <div v-else-if="workMode" class="dev-mode-hint">
+          <AppIcon name="info" :size="12" /><span>输入事项标题，回车快速登记为工作项（目标、Markdown 图文可进工作项页补充）；也支持在速查框输入「事项：…」</span>
         </div>
         <div v-else-if="chatMode" class="dev-mode-hint">
           <template v-if="chatOptionParse.state === 'matched' && chatOptionParse.ws">
@@ -843,8 +847,8 @@ const focusSummary = computed(() => {
 });
 
 // ========== 统一输入：速查 / 新对话 / 记待办 / 建工单 / coding / 找资料 ==========
-type AskMode = 'ask' | 'chat' | 'note' | 'todo' | 'dev' | 'ticket' | 'find';
-type SlashCmd = 'new' | 'coding' | 'find' | 'ticket' | 'note' | 'todo';
+type AskMode = 'ask' | 'chat' | 'note' | 'todo' | 'dev' | 'ticket' | 'work' | 'find';
+type SlashCmd = 'new' | 'coding' | 'find' | 'ticket' | 'note' | 'todo' | 'work';
 const SLASH_COMMANDS: { cmd: SlashCmd; icon: string; desc: string }[] = [
   { cmd: 'new', icon: 'message-square', desc: '新对话（可继续输入内容）' },
   { cmd: 'coding', icon: 'terminal', desc: '工作区名 + 空格 + 问题，用 Claude Code 开工' },
@@ -852,6 +856,7 @@ const SLASH_COMMANDS: { cmd: SlashCmd; icon: string; desc: string }[] = [
   { cmd: 'ticket', icon: 'clipboard-list', desc: '项目名 + 空格 + 标题，快速创建工单' },
   { cmd: 'note', icon: 'square-pen', desc: '记一条笔记（追加到今日收件箱）' },
   { cmd: 'todo', icon: 'check-square', desc: '记一条笔记待办' },
+  { cmd: 'work', icon: 'link', desc: '登记事项：快速建一个工作项（标题）' },
 ];
 const askInput = ref<HTMLInputElement | null>(null);
 const askText = ref('');
@@ -886,6 +891,7 @@ const chatMode = computed(() => askMode.value === 'chat');
 const noteMode = computed(() => askMode.value === 'note');
 const todoMode = computed(() => askMode.value === 'todo');
 const ticketMode = computed(() => askMode.value === 'ticket');
+const workMode = computed(() => askMode.value === 'work');
 const findMode = computed(() => askMode.value === 'find');
 // 新对话（内联）：上下文（笔记库 / 项目工作区）+ 模型 + 内容，发送后创建会话并进入对话页继续聊
 const CHAT_MODEL_KEY = 'chat_home_model_pi';
@@ -957,12 +963,14 @@ const askModeMeta = computed(() => {
       return { icon: 'square-pen', title: '记笔记', sub: '输入内容回车追加到今日收件箱（qihang-work/收件箱/YYYY-MM-DD.md），不用再写前缀；也支持在速查框输入「记笔记：…」' };
     case 'todo':
       return { icon: 'check-square', title: '记待办', sub: '输入标题回车写入笔记库待办文件（- [ ] 标题），不用再写前缀；也支持在速查框输入「记待办：…」' };
+    case 'work':
+      return { icon: 'link', title: '登记事项', sub: '输入事项标题回车快速登记为工作项（目标、Markdown 图文可进工作项页补充），不用再写前缀；也支持在速查框输入「事项：…」' };
     case 'ticket':
       return { icon: 'clipboard-list', title: '快速建工单', sub: '输入「项目名 + 空格 + 工单标题」实时匹配项目，回车直接创建（类型默认需求）；也可在输入框内选好项目后直接输入标题' };
     case 'find':
       return { icon: 'search', title: '找资料', sub: '仅本地检索笔记文件 / AI 会话 / 轮次定稿 / 工单，不调用 AI；也支持在速查框输入「找：关键词」' };
     default:
-      return { icon: 'sparkles', title: '想做点什么？', sub: '一句话速查并给出带来源的 AI 总结；也可输入 / 快速切模式（/new、/coding、/find、/ticket、/note、/todo），或直接输入「记笔记：…」「记待办：…」「coding：…」等命令前缀' };
+      return { icon: 'sparkles', title: '想做点什么？', sub: SHOW_TICKETS ? '一句话速查并给出带来源的 AI 总结；也可输入 / 快速切模式（/new、/coding、/find、/ticket、/work、/note、/todo），或直接输入「记笔记：…」「记待办：…」「事项：…」「coding：…」等命令前缀' : '一句话速查并给出带来源的 AI 总结；也可输入 / 快速切模式（/new、/coding、/find、/work、/note、/todo），或直接输入「记笔记：…」「记待办：…」「事项：…」「coding：…」等命令前缀' };
   }
 });
 const askModeIcon = computed(() => askModeMeta.value.icon);
@@ -974,6 +982,7 @@ const askModeBoxIcon = computed(() => {
   if (askMode.value === 'note') return 'square-pen';
   if (askMode.value === 'todo') return 'check-square';
   if (askMode.value === 'ticket') return 'clipboard-list';
+  if (askMode.value === 'work') return 'link';
   return 'search';
 });
 const askPlaceholder = computed(() => {
@@ -987,6 +996,7 @@ const askPlaceholder = computed(() => {
     case 'dev': return devProjectFirst.value ? '工作区名 + 空格 + 问题，例如：mcp4j 修复分页越界' : '输入要开发的任务正文，例如：修复供应商列表分页越界并补上单测';
     case 'note': return '输入要记的内容，例如：供应商报价先按旧版走，明天再确认';
     case 'todo': return '输入待办标题，例如：给孟总回电话';
+    case 'work': return '输入事项标题，例如：修复供应商登录异常';
     case 'ticket': return ticketProjectFirst.value ? '项目名 + 空格 + 工单标题，例如：金箔雲 供应商登录报错' : '输入工单标题，例如：供应商登录页报错';
     case 'find': return '输入关键词，查找笔记文件 / AI 会话 / 工单，例如：报销流程';
     default: return '例如：昨天做了什么 / 输入 / 快速切模式（/coding 工作区名 问题、/todo）';
@@ -999,6 +1009,7 @@ const askGoLabel = computed(() => {
     case 'dev': return '开始开发';
     case 'note': return '记笔记';
     case 'todo': return '记待办';
+    case 'work': return '登记事项';
     case 'ticket': return '建工单';
     case 'find': return '查找';
     default: return '开始';
@@ -1181,6 +1192,10 @@ function matchTodoCommand(raw: string): string | null {
   const m = raw.trim().match(/^(?:记待办|记个待办|添加待办|待办)\s*[:：]\s*([\s\S]+)$/);
   return m ? m[1].trim() : null;
 }
+function matchWorkCommand(raw: string): string | null {
+  const m = raw.trim().match(/^(?:登记事项|记事项|新建事项|登记工作项|记工作项|事项|工作项)\s*[:：]\s*([\s\S]+)$/);
+  return m ? m[1].trim() : null;
+}
 function matchTicketCommand(raw: string): string | null {
   if (!SHOW_TICKETS) return null;
   const m = raw.trim().match(/^(?:建工单|新建工单|提工单|工单)\s*[:：]\s*([\s\S]+)$/);
@@ -1296,7 +1311,7 @@ function applySlashCommand(cmd: SlashCmd, body = '') {
   }
   if (cmd === 'new') { enterChatMode(text, true); return; }
   resetAskFeedback();
-  const map: Record<'find' | 'ticket' | 'note' | 'todo', AskMode> = { find: 'find', ticket: 'ticket', note: 'note', todo: 'todo' };
+  const map: Record<'find' | 'ticket' | 'note' | 'todo' | 'work', AskMode> = { find: 'find', ticket: 'ticket', note: 'note', todo: 'todo', work: 'work' };
   askMode.value = map[cmd];
   askText.value = text;
   if (cmd === 'ticket') { ticketProjectFirst.value = true; void ensureTicketProjects(); }
@@ -1357,6 +1372,7 @@ function switchMode(mode: AskMode) {
     note: matchNoteCommand(raw),
     todo: matchTodoCommand(raw),
     ticket: matchTicketCommand(raw),
+    work: matchWorkCommand(raw),
     find: matchFindCommand(raw),
   };
   const anyCmd = Object.values(cmdMap).some((v) => v !== null);
@@ -1605,6 +1621,23 @@ async function quickAddTodo(title: string) {
   }
 }
 
+async function quickAddWork(raw: string) {
+  const title = String(raw || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+  if (!title) return;
+  askLoading.value = true;
+  askError.value = '';
+  try {
+    const item = await API.work.create({ title });
+    askText.value = '';
+    showNotice(`已登记事项${item?.id ? ' #' + item.id : ''}：${title}（可在「工作项」里补充目标与内容）`);
+  } catch (e: any) {
+    askError.value = e?.message || '登记事项失败';
+    showNotice('登记事项失败：' + askError.value, true);
+  } finally {
+    askLoading.value = false;
+  }
+}
+
 async function quickAddTicket(raw: string) {
   await ensureTicketProjects();
   let titleRaw = raw;
@@ -1835,6 +1868,11 @@ async function submitAsk() {
     await quickAddTodo(matchTodoCommand(text) || text);
     return;
   }
+  if (workMode.value) {
+    if (!text) return;
+    await quickAddWork(matchWorkCommand(text) || text);
+    return;
+  }
   if (ticketMode.value) {
     if (!text) return;
     await quickAddTicket(text);
@@ -1877,6 +1915,11 @@ async function submitAsk() {
     return;
   }
   // 轻量命令：找 / 找资料：关键词 → 本地检索，不调用 AI
+  const workCmd = matchWorkCommand(text);
+  if (workCmd) {
+    await quickAddWork(workCmd);
+    return;
+  }
   const findCmd = matchFindCommand(text);
   if (findCmd) {
     await runFindQuery(findCmd);
