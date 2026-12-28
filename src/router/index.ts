@@ -56,6 +56,17 @@ const routes = [
     redirect: '/items'
   },
   {
+    // 工作项：一件事的卷宗（把笔记 / 工单 / 需求 / 开发会话挂在同一件事下）
+    path: '/work',
+    name: 'WorkItems',
+    component: () => import('@/views/WorkItemsView.vue')
+  },
+  {
+    path: '/work/:id',
+    name: 'WorkItemDetail',
+    component: () => import('@/views/WorkItemsView.vue')
+  },
+  {
     // 笔记：独立顶层页（文件树 + 阅读/编辑 + 新建/管理 + 快速记笔记）
     path: '/notes',
     name: 'Notes',

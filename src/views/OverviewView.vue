@@ -468,6 +468,7 @@
         <button class="tm-link" type="button" @click="goChatCenter"><AppIcon name="message-square" :size="13" />对话中心</button>
         <button class="tm-link" type="button" @click="goItems"><AppIcon name="clipboard-list" :size="13" />工单与审批</button>
         <button class="tm-link" type="button" @click="goTodos"><AppIcon name="list-checks" :size="13" />待办清单</button>
+        <button class="tm-link" type="button" @click="goWork"><AppIcon name="link" :size="13" />工作项</button>
         <button class="tm-link" type="button" @click="openNotes"><AppIcon name="book-open" :size="13" />笔记</button>
         <button class="tm-link" type="button" @click="goSessions"><AppIcon name="archive" :size="13" />档案</button>
         <button class="tm-link" type="button" @click="goKnowledge"><AppIcon name="radar" :size="13" />雷达</button>
@@ -554,6 +555,7 @@ const goChatCenter = () => router.push('/chat');
 const goKnowledge = () => router.push('/radar');
 const goSessions = () => router.push('/knowledge/sessions');
 const goProjects = () => router.push('/project');
+const goWork = () => router.push('/work');
 const goFullQuery = () => router.push('/query');
 const goTodos = () => router.push('/todos');
 const goNewTicket = () => router.push({ path: '/items', query: { action: 'new-ticket' } });

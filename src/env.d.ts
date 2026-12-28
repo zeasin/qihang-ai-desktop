@@ -240,6 +240,61 @@ interface ProjectHistoryRef {
   hits?: number;
 }
 
+interface WorkItem {
+  id: number;
+  title: string;
+  goal: string;
+  status: 'active' | 'waiting' | 'review' | 'done' | 'paused';
+  nextAction: string;
+  workspaceId: number | null;
+  projectName: string;
+  owner: string;
+  due: string;
+  noteRel: string;
+  createdAt: string;
+  updatedAt: string;
+}
+interface WorkItemInput {
+  title: string;
+  goal: string;
+  status: WorkItem['status'];
+  nextAction: string;
+  workspaceId: number | null;
+  projectName: string;
+  owner: string;
+  due: string;
+}
+interface WorkItemLink {
+  id: number;
+  workItemId: number;
+  entityType: 'ticket' | 'requirement' | 'note' | 'file' | 'memory' | 'run' | 'chat' | 'session';
+  entityRef: string;
+  role: string;
+  title: string;
+  createdBy: string;
+  createdAt: string;
+}
+interface WorkItemRun {
+  id: number;
+  workItemId: number;
+  runId: string;
+  workspaceId: number | null;
+  title: string;
+  goal: string;
+  contextText: string;
+  status: string;
+  resultSummary: string;
+  resultText: string;
+  error: string;
+  createdAt: string;
+  updatedAt: string;
+  endedAt: string;
+}
+interface WorkItemDetail extends WorkItem {
+  links: WorkItemLink[];
+  runs: WorkItemRun[];
+}
+
 interface ElectronAPI {
   platform: string;
   app: {
@@ -420,10 +475,28 @@ interface ElectronAPI {
       Promise<{ ok: boolean; error?: string; title?: string; summary?: string; projectName?: string; cwd?: string; refs?: number }>;
     /** 把摘要派发给 Claude Code / DSH(ACP) 在项目目录里执行 */
     dispatchStart: (payload: { workspaceId: number; agent: 'claude' | 'dsh'; title?: string; summary: string; mode?: 'managed' | 'terminal'; permissionMode?: 'acceptEdits' | 'default' | 'plan' | 'bypassPermissions' }) =>
-      Promise<{ ok: boolean; error?: string; sessionId?: string; session?: any }>;
+      Promise<{ ok: boolean; error?: string; sessionId?: string; session?: any; workItemId?: number }>;
     dispatchStatus: (sessionId: string) =>
       Promise<{ ok: boolean; error?: string; session?: any; transcript?: Array<{ ts: string; kind: string; text: string }> }>;
     dispatchAbort: (sessionId: string) => Promise<{ ok: boolean; error?: string }>;
+  };
+  work: {
+    list: (opts?: { status?: string; q?: string; workspaceId?: number | null }) => Promise<WorkItem[]>;
+    get: (id: number) => Promise<WorkItemDetail | null>;
+    create: (input: Partial<WorkItemInput>) => Promise<WorkItemDetail>;
+    update: (id: number, patch: Partial<WorkItemInput>) => Promise<WorkItemDetail>;
+    link: (payload: { workItemId: number; entityType: string; entityRef: string; role?: string; title?: string }) => Promise<WorkItemDetail>;
+    unlink: (workItemId: number, linkId: number) => Promise<WorkItemDetail>;
+    byEntity: (entityType: string, entityRef: string) => Promise<WorkItem[]>;
+    fromTicket: (ticketId: number) => Promise<WorkItemDetail>;
+    fromNote: (entityRef: string, title?: string) => Promise<WorkItemDetail>;
+    context: (id: number) => Promise<{ ok: boolean; text: string; counts: { links: number; runs: number; notes: number }; error?: string }>;
+    image: {
+      upload: (dataUrl: string) => Promise<{ ok: boolean; relPath?: string; dataUrl?: string; error?: string }>;
+    };
+    readAssets: (content: string) => Promise<Record<string, string>>;
+    dispatchStart: (payload: { workItemId: number; workspaceId: number; agent: 'claude' | 'dsh'; title?: string; prompt: string; permissionMode?: 'acceptEdits' | 'default' | 'plan' | 'bypassPermissions' }) =>
+      Promise<{ ok: boolean; error?: string; sessionId?: string; session?: any }>;
   };
   agent: {
     status: () => Promise<{ pi: any; langchain?: any }>;

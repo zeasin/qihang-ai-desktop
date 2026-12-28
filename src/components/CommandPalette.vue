@@ -206,6 +206,7 @@ const NAV: Entry[] = [
   { key: 'nav:new', kind: 'nav', label: '新建对话', sub: '开一个新会话', icon: 'plus', path: '/new', hint: 'Ctrl N' },
   { key: 'nav:items', kind: 'nav', label: '工单与审批', sub: '工单 · 审批', icon: 'list-checks', path: '/items' },
   { key: 'nav:todos', kind: 'nav', label: '待办清单', sub: '笔记库待办 / 循环待办（Markdown 复选框）', icon: 'check-square', path: '/todos' },
+  { key: 'nav:work', kind: 'nav', label: '工作项', sub: '一件事的卷宗：资料、单据与开发', icon: 'link', path: '/work' },
   { key: 'nav:project', kind: 'nav', label: 'Coding 工作区', sub: '本地代码目录 · 直接开发', icon: 'folder', path: '/project' },
   { key: 'nav:notes', kind: 'nav', label: '笔记', sub: '浏览、编辑与管理笔记 · 快速记笔记', icon: 'book-open', path: '/notes' },
   { key: 'nav:archive', kind: 'nav', label: '档案', sub: 'AI 会话 + 项目记录', icon: 'archive', path: '/knowledge/sessions' },
