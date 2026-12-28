@@ -111,7 +111,7 @@
                 <span class="todo-acts">
                   <template v-if="!t.recurring">
                     <button class="todo-act" type="button" title="编辑待办 / 设置行内提醒" @click.stop="openEditTodo(t)">编辑</button>
-                    <button class="todo-act" type="button" title="转为工单（原待办行勾掉）" @click.stop="toTicket(t)">转工单</button>
+                    <button v-if="SHOW_TICKETS" class="todo-act" type="button" title="转为工单（原待办行勾掉）" @click.stop="toTicket(t)">转工单</button>
                     <button class="todo-act" type="button" title="从笔记库删除这一行" @click.stop="removeTodo(t)">删除</button>
                   </template>
                   <button class="todo-act" type="button" title="稍后：明天 09:00 再提醒" @click.stop="snoozeDigestTodo(t)">稍后</button>
@@ -167,6 +167,7 @@ import { ref, computed, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import NotesGate from '@/components/NotesGate.vue';
 import AppIcon from '@/components/AppIcon.vue';
+import { SHOW_TICKETS } from '@/composables/features';
 import NoteTodoFormModal from '@/components/NoteTodoFormModal.vue';
 
 const API: any = window.electronAPI;

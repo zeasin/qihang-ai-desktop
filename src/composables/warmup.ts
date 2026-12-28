@@ -3,6 +3,8 @@
  * 让主进程缓存 / worker 扫描缓存 / SQLite 页缓存提前就绪，首次打开页面不再等待。
  * 只做只读预热、不保存结果；分步串行 + 间隔执行，避免与首屏竞争主进程。
  */
+import { SHOW_TICKETS } from './features';
+
 export function startBackgroundWarmup(API: any): void {
   if (!API) return;
   const tasks: Array<[string, () => Promise<any>]> = [];
@@ -23,10 +25,12 @@ export function startBackgroundWarmup(API: any): void {
   add('insights.stats', () => API.insights.stats());
   add('insights.recentFiles', () => API.insights.recentFiles(12));
   add('noteDigest.extract', () => API.noteDigest.extract(false));
-  // 事项 / 今天共用：工单列表、提醒、处理人
-  add('ticket.list', () => API.ticket.data.list());
+  // 事项 / 今天共用：工单列表、提醒、处理人（工单入口隐藏时不再预热）
+  if (SHOW_TICKETS) {
+    add('ticket.list', () => API.ticket.data.list());
+    add('ticket.handlers', () => API.ticket.handler.list());
+  }
   add('reminder.list', () => API.reminder.list());
-  add('ticket.handlers', () => API.ticket.handler.list());
   // 任务页
   add('task.list', () => API.task.list());
   add('chat.sessions.ui', () => API.chat.getSessionsBySource('ui'));

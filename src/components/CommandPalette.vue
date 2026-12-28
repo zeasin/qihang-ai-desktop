@@ -170,6 +170,7 @@ import { useRouter } from 'vue-router';
 import AppIcon from '@/components/AppIcon.vue';
 import { closeCommandPalette, commandPaletteOpen, commandPaletteSeed } from '@/composables/command-palette';
 import { openQuickNote } from '@/composables/quick-note';
+import { SHOW_TICKETS } from '@/composables/features';
 
 const API: any = typeof window !== 'undefined' ? (window as any).electronAPI : null;
 const router = useRouter();
@@ -204,7 +205,9 @@ const NAV: Entry[] = [
   { key: 'action:quick-note', kind: 'action', label: '快速记笔记', sub: '追加到今日收件箱，不打断当前工作', icon: 'square-pen', hint: 'Ctrl Shift N', run: () => openQuickNote() },
   { key: 'nav:chat', kind: 'nav', label: '对话', sub: '工作区问答 / 笔记库对话', icon: 'workflow', path: '/chat' },
   { key: 'nav:new', kind: 'nav', label: '新建对话', sub: '开一个新会话', icon: 'plus', path: '/new', hint: 'Ctrl N' },
-  { key: 'nav:items', kind: 'nav', label: '工单与审批', sub: '工单 · 审批', icon: 'list-checks', path: '/items' },
+  SHOW_TICKETS
+    ? { key: 'nav:items', kind: 'nav', label: '工单与审批', sub: '工单 · 审批', icon: 'list-checks', path: '/items' }
+    : { key: 'nav:items', kind: 'nav', label: '审批', sub: '智能体权限审批：待审批与最近已处理', icon: 'list-checks', path: '/items', query: { section: 'approvals' } },
   { key: 'nav:todos', kind: 'nav', label: '待办清单', sub: '笔记库待办 / 循环待办（Markdown 复选框）', icon: 'check-square', path: '/todos' },
   { key: 'nav:work', kind: 'nav', label: '工作项', sub: '一件事的卷宗：资料、单据与开发', icon: 'link', path: '/work' },
   { key: 'nav:project', kind: 'nav', label: 'Coding 工作区', sub: '本地代码目录 · 直接开发', icon: 'folder', path: '/project' },
@@ -264,7 +267,7 @@ const projectHits = computed<Entry[]>(() => {
       kind: 'project' as const,
       label: String(w.name || '工作区 ' + w.id),
       sub: (w.dirs || w.localDirs || [])[0] || '未绑定目录',
-      hint: w.openTickets ? `${w.openTickets} 个未结工单` : w.running ? '有运行中会话' : '',
+      hint: SHOW_TICKETS && w.openTickets ? `${w.openTickets} 个未结工单` : w.running ? '有运行中会话' : '',
       path: `/project/${w.id}`,
     }));
 });

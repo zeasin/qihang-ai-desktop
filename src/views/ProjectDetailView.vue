@@ -83,10 +83,10 @@
       <span v-if="w.archive" class="pj-link" title="在笔记中打开" @click="openNote(w.archive.rel)">
         蒸馏档案 <b>{{ w.archive.rounds }}</b> 轮 ›
       </span>
-      <span class="pj-link" title="前往工单与审批页" @click="router.push('/items')">
+      <span v-if="SHOW_TICKETS" class="pj-link" title="前往工单与审批页" @click="router.push('/items')">
         工单<template v-if="w.openTickets"> · 未完结 <b>{{ w.openTickets }}</b></template> ›
       </span>
-      <span v-if="!w.memory && !w.archive && !w.tickets.length" class="pj-dim">档案里还没有这个工作区的项目记录、蒸馏档案或工单</span>
+      <span v-if="!w.memory && !w.archive && !(SHOW_TICKETS && w.tickets.length)" class="pj-dim">档案里还没有这个工作区的项目记录、蒸馏档案或工单</span>
     </div>
 
     <!-- 两个分区：工作区问答 / 其他智能体采集 —— 各看各的，不混在一条列表里 -->
@@ -252,6 +252,7 @@ import ProjectChatPanel from '@/components/ProjectChatPanel.vue';
 import AgentRunPanel from '@/components/AgentRunPanel.vue';
 import NewDevTask from '@/components/NewDevTask.vue';
 import { toolLabel, shortPath, fmtTime, firstLine } from '@/utils/workspace';
+import { SHOW_TICKETS } from '@/composables/features';
 import { useAgentRunsStore } from '@/stores/agent-runs';
 import '@/styles/project.css';
 

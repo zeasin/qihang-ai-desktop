@@ -2,21 +2,22 @@
   <div class="page items-page" @click="closeStatusMenu">
     <header class="page-head">
       <div>
-        <h1 class="page-title">工单与审批</h1>
-        <p class="page-sub">工单独立成表，流转状态、处理人与提醒属性都在工单表单里设置；智能体权限审批也在这里处理。待办已移到「待办清单」（笔记库 Markdown 复选框），可一键转为工单。</p>
+        <h1 class="page-title">{{ SHOW_TICKETS ? '工单与审批' : '审批' }}</h1>
+        <p class="page-sub" v-if="SHOW_TICKETS">工单独立成表，流转状态、处理人与提醒属性都在工单表单里设置；智能体权限审批也在这里处理。待办已移到「待办清单」（笔记库 Markdown 复选框），可一键转为工单。</p>
+        <p class="page-sub" v-else>智能体权限审批都在这里处理：待审批请求与最近已处理。</p>
       </div>
       <div class="page-actions">
-        <button class="btn btn-sm btn-secondary" title="智能体权限审批：待审批请求与最近已处理" @click="scrollToApprovals">
+        <button v-if="SHOW_TICKETS" class="btn btn-sm btn-secondary" title="智能体权限审批：待审批请求与最近已处理" @click="scrollToApprovals">
           <AppIcon name="key" :size="13" />审批
           <span v-if="approvalsPending.length" class="apr-btn-badge">{{ approvalsPending.length }}</span>
         </button>
-        <button class="btn btn-sm btn-secondary" title="工单设置（类型/来源/状态枚举与自定义字段）" @click="showTicketSettings = true"><AppIcon name="settings" :size="13" />工单设置</button>
-        <button class="btn btn-sm btn-secondary" title="新建工单；类型选「需求」即为原始需求（可在工单里 AI 整理并拆成工单）" @click="openTicketCreate"><AppIcon name="clipboard-list" :size="13" />新建工单</button>
+        <button v-if="SHOW_TICKETS" class="btn btn-sm btn-secondary" title="工单设置（类型/来源/状态枚举与自定义字段）" @click="showTicketSettings = true"><AppIcon name="settings" :size="13" />工单设置</button>
+        <button v-if="SHOW_TICKETS" class="btn btn-sm btn-secondary" title="新建工单；类型选「需求」即为原始需求（可在工单里 AI 整理并拆成工单）" @click="openTicketCreate"><AppIcon name="clipboard-list" :size="13" />新建工单</button>
       </div>
     </header>
 
-    <!-- ========== 工单 ========== -->
-    <div id="items-tickets" ref="ticketsEl" class="sec-label"><AppIcon name="clipboard-list" :size="13" />工单<em>{{ openTicketCount }} 件未关闭 · {{ ticketHistoryCount }} 件历史</em>
+    <!-- ========== 工单（由「工作项」替代，桌面端入口已隐藏；SHOW_TICKETS 改回 true 可恢复） ========== -->
+    <div v-if="SHOW_TICKETS" id="items-tickets" ref="ticketsEl" class="sec-label"><AppIcon name="clipboard-list" :size="13" />工单<em>{{ openTicketCount }} 件未关闭 · {{ ticketHistoryCount }} 件历史</em>
       <select v-model="ticketScope" class="tl-filter" title="按状态范围筛选工单">
         <option value="all">全部（含已完成）</option>
         <option value="open">只看未关闭</option>
@@ -28,7 +29,7 @@
         <option value="__none__">（未指定项目）</option>
       </select>
     </div>
-    <div class="tl-grid" v-if="visibleTickets.length">
+    <div class="tl-grid" v-if="SHOW_TICKETS && visibleTickets.length">
         <!-- 工单卡 -->
         <div
           v-for="t in visibleTickets" :key="'ticket-' + t.id"
@@ -65,7 +66,7 @@
           </div>
         </div>
     </div>
-    <div v-else class="empty-row">没有匹配的工单</div>
+    <div v-else-if="SHOW_TICKETS" class="empty-row">没有匹配的工单</div>
 
     <!-- ========== 审批（智能体敏感权限请求；并入工单与审批页，不单独占侧栏菜单） ========== -->
     <div ref="approvalsEl" id="items-approvals" class="sec-label">
@@ -128,6 +129,7 @@
 
     <!-- 工单表单弹窗 -->
     <TicketFormModal
+      v-if="SHOW_TICKETS"
       :show="showTicketModal"
       :editing-id="editingTicketId"
       :initial="editingTicketInitial"
@@ -199,6 +201,7 @@
  * 待办已移到独立「待办清单」页（/todos，笔记库 md 复选框），本页不再展示待办。
  */
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
+import { SHOW_TICKETS } from '@/composables/features';
 import { useRoute, useRouter } from 'vue-router';
 import AppIcon from '@/components/AppIcon.vue';
 import TicketFormModal from '@/components/TicketFormModal.vue';
@@ -451,7 +454,7 @@ function scrollBySectionQuery() {
   const section = String(route.query.section || '');
   if (!section) return;
   const target = section === 'tickets' ? ticketsEl : section === 'approvals' ? approvalsEl : null;
-  if (!target) return;
+  if (!target || (section === 'tickets' && !SHOW_TICKETS)) return;
   window.setTimeout(() => target.value?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 180);
 }
 watch(() => route.query.section, () => scrollBySectionQuery());
@@ -466,7 +469,7 @@ onMounted(() => {
   // 首页快速入口进入：定位到工单 / 审批分区
   scrollBySectionQuery();
   // 今天页快捷入口：直接打开新建工单
-  if (route.query.action === 'new-ticket') {
+  if (SHOW_TICKETS && route.query.action === 'new-ticket') {
     window.setTimeout(() => openTicketCreate(), 120);
   }
 });

@@ -65,6 +65,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
+import { SHOW_TICKETS } from '@/composables/features';
 
 const API = window.electronAPI;
 const router = useRouter();
@@ -79,7 +80,9 @@ const llmReady = ref(false);
 const pages = [
   { path: '/chat', icon: '🧭', label: '对话' },
   { path: '/query', icon: '🏠', label: '首页' },
-  { path: '/items', icon: '🔔', label: '事项' },
+  SHOW_TICKETS
+    ? { path: '/items', icon: '🔔', label: '事项' }
+    : { path: '/work', icon: '🔗', label: '工作项' },
   { path: '/config', icon: '⚙️', label: '设置' },
   { path: '/log', icon: '📋', label: '日志' },
   { path: '/help', icon: '❓', label: '帮助中心' },

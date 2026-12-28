@@ -106,7 +106,7 @@
                     <b>{{ w.name || ('工作区 ' + w.id) }}</b>
                     <small>{{ localDirOf(w) }}</small>
                   </span>
-                  <span v-if="w.openTickets" class="dev-menu-tag">{{ w.openTickets }} 个工单</span>
+                  <span v-if="SHOW_TICKETS && w.openTickets" class="dev-menu-tag">{{ w.openTickets }} 个工单</span>
                   <AppIcon v-if="devWorkspaceId === Number(w.id)" name="check" :size="13" class="dev-menu-check" />
                 </button>
               </div>
@@ -435,7 +435,7 @@
           <span class="ts-label">待办</span>
           <span class="ts-num" :class="{ zero: !todoStats.total }">{{ todoStats.total }}</span>
         </button>
-        <button class="ts-chip" type="button" title="打开工单列表" @click="goItemsTickets">
+        <button v-if="SHOW_TICKETS" class="ts-chip" type="button" title="打开工单列表" @click="goItemsTickets">
           <span class="ts-ic"><AppIcon name="clipboard-list" :size="15" /></span>
           <span class="ts-label">工单</span>
           <span class="ts-num" :class="{ zero: !openTicketsTotal }">{{ openTicketsTotal }}</span>
@@ -466,7 +466,7 @@
       <footer class="today-more">
         <span class="tm-label">需要时再打开</span>
         <button class="tm-link" type="button" @click="goChatCenter"><AppIcon name="message-square" :size="13" />对话中心</button>
-        <button class="tm-link" type="button" @click="goItems"><AppIcon name="clipboard-list" :size="13" />工单与审批</button>
+        <button v-if="SHOW_TICKETS" class="tm-link" type="button" @click="goItems"><AppIcon name="clipboard-list" :size="13" />工单与审批</button>
         <button class="tm-link" type="button" @click="goTodos"><AppIcon name="list-checks" :size="13" />待办清单</button>
         <button class="tm-link" type="button" @click="goWork"><AppIcon name="link" :size="13" />工作项</button>
         <button class="tm-link" type="button" @click="openNotes"><AppIcon name="book-open" :size="13" />笔记</button>
@@ -530,6 +530,7 @@ import AppIcon from '@/components/AppIcon.vue';
 import ModelPicker from '@/components/ModelPicker.vue';
 import { renderMarkdown } from '@/utils/md-render';
 import { openCommandPalette } from '@/composables/command-palette';
+import { SHOW_TICKETS } from '@/composables/features';
 import { CLAUDE_PERMISSION_MODES, loadDevPermissionMode, saveDevPermissionMode } from '@/composables/dev-permission';
 import type { ClaudePermissionMode } from '@/composables/dev-permission';
 import { toggleTheme, useTheme } from '@/composables/theme';
@@ -835,7 +836,7 @@ const focusSummary = computed(() => {
   const parts: string[] = [];
   if (approvalsPending.value.length) parts.push(`${approvalsPending.value.length} 个审批待处理`);
   if (agentRuns.runningCount) parts.push(`${agentRuns.runningCount} 个智能体在跑`);
-  const urgent = openTickets.value.filter((t) => t.promiseUrgent).length;
+  const urgent = SHOW_TICKETS ? openTickets.value.filter((t) => t.promiseUrgent).length : 0;
   if (urgent) parts.push(`${urgent} 个工单临期`);
   if (todoStats.value.total) parts.push(`${todoStats.value.total} 项待办`);
   return parts.length ? parts.join(' · ') : '暂无紧要事项';
@@ -877,7 +878,7 @@ const slashItems = computed(() => {
   const m = askText.value.match(/^\/([^\s]*)$/);
   if (!m) return [];
   const q = m[1].toLowerCase();
-  return SLASH_COMMANDS.filter((c) => c.cmd.startsWith(q));
+  return SLASH_COMMANDS.filter((c) => (SHOW_TICKETS || c.cmd !== 'ticket') && c.cmd.startsWith(q));
 });
 const askKind = ref<'ask' | 'find'>('ask');
 const devMode = computed(() => askMode.value === 'dev');
@@ -1181,6 +1182,7 @@ function matchTodoCommand(raw: string): string | null {
   return m ? m[1].trim() : null;
 }
 function matchTicketCommand(raw: string): string | null {
+  if (!SHOW_TICKETS) return null;
   const m = raw.trim().match(/^(?:建工单|新建工单|提工单|工单)\s*[:：]\s*([\s\S]+)$/);
   return m ? m[1].trim() : null;
 }
@@ -1284,6 +1286,7 @@ function exitDevMode() {
 
 /** 应用 `/` 指令：切换到对应模式并把指令后的正文带入（coding 进入「项目名 + 空格 + 问题」流程） */
 function applySlashCommand(cmd: SlashCmd, body = '') {
+  if (cmd === 'ticket' && !SHOW_TICKETS) return;
   const text = String(body || '').replace(/^\s+/, '');
   slashIndex.value = 0;
   if (cmd === 'coding') {
@@ -1946,6 +1949,8 @@ async function loadOverviewData() {
   const d = new Date();
   todayStr.value = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
   try { stats.value = await API.insights.stats(); } catch {}
+  // 工单入口已隐藏（SHOW_TICKETS=false）时首页不再拉工单列表，避免无关的 IPC 拖慢首屏
+  if (!SHOW_TICKETS) { openTickets.value = []; openTicketsTotal.value = 0; return; }
   try {
     const all = (await API.ticket.data.list()) || [];
     const isClosed = (t: any) => ['已完成', '已关闭'].includes(String(t['状态'] || ''));
