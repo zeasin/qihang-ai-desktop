@@ -91,6 +91,11 @@
 
     <!-- 两个分区：工作区问答 / 其他智能体采集 —— 各看各的，不混在一条列表里 -->
     <div class="pj-tabs" role="tablist">
+      <button class="pj-tab" :class="{ on: tab === 'work' }" role="tab" @click="setTab('work')">
+        <AppIcon name="list-checks" :size="14" />
+        <span>工作项</span>
+        <i>{{ workItems.length }}</i>
+      </button>
       <button class="pj-tab" :class="{ on: tab === 'chat' }" role="tab" @click="setTab('chat')">
         <AppIcon name="message-square" :size="14" />
         <span>工作区问答</span>
@@ -103,8 +108,31 @@
       </button>
     </div>
 
+    <!-- 工作项：这个项目下正在推进的事；工作区只提供代码上下文，推进仍在工作项里 -->
+    <div v-if="tab === 'work'" class="pj-pane">
+      <div class="pj-pane-hint">
+        这个工作区下正在推进的事。工作区只提供代码上下文和开发执行，不替代某件事的推进界面。
+        <button class="btn btn-secondary btn-sm" type="button" style="margin-left: 8px" @click="newWorkItem">新建工作项</button>
+      </div>
+      <div v-if="workItems.length" class="pj-chats">
+        <div v-for="wi in workItems" :key="'work-' + wi.id" class="pj-chat-item" @click="router.push('/work/' + wi.id)">
+          <span class="pj-chat-ic"><AppIcon name="link" :size="14" /></span>
+          <div class="pj-chat-item-main">
+            <div class="pj-chat-item-title">{{ wi.title }}</div>
+            <div class="pj-chat-item-sub">{{ workStatusLabel(wi.status) }}<template v-if="wi.nextAction"> · 下一步：{{ wi.nextAction }}</template></div>
+          </div>
+          <span class="pj-row-badges">
+            <span class="pj-chat-item-time">{{ wi.updatedAt }}</span>
+          </span>
+        </div>
+      </div>
+      <div v-else-if="!workItemsLoading" class="pj-empty small">
+        <p class="pj-dim">这个工作区还没有工作项。可以从工单、笔记或这里新建一件事。</p>
+      </div>
+    </div>
+
     <!-- 项目对话：应用内 / 飞书的项目对话，点开可继续聊 -->
-    <div v-if="tab === 'chat'" class="pj-pane">
+    <div v-else-if="tab === 'chat'" class="pj-pane">
       <div class="pj-pane-hint">应用内 / 飞书的工作区问答（只读查历史、理线索，不改代码）。点开可继续对话；底部输入框可发起新的工作区问答。</div>
       <div v-if="rows.length" class="pj-chats">
         <div v-for="s in rows" :key="s.tool + '/' + s.sessionId" class="pj-chat-item" @click="openSession(s)">
@@ -237,9 +265,11 @@ const router = useRouter();
 const PAGE = 30;
 const w = ref<WorkspaceDetail | null>(null);
 const rows = ref<WorkspaceSession[]>([]);
-type ProjectTab = 'chat' | 'radar';
-/** 当前分区：工作区问答 / 其他智能体采集 */
-const tab = ref<ProjectTab>('chat');
+type ProjectTab = 'work' | 'chat' | 'radar';
+/** 当前分区：工作项 / 工作区问答 / 其他智能体采集 */
+const tab = ref<ProjectTab>('work');
+const workItems = ref<any[]>([]);
+const workItemsLoading = ref(false);
 const tool = ref('');
 const loading = ref(false);
 const error = ref('');
@@ -303,11 +333,33 @@ async function fetchPage(offset: number) {
   }
 }
 
+function workStatusLabel(s: string): string {
+  return ({ active: '推进中', review: '待验收', waiting: '等待', paused: '搁置', done: '已完成' } as Record<string, string>)[s] || s || '推进中';
+}
+
+async function loadWorkItems() {
+  if (!wsId.value) { workItems.value = []; return; }
+  workItemsLoading.value = true;
+  try {
+    const rows = await API.work.list({ workspaceId: wsId.value });
+    workItems.value = Array.isArray(rows) ? rows : [];
+  } catch {
+    workItems.value = [];
+  } finally {
+    workItemsLoading.value = false;
+  }
+}
+
+function newWorkItem() {
+  void router.push({ path: '/work', query: { new: '1', workspaceId: String(wsId.value) } });
+}
+
 function setTab(t: ProjectTab) {
   if (tab.value === t) return;
   tab.value = t;
   tool.value = '';
   rows.value = [];
+  if (t === 'work') { void loadWorkItems(); return; }
   fetchPage(0);
 }
 
@@ -482,6 +534,7 @@ async function onSaved() {
 
 onMounted(() => {
   fetchPage(0);
+  void loadWorkItems();
   for (const ch of ['feishu:message', 'chat:created', 'chat:remote', 'chat:status', 'chat:done', 'chat:error']) {
     offEvents.push(API.on(ch, (ev: any) => {
       const sid = String(ev?.sessionId || '');
@@ -497,9 +550,10 @@ onUnmounted(() => {
 });
 watch(wsId, () => {
   tool.value = '';
-  tab.value = 'chat';
+  tab.value = 'work';
   autoPick.value = true;
   rows.value = [];
+  workItems.value = [];
   w.value = null;
   error.value = '';
   activeSessions.value = {};
@@ -507,5 +561,6 @@ watch(wsId, () => {
   pendingPrompt.value = '';
   chatStack.value = [];
   fetchPage(0);
+  void loadWorkItems();
 });
 </script>

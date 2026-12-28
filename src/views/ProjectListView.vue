@@ -52,6 +52,22 @@
                 <AppIcon name="archive" :size="12" /><span class="nm">蒸馏档案</span><i>{{ w.archive.rounds }}</i>
               </button>
               <div class="pj-tree-label">
+                <AppIcon name="link" :size="12" /><span>工作项</span><i>{{ workItems.length }}</i>
+              </div>
+              <button
+                v-for="wi in workItems.slice(0, 3)"
+                :key="'work-' + wi.id"
+                class="pj-tree-leaf"
+                :title="wi.title"
+                @click="openWorkItem(wi)"
+              >
+                <AppIcon name="list-checks" :size="12" /><span class="nm">{{ wi.title }}</span>
+              </button>
+              <button class="pj-tree-leaf new" type="button" @click="openNewWorkItem(w)">
+                <AppIcon name="plus" :size="12" /><span class="nm">新建工作项</span>
+              </button>
+              <div v-if="!workItems.length" class="pj-tree-empty">还没有工作项，点上面新建</div>
+              <div class="pj-tree-label">
                 <AppIcon name="terminal" :size="12" /><span>开发对话</span><i>{{ runsOf(w).length }}</i>
               </div>
               <button
@@ -158,6 +174,7 @@ const agentRuns = useAgentRunsStore();
 
 const workspaces = ref<WorkspaceOverview[]>([]);
 const candidates = ref<WorkspaceCandidate[]>([]);
+const workItems = ref<WorkItem[]>([]);
 const loaded = ref(false);
 const error = ref('');
 const tip = ref('');
@@ -264,7 +281,22 @@ async function load(syncSelection = true) {
     error.value = '读取失败：' + (e?.message || e);
   } finally {
     loaded.value = true;
+    void loadWorkItems();
   }
+}
+
+async function loadWorkItems() {
+  if (!selectedId.value) { workItems.value = []; return; }
+  try {
+    const rows = await API.work.list({ workspaceId: selectedId.value });
+    workItems.value = Array.isArray(rows) ? rows : [];
+  } catch { workItems.value = []; }
+}
+function openWorkItem(wi: WorkItem) {
+  router.push('/work/' + wi.id);
+}
+function openNewWorkItem(w: WorkspaceOverview) {
+  router.push({ path: '/work', query: { new: '1', workspaceId: String(w.id) } });
 }
 
 function select(id: number) {
@@ -272,6 +304,7 @@ function select(id: number) {
   selectedId.value = id;
   router.replace({ path: '/project', query: { id: String(id) } }).catch(() => {});
 }
+watch(selectedId, () => { void loadWorkItems(); });
 
 // 侧栏计数实时刷新：飞书 / 桌面新开或完成对话时自动更新
 let listRefreshTimer: number | undefined;
