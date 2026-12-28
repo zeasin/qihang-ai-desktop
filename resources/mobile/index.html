@@ -8772,18 +8772,14 @@
     head.appendChild(actions);
     devDetailBody.appendChild(head);
 
-    // 待审批
+    // 待处理交互（权限审批 / 提问 / 计划）固定展示在顶部交互区，不随执行记录滚走
     var pending = d.pendingApprovals || [];
-    if (pending.length) {
-      pending.forEach(function (ap) { devDetailBody.appendChild(approvalCardEl(ap, true)); });
-    }
-
-    // 提问 / 计划：固定展示在顶部交互区，不随执行记录滚走
     var inter = d.interactions || {};
-    var hasInter = (inter.questions && inter.questions.length) || (inter.plans && inter.plans.length);
+    var hasInter = pending.length || (inter.questions && inter.questions.length) || (inter.plans && inter.plans.length);
     if (devInteractionBar) {
       devInteractionBar.innerHTML = '';
       devInteractionBar.classList.toggle('hidden', !hasInter);
+      pending.forEach(function (ap) { devInteractionBar.appendChild(approvalCardEl(ap, true)); });
       (inter.questions || []).forEach(function (q) { devInteractionBar.appendChild(renderQuestionCard(q)); });
       (inter.plans || []).forEach(function (p) { devInteractionBar.appendChild(renderPlanCard(p)); });
     }
