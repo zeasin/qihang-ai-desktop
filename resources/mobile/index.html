@@ -693,10 +693,69 @@
   .dev-title { font-size: 14px; font-weight: 600; color: var(--text-primary); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .dev-sub { font-size: 11.5px; color: var(--text-secondary); margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .dev-head-card { background: var(--surface); border-radius: 14px; padding: 14px; box-shadow: 0 2px 10px rgba(28, 34, 26, .06); margin-bottom: 10px; }
-  /* 待回答交互（计划审批 / 提问）固定展示在会话详情顶部，不随执行记录滚动，避免被长记录/自动滚底顶出视野 */
-  .dev-inter-bar { flex-shrink: 0; max-height: 48vh; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 10px 14px 4px; background: var(--bg-main); border-bottom: 1px solid var(--border); }
-  .dev-inter-bar.hidden { display: none; }
-  .dev-inter-bar .card { margin-bottom: 8px; }
+  /* 待处理交互弹窗（权限审批 / 计划审批 / 提问）：底部弹出，与正文卡片样式区分 */
+  .dev-inter-mask {
+    position: fixed; inset: 0; z-index: 44;
+    display: none; align-items: flex-end; justify-content: center;
+    background: rgba(15, 23, 42, .5);
+  }
+  .dev-inter-mask.show { display: flex; }
+  .dev-inter-sheet {
+    width: 100%; max-width: 560px; max-height: 84vh;
+    display: flex; flex-direction: column;
+    background: var(--surface);
+    border-radius: 20px 20px 0 0;
+    box-shadow: 0 -12px 36px rgba(15, 23, 42, .3);
+    padding-bottom: env(safe-area-inset-bottom);
+    overflow: hidden;
+    animation: dis-up .24s cubic-bezier(.22, .8, .3, 1);
+  }
+  @keyframes dis-up { from { transform: translateY(100%); } to { transform: translateY(0); } }
+  .dev-inter-sheet.dis-kind-answer { --dis-accent: #6d28d9; --dis-soft: rgba(109, 40, 217, .08); --dis-line: rgba(109, 40, 217, .32); --dis-tag: rgba(109, 40, 217, .14); }
+  .dev-inter-sheet.dis-kind-approval { --dis-accent: #b45309; --dis-soft: rgba(180, 83, 9, .08); --dis-line: rgba(180, 83, 9, .32); --dis-tag: rgba(180, 83, 9, .14); }
+  .dev-inter-sheet.dis-kind-both { --dis-accent: #0f766e; --dis-soft: rgba(15, 118, 110, .08); --dis-line: rgba(15, 118, 110, .32); --dis-tag: rgba(15, 118, 110, .14); }
+  .dev-inter-sheet .dis-grab { width: 40px; height: 4px; border-radius: 2px; background: rgba(148, 163, 184, .55); margin: 8px auto 2px; flex-shrink: 0; }
+  .dev-inter-sheet .dis-head { display: flex; align-items: center; gap: 10px; padding: 8px 16px 12px; border-bottom: 1px solid var(--border); background: linear-gradient(180deg, var(--dis-soft), transparent); flex-shrink: 0; }
+  .dev-inter-sheet .dis-head-ico { width: 38px; height: 38px; border-radius: 12px; background: var(--dis-tag); display: flex; align-items: center; justify-content: center; font-size: 19px; flex-shrink: 0; }
+  .dev-inter-sheet .dis-head-main { flex: 1; min-width: 0; }
+  .dev-inter-sheet .dis-title { font-size: 16px; font-weight: 700; color: var(--text-primary); line-height: 1.3; }
+  .dev-inter-sheet .dis-sub { font-size: 12px; color: var(--text-secondary); margin-top: 3px; line-height: 1.45; }
+  .dev-inter-sheet .dis-collapse { flex-shrink: 0; height: 30px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--text-secondary); font-size: 12px; font-family: inherit; }
+  .dev-inter-sheet .dis-body { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 14px 16px 18px; background: var(--bg-main); }
+  .dev-inter-sheet .approval-card,
+  .dev-inter-sheet .inter-card {
+    margin: 0 0 12px; padding: 14px 15px; border-radius: 16px;
+    background: var(--surface);
+    border: 1.5px solid var(--dis-line); border-left: 5px solid var(--dis-accent);
+    box-shadow: 0 8px 22px -14px rgba(15, 23, 42, .28);
+  }
+  .dev-inter-sheet .approval-card:last-child, .dev-inter-sheet .inter-card:last-child { margin-bottom: 0; }
+  .dev-inter-sheet .inter-badge { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 700; color: var(--dis-accent); background: var(--dis-tag); border-radius: 999px; padding: 4px 10px; margin-bottom: 8px; }
+  .dev-inter-sheet .inter-card.inter-question { --dis-accent: #6d28d9; --dis-soft: rgba(109, 40, 217, .08); --dis-line: rgba(109, 40, 217, .34); --dis-tag: rgba(109, 40, 217, .14); background: linear-gradient(180deg, var(--dis-soft), var(--surface) 46%); }
+  .dev-inter-sheet .inter-card.inter-plan { --dis-accent: #2563eb; --dis-soft: rgba(37, 99, 235, .08); --dis-line: rgba(37, 99, 235, .34); --dis-tag: rgba(37, 99, 235, .14); background: linear-gradient(180deg, var(--dis-soft), var(--surface) 46%); }
+  .dev-inter-sheet .inter-card .q-head { margin-top: 0; font-size: 12px; font-weight: 700; color: var(--dis-accent); }
+  .dev-inter-sheet .inter-card .q-question { font-size: 15.5px; font-weight: 700; line-height: 1.55; margin-top: 8px; color: var(--text-primary); }
+  .dev-inter-sheet .inter-card .q-option { border-radius: 12px; padding: 11px 13px; margin-top: 8px; border: 1.5px solid var(--border); background: var(--surface); }
+  .dev-inter-sheet .inter-card .q-option.on { border-color: var(--dis-accent); background: var(--dis-soft); }
+  .dev-inter-sheet .inter-card .q-option .qo-label { font-size: 14.5px; }
+  .dev-inter-sheet .inter-card .q-option .qo-desc { font-size: 12px; line-height: 1.5; margin-top: 3px; }
+  .dev-inter-sheet .inter-card .dev-actions button { min-height: 42px; padding: 0 16px; border-radius: 12px; font-size: 14px; font-weight: 600; }
+  .dev-inter-sheet .inter-plan .tr-entry.md { background: var(--bg-main); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; margin-top: 4px; border-bottom: 1px solid var(--border); font-size: 13.5px; line-height: 1.65; max-height: 42vh; overflow-y: auto; }
+  .dev-inter-sheet .approval-card .ap-tool { font-size: 15px; }
+  .dev-inter-sheet .approval-card .ap-summary { font-size: 13.5px; }
+  .dev-inter-pill {
+    position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom));
+    transform: translateX(-50%); z-index: 43;
+    max-width: calc(100vw - 40px); height: 44px; padding: 0 20px;
+    border: 0; border-radius: 999px;
+    color: #fff; font-size: 13.5px; font-weight: 700; font-family: inherit;
+    box-shadow: 0 10px 26px rgba(15, 23, 42, .32);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .dev-inter-pill.dis-kind-answer { background: #6d28d9; }
+  .dev-inter-pill.dis-kind-approval { background: #b45309; }
+  .dev-inter-pill.dis-kind-both { background: #0f766e; }
+  .dev-inter-pill.hidden { display: none; }
   .dev-head-title { font-size: 16px; font-weight: 600; color: var(--text-primary); word-break: break-word; }
   .dev-meta-grid { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; font-size: 12px; color: var(--text-secondary); margin-top: 10px; }
   .dev-meta-grid b { color: var(--text-muted); font-weight: 500; }
@@ -2685,12 +2744,27 @@
     <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 工作区 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
   </div>
   <button id="devDetailBackBtnFloat" class="float-back" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
-  <div id="devInteractionBar" class="dev-inter-bar hidden"></div>
   <div id="devDetailBody" class="scroll-body no-tab"></div>
   <div id="devComposer" class="dev-composer hidden">
     <textarea id="devFollowupInput" rows="1" placeholder="追问 / 继续调整…"></textarea>
     <button id="devFollowupBtn" class="send" type="button">发送</button>
   </div>
+  <!-- 待处理交互弹窗（权限审批 / 计划审批 / 提问）：底部弹出，与正文样式区分 -->
+  <div id="devInterMask" class="dev-inter-mask">
+    <div id="devInterSheet" class="dev-inter-sheet">
+      <div class="dis-grab"></div>
+      <div class="dis-head">
+        <div class="dis-head-ico" id="devInterIco">⏳</div>
+        <div class="dis-head-main">
+          <div class="dis-title" id="devInterTitle">需要你处理</div>
+          <div class="dis-sub" id="devInterSub">Claude Code 已暂停，处理后继续执行</div>
+        </div>
+        <button id="devInterCollapse" class="dis-collapse" type="button">收起</button>
+      </div>
+      <div id="devInterBody" class="dis-body"></div>
+    </div>
+  </div>
+  <button id="devInterPill" class="dev-inter-pill hidden" type="button"></button>
 </div>
 
 <!-- 工单与审批：工单 / 审批 -->
@@ -3097,7 +3171,14 @@
   var devStartBtn = document.getElementById('devStartBtn');
   var devStartStatus = document.getElementById('devStartStatus');
   var devDetailBody = document.getElementById('devDetailBody');
-  var devInteractionBar = document.getElementById('devInteractionBar');
+  var devInterMask = document.getElementById('devInterMask');
+  var devInterSheet = document.getElementById('devInterSheet');
+  var devInterIco = document.getElementById('devInterIco');
+  var devInterTitle = document.getElementById('devInterTitle');
+  var devInterSub = document.getElementById('devInterSub');
+  var devInterCollapse = document.getElementById('devInterCollapse');
+  var devInterBody = document.getElementById('devInterBody');
+  var devInterPill = document.getElementById('devInterPill');
   var devDetailTitle = document.getElementById('devDetailTitle');
   var devComposer = document.getElementById('devComposer');
   var devFollowupInput = document.getElementById('devFollowupInput');
@@ -8501,6 +8582,79 @@
       loadDevDetail(true, true);
     }, 1500);
   }
+  // 待处理交互（权限审批 / 计划审批 / 提问）：底部弹出弹窗，区别于正文执行记录
+  var devInterState = { key: '', open: true, count: 0, kind: '', sig: '' };
+  function updateDevInterSheet(open) {
+    devInterState.open = !!open;
+    var has = devInterState.count > 0;
+    if (devInterMask) devInterMask.classList.toggle('show', has && devInterState.open);
+    if (devInterPill) {
+      var showPill = has && !devInterState.open;
+      devInterPill.classList.toggle('hidden', !showPill);
+      if (showPill) {
+        var label = devInterState.kind === 'approval' ? '🛡️ 待审批' : (devInterState.kind === 'answer' ? '❓ 等你回答' : '⏳ 需要你处理');
+        devInterPill.textContent = label + (devInterState.count > 1 ? ' · 共 ' + devInterState.count + ' 项' : '') + ' · 点击展开';
+      }
+    }
+  }
+  function resetDevInterSheet() {
+    devInterState = { key: '', open: true, count: 0, kind: '', sig: '' };
+    if (devInterMask) devInterMask.classList.remove('show');
+    if (devInterPill) devInterPill.classList.add('hidden');
+    if (devInterBody) devInterBody.innerHTML = '';
+  }
+  function renderDevInterSheet(d) {
+    var pending = (d && d.pendingApprovals) || [];
+    var inter = (d && d.interactions) || {};
+    var questions = inter.questions || [];
+    var plans = inter.plans || [];
+    var total = pending.length + questions.length + plans.length;
+    devInterState.count = total;
+    if (!total) {
+      devInterState.key = '';
+      devInterState.sig = '';
+      devInterState.open = true;
+      if (devInterMask) devInterMask.classList.remove('show');
+      if (devInterPill) devInterPill.classList.add('hidden');
+      if (devInterBody) devInterBody.innerHTML = '';
+      return;
+    }
+    var key = pending.map(function (a) { return 'a:' + a.id; })
+      .concat(questions.map(function (q) { return 'q:' + q.qid; }), plans.map(function (p) { return 'p:' + p.pid; }))
+      .join('|');
+    // 出现新一批待处理项（首次 / 又来了新审批或新提问）自动弹出；同一批保留用户收起 / 展开状态
+    if (key !== devInterState.key) { devInterState.key = key; devInterState.open = true; }
+    var hasApproval = pending.length > 0;
+    var hasAnswer = questions.length > 0 || plans.length > 0;
+    var kind = hasApproval && hasAnswer ? 'both' : (hasAnswer ? 'answer' : 'approval');
+    devInterState.kind = kind;
+    var ico = kind === 'approval' ? '🛡️' : (kind === 'both' ? '⏳' : (plans.length && !questions.length ? '📋' : '❓'));
+    var title = kind === 'approval' ? '等待权限审批'
+      : (kind === 'both' ? '需要你处理'
+        : (plans.length && !questions.length ? 'Claude 等你确认计划' : 'Claude 等你回答'));
+    if (devInterIco) devInterIco.textContent = ico;
+    if (devInterTitle) devInterTitle.textContent = title;
+    if (devInterSub) devInterSub.textContent = 'Claude Code 已暂停' + (total > 1 ? ' · 共 ' + total + ' 项' : '') + '，处理后继续执行';
+    if (devInterSheet) {
+      devInterSheet.classList.remove('dis-kind-answer', 'dis-kind-approval', 'dis-kind-both');
+      devInterSheet.classList.add('dis-kind-' + kind);
+    }
+    if (devInterPill) {
+      devInterPill.classList.remove('dis-kind-answer', 'dis-kind-approval', 'dis-kind-both');
+      devInterPill.classList.add('dis-kind-' + kind);
+    }
+    // 内容指纹（待处理项 + 已选选项 + 计划正文）：轮询刷新时内容没变就不重建卡片，避免打断滚动 / 点击
+    var sig = key + '|' + questions.map(function (q) { return JSON.stringify(q.selected || {}); }).join(';')
+      + '|' + plans.map(function (p) { return String(p.plan || '').length + ':' + String(p.pid || ''); }).join(',');
+    if (devInterBody && sig !== devInterState.sig) {
+      devInterState.sig = sig;
+      devInterBody.innerHTML = '';
+      pending.forEach(function (ap) { devInterBody.appendChild(approvalCardEl(ap, true)); });
+      questions.forEach(function (q) { devInterBody.appendChild(renderQuestionCard(q)); });
+      plans.forEach(function (p) { devInterBody.appendChild(renderPlanCard(p)); });
+    }
+    updateDevInterSheet(devInterState.open);
+  }
   function openDevDetail(id, from) {
     var sid = String(id || '');
     if (!sid) return;
@@ -8512,7 +8666,7 @@
     devDetailTitle.textContent = '远程开发';
     devDetailBody.innerHTML = '';
     devDetailBody.appendChild(emptyNode('加载中…'));
-    if (devInteractionBar) { devInteractionBar.innerHTML = ''; devInteractionBar.classList.add('hidden'); }
+    resetDevInterSheet();
     devComposer.classList.add('hidden');
     show(devDetailView);
     pushScreen('devDetail');
@@ -8520,6 +8674,7 @@
   }
   function leaveDevDetail() {
     stopDevPolling();
+    resetDevInterSheet();
     var ret = state.devReturn || 'projects';
     state.devReturn = 'projects';
     if (ret === 'home') { enterHome(); return; }
@@ -8635,7 +8790,11 @@
   }
   function renderQuestionCard(q) {
     var wrap = document.createElement('div');
-    wrap.className = 'card';
+    wrap.className = 'card inter-card inter-question';
+    var badge = document.createElement('div');
+    badge.className = 'inter-badge';
+    badge.textContent = '❓ 需要你回答';
+    wrap.appendChild(badge);
     (q.questions || []).forEach(function (item, qi) {
       var box = document.createElement('div');
       var picked = (q.selected && q.selected[qi]) || [];
@@ -8674,8 +8833,11 @@
   }
   function renderPlanCard(p) {
     var wrap = document.createElement('div');
-    wrap.className = 'card';
-    wrap.innerHTML = '<div class="q-head" style="margin-top:0;">📋 Claude 提交了执行计划 · 待确认</div>';
+    wrap.className = 'card inter-card inter-plan';
+    var badge = document.createElement('div');
+    badge.className = 'inter-badge';
+    badge.textContent = '📋 执行计划 · 待你确认';
+    wrap.appendChild(badge);
     var body = document.createElement('div');
     body.className = 'tr-entry md';
     body.style.borderBottom = '0';
@@ -8772,17 +8934,8 @@
     head.appendChild(actions);
     devDetailBody.appendChild(head);
 
-    // 待处理交互（权限审批 / 提问 / 计划）固定展示在顶部交互区，不随执行记录滚走
-    var pending = d.pendingApprovals || [];
-    var inter = d.interactions || {};
-    var hasInter = pending.length || (inter.questions && inter.questions.length) || (inter.plans && inter.plans.length);
-    if (devInteractionBar) {
-      devInteractionBar.innerHTML = '';
-      devInteractionBar.classList.toggle('hidden', !hasInter);
-      pending.forEach(function (ap) { devInteractionBar.appendChild(approvalCardEl(ap, true)); });
-      (inter.questions || []).forEach(function (q) { devInteractionBar.appendChild(renderQuestionCard(q)); });
-      (inter.plans || []).forEach(function (p) { devInteractionBar.appendChild(renderPlanCard(p)); });
-    }
+    // 待处理交互（权限审批 / 提问 / 计划）：底部弹出弹窗，与正文执行记录样式区分
+    renderDevInterSheet(d);
 
     // 进度
     var pv = d.progress || {};
@@ -9300,6 +9453,9 @@
   });
   document.getElementById('devDetailBackBtn').addEventListener('click', backDevDetail);
   document.getElementById('devDetailBackBtnFloat').addEventListener('click', backDevDetail);
+  if (devInterMask) devInterMask.addEventListener('click', function (e) { if (e.target === devInterMask) updateDevInterSheet(false); });
+  if (devInterCollapse) devInterCollapse.addEventListener('click', function () { updateDevInterSheet(false); });
+  if (devInterPill) devInterPill.addEventListener('click', function () { updateDevInterSheet(true); });
   devFollowupBtn.addEventListener('click', sendDevFollowup);
   devFollowupInput.addEventListener('input', function () {
     devFollowupInput.style.height = 'auto';
