@@ -271,6 +271,16 @@ interface ElectronAPI {
       Promise<{ ok: boolean; error?: string; mtimeMs?: number; currentMtimeMs?: number }>;
     uploadImage: (dir: string, filePath: string, dataUrl: string) =>
       Promise<{ ok: boolean; error?: string; relPath?: string; dataUrl?: string }>;
+    create: (dir: string, filePath: string, type: 'file' | 'folder', content?: string) =>
+      Promise<{ ok: boolean; error?: string; relPath?: string }>;
+    rename: (dir: string, fromPath: string, toPath: string) =>
+      Promise<{ ok: boolean; error?: string; relPath?: string }>;
+    remove: (dir: string, filePath: string) =>
+      Promise<{ ok: boolean; error?: string; relPath?: string }>;
+    quickCapture: (
+      dir: string,
+      opts: { mode?: 'inbox' | 'note'; title?: string; content: string; folder?: string },
+    ) => Promise<{ ok: boolean; error?: string; relPath?: string; mode?: 'inbox' | 'note' }>;
   };
   prefs: {
     get: () => Promise<{ ok: boolean; error?: string; path?: string; content?: string; mtimeMs?: number }>;

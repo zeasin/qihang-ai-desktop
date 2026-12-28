@@ -75,7 +75,7 @@
             </section>
 
             <section v-if="noteHits.length" class="cp-sec">
-              <div class="cp-sec-title"><AppIcon name="library" :size="12" />笔记 / 摘要 / 记忆</div>
+              <div class="cp-sec-title"><AppIcon name="library" :size="12" />笔记 / 摘要 / 项目记录</div>
               <button
                 v-for="e in noteHits"
                 :key="e.key"
@@ -169,13 +169,14 @@ import { computed, nextTick, ref, watch, onMounted, onUnmounted } from 'vue';
 import { useRouter } from 'vue-router';
 import AppIcon from '@/components/AppIcon.vue';
 import { closeCommandPalette, commandPaletteOpen, commandPaletteSeed } from '@/composables/command-palette';
+import { openQuickNote } from '@/composables/quick-note';
 
 const API: any = typeof window !== 'undefined' ? (window as any).electronAPI : null;
 const router = useRouter();
 
 interface Entry {
   key: string;
-  kind: 'nav' | 'project' | 'note' | 'session' | 'round' | 'ask';
+  kind: 'nav' | 'action' | 'project' | 'note' | 'session' | 'round' | 'ask';
   label: string;
   sub?: string;
   hint?: string;
@@ -183,6 +184,7 @@ interface Entry {
   snippet?: string;
   path?: string;
   query?: Record<string, string>;
+  run?: () => void;
 }
 
 const query = ref('');
@@ -199,15 +201,15 @@ let searchSeq = 0;
 const NAV: Entry[] = [
   { key: 'nav:today', kind: 'nav', label: '首页', sub: '快速入口 · 昨日简报 · 统一输入', icon: 'calendar', path: '/overview' },
   { key: 'nav:brief', kind: 'nav', label: '昨日简报', sub: '首页弹层 · 昨天干了什么', icon: 'history', path: '/overview', query: { open: 'brief' } },
+  { key: 'action:quick-note', kind: 'action', label: '快速记笔记', sub: '追加到今日收件箱，不打断当前工作', icon: 'square-pen', hint: 'Ctrl Shift N', run: () => openQuickNote() },
   { key: 'nav:chat', kind: 'nav', label: '对话', sub: '工作区问答 / 笔记库对话', icon: 'workflow', path: '/chat' },
   { key: 'nav:new', kind: 'nav', label: '新建对话', sub: '开一个新会话', icon: 'plus', path: '/new', hint: 'Ctrl N' },
   { key: 'nav:items', kind: 'nav', label: '工单与审批', sub: '工单 · 审批', icon: 'list-checks', path: '/items' },
   { key: 'nav:todos', kind: 'nav', label: '待办清单', sub: '笔记库待办 / 循环待办（Markdown 复选框）', icon: 'check-square', path: '/todos' },
   { key: 'nav:project', kind: 'nav', label: 'Coding 工作区', sub: '本地代码目录 · 直接开发', icon: 'folder', path: '/project' },
-  { key: 'nav:kb', kind: 'nav', label: '雷达', sub: '本机 AI 工具动态与用量', icon: 'radar', path: '/knowledge/overview' },
-  { key: 'nav:notes', kind: 'nav', label: '笔记库', sub: '浏览与编辑全部笔记', icon: 'book-open', path: '/knowledge/notes' },
-  { key: 'nav:sessions', kind: 'nav', label: 'AI 会话档案', sub: '全部智能体会话', icon: 'message-square', path: '/knowledge/sessions' },
-  { key: 'nav:memory', kind: 'nav', label: '项目记忆', sub: '项目档案与记忆蒸馏', icon: 'brain', path: '/knowledge/memory' },
+  { key: 'nav:notes', kind: 'nav', label: '笔记', sub: '浏览、编辑与管理笔记 · 快速记笔记', icon: 'book-open', path: '/notes' },
+  { key: 'nav:archive', kind: 'nav', label: '档案', sub: 'AI 会话 + 项目记录', icon: 'archive', path: '/knowledge/sessions' },
+  { key: 'nav:radar', kind: 'nav', label: '雷达', sub: '本机 AI 工具动态与用量', icon: 'radar', path: '/radar' },
   { key: 'nav:query', kind: 'nav', label: '速查', sub: '完整检索与 AI 问答页', icon: 'search', path: '/query' },
   { key: 'nav:sources', kind: 'nav', label: 'MCP 数据源', sub: '数据源配置与域浏览', icon: 'network', path: '/sources' },
   { key: 'nav:config', kind: 'nav', label: '设置', sub: '模型 · 服务 · 移动端', icon: 'settings', path: '/config' },
@@ -273,7 +275,7 @@ const noteHits = computed<Entry[]>(() =>
     label: String(n.title || n.rel || '（无标题）'),
     snippet: hl(String(n.snippet || '').replace(/\s+/g, ' ').slice(0, 120), q.value),
     hint: noteWhere(n.rel),
-    path: '/knowledge/notes',
+    path: '/notes',
     query: { file: n.rel },
   }))
 );
@@ -398,6 +400,10 @@ function go(e: Entry) {
   closeCommandPalette();
   if (e.kind === 'ask') {
     router.push({ path: '/query', query: { q: q.value } });
+    return;
+  }
+  if (e.run) {
+    e.run();
     return;
   }
   if (e.path) {

@@ -1,5 +1,5 @@
 <!--
-  UnifiedSearchView —— 知识库统一检索页
+  UnifiedSearchView —— 原知识库统一检索页（现已并入 /query 与全局 Ctrl+K，仅保留组件供旧引用）
   一次查询聚合三路本地数据：笔记（FTS5）、外部 AI 会话（radar 库消息级+会话级）、轮次定稿。
   全部同步 SQLite 查询、无 AI 调用；点击结果跳笔记视图或会话详情页。
 -->
@@ -193,7 +193,7 @@ function clearAll() {
 
 function openNote(n: any) {
   if (n.libId == null) return;
-  router.push({ path: '/knowledge/notes', query: { lib: String(n.libId), file: n.rel } });
+  router.push({ path: '/notes', query: { lib: String(n.libId), file: n.rel } });
 }
 function openSession(tool: string, sessionId: string) {
   router.push(`/radar/session/${tool}/${sessionId}`);

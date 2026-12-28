@@ -1,6 +1,6 @@
 <!--
   QueryView —— 速查页（完整检索页，/query；日常在「今天」页的统一输入框即可内联使用）
-  产品定位：知识库是中心，这里只做「快速查知识库并得到 AI 总结」，不新建任务、查完即走。
+  产品定位：笔记与档案是资料中心，这里只做「快速查资料并得到 AI 总结」，不新建任务、查完即走。
   - 输入问题回车：主进程先把问题解析成「项目 / 时间范围 / 关键词 / 模式」（query-intent.ts）——
       「qihang-erp-pro 最近一个月改了什么」= 项目 qihang-erp-pro + 最近一个月 + 盘点（没有实质关键词）；
       「qihang-erp-pro 上周支付相关的会话」= 同样的范围 + 关键词「支付」。
@@ -9,6 +9,7 @@
   - 识别出的范围显示成搜索框下方的筛选 chip（项目 / 时间下拉可改、可去掉），改了就按新范围重查——
     「系统理解得对不对」一眼可见，随时可以纠正。
   - 不再创建聊天会话；历史 AI 会话仍保留在 /chat/history（旧入口兼容）。
+  - 支持「仅本地」模式：只做本地 SQLite 检索（笔记 / AI 会话 / 轮次定稿），不调用 AI；原独立「检索」页已并入此处。
 -->
 <template>
   <div class="query-view">
@@ -31,12 +32,20 @@
           @keyup.enter="doQuery"
         />
         <button v-if="q" class="qv-clear" title="清空" @click="clearAll"><AppIcon name="x" :size="13" /></button>
-        <select class="qv-model" v-model="selectedModel" :disabled="asking || modelsLoading" title="选择 AI 汇总模型">
+        <button
+          class="qv-local"
+          :class="{ on: localOnly }"
+          type="button"
+          :disabled="searching || asking"
+          :title="localOnly ? '当前仅本地检索（不调用 AI），点击切换为 AI 速查' : '仅本地检索笔记 / AI 会话 / 定稿，不调用 AI'"
+          @click="toggleLocalOnly"
+        >仅本地</button>
+        <select v-if="!localOnly" class="qv-model" v-model="selectedModel" :disabled="asking || modelsLoading" title="选择 AI 汇总模型">
           <option value="">默认{{ defaultModelLabel ? '（' + defaultModelLabel + '）' : '' }}</option>
           <option v-for="m in piModels" :key="m.pattern" :value="m.pattern">{{ m.providerLabel }} · {{ m.name }}</option>
         </select>
         <button class="btn btn-primary qv-btn" :disabled="!q.trim() || searching || asking" @click="doQuery">
-          {{ searching || asking ? '速查中…' : '速查' }}
+          {{ searching || asking ? (localOnly ? '检索中…' : '速查中…') : (localOnly ? '检索' : '速查') }}
         </button>
       </div>
 
@@ -444,6 +453,11 @@ function onAnswerClick(e: MouseEvent) {
 const piModels = ref<any[]>([]);
 const modelsLoading = ref(false);
 const selectedModel = ref('');
+const localOnly = ref(false);
+function toggleLocalOnly() {
+  if (searching.value || asking.value) return;
+  localOnly.value = !localOnly.value;
+}
 const defaultModelLabel = ref('');
 async function loadModels() {
   modelsLoading.value = true;
@@ -581,7 +595,7 @@ async function doQuery() {
   lastQ.value = query;
   searched.value = true;
   searching.value = true;
-  asking.value = true;
+  asking.value = !localOnly.value;
   answer.value = '';
   answerRefs.value = [];
   answerError.value = '';
@@ -614,7 +628,7 @@ async function doQuery() {
       localError.value = e?.message || String(e);
     } finally { if (!stale()) searching.value = false; }
   })();
-  const askTask = (async () => {
+  const askTask = localOnly.value ? Promise.resolve() : (async () => {
     try {
       const r: any = await API.radar.ask(query, selectedModel.value || undefined, opts);
       if (stale()) return;
@@ -660,7 +674,7 @@ function clearAll() {
 }
 
 function openNote(n: any) {
-  router.push({ path: '/knowledge/notes', query: { file: n.rel } });
+  router.push({ path: '/notes', query: { file: n.rel } });
 }
 function openSession(tool: string, sessionId: string) {
   router.push({ path: `/radar/session/${encodeURIComponent(tool)}/${encodeURIComponent(sessionId)}` });
@@ -668,6 +682,7 @@ function openSession(tool: string, sessionId: string) {
 
 onMounted(async () => {
   document.addEventListener('click', onDocClick);
+  localOnly.value = String(route.query.local || '') === '1';
   await Promise.all([loadModels(), loadProjects()]);
   await nextTick();
   inputEl.value?.focus();
@@ -731,6 +746,9 @@ onBeforeUnmount(() => document.removeEventListener('click', onDocClick));
   background: var(--bg-main); color: var(--text-primary); max-width: 170px; outline: none; cursor: pointer;
 }
 .qv-btn { flex-shrink: 0; border-radius: 8px; }
+.qv-local { flex-shrink: 0; font-size: 11.5px; padding: 5px 9px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text-secondary); cursor: pointer; white-space: nowrap; }
+.qv-local:hover { border-color: var(--primary); color: var(--primary); }
+.qv-local.on { background: var(--primary-soft); border-color: var(--primary); color: var(--primary); font-weight: 600; }
 
 .qv-examples { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
 .qv-example {

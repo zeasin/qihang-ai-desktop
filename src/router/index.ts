@@ -56,35 +56,26 @@ const routes = [
     redirect: '/items'
   },
   {
-    // 知识库：笔记 + AI 会话 + 问雷达 + 项目记忆 + 统一检索（原「笔记」菜单升级）
+    // 笔记：独立顶层页（文件树 + 阅读/编辑 + 新建/管理 + 快速记笔记）
+    path: '/notes',
+    name: 'Notes',
+    component: () => import('@/views/NotesView.vue')
+  },
+  {
+    // 档案：AI 自动沉淀的两类资料 —— AI 会话 + 项目记录（原「记忆」）
+    // 手写内容在「笔记」，监控与采集在「雷达」；旧 /knowledge/overview、/knowledge/notes、/knowledge/search 已重定向
     path: '/knowledge',
     component: () => import('@/views/KnowledgeView.vue'),
     children: [
-      { path: '', redirect: '/knowledge/overview' },
+      { path: '', redirect: '/knowledge/sessions' },
       {
-        // 雷达：完整仪表盘（工具卡片/断点续接/最近活跃会话/用量统计/审批通知栈）
-        path: 'overview',
-        name: 'KnowledgeOverview',
-        component: () => import('@/views/AgentRadarView.vue')
-      },
-      {
-        path: 'search',
-        name: 'KnowledgeSearch',
-        component: () => import('@/views/UnifiedSearchView.vue')
-      },
-      {
-        path: 'notes',
-        name: 'KnowledgeNotes',
-        component: () => import('@/views/NotesView.vue')
-      },
-      {
-        // 会话档案：雷达沉淀的全部对话记录（筛选/搜索/分页浏览）
+        // AI 会话：雷达沉淀的全部对话摘要与原始记录（筛选/搜索/分页浏览）
         path: 'sessions',
         name: 'KnowledgeSessions',
         component: () => import('@/views/RadarAllView.vue')
       },
       {
-        // 项目记忆：雷达蒸馏的项目档案（AI活动/项目/*.md）
+        // 项目记录：长期记忆与雷达蒸馏的项目档案（AI活动/项目/*.md）
         path: 'memory',
         name: 'KnowledgeMemory',
         component: () => import('@/views/ProjectMemoryView.vue')
@@ -92,14 +83,24 @@ const routes = [
     ]
   },
   {
-    // 问雷达 / 统一查询已并入侧栏「速查」页（/query），旧入口重定向并保留 query
-    path: '/knowledge/ask',
-    redirect: (to) => ({ path: '/query', query: to.query })
+    // 旧知识库子页兼容：雷达已独立为 /radar
+    path: '/knowledge/overview',
+    redirect: '/radar'
   },
   {
-    // 旧「笔记」入口重定向到知识库（保留 query：概览页跳转带 lib/file）
-    path: '/notes',
-    redirect: (to) => ({ path: '/knowledge/notes', query: to.query })
+    // 旧知识库子页兼容：笔记已独立为 /notes（保留 file / line / edit 等 query）
+    path: '/knowledge/notes',
+    redirect: (to) => ({ path: '/notes', query: to.query })
+  },
+  {
+    // 旧知识库子页兼容：独立检索已合并进「速查」页（/query）与全局 Ctrl+K
+    path: '/knowledge/search',
+    redirect: (to) => ({ path: '/query', query: { ...to.query, local: '1' } })
+  },
+  {
+    // 问雷达 / 统一查询已并入「速查」页（/query），旧入口重定向并保留 query
+    path: '/knowledge/ask',
+    redirect: (to) => ({ path: '/query', query: to.query })
   },
   {
     // MCP 数据源（新模块）：配置 / 域浏览 / AI 分类
@@ -158,9 +159,10 @@ const routes = [
     component: () => import('@/views/OverviewView.vue')
   },
   {
-    // 雷达仪表盘已整体搬进雷达页，旧入口重定向
+    // 雷达：独立顶层页（本机 AI 工具动态与用量、断点续接、审批通知栈）
     path: '/radar',
-    redirect: '/knowledge/overview'
+    name: 'Radar',
+    component: () => import('@/views/AgentRadarView.vue')
   },
   {
     path: '/radar/ask',

@@ -63,6 +63,8 @@
     </button>
     <!-- 全局入口：Ctrl+K / 今天页头「全部入口」/ 非今天页顶部返回条，找页面、笔记、会话、项目或直接问 AI -->
     <CommandPalette />
+    <!-- 全局快速记笔记（Ctrl+Shift+N / 命令面板 / 笔记页 / 首页记笔记模式） -->
+    <QuickNoteModal />
   </div>
 </template>
 
@@ -73,7 +75,9 @@ import AppIcon from './components/AppIcon.vue';
 import WelcomeGuide from './components/WelcomeGuide.vue';
 import PromptDialog from './components/PromptDialog.vue';
 import CommandPalette from './components/CommandPalette.vue';
+import QuickNoteModal from './components/QuickNoteModal.vue';
 import { initTheme, toggleTheme, useTheme } from './composables/theme';import { openCommandPalette } from './composables/command-palette';
+import { openQuickNote } from './composables/quick-note';
 import { startBackgroundWarmup } from './composables/warmup';
 import { useAgentRunsStore } from './stores/agent-runs';
 
@@ -98,7 +102,13 @@ function closeWindow() { window.electronAPI?.win.close(); }
 function onTitlebarDblclick() { if (!isMac) toggleMaximize(); }
 
 // 全局快捷键：Ctrl+N 新建对话（原侧栏承载，去掉左侧菜单后放到应用壳层）
+// Ctrl+Shift+N 快速记笔记（全局弹窗，不跳页）
 function onGlobalKeydown(e: KeyboardEvent) {
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && (e.key === 'n' || e.key === 'N')) {
+    e.preventDefault();
+    openQuickNote();
+    return;
+  }
   if (e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey && (e.key === 'n' || e.key === 'N')) {
     e.preventDefault();
     router.push('/new');

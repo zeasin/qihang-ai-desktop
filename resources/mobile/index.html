@@ -1635,7 +1635,7 @@
     transition: border-color .15s, box-shadow .15s, background .15s;
   }
   .ask-box:focus-within { border-color: var(--primary); background: var(--surface); box-shadow: 0 0 0 3px var(--primary-soft); }
-  .ask-box.dev-on, .ask-box.todo-on, .ask-box.reminder-on, .ask-box.ticket-on, .ask-box.find-on, .ask-box.chat-on { border-color: var(--primary); background: var(--surface); }
+  .ask-box.dev-on, .ask-box.todo-on, .ask-box.ticket-on, .ask-box.find-on, .ask-box.chat-on { border-color: var(--primary); background: var(--surface); }
   .ask-box-main { display: flex; align-items: flex-start; gap: 8px; }
   .ask-box-ic { width: 18px; height: 18px; color: var(--text-muted); flex-shrink: 0; margin-top: 8px; }
   .ask-input {
@@ -2357,14 +2357,9 @@
     <button class="top-home" type="button" data-go-home title="返回首页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg><span>首页</span></button>
     <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 工作区 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
     <button class="icon-btn" type="button" data-toggle-theme title="切换主题"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></svg></button>
-    <button id="notesStatsBtn" class="icon-btn" type="button" title="雷达"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></button>
+    <button id="notesQuickBtn" class="icon-btn" type="button" title="快速记笔记"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>
   </div>
   <button id="notesBackBtnFloat" class="float-back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
-  <div class="kb-subnav">
-    <button id="kbTabNotes" class="kb-subtab active" type="button">笔记</button>
-    <button id="kbTabOverview" class="kb-subtab" type="button">雷达</button>
-    <button id="kbTabSearch" class="kb-subtab" type="button">速查</button>
-  </div>
   <div class="notes-main">
     <div id="notesPane" class="notes-pane">
       <div id="notesProjBar" class="notes-proj-bar"></div>
@@ -2385,7 +2380,7 @@
   <div id="notesHandle" class="notes-handle" title="唤出笔记树"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></div>
 </div>
 
-<!-- 首页：手机端只保留统一输入（速查 / 新对话 / 记待办 / 新建提醒 / 建工单 / coding / 找资料）与结果，不展示今天重点 / 昨日简报 -->
+<!-- 首页：手机端只保留统一输入（速查 / 新对话 / 记笔记 / 记待办 / 建工单 / coding / 找资料）与结果，不展示今天重点 / 昨日简报 -->
 <div id="homeView" class="screen">
   <div class="today-top">
     <div class="tt-main">
@@ -2412,7 +2407,7 @@
         </span>
         <div>
           <h2 id="askTitle" class="ha-title">想做点什么？</h2>
-          <p id="askSub" class="ha-sub">速查（AI 汇总）· 新对话 · coding · 找资料 · 建工单 · 记待办 · 新建提醒；也可直接输入「新对话：…」「coding：…」「找：…」「工单：…」「记待办：…」「提醒：…」</p>
+          <p id="askSub" class="ha-sub">速查（AI 汇总）· 新对话 · coding · 找资料 · 建工单 · 记笔记 · 记待办；也可直接输入「新对话：…」「coding：…」「找：…」「工单：…」「记笔记：…」「记待办：…」</p>
         </div>
       </div>
       <div id="askModes" class="ask-modes" role="tablist" aria-label="输入模式">
@@ -2431,11 +2426,11 @@
         <button class="ask-mode" type="button" role="tab" data-ask-mode="ticket">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M8 11h8M8 16h5"/></svg>建工单
         </button>
+        <button class="ask-mode" type="button" role="tab" data-ask-mode="note">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>记笔记
+        </button>
         <button class="ask-mode" type="button" role="tab" data-ask-mode="todo">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 11 3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>记待办
-        </button>
-        <button class="ask-mode" type="button" role="tab" data-ask-mode="reminder">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></svg>提醒
         </button>
       </div>
       <div id="askBox" class="ask-box">
@@ -2484,12 +2479,12 @@
       <!-- `/` 指令菜单：输入框开头输入 / 快速切模式 -->
       <div id="slashMenu" class="slash-menu hidden"></div>
       <div id="todayDevHint" class="dev-hint hidden"></div>
+      <div id="todayNoteHint" class="dev-hint hidden">输入内容，回车 / 点「记笔记」追加到今日收件箱（qihang-work/收件箱/YYYY-MM-DD.md）</div>
       <div id="todayTodoHint" class="dev-hint hidden">输入待办标题，回车 / 点「记待办」写入笔记库待办文件（- [ ] 标题）</div>
-      <div id="todayReminderHint" class="dev-hint hidden">输入提醒名称，回车 / 点「建提醒」往笔记库待办文件写一行带行内 @提醒 的待办（默认每天 09:00，同时推飞书）</div>
       <div id="todayTicketHint" class="dev-hint hidden">输入工单标题，回车 / 点「建工单」直接创建（类型：需求）；可切换项目，需要填内容 / 处理人点「完整表单」</div>
       <div id="todayChatHint" class="dev-hint hidden">选择上下文与模型，输入内容回车创建新对话并发送；发送后进入聊天页继续聊</div>
       <div id="todayFindHint" class="dev-hint hidden">仅本地检索笔记文件 / 资料文件 / AI 会话 / 工单，不调用 AI；也支持直接输入「找：关键词」</div>
-      <!-- 快捷按钮已移除：上方模式页签（速查 / 新对话 / coding / 找资料 / 建工单 / 记待办 / 提醒）已覆盖同样的切换，避免重复 -->
+      <!-- 快捷按钮已移除：上方模式页签（速查 / 新对话 / coding / 找资料 / 建工单 / 记笔记 / 记待办）已覆盖同样的切换，避免重复 -->
       <div id="askNotice" class="ask-notice hidden"></div>
       <div id="askResult" class="ask-result hidden"></div>
     </section>
@@ -2524,12 +2519,12 @@
         </span>
         <span class="ts-label">笔记</span>
       </button>
-      <button class="ts-chip" type="button" data-home-stat="sessions" title="AI 会话档案">
+      <button class="ts-chip" type="button" data-home-stat="sessions" title="雷达 · 本机 AI 工具动态与用量">
         <span class="ts-ic-wrap">
           <span class="ts-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/></svg></span>
           <b id="tsNumSessions" class="ts-num">…</b>
         </span>
-        <span class="ts-label">会话</span>
+        <span class="ts-label">雷达</span>
       </button>
       <button class="ts-chip" type="button" data-home-stat="brief" title="昨天干了什么">
         <span class="ts-ic-wrap">
@@ -2774,6 +2769,18 @@
   </div>
 </div>
 
+<!-- 快速记笔记弹层 -->
+<div id="quickNoteSheet" class="sheet-mask">
+  <div class="sheet">
+    <h3>快速记笔记</h3>
+    <textarea id="quickNoteInput" rows="5" spellcheck="false" placeholder="记点什么… 追加到今日收件箱（支持 Markdown，例如 - [ ] 明天跟进报价）" style="width:100%;box-sizing:border-box;min-height:120px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;font-size:14px;line-height:1.6;background:var(--surface);color:var(--text-primary);font-family:inherit;resize:vertical;"></textarea>
+    <div class="row">
+      <button id="quickNoteCancel" class="btn-cancel" type="button">取消</button>
+      <button id="quickNoteOk" class="btn-ok" type="button">保存</button>
+    </div>
+  </div>
+</div>
+
 <!-- 重命名 / 删除确认弹层 -->
 <div id="sheetMask" class="sheet-mask">
   <div class="sheet">
@@ -2915,7 +2922,7 @@
     radarReturn: 'home',
     searchReturn: '',
     kbStats: null,
-    kbStatsReturn: 'notes',
+    kbStatsReturn: 'home',
     chatReturn: '',
     todayModel: '',
     todosReturn: 'home',
@@ -3013,6 +3020,7 @@
   var todayDevPermLabel = document.getElementById('todayDevPermLabel');
   var todayDevHint = document.getElementById('todayDevHint');
   var todayTodoHint = document.getElementById('todayTodoHint');
+  var todayNoteHint = document.getElementById('todayNoteHint');
   var ticketModeRow = document.getElementById('ticketModeRow');
   var todayTicketProjectBtn = document.getElementById('todayTicketProjectBtn');
   var todayTicketProjectLabel = document.getElementById('todayTicketProjectLabel');
@@ -3024,7 +3032,6 @@
   var todayChatModelBtn = document.getElementById('todayChatModelBtn');
   var todayChatModelLabel = document.getElementById('todayChatModelLabel');
   var todayChatHint = document.getElementById('todayChatHint');
-  var todayReminderHint = document.getElementById('todayReminderHint');
   var todayFindHint = document.getElementById('todayFindHint');
   var askNoticeEl = document.getElementById('askNotice');
   var askResultEl = document.getElementById('askResult');
@@ -3036,9 +3043,10 @@
   var paletteInput = document.getElementById('paletteInput');
   var paletteList = document.getElementById('paletteList');
   var paletteClear = document.getElementById('paletteClear');
-  var kbTabNotes = document.getElementById('kbTabNotes');
-  var kbTabOverview = document.getElementById('kbTabOverview');
-  var kbTabSearch = document.getElementById('kbTabSearch');
+  var quickNoteSheet = document.getElementById('quickNoteSheet');
+  var quickNoteInput = document.getElementById('quickNoteInput');
+  var quickNoteCancel = document.getElementById('quickNoteCancel');
+  var quickNoteOk = document.getElementById('quickNoteOk');
   var rdView = document.getElementById('rdView');
   var rdBackBtn = document.getElementById('rdBackBtn');
   var rdBackBtnFloat = document.getElementById('rdBackBtnFloat');
@@ -3059,7 +3067,7 @@
   var kbStatsView = document.getElementById('kbStatsView');
   var kbStatsBody = document.getElementById('kbStatsBody');
   var kbStatsRefreshBtn = document.getElementById('kbStatsRefreshBtn');
-  var notesStatsBtn = document.getElementById('notesStatsBtn');
+  var notesQuickBtn = document.getElementById('notesQuickBtn');
   // 2.0 新增 DOM
   var projectsView = document.getElementById('projectsView');
   var wsDetailView = document.getElementById('wsDetailView');
@@ -3199,11 +3207,6 @@
     if (!view) return;
     view.classList.add('active');
     // 单主页：没有底部菜单，非首页统一由顶部极简返回条（首页 / 全部入口 / 主题 / 更多）导航
-    if (kbTabNotes) {
-      kbTabNotes.classList.toggle('active', view === notesView);
-      kbTabOverview.classList.remove('active');
-      kbTabSearch.classList.remove('active');
-    }
     if (view !== todosView && paletteMask) paletteMask.classList.remove('show');
     // 回到对话列表视为已读：清掉未读角标
     if (view === listView && state.unread) {
@@ -3670,6 +3673,42 @@
     document.body.appendChild(el);
     setTimeout(function () { el.remove(); }, 1800);
   }
+
+  var quickNoteSaving = false;
+  function openQuickNoteSheet() {
+    if (!quickNoteSheet) return;
+    quickNoteInput.value = '';
+    quickNoteSheet.classList.add('show');
+    setTimeout(function () { quickNoteInput.focus(); }, 60);
+  }
+  function closeQuickNoteSheet() {
+    if (quickNoteSheet) quickNoteSheet.classList.remove('show');
+  }
+  function submitQuickNoteSheet() {
+    var text = quickNoteInput.value.trim();
+    if (!text || quickNoteSaving) return;
+    quickNoteSaving = true;
+    quickNoteOk.disabled = true;
+    resolveNotesDirForQuick().then(function (dir) {
+      return postJson('/api/notes/quick-capture', { dir: dir, mode: 'inbox', content: text });
+    }).then(function (r) {
+      quickNoteSaving = false;
+      quickNoteOk.disabled = false;
+      closeQuickNoteSheet();
+      toast('已记到今日收件箱' + (r && r.relPath ? '：' + r.relPath : ''));
+      if (notesView.classList.contains('active') && notes.dir) loadTreeRoot(notes.dir, notesList);
+    }).catch(function (e) {
+      quickNoteSaving = false;
+      quickNoteOk.disabled = false;
+      toast((e && e.message) || '记笔记失败');
+    });
+  }
+  if (quickNoteCancel) quickNoteCancel.addEventListener('click', closeQuickNoteSheet);
+  if (quickNoteOk) quickNoteOk.addEventListener('click', submitQuickNoteSheet);
+  if (quickNoteSheet) quickNoteSheet.addEventListener('click', function (e) { if (e.target === quickNoteSheet) closeQuickNoteSheet(); });
+  if (quickNoteInput) quickNoteInput.addEventListener('keydown', function (e) {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); submitQuickNoteSheet(); }
+  });
 
   function openRenameSheet(s) {
     closeOpenSwipe();
@@ -4638,6 +4677,7 @@
     folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
     file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/>',
     search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/>',
+    edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
     message: '<path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/>',
     calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
     history: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>',
@@ -4687,7 +4727,7 @@
   var todayReloadTimer = null;
   var todayAsk = { q: '', loading: false, answer: '', refs: [], hits: null, error: '', seq: 0, hitActions: [] };
   var todayModel = state.todayModel || '';
-  var todayAskMode = 'ask'; // ask（速查）| chat（新对话）| todo（记待办）| reminder（新建提醒）| ticket（建工单）| dev（coding）| find（找资料）
+  var todayAskMode = 'ask'; // ask（速查）| chat（新对话）| note（记笔记）| todo（记待办）| ticket（建工单）| dev（coding）| find（找资料）
   var todayDevWorkspaces = [];
   var todayDevWsId = 0;
   var todayDevProjectFirst = false; // `/coding` 流程：正文按「工作区名 + 空格 + 问题」解析
@@ -4773,23 +4813,23 @@
     { cmd: 'coding', icon: 'terminal', desc: '工作区名 + 空格 + 问题，用 Claude Code 开工' },
     { cmd: 'find', icon: 'search', desc: '本地查找笔记文件 / 资料 / 会话 / 工单' },
     { cmd: 'ticket', icon: 'ticket', desc: '项目名 + 空格 + 标题，快速创建工单' },
-    { cmd: 'todo', icon: 'check', desc: '记一条笔记待办' },
-    { cmd: 'remind', icon: 'bell', desc: '新建笔记提醒（默认每天 09:00）' }
+    { cmd: 'note', icon: 'edit', desc: '记一条笔记（追加到今日收件箱）' },
+    { cmd: 'todo', icon: 'check', desc: '记一条笔记待办' }
   ];
   var ASK_MODE_PLACEHOLDERS = {
     ask: '问点什么… 输入 / 切换模式',
     chat: '工作区名 / 笔记库 + 空格 + 问题，例如：mcp4j 查一下登录报错历史',
+    note: '输入要记的内容，例如：供应商报价先按旧版走，明天再确认',
     todo: '输入待办标题，例如：给孟总回电话',
-    reminder: '输入提醒名称，例如：下午给孟总回电话',
     ticket: '输入工单标题，例如：供应商登录页报错',
     dev: '输入 coding 任务正文，例如：修复供应商列表分页越界',
     find: '输入关键词，找笔记文件 / 资料 / 会话 / 工单'
   };
   var ASK_MODE_META = {
-    ask: { title: '想做点什么？', sub: '速查（AI 汇总）· 新对话 · coding · 找资料 · 建工单 · 记待办 · 新建提醒；输入 / 快速切模式（/coding 工作区名 问题 / /todo / /remind…）' },
+    ask: { title: '想做点什么？', sub: '速查（AI 汇总）· 新对话 · coding · 找资料 · 建工单 · 记笔记 · 记待办；输入 / 快速切模式（/coding 工作区名 问题 / /note / /todo…）' },
     chat: { title: '新对话', sub: '输入「工作区名 / 笔记库 + 空格 + 问题」实时识别上下文与模型，回车创建新对话并发送；发送后进入聊天页继续聊' },
+    note: { title: '记笔记', sub: '输入内容回车追加到今日收件箱（qihang-work/收件箱/YYYY-MM-DD.md），不用再写前缀；也支持在速查框输入「记笔记：…」' },
     todo: { title: '记待办', sub: '输入标题回车写入笔记库待办文件（- [ ] 标题），不用再写前缀' },
-    reminder: { title: '新建提醒', sub: '输入提醒名称回车，往笔记库待办文件写一行带行内 @提醒 的待办（默认每天 09:00，同时推飞书）' },
     ticket: { title: '快速建工单', sub: '输入「项目名 + 空格 + 工单标题」实时匹配项目，回车直接创建（类型默认需求）；也可在输入框内选好项目后直接输入标题' },
     dev: { title: 'coding', sub: '输入「工作区名 + 空格 + 问题」实时匹配工作区并由 Claude Code 开工（也支持「@工作区名 任务」）；也可在输入框内选好工作区后直接输入任务正文' },
     find: { title: '找资料', sub: '仅本地检索笔记文件 / 资料文件 / AI 会话 / 工单，不调用 AI' }
@@ -4824,7 +4864,7 @@
     askGoBtn.disabled = busy || !text.trim();
     var idleLabel = todayAskMode === 'chat' ? '发送'
       : todayAskMode === 'dev' ? '开始开发'
-      : todayAskMode === 'reminder' ? '建提醒'
+      : todayAskMode === 'note' ? '记笔记'
       : todayAskMode === 'todo' ? '记待办'
         : todayAskMode === 'ticket' ? '建工单'
           : todayAskMode === 'find' ? '查找' : '开始';
@@ -4850,7 +4890,7 @@
   function updateTodayDevUi() {
     var dev = todayAskMode === 'dev';
     var chat = todayAskMode === 'chat';
-    var reminder = todayAskMode === 'reminder';
+    var note = todayAskMode === 'note';
     var todo = todayAskMode === 'todo';
     var ticket = todayAskMode === 'ticket';
     var find = todayAskMode === 'find';
@@ -4859,23 +4899,23 @@
     if (ticketModeRow) ticketModeRow.classList.toggle('hidden', !ticket);
     todayDevHint.classList.toggle('hidden', !dev);
     if (todayChatHint) todayChatHint.classList.toggle('hidden', !chat);
-    if (todayReminderHint) todayReminderHint.classList.toggle('hidden', !reminder);
+    if (todayNoteHint) todayNoteHint.classList.toggle('hidden', !note);
     if (todayTodoHint) todayTodoHint.classList.toggle('hidden', !todo);
     if (todayTicketHint) todayTicketHint.classList.toggle('hidden', !ticket);
     if (todayFindHint) todayFindHint.classList.toggle('hidden', !find);
     askBox.classList.toggle('dev-on', dev);
     askBox.classList.toggle('chat-on', chat);
-    askBox.classList.toggle('reminder-on', reminder);
+    askBox.classList.toggle('note-on', note);
     askBox.classList.toggle('todo-on', todo);
     askBox.classList.toggle('ticket-on', ticket);
     askBox.classList.toggle('find-on', find);
-    if (askModelBtn) askModelBtn.classList.toggle('hidden', dev || chat || reminder || todo || ticket || find);
+    if (askModelBtn) askModelBtn.classList.toggle('hidden', dev || chat || note || todo || ticket || find);
     var meta = ASK_MODE_META[todayAskMode] || ASK_MODE_META.ask;
     askTitleEl.textContent = meta.title;
     askSubEl.textContent = meta.sub;
-    var markIcon = chat ? 'message' : (reminder ? 'bell' : (dev ? 'rocket' : (todo ? 'check' : (ticket ? 'ticket' : (find ? 'search' : 'sparkles')))));
+    var markIcon = chat ? 'message' : (dev ? 'rocket' : (note ? 'edit' : (todo ? 'check' : (ticket ? 'ticket' : (find ? 'search' : 'sparkles')))));
     askMarkEl.innerHTML = iconHtml(markIcon);
-    var boxIcon = chat ? 'message' : (reminder ? 'bell' : (dev ? 'terminal' : (todo ? 'check' : (ticket ? 'ticket' : 'search'))));
+    var boxIcon = chat ? 'message' : (dev ? 'terminal' : (note ? 'edit' : (todo ? 'check' : (ticket ? 'ticket' : 'search'))));
     askBoxIcon.outerHTML = '<svg id="askBoxIcon" class="ask-box-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICON_PATHS[boxIcon] || ICON_PATHS.search || '') + '</svg>';
     askBoxIcon = document.getElementById('askBoxIcon');
     if (chat) {
@@ -4982,7 +5022,6 @@
     }
     [].slice.call(document.querySelectorAll('[data-quick="dev"]')).forEach(function (b) { b.classList.toggle('active', dev); });
     [].slice.call(document.querySelectorAll('[data-quick="newchat"]')).forEach(function (b) { b.classList.toggle('active', chat); });
-    [].slice.call(document.querySelectorAll('[data-quick="reminder"]')).forEach(function (b) { b.classList.toggle('active', reminder); });
     [].slice.call(document.querySelectorAll('[data-quick="todo"]')).forEach(function (b) { b.classList.toggle('active', todo); });
     [].slice.call(document.querySelectorAll('[data-quick="ticket"]')).forEach(function (b) { b.classList.toggle('active', ticket); });
     [].slice.call(document.querySelectorAll('[data-quick="find"]')).forEach(function (b) { b.classList.toggle('active', find); });
@@ -5028,6 +5067,10 @@
     if (!m) return null;
     return { text: String(m[1] || '').trim() };
   }
+  function matchNoteCommand(raw) {
+    var m = String(raw || '').trim().match(/^(?:记笔记|记一条笔记|记个笔记|速记|随手记|笔记)\s*[:：]\s*([\s\S]+)$/);
+    return m ? m[1].trim() : null;
+  }
   function matchTodoCommand(raw) {
     var m = String(raw || '').trim().match(/^(?:记待办|记个待办|添加待办|待办)\s*[:：]\s*([\s\S]+)$/);
     return m ? m[1].trim() : null;
@@ -5038,10 +5081,6 @@
   }
   function matchFindCommand(raw) {
     var m = String(raw || '').trim().match(/^(?:找资料|找笔记|找文件|查资料|查笔记|查找|找|查)\s*[:：]\s*([\s\S]+)$/);
-    return m ? m[1].trim() : null;
-  }
-  function matchReminderCommand(raw) {
-    var m = String(raw || '').trim().match(/^(?:新建提醒|记提醒|提醒)\s*[:：]\s*([\s\S]+)$/);
     return m ? m[1].trim() : null;
   }
   function parseTicketInput(raw) {
@@ -5219,7 +5258,7 @@
       setTimeout(function () { askInput.focus(); }, 30);
       return;
     }
-    var map = { find: 'find', ticket: 'ticket', todo: 'todo', remind: 'reminder' };
+    var map = { find: 'find', ticket: 'ticket', note: 'note', todo: 'todo' };
     var mode = map[cmd];
     if (!mode) return;
     todayAskMode = mode;
@@ -5309,11 +5348,11 @@
     setTimeout(function () { askInput.focus(); }, 40);
   }
   function isAnyCommand(raw) {
-    return matchChatCommand(raw) !== null || matchDevCommand(raw) !== null || matchTodoCommand(raw) !== null || matchTicketCommand(raw) !== null
-      || matchFindCommand(raw) !== null || matchReminderCommand(raw) !== null;
+    return matchChatCommand(raw) !== null || matchDevCommand(raw) !== null || matchNoteCommand(raw) !== null || matchTodoCommand(raw) !== null || matchTicketCommand(raw) !== null
+      || matchFindCommand(raw) !== null;
   }
   function switchAskMode(mode) {
-    if (mode !== 'ask' && mode !== 'chat' && mode !== 'todo' && mode !== 'reminder' && mode !== 'ticket' && mode !== 'dev' && mode !== 'find') mode = 'ask';
+    if (mode !== 'ask' && mode !== 'chat' && mode !== 'note' && mode !== 'todo' && mode !== 'ticket' && mode !== 'dev' && mode !== 'find') mode = 'ask';
     if (todayAskMode === mode) {
       // 再次点击当前非速查模式页签：显式清空模式回到「速查」（保留已输入内容）
       if (mode !== 'ask' && !todayAsk.loading) {
@@ -5349,13 +5388,13 @@
     todayTicketProjectFirst = false;
     todayTicketError = '';
     hideSlashMenu();
-    if (mode === 'todo') {
+    if (mode === 'note') {
+      var noteVal = matchNoteCommand(raw);
+      if (noteVal) askInput.value = noteVal;
+      else if (isAnyCommand(raw)) askInput.value = '';
+    } else if (mode === 'todo') {
       var todoVal = matchTodoCommand(raw);
       if (todoVal) askInput.value = todoVal;
-      else if (isAnyCommand(raw)) askInput.value = '';
-    } else if (mode === 'reminder') {
-      var remVal = matchReminderCommand(raw);
-      if (remVal) askInput.value = remVal;
       else if (isAnyCommand(raw)) askInput.value = '';
     } else if (mode === 'ticket') {
       var ticketVal = matchTicketCommand(raw);
@@ -5374,10 +5413,6 @@
   function startChatCommand() {
     if (todayAskMode === 'chat') { switchAskMode('ask'); return; }
     switchAskMode('chat');
-  }
-  function startReminderCommand() {
-    if (todayAskMode === 'reminder') { switchAskMode('ask'); return; }
-    switchAskMode('reminder');
   }
   function startDevCommand() {
     if (todayAskMode === 'dev') { exitDevMode(); return; }
@@ -5540,28 +5575,35 @@
       askInput.focus();
     });
   }
-  function quickAddTodayReminder(name) {
-    var title = String(name || '').trim();
-    if (!title) { setTodayNotice('请输入提醒名称', true); askInput.focus(); return; }
+  function resolveNotesDirForQuick() {
+    if (notes.dir) return Promise.resolve(notes.dir);
+    return request('/api/projects').then(function (data) {
+      var p = (data.projects || []).filter(function (x) { return x && x.dir; })[0];
+      if (!p) throw new Error('还没有可用笔记项目，请先在桌面端添加笔记库');
+      notes.dir = p.dir;
+      return p.dir;
+    });
+  }
+  function quickAddTodayNote(text) {
+    var content = String(text || '').trim();
+    if (!content) return;
     todayAsk.loading = true;
     setTodayNotice('');
     updateTodayAskUi();
-    postJson('/api/todos/add', {
-      title: title,
-      reminder: { type: 'daily', time: '09:00', date: '', day_of_week: 1, day_of_month: 1, month_day: '1-1' }
+    resolveNotesDirForQuick().then(function (dir) {
+      return postJson('/api/notes/quick-capture', { dir: dir, mode: 'inbox', content: content });
     }).then(function (r) {
       todayAsk.loading = false;
       updateTodayAskUi();
-      if (!r || !r.ok) { setTodayNotice((r && r.error) || '创建提醒失败', true); return; }
+      if (!r || !r.ok) { setTodayNotice((r && r.error) || '记笔记失败', true); return; }
       askInput.value = '';
       updateTodayAskUi();
-      setTodayNotice('已写入笔记库提醒待办：' + title + '（每天 09:00，同时推飞书）');
-      loadToday();
+      setTodayNotice('已记到今日收件箱：' + (content.length > 30 ? content.slice(0, 30) + '…' : content));
       setTimeout(function () { askInput.focus(); }, 30);
     }).catch(function (e) {
       todayAsk.loading = false;
       updateTodayAskUi();
-      setTodayNotice(e.message || '创建提醒失败', true);
+      setTodayNotice((e && e.message) || '记笔记失败', true);
     });
   }
   function quickAddTodayTodo(title) {
@@ -5738,18 +5780,18 @@
     if (todayAsk.loading) return;
     if (todayAskMode === 'chat') { submitTodayChat(); return; }
     if (todayAskMode === 'dev') { startTodayDev(); return; }
+    if (todayAskMode === 'note') {
+      if (!text) return;
+      setTodayNotice('');
+      quickAddTodayNote(matchNoteCommand(text) || text);
+      return;
+    }
     if (todayAskMode === 'todo') {
       if (!text) return;
       var title = matchTodoCommand(text) || stripTodoPrefix(text);
       if (!title) return;
       setTodayNotice('');
       quickAddTodayTodo(title);
-      return;
-    }
-    if (todayAskMode === 'reminder') {
-      if (!text) return;
-      setTodayNotice('');
-      quickAddTodayReminder(matchReminderCommand(text) || text);
       return;
     }
     if (todayAskMode === 'ticket') {
@@ -5772,12 +5814,12 @@
     if (devCmd) { enterDevMode(devCmd.text); return; }
     var ticketCmd = matchTicketCommand(text);
     if (ticketCmd) { quickAddTodayTicket(ticketCmd); return; }
+    var noteMatch = matchNoteCommand(text);
+    if (noteMatch) { quickAddTodayNote(noteMatch); return; }
     var todoMatch = matchTodoCommand(text);
     if (todoMatch) { quickAddTodayTodo(todoMatch); return; }
     var findCmd = matchFindCommand(text);
     if (findCmd) { runTodayFind(findCmd); return; }
-    var reminderCmd = matchReminderCommand(text);
-    if (reminderCmd) { quickAddTodayReminder(reminderCmd); return; }
     runTodayAsk(text);
   }
   function closeTodayAskResult() {
@@ -6535,12 +6577,13 @@
     { key: 'chat', label: '对话中心', sub: '工作区问答 / 笔记库对话', icon: 'message', run: function () { show(listView); loadSessions(); } },
     { key: 'items', label: '工单与审批', sub: '工单 · 审批', icon: 'list', run: function () { enterItems('tickets'); } },
     { key: 'todos', label: '待办清单', sub: '笔记库待办 / 循环待办', icon: 'check', run: function () { openTodos('home'); } },
-    { key: 'notes', label: '笔记库', sub: '浏览全部笔记', icon: 'library', run: function () { enterNotes(); } },
-    { key: 'kb', label: '雷达', sub: '本机 AI 工具动态与用量', icon: 'cpu', run: function () { openKbStats('notes'); } },
+    { key: 'notes', label: '笔记', sub: '浏览全部笔记 · 快速记笔记', icon: 'library', run: function () { enterNotes(); } },
+    { key: 'quicknote', label: '快速记笔记', sub: '追加到今日收件箱', icon: 'edit', run: function () { openQuickNoteSheet(); } },
+    { key: 'kb', label: '雷达', sub: '本机 AI 工具动态与用量', icon: 'cpu', run: function () { openKbStats('home'); } },
     { key: 'projects', label: 'Coding 工作区', sub: '本地代码目录 · AI 开发', icon: 'folder', run: function () { enterProjects('ws'); } },
     { key: 'dev', label: '远程开发', sub: 'Coding 工作区 · 派 Claude Code 干活', icon: 'rocket', run: function () { enterProjects('dev'); } },
     { key: 'search', label: '完整速查', sub: '完整检索与 AI 问答', icon: 'search', run: function () { openSearchView(''); } },
-    { key: 'today', label: '首页', sub: '统一输入 · 速查 / 新对话 / 记待办 / 新建提醒 / 建工单 / coding / 找资料', icon: 'home', run: function () { enterHome(); } },
+    { key: 'today', label: '首页', sub: '统一输入 · 速查 / 新对话 / 记笔记 / 记待办 / 建工单 / coding / 找资料', icon: 'home', run: function () { enterHome(); } },
     { key: 'brief', label: '昨日简报', sub: '昨天干了什么', icon: 'history', run: function () { enterHome(); openBriefSheet(); } },
     { key: 'new', label: '新建对话', sub: '开一个新会话', icon: 'plus', run: function () { enterCompose(); } },
     { key: 'theme', label: '切换浅色 / 暗色主题', sub: '外观设置', icon: 'moon', run: function () { toggleTheme(); } },
@@ -6919,7 +6962,6 @@
     btn.addEventListener('click', function () {
       var q = btn.getAttribute('data-quick');
       if (q === 'todo') { startTodoCommand(); return; }
-      if (q === 'reminder') { startReminderCommand(); return; }
       if (q === 'newchat') { startChatCommand(); return; }
       if (q === 'dev') { startDevCommand(); return; }
       if (q === 'ticket') { startTicketCommand(); return; }
@@ -6939,15 +6981,6 @@
   // ---------- 待办页 / 知识库子导航事件绑定 ----------
   todosBackBtn.addEventListener('click', backTodos);
   todosBackBtnFloat.addEventListener('click', backTodos);
-  if (kbTabNotes) kbTabNotes.addEventListener('click', function () {
-    if (notes.readerOpen) closeNoteReader();
-    setPaneHidden(false);
-    kbTabNotes.classList.add('active');
-    kbTabOverview.classList.remove('active');
-    kbTabSearch.classList.remove('active');
-  });
-  if (kbTabOverview) kbTabOverview.addEventListener('click', function () { kbTabOverview.classList.add('active'); openKbStats('notes'); });
-  if (kbTabSearch) kbTabSearch.addEventListener('click', function () { kbTabSearch.classList.add('active'); openSearchView('notes'); });
 
 
   function openRadarSession(tool, sessionId, title, returnTo) {
@@ -9280,7 +9313,7 @@
   document.getElementById('ticketEditBtn').addEventListener('click', function () {
     if (state.currentTicket && state.currentTicket.ticket) openTicketForm(state.currentTicket.ticket);
   });
-  notesStatsBtn.addEventListener('click', function () { openKbStats('notes'); });
+  if (notesQuickBtn) notesQuickBtn.addEventListener('click', function () { openQuickNoteSheet(); });
   document.getElementById('kbStatsBackBtn').addEventListener('click', backKbStats);
   document.getElementById('kbStatsBackBtnFloat').addEventListener('click', backKbStats);
   kbStatsRefreshBtn.addEventListener('click', function () { loadKbStats(true); });
@@ -9585,16 +9618,16 @@
     });
   }
   function openKbStats(from) {
-    state.kbStatsReturn = from || 'notes';
+    state.kbStatsReturn = from || 'home';
     show(kbStatsView);
     pushScreen('kbStats');
     state.kbStats = null;
     loadKbStats(true);
   }
   function leaveKbStats() {
-    var ret = state.kbStatsReturn || 'notes';
-    if (ret === 'home') { enterHome(); return; }
-    show(notesView);
+    var ret = state.kbStatsReturn || 'home';
+    if (ret === 'notes') { enterNotes(); return; }
+    enterHome();
   }
   function backKbStats() {
     if (history.state && history.state.screen) history.back();

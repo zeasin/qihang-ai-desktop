@@ -335,7 +335,7 @@ async function restoreDigestTodo(h: any) {
 
 function openDigestTodoNote(t: any) {
   router.push({
-    path: '/knowledge/notes',
+    path: '/notes',
     query: { lib: String(t.project_id), file: t.file, line: String(t.line || ''), edit: '1' },
   });
 }

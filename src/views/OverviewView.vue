@@ -5,7 +5,7 @@
     2. 统一输入：一句话查历史 / 找笔记会话工作区 / 问问题（内联 AI 回答 + 来源），或「记待办：…」
     3. 今天重点：审批 / 运行中的智能体 / 临期工单 / 今日提醒 / 紧急待办，按优先级排好并给出下一步动作
     4. 昨天回顾（AI 昨日简报 + 昨天会话/笔记更新）与 待你处理（本地待办 + 笔记待办 + 工单）
-    5. 需要时再打开：笔记库 / 雷达 / AI 会话 / Coding 工作区 / 完整速查（历史类页面不再占主导航）
+    5. 需要时再打开：笔记 / 档案（AI 会话 + 项目记录）/ 雷达 / Coding 工作区 / 完整速查
 -->
 <template>
   <div class="page today-view" :class="{ 'is-idle': homeIdle }">
@@ -62,8 +62,8 @@
           <button class="ha-mode" :class="{ active: devMode }" type="button" role="tab" :aria-selected="devMode" title="选工作区、写正文，用 Claude Code 直接开工" @click="selectMode('dev')"><AppIcon name="terminal" :size="12" />coding</button>
           <button class="ha-mode" :class="{ active: findMode }" type="button" role="tab" :aria-selected="findMode" title="本地查找笔记文件 / 资料 / 会话 / 工单，不调用 AI" @click="selectMode('find')"><AppIcon name="search" :size="12" />找资料</button>
           <button class="ha-mode" :class="{ active: ticketMode }" type="button" role="tab" :aria-selected="ticketMode" title="快速建工单；需要完整表单可进工单页" @click="selectMode('ticket')"><AppIcon name="clipboard-list" :size="12" />建工单</button>
+          <button class="ha-mode" :class="{ active: noteMode }" type="button" role="tab" :aria-selected="noteMode" title="快速记一条笔记，追加到今日收件箱" @click="selectMode('note')"><AppIcon name="square-pen" :size="12" />记笔记</button>
           <button class="ha-mode" :class="{ active: todoMode }" type="button" role="tab" :aria-selected="todoMode" title="快捷记待办" @click="selectMode('todo')"><AppIcon name="check-square" :size="12" />记待办</button>
-          <button class="ha-mode" :class="{ active: reminderMode }" type="button" role="tab" :aria-selected="reminderMode" title="快捷新建提醒" @click="selectMode('reminder')"><AppIcon name="bell-ring" :size="12" />新建提醒</button>
         </div>
         <div class="ha-input-wrap">
         <div class="ha-box" :class="{ focus: askFocused, 'dev-on': devMode, 'mode-on': askMode !== 'ask' }">
@@ -332,12 +332,11 @@
             <button class="dev-menu-link" type="button" @click="goNewTicket">打开完整表单 →</button>
           </template>
         </div>
+        <div v-else-if="noteMode" class="dev-mode-hint">
+          <AppIcon name="info" :size="12" /><span>输入要记的内容，回车追加到今日收件箱（qihang-work/收件箱/YYYY-MM-DD.md）；也支持在速查框输入「记笔记：…」，或按 Ctrl+Shift+N 打开完整弹窗</span>
+        </div>
         <div v-else-if="todoMode" class="dev-mode-hint">
           <AppIcon name="info" :size="12" /><span>输入待办标题，回车直接写入笔记库待办文件；也支持在速查框输入「记待办：…」</span>
-        </div>
-        <div v-else-if="reminderMode" class="dev-mode-hint">
-          <AppIcon name="info" :size="12" /><span>输入提醒名称，回车往笔记库待办文件写一行带行内 @提醒 的待办（默认每天 09:00，同时推飞书）；要改时间 / 重复规则到待办页编辑该行；也支持输入「提醒：…」</span>
-          <button class="dev-menu-link" type="button" @click="goItems">去工单与审批页调整 →</button>
         </div>
         <div v-else-if="chatMode" class="dev-mode-hint">
           <template v-if="chatOptionParse.state === 'matched' && chatOptionParse.ws">
@@ -469,10 +468,9 @@
         <button class="tm-link" type="button" @click="goChatCenter"><AppIcon name="message-square" :size="13" />对话中心</button>
         <button class="tm-link" type="button" @click="goItems"><AppIcon name="clipboard-list" :size="13" />工单与审批</button>
         <button class="tm-link" type="button" @click="goTodos"><AppIcon name="list-checks" :size="13" />待办清单</button>
-        <button class="tm-link" type="button" @click="openNotes"><AppIcon name="book-open" :size="13" />笔记库</button>
+        <button class="tm-link" type="button" @click="openNotes"><AppIcon name="book-open" :size="13" />笔记</button>
+        <button class="tm-link" type="button" @click="goSessions"><AppIcon name="archive" :size="13" />档案</button>
         <button class="tm-link" type="button" @click="goKnowledge"><AppIcon name="radar" :size="13" />雷达</button>
-        <button class="tm-link" type="button" @click="goSessions"><AppIcon name="message-square" :size="13" />AI 会话档案</button>
-        <button class="tm-link" type="button" @click="goMemory"><AppIcon name="brain" :size="13" />项目记忆</button>
         <button class="tm-link" type="button" @click="goProjects"><AppIcon name="folder" :size="13" />Coding 工作区</button>
         <button class="tm-link" type="button" @click="goFullQuery"><AppIcon name="search" :size="13" />完整速查</button>
       </footer>
@@ -547,15 +545,14 @@ const kbCount = ref(0);
 const notesLoaded = ref(false);
 const refreshing = ref(false);
 
-const openNotes = () => router.push('/knowledge/notes');
+const openNotes = () => router.push('/notes');
 const openConfig = () => router.push('/config');
 const goItems = () => router.push('/items');
 const goItemsTickets = () => router.push({ path: '/items', query: { section: 'tickets' } });
 const goItemsApprovals = () => router.push({ path: '/items', query: { section: 'approvals' } });
 const goChatCenter = () => router.push('/chat');
-const goKnowledge = () => router.push('/knowledge/overview');
+const goKnowledge = () => router.push('/radar');
 const goSessions = () => router.push('/knowledge/sessions');
-const goMemory = () => router.push('/knowledge/memory');
 const goProjects = () => router.push('/project');
 const goFullQuery = () => router.push('/query');
 const goTodos = () => router.push('/todos');
@@ -744,7 +741,7 @@ async function goBriefHistory() {
     const y = new Date();
     y.setDate(y.getDate() - 1);
     const key = y.getFullYear() + '-' + String(y.getMonth() + 1).padStart(2, '0') + '-' + String(y.getDate()).padStart(2, '0');
-    router.push({ path: '/knowledge/notes', query: { lib: String(lib.id), file: '日报/AI活动/' + key + '.md' } });
+    router.push({ path: '/notes', query: { lib: String(lib.id), file: '日报/AI活动/' + key + '.md' } });
   } catch { /* 忽略 */ }
 }
 
@@ -843,15 +840,15 @@ const focusSummary = computed(() => {
 });
 
 // ========== 统一输入：速查 / 新对话 / 记待办 / 建工单 / coding / 找资料 ==========
-type AskMode = 'ask' | 'chat' | 'todo' | 'reminder' | 'dev' | 'ticket' | 'find';
-type SlashCmd = 'new' | 'coding' | 'find' | 'ticket' | 'todo' | 'remind';
+type AskMode = 'ask' | 'chat' | 'note' | 'todo' | 'dev' | 'ticket' | 'find';
+type SlashCmd = 'new' | 'coding' | 'find' | 'ticket' | 'note' | 'todo';
 const SLASH_COMMANDS: { cmd: SlashCmd; icon: string; desc: string }[] = [
   { cmd: 'new', icon: 'message-square', desc: '新对话（可继续输入内容）' },
   { cmd: 'coding', icon: 'terminal', desc: '工作区名 + 空格 + 问题，用 Claude Code 开工' },
   { cmd: 'find', icon: 'search', desc: '本地查找笔记文件 / 资料 / 会话 / 工单' },
   { cmd: 'ticket', icon: 'clipboard-list', desc: '项目名 + 空格 + 标题，快速创建工单' },
+  { cmd: 'note', icon: 'square-pen', desc: '记一条笔记（追加到今日收件箱）' },
   { cmd: 'todo', icon: 'check-square', desc: '记一条笔记待办' },
-  { cmd: 'remind', icon: 'bell-ring', desc: '新建笔记提醒（默认每天 09:00）' },
 ];
 const askInput = ref<HTMLInputElement | null>(null);
 const askText = ref('');
@@ -882,8 +879,8 @@ const slashItems = computed(() => {
 });
 const askKind = ref<'ask' | 'find'>('ask');
 const devMode = computed(() => askMode.value === 'dev');
-const reminderMode = computed(() => askMode.value === 'reminder');
 const chatMode = computed(() => askMode.value === 'chat');
+const noteMode = computed(() => askMode.value === 'note');
 const todoMode = computed(() => askMode.value === 'todo');
 const ticketMode = computed(() => askMode.value === 'ticket');
 const findMode = computed(() => askMode.value === 'find');
@@ -953,8 +950,8 @@ const askModeMeta = computed(() => {
       return { icon: 'message-square', title: '新对话', sub: '输入「工作区名 / 笔记库 + 空格 + 问题」实时识别上下文与模型，Enter 发送；发送后进入对话页继续聊' };
     case 'dev':
       return { icon: 'terminal', title: 'coding', sub: '输入「工作区名 + 空格 + 问题」实时匹配工作区并由 Claude Code 开工（也支持「@工作区名 任务」）；也可在输入框内选好工作区后直接输入任务正文' };
-    case 'reminder':
-      return { icon: 'bell-ring', title: '新建提醒', sub: '输入提醒名称回车，往笔记库待办文件写一行带行内 @提醒 的待办（默认每天 09:00，同时推飞书）；也支持在速查框输入「提醒：…」' };
+    case 'note':
+      return { icon: 'square-pen', title: '记笔记', sub: '输入内容回车追加到今日收件箱（qihang-work/收件箱/YYYY-MM-DD.md），不用再写前缀；也支持在速查框输入「记笔记：…」' };
     case 'todo':
       return { icon: 'check-square', title: '记待办', sub: '输入标题回车写入笔记库待办文件（- [ ] 标题），不用再写前缀；也支持在速查框输入「记待办：…」' };
     case 'ticket':
@@ -962,7 +959,7 @@ const askModeMeta = computed(() => {
     case 'find':
       return { icon: 'search', title: '找资料', sub: '仅本地检索笔记文件 / AI 会话 / 轮次定稿 / 工单，不调用 AI；也支持在速查框输入「找：关键词」' };
     default:
-      return { icon: 'sparkles', title: '想做点什么？', sub: '一句话速查并给出带来源的 AI 总结；也可输入 / 快速切模式（/new、/coding、/find、/ticket、/todo、/remind），或直接输入「记待办：…」「coding：…」等命令前缀' };
+      return { icon: 'sparkles', title: '想做点什么？', sub: '一句话速查并给出带来源的 AI 总结；也可输入 / 快速切模式（/new、/coding、/find、/ticket、/note、/todo），或直接输入「记笔记：…」「记待办：…」「coding：…」等命令前缀' };
   }
 });
 const askModeIcon = computed(() => askModeMeta.value.icon);
@@ -970,8 +967,8 @@ const askModeTitle = computed(() => askModeMeta.value.title);
 const askModeSub = computed(() => askModeMeta.value.sub);
 const askModeBoxIcon = computed(() => {
   if (askMode.value === 'dev') return 'terminal';
-  if (askMode.value === 'reminder') return 'bell-ring';
   if (askMode.value === 'chat') return 'message-square';
+  if (askMode.value === 'note') return 'square-pen';
   if (askMode.value === 'todo') return 'check-square';
   if (askMode.value === 'ticket') return 'clipboard-list';
   return 'search';
@@ -985,11 +982,11 @@ const askPlaceholder = computed(() => {
           ? `在工作区「${chatSelectedWs.value.name || '工作区'}」里查历史 / 理线索（只读，不改代码），Enter 发送…`
           : '向笔记库提问，或描述想查的内容，Enter 发送…');
     case 'dev': return devProjectFirst.value ? '工作区名 + 空格 + 问题，例如：mcp4j 修复分页越界' : '输入要开发的任务正文，例如：修复供应商列表分页越界并补上单测';
-    case 'reminder': return '输入提醒名称，例如：下午给孟总回电话';
+    case 'note': return '输入要记的内容，例如：供应商报价先按旧版走，明天再确认';
     case 'todo': return '输入待办标题，例如：给孟总回电话';
     case 'ticket': return ticketProjectFirst.value ? '项目名 + 空格 + 工单标题，例如：金箔雲 供应商登录报错' : '输入工单标题，例如：供应商登录页报错';
     case 'find': return '输入关键词，查找笔记文件 / AI 会话 / 工单，例如：报销流程';
-    default: return '例如：昨天做了什么 / 输入 / 快速切模式（/coding 工作区名 问题、/todo、/remind）';
+    default: return '例如：昨天做了什么 / 输入 / 快速切模式（/coding 工作区名 问题、/todo）';
   }
 });
 const askGoLabel = computed(() => {
@@ -997,7 +994,7 @@ const askGoLabel = computed(() => {
   if (askLoading.value) return '处理中…';
   switch (askMode.value) {
     case 'dev': return '开始开发';
-    case 'reminder': return '建提醒';
+    case 'note': return '记笔记';
     case 'todo': return '记待办';
     case 'ticket': return '建工单';
     case 'find': return '查找';
@@ -1173,6 +1170,10 @@ function matchChatCommand(raw: string): string | null {
   if (/^(?:新对话|新开对话|开新对话)$/.test(s)) return '';
   return null;
 }
+function matchNoteCommand(raw: string): string | null {
+  const m = raw.trim().match(/^(?:记笔记|记一条笔记|记个笔记|速记|随手记|笔记)\s*[:：]\s*([\s\S]+)$/);
+  return m ? m[1].trim() : null;
+}
 function matchTodoCommand(raw: string): string | null {
   const m = raw.trim().match(/^(?:记待办|记个待办|添加待办|待办)\s*[:：]\s*([\s\S]+)$/);
   return m ? m[1].trim() : null;
@@ -1183,10 +1184,6 @@ function matchTicketCommand(raw: string): string | null {
 }
 function matchFindCommand(raw: string): string | null {
   const m = raw.trim().match(/^(?:找资料|找笔记|找文件|查资料|查笔记|查找|找|查)\s*[:：]\s*([\s\S]+)$/);
-  return m ? m[1].trim() : null;
-}
-function matchReminderCommand(raw: string): string | null {
-  const m = raw.trim().match(/^(?:新建提醒|记提醒|提醒)\s*[:：]\s*([\s\S]+)$/);
   return m ? m[1].trim() : null;
 }
 function parseTicketInput(raw: string): { title: string; type: string } {
@@ -1294,7 +1291,7 @@ function applySlashCommand(cmd: SlashCmd, body = '') {
   }
   if (cmd === 'new') { enterChatMode(text, true); return; }
   resetAskFeedback();
-  const map: Record<'find' | 'ticket' | 'todo' | 'remind', AskMode> = { find: 'find', ticket: 'ticket', todo: 'todo', remind: 'reminder' };
+  const map: Record<'find' | 'ticket' | 'note' | 'todo', AskMode> = { find: 'find', ticket: 'ticket', note: 'note', todo: 'todo' };
   askMode.value = map[cmd];
   askText.value = text;
   if (cmd === 'ticket') { ticketProjectFirst.value = true; void ensureTicketProjects(); }
@@ -1352,8 +1349,8 @@ function switchMode(mode: AskMode) {
     ask: null,
     chat: matchChatCommand(raw),
     dev: matchDevCommand(raw),
+    note: matchNoteCommand(raw),
     todo: matchTodoCommand(raw),
-    reminder: matchReminderCommand(raw),
     ticket: matchTicketCommand(raw),
     find: matchFindCommand(raw),
   };
@@ -1556,10 +1553,6 @@ function startTodoCommand() {
   if (todoMode.value) { switchMode('ask'); return; }
   switchMode('todo');
 }
-function startReminderCommand() {
-  if (reminderMode.value) { switchMode('ask'); return; }
-  switchMode('reminder');
-}
 function startTicketCommand() {
   if (ticketMode.value) { switchMode('ask'); return; }
   switchMode('ticket');
@@ -1567,6 +1560,27 @@ function startTicketCommand() {
 function startFindCommand() {
   if (findMode.value) { switchMode('ask'); return; }
   switchMode('find');
+}
+
+async function quickAddNote(text: string) {
+  const content = String(text || '').trim();
+  if (!content) return;
+  askLoading.value = true;
+  askError.value = '';
+  try {
+    const libs: any[] = (await API.kb.list()) || [];
+    const dir = String(libs[0]?.dir || '');
+    if (!dir) throw new Error('还没有配置笔记库');
+    const r = await API.notes.quickCapture(dir, { mode: 'inbox', content });
+    if (!r?.ok) throw new Error(r?.error || '写入笔记失败');
+    askText.value = '';
+    showNotice(`已记到今日收件箱：${content.length > 30 ? content.slice(0, 30) + '…' : content}`);
+  } catch (e: any) {
+    askError.value = e?.message || '记笔记失败';
+    showNotice('记笔记失败：' + askError.value, true);
+  } finally {
+    askLoading.value = false;
+  }
 }
 
 async function quickAddTodo(title: string) {
@@ -1581,33 +1595,6 @@ async function quickAddTodo(title: string) {
   } catch (e: any) {
     askError.value = e?.message || '添加待办失败';
     showNotice('添加待办失败：' + askError.value, true);
-  } finally {
-    askLoading.value = false;
-  }
-}
-
-async function quickAddReminder(title: string) {
-  const name = String(title || '').trim();
-  if (!name) {
-    askError.value = '请输入提醒名称';
-    showNotice('请输入提醒名称', true);
-    return;
-  }
-  askLoading.value = true;
-  askError.value = '';
-  try {
-    // 提醒写在笔记待办行内：@每天09:00（到点系统通知 + 推飞书）
-    const r = await API.noteTodo.add({
-      title: name,
-      reminder: { type: 'daily', time: '09:00', date: '', day_of_week: 1, day_of_month: 1, month_day: '1-1' },
-    });
-    if (!r?.ok) throw new Error(r?.error || '写入笔记库待办失败');
-    askText.value = '';
-    showNotice(`已写入笔记库提醒待办：${name}（每天 09:00）`);
-    void loadTodoStatsSilent();
-  } catch (e: any) {
-    askError.value = e?.message || '创建提醒失败';
-    showNotice('创建提醒失败：' + askError.value, true);
   } finally {
     askLoading.value = false;
   }
@@ -1678,7 +1665,7 @@ function pushKnowledgeHits(hits: AskHit[], lr: any, opts: { notes: number; sessi
       title: String(n.title || n.rel || '（无标题）'),
       sub: noteWhere(n.rel),
       snippet: opts.snippet ? cleanSnippet(n.snippet) : undefined,
-      go: () => router.push({ path: '/knowledge/notes', query: { file: n.rel } }),
+      go: () => router.push({ path: '/notes', query: { file: n.rel } }),
     });
   }
   for (const s of (lr?.sessions || []).slice(0, opts.sessions)) {
@@ -1739,7 +1726,7 @@ async function runFindQuery(text: string) {
         title: String(f?.title || rel.split('/').pop() || '（文件）'),
         sub: noteWhere(rel),
         snippet: String(f?.text || '').replace(/\s+/g, ' ').trim().slice(0, 120),
-        go: () => router.push({ path: '/knowledge/notes', query: { file: rel } }),
+        go: () => router.push({ path: '/notes', query: { file: rel } }),
       });
     }
     const low = q.toLowerCase();
@@ -1833,14 +1820,14 @@ async function submitAsk() {
     await startDevInline();
     return;
   }
+  if (noteMode.value) {
+    if (!text) return;
+    await quickAddNote(matchNoteCommand(text) || text);
+    return;
+  }
   if (todoMode.value) {
     if (!text) return;
     await quickAddTodo(matchTodoCommand(text) || text);
-    return;
-  }
-  if (reminderMode.value) {
-    if (!text) return;
-    await quickAddReminder(matchReminderCommand(text) || text);
     return;
   }
   if (ticketMode.value) {
@@ -1872,6 +1859,12 @@ async function submitAsk() {
     await quickAddTicket(ticketCmd);
     return;
   }
+  // 轻量命令：记笔记 / 笔记：xxx → 追加到今日收件箱
+  const noteMatch = matchNoteCommand(text);
+  if (noteMatch) {
+    await quickAddNote(noteMatch);
+    return;
+  }
   // 轻量命令：记待办 / 待办：xxx
   const todoMatch = matchTodoCommand(text);
   if (todoMatch) {
@@ -1882,12 +1875,6 @@ async function submitAsk() {
   const findCmd = matchFindCommand(text);
   if (findCmd) {
     await runFindQuery(findCmd);
-    return;
-  }
-  // 轻量命令：提醒：内容 → 直接创建带提醒的待办（每天 09:00，可在待办页调整）
-  const reminderCmd = matchReminderCommand(text);
-  if (reminderCmd) {
-    await quickAddReminder(reminderCmd);
     return;
   }
   askKind.value = 'ask';

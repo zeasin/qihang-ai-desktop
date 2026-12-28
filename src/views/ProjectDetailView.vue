@@ -1,8 +1,8 @@
 <!--
   ProjectDetailView —— 「Coding 工作区」一级模块 · 详情页（一个工作区一页）
   主体是这个工作区的真实对话时间线：雷达采集的各个 AI 编码工具在工作区代码目录（含子目录）里的会话，
-  按最近活动倒序；点一条进入会话详情页看原始记录。这是工作区的原始过程，不是知识库里的 AI 摘要。
-  顶部的概要条通往知识库里已经提炼好的东西（项目记忆 / 蒸馏档案）和工单——
+  按最近活动倒序；点一条进入会话详情页看原始记录。这是工作区的原始过程，不是档案里的 AI 摘要。
+  顶部的概要条通往档案里已经提炼好的东西（项目记忆 / 蒸馏档案）和工单——
   工作区产生对话，对话提炼成知识，知识在下次对话时再带回来。
   「工作区问答」（只读查历史、理线索）内嵌在工作区页里，与开发对话同处一个详情面板。
 -->
@@ -26,7 +26,7 @@
       @cancel="closeNewDev"
       @started="onDevStarted"
     />
-    <!-- 项目对话：内嵌在本项目页里展示与续聊，不跳转到知识库 / 通用对话页 -->
+    <!-- 项目对话：内嵌在本项目页里展示与续聊，不跳转到通用对话页 -->
     <ProjectChatPanel
       v-else-if="activeChat"
       :key="activeChat.mode + ':' + activeChat.tool + ':' + activeChat.sessionId"
@@ -86,7 +86,7 @@
       <span class="pj-link" title="前往工单与审批页" @click="router.push('/items')">
         工单<template v-if="w.openTickets"> · 未完结 <b>{{ w.openTickets }}</b></template> ›
       </span>
-      <span v-if="!w.memory && !w.archive && !w.tickets.length" class="pj-dim">知识库里还没有这个工作区的记忆、档案或工单</span>
+      <span v-if="!w.memory && !w.archive && !w.tickets.length" class="pj-dim">档案里还没有这个工作区的项目记录、蒸馏档案或工单</span>
     </div>
 
     <!-- 两个分区：工作区问答 / 其他智能体采集 —— 各看各的，不混在一条列表里 -->
@@ -450,10 +450,10 @@ async function startProjectChat() {
   }
 }
 
-/** 跳笔记视图打开（与知识库「记忆」页同一个入口） */
+/** 跳笔记视图打开（与档案「项目记录」页同一个入口） */
 function openNote(rel: string) {
   if (w.value?.libId == null) return;
-  router.push({ path: '/knowledge/notes', query: { lib: String(w.value.libId), file: rel } });
+  router.push({ path: '/notes', query: { lib: String(w.value.libId), file: rel } });
 }
 
 async function unregister() {

@@ -205,11 +205,11 @@ function syncSelectionFromRoute(): void {
 }
 /** 左侧记忆树：打开项目记忆 / 蒸馏档案（在笔记页查看） */
 function openMemory(w: WorkspaceOverview) {
-  if (w.libId != null && w.memory) router.push({ path: '/knowledge/notes', query: { lib: String(w.libId), file: w.memory.rel } });
+  if (w.libId != null && w.memory) router.push({ path: '/notes', query: { lib: String(w.libId), file: w.memory.rel } });
   else router.push('/knowledge/memory');
 }
 function openArchive(w: WorkspaceOverview) {
-  if (w.libId != null && w.archive) router.push({ path: '/knowledge/notes', query: { lib: String(w.libId), file: w.archive.rel } });
+  if (w.libId != null && w.archive) router.push({ path: '/notes', query: { lib: String(w.libId), file: w.archive.rel } });
   else router.push('/knowledge/memory');
 }
 /** 在 Coding 工作区页右侧打开一条开发对话（不跳独立页面） */

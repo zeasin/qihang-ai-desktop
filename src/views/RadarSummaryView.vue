@@ -142,7 +142,7 @@ async function openNoteFile() {
   try {
     const r = await API.radar.summaryNoteFile(tool.value, sessionId.value);
     if (r?.ok && r.rel && r.libId != null) {
-      router.push({ path: '/knowledge/notes', query: { lib: String(r.libId), file: r.rel } });
+      router.push({ path: '/notes', query: { lib: String(r.libId), file: r.rel } });
     } else {
       noteTipErr.value = true;
       noteTip.value = r?.error || '没有找到摘要文件';

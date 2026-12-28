@@ -374,7 +374,7 @@ function taskTriggerText(t: any): string {
 }
 function openNoteRel(rel: string) {
   if (!rel) return;
-  router.push({ path: '/knowledge/notes', query: { file: rel } });
+  router.push({ path: '/notes', query: { file: rel } });
 }
 async function runCurrentTask() {
   if (!currentTask.value) return;

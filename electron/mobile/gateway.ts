@@ -26,6 +26,7 @@ import * as ticketTracker from '../services/ticket-tracker';
 import * as ticketFlow from '../services/ticket-flow';
 import * as ticketLink from '../services/ticket-link';
 import * as todoFile from '../services/todo-file';
+import { quickCaptureNote } from '../services/note-files';
 import * as userStore from '../services/users';
 import * as scheduler from '../services/scheduler';
 import * as workspace from '../services/workspace';
@@ -1208,6 +1209,19 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
     const result = searchNotes(dir, String(url.searchParams.get('q') || ''));
     if (!result.ok) return sendJson(res, 400, { ok: false, error: result.error });
     return sendJson(res, 200, { ok: true, results: result.results });
+  }
+  // ---------- 快速记笔记：追加到今日收件箱或新建单独笔记 ----------
+  if (req.method === 'POST' && pathname === '/api/notes/quick-capture') {
+    const body = await readBody(req);
+    const dir = resolveProjectDir(String(body?.dir || ''));
+    if (!dir) return sendJson(res, 400, { ok: false, error: '目录未注册，请在桌面端添加笔记项目' });
+    const result = quickCaptureNote(dir, {
+      mode: body?.mode === 'note' ? 'note' : 'inbox',
+      title: String(body?.title || ''),
+      content: String(body?.content || ''),
+      folder: typeof body?.folder === 'string' ? body.folder : undefined,
+    });
+    return sendJson(res, result.ok ? 200 : 400, result);
   }
   // ---------- Coding 工作区（对齐桌面「Coding 工作区」页：登记工作区 / 对话时间线 / 派发 / 工作区问答） ----------
   if (req.method === 'GET' && pathname === '/api/workspaces') {

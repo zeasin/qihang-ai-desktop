@@ -2,7 +2,7 @@
   <div v-if="show" class="modal-overlay" @click="close">
     <div class="modal-box note-todo-modal" @click.stop>
       <div class="modal-header">
-        <h3>{{ editing ? '编辑待办 / 提醒' : '新建待办 / 提醒' }}</h3>
+        <h3>{{ editing ? '编辑待办' : '新建待办' }}</h3>
         <button class="icon-btn" @click="close"><AppIcon name="x" :size="16" /></button>
       </div>
       <div class="modal-body">

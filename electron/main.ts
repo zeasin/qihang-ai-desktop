@@ -43,6 +43,7 @@ import * as ticketNotes from './services/ticket-notes';
 import * as agentPrefs from './services/agent-prefs';
 import * as prefDrafts from './services/pref-drafts';
 import * as appConfig from './services/app-config';
+import { quickCaptureNote, safeNoteAbs, toNoteRel } from './services/note-files';
 import { runPi, listPiModels, listBuiltinModelConfigs, saveBuiltinModelConfigs, testBuiltinModelConnection, syncDefaultModelSettings, abortSession, resetPiSession, resetAllPiSessions } from './services/pi-agent';
 import * as mcpManager from './services/mcp-manager';
 import { agentVersions } from './services/agent-versions';
@@ -1373,6 +1374,81 @@ ipcMain.handle('notes:write', (_, { dir, filePath, content, baseMtimeMs }) => {
   } catch (e) {
     return { ok: false, error: e.message };
   }
+});
+
+// ========== 笔记文件管理：新建（笔记 / 文件夹）、重命名、删除（进回收站）、快速记笔记 ==========
+ipcMain.handle('notes:create', (_, { dir, filePath, type, content }) => {
+  const root = safeNoteAbs(dir, '');
+  if (!root) return { ok: false, error: '笔记库目录不存在' };
+  const abs = safeNoteAbs(dir, filePath);
+  if (!abs || abs === root) return { ok: false, error: '路径无效或越权' };
+  if (fs.existsSync(abs)) return { ok: false, error: '同名文件或文件夹已存在' };
+  try {
+    if (type === 'folder') {
+      fs.mkdirSync(abs, { recursive: true });
+    } else {
+      if (!/\.(md|markdown|txt)$/i.test(abs)) return { ok: false, error: '笔记文件名需要 .md 后缀' };
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      fs.writeFileSync(abs, String(content ?? ''), 'utf-8');
+    }
+    pageData.invalidateDigest();
+    try { void kbIndex.syncNotes().catch(() => {}); } catch {}
+    return { ok: true, relPath: toNoteRel(root, abs) };
+  } catch (e: any) {
+    return { ok: false, error: e?.message || String(e) };
+  }
+});
+
+ipcMain.handle('notes:rename', (_, { dir, fromPath, toPath }) => {
+  const root = safeNoteAbs(dir, '');
+  if (!root) return { ok: false, error: '笔记库目录不存在' };
+  const fromAbs = safeNoteAbs(dir, fromPath);
+  const toAbs = safeNoteAbs(dir, toPath);
+  if (!fromAbs || fromAbs === root) return { ok: false, error: '原路径无效或越权' };
+  if (!toAbs || toAbs === root) return { ok: false, error: '新路径无效或越权' };
+  if (!fs.existsSync(fromAbs)) return { ok: false, error: '原文件不存在' };
+  if (fs.existsSync(toAbs) && toAbs !== fromAbs) return { ok: false, error: '目标位置已有同名文件或文件夹' };
+  if (/\.(md|markdown)$/i.test(fromAbs) && !/\.(md|markdown|txt)$/i.test(toAbs)) {
+    return { ok: false, error: '笔记文件名需要保留扩展名' };
+  }
+  try {
+    fs.mkdirSync(path.dirname(toAbs), { recursive: true });
+    fs.renameSync(fromAbs, toAbs);
+    pageData.invalidateDigest();
+    try { void kbIndex.syncNotes().catch(() => {}); } catch {}
+    return { ok: true, relPath: toNoteRel(root, toAbs) };
+  } catch (e: any) {
+    return { ok: false, error: e?.message || String(e) };
+  }
+});
+
+ipcMain.handle('notes:delete', async (_, { dir, filePath }) => {
+  const root = safeNoteAbs(dir, '');
+  if (!root) return { ok: false, error: '笔记库目录不存在' };
+  const abs = safeNoteAbs(dir, filePath);
+  if (!abs || abs === root) return { ok: false, error: '路径无效或越权' };
+  if (!fs.existsSync(abs)) return { ok: false, error: '文件不存在' };
+  try {
+    try {
+      await shell.trashItem(abs);
+    } catch {
+      fs.rmSync(abs, { recursive: true, force: true });
+    }
+    pageData.invalidateDigest();
+    try { void kbIndex.syncNotes().catch(() => {}); } catch {}
+    return { ok: true, relPath: toNoteRel(root, abs) };
+  } catch (e: any) {
+    return { ok: false, error: e?.message || String(e) };
+  }
+});
+
+ipcMain.handle('notes:quickCapture', (_, { dir, mode, title, content, folder }) => {
+  const result = quickCaptureNote(dir, { mode, title, content, folder });
+  if (result.ok) {
+    pageData.invalidateDigest();
+    try { void kbIndex.syncNotes().catch(() => {}); } catch {}
+  }
+  return result;
 });
 
 // Agent 偏好记忆（笔记库根目录 Agent偏好.md，设置页编辑；注入在 generateWithPi 咽喉统一生效）

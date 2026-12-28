@@ -38,6 +38,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('notes:write', { dir, filePath, content, baseMtimeMs }),
     uploadImage: (dir: string, filePath: string, dataUrl: string) =>
       ipcRenderer.invoke('notes:image:upload', { dir, filePath, dataUrl }),
+    create: (dir: string, filePath: string, type: 'file' | 'folder', content?: string) =>
+      ipcRenderer.invoke('notes:create', { dir, filePath, type, content }),
+    rename: (dir: string, fromPath: string, toPath: string) =>
+      ipcRenderer.invoke('notes:rename', { dir, fromPath, toPath }),
+    remove: (dir: string, filePath: string) => ipcRenderer.invoke('notes:delete', { dir, filePath }),
+    quickCapture: (
+      dir: string,
+      opts: { mode?: 'inbox' | 'note'; title?: string; content: string; folder?: string },
+    ) => ipcRenderer.invoke('notes:quickCapture', { dir, ...opts }),
   },
   prefs: {
     get: () => ipcRenderer.invoke('prefs:get'),

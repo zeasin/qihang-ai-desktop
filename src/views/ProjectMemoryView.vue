@@ -1,5 +1,5 @@
 <!--
-  ProjectMemoryView —— 知识库 · 记忆页
+  ProjectMemoryView —— 档案 · 项目记录页（原「记忆」页）
   两个分区，全部落在默认笔记库 qihang-work/ 下、点击跳笔记视图打开：
   ① 项目记忆：各 AI 工具经记忆 MCP 沉淀的长期记忆（项目记忆/*.md，一条记忆一节，同名追加不覆盖），
      行内「蒸馏」AI 提炼候选条目；「手动补充记忆」弹窗直接写入记忆文件；
@@ -10,9 +10,9 @@
   <div class="pm-view">
     <div class="pm-head">
       <div>
-        <h2 class="pm-title">记忆</h2>
+        <h2 class="pm-title">项目记录</h2>
         <div class="text-muted pm-sub">
-          长期记忆与项目档案，落盘{{ libName ? `「${libName}」` : '笔记库' }}qihang-work/；点击卡片在笔记中查看全文，人工修改会被保留
+          长期项目记忆与蒸馏档案，落盘{{ libName ? `「${libName}」` : '笔记库' }}qihang-work/；点击卡片在笔记中查看全文，人工修改会被保留
         </div>
       </div>
       <button class="btn btn-secondary btn-sm" @click="openAdd">
@@ -199,7 +199,7 @@ async function load() {
 
 function openFile(f: any) {
   if (libId.value == null) return;
-  router.push({ path: '/knowledge/notes', query: { lib: String(libId.value), file: f.rel } });
+  router.push({ path: '/notes', query: { lib: String(libId.value), file: f.rel } });
 }
 
 // ---- 雷达蒸馏档案（保留原功能） ----
