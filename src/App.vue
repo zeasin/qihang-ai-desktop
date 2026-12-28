@@ -55,6 +55,42 @@
     </div>
     <WelcomeGuide v-if="showWelcome" @close="showWelcome = false" />
     <PromptDialog />
+    <!-- 全局通知：待审批 / 计划待确认 / 等你回答 / 任务完成，用户不在对应开发对话里时也在任意页面可见 -->
+    <div v-if="globalPending.length || globalTaskNotices.length" class="gnotice-stack">
+      <div v-for="n in globalPending" :key="n.key" class="gnotice" :class="'is-' + n.kind">
+        <div class="gn-head">
+          <span class="gn-tag">{{ n.tag }}</span>
+          <span class="gn-title" :title="n.title">{{ n.title }}</span>
+        </div>
+        <div class="gn-brief" :title="n.brief">{{ n.brief }}</div>
+        <div class="gn-actions">
+          <template v-if="n.kind === 'approval' && n.approval">
+            <button class="btn btn-primary btn-sm" :disabled="!!pendingActionKey" @click="decideGlobal(n.approval.id, 'allow_once')">允许一次</button>
+            <button class="btn btn-secondary btn-sm" :disabled="!!pendingActionKey" @click="decideGlobal(n.approval.id, 'allow_session')">本会话放行</button>
+            <button class="btn btn-danger btn-sm" :disabled="!!pendingActionKey" @click="decideGlobal(n.approval.id, 'deny')">拒绝</button>
+          </template>
+          <template v-else-if="n.kind === 'plan' && n.plan">
+            <button class="btn btn-primary btn-sm" :disabled="!!pendingActionKey" @click="planGlobal(n.plan, true)">批准并执行</button>
+            <button class="btn btn-secondary btn-sm" :disabled="!!pendingActionKey" @click="planGlobal(n.plan, false)">不批准，继续完善</button>
+          </template>
+          <template v-else-if="n.kind === 'question'">
+            <button class="btn btn-primary btn-sm" @click="openKnownSession(n.sid)">前往回答</button>
+          </template>
+          <button class="gn-link gn-open" title="在 Coding 工作区打开该开发对话" @click="openKnownSession(n.sid)">打开对话 ›</button>
+        </div>
+        <div v-if="pendingErrors[n.key]" class="gn-error">{{ pendingErrors[n.key] }}</div>
+      </div>
+      <div v-for="n in globalTaskNotices" :key="n.id" class="gnotice is-task" :class="{ fail: !n.ok }">
+        <div class="gn-head">
+          <span class="gn-title" :title="n.title">{{ n.title }}</span>
+          <button class="gn-close" title="关闭" @click="agentRuns.dismissTaskNotice(n.id)">×</button>
+        </div>
+        <div v-if="n.brief" class="gn-brief" :title="n.brief">{{ n.brief }}</div>
+        <div v-if="agentRuns.sessions[n.sessionId]" class="gn-actions">
+          <button class="btn btn-secondary btn-sm" @click="openKnownSession(n.sessionId)">打开对话</button>
+        </div>
+      </div>
+    </div>
     <!-- 全局悬浮入口：有智能体在跑（或等审批）且不在项目开发对话时固定右下角，点开进入项目页开发对话 -->
     <button v-if="!onRunPage && agentRuns.runningCount > 0" class="run-dock" title="打开最近运行中的智能体" @click="agentRuns.openLatestRunning()">
       <i class="run-dock-dot"></i>
@@ -80,6 +116,7 @@ import { initTheme, toggleTheme, useTheme } from './composables/theme';import { 
 import { openQuickNote } from './composables/quick-note';
 import { startBackgroundWarmup } from './composables/warmup';
 import { useAgentRunsStore } from './stores/agent-runs';
+import type { AgentRunApproval, AgentRunPlan } from './stores/agent-runs';
 
 const route = useRoute();
 const router = useRouter();
@@ -93,6 +130,117 @@ const agentRuns = useAgentRunsStore();
 // 只有「今天」页是首页，不需要顶部返回条；其他页面统一保留回首页 + 全局入口
 const showMiniNav = computed(() => route.path !== '/' && route.path !== '/overview');
 const onRunPage = computed(() => route.path === '/project' && !!route.query.run);
+// 雷达页自带顶部通知栈（外部会话审批 / 任务完成），全局栈在雷达页不再重复这两类；计划/提问雷达不展示，仍由全局栈兜底
+const onRadarPage = computed(() => route.path === '/radar');
+const viewedSessionId = computed(() => (onRunPage.value ? String(route.query.run || agentRuns.openId || '') : ''));
+
+interface GlobalPendingNotice {
+  key: string;
+  kind: 'approval' | 'plan' | 'question';
+  tag: string;
+  sid: string;
+  title: string;
+  brief: string;
+  approval?: AgentRunApproval;
+  plan?: AgentRunPlan;
+}
+function noticeDir(sid: string, fallback?: string): string {
+  const cwd = String(fallback || agentRuns.sessions[sid]?.cwd || '').replace(/[\\/]+$/, '');
+  return cwd.split(/[\\/]/).pop() || cwd || '工作区';
+}
+/** 挂在全局通知栈里的待处理交互（审批 / 计划 / 提问）：当前正在看的那条开发对话由面板内联展示，不重复弹 */
+const globalPending = computed<GlobalPendingNotice[]>(() => {
+  const out: GlobalPendingNotice[] = [];
+  const viewed = viewedSessionId.value;
+  const skipApprovals = onRadarPage.value;
+  const sids = new Set<string>([
+    ...Object.keys(agentRuns.approvals),
+    ...Object.keys(agentRuns.plans),
+    ...Object.keys(agentRuns.questions),
+  ]);
+  for (const sid of sids) {
+    if (sid && sid === viewed) continue;
+    if (!skipApprovals) {
+      for (const a of agentRuns.approvals[sid] || []) {
+        out.push({
+          key: `ap-${a.id}`,
+          kind: 'approval',
+          tag: '待审批',
+          sid,
+          title: `${a.tool || '权限请求'}${a.agent ? ' · ' + a.agent : ''}`,
+          brief: [noticeDir(sid, a.cwd), a.inputSummary || a.detail]
+            .filter(Boolean).join(' · ').replace(/\s+/g, ' ').trim().slice(0, 180),
+          approval: a,
+        });
+      }
+    }
+    for (const p of agentRuns.plans[sid] || []) {
+      out.push({
+        key: `plan-${p.pid}`,
+        kind: 'plan',
+        tag: '等你确认计划',
+        sid,
+        title: `执行计划 · ${noticeDir(sid)}`,
+        brief: String(p.plan || '').replace(/\s+/g, ' ').trim().slice(0, 180),
+        plan: p,
+      });
+    }
+    for (const q of agentRuns.questions[sid] || []) {
+      const first = q.questions[0];
+      const qTitle = first?.question || first?.header || 'Claude 需要你选择';
+      const all = q.questions.map((it) => it.question || it.header).filter(Boolean).join(' / ');
+      out.push({
+        key: `q-${q.qid}`,
+        kind: 'question',
+        tag: '等你回答',
+        sid,
+        title: qTitle,
+        brief: [
+          noticeDir(sid),
+          q.questions.length > 1 ? `共 ${q.questions.length} 题` : '',
+          all !== qTitle ? all : '',
+        ].filter(Boolean).join(' · ').slice(0, 180),
+      });
+    }
+  }
+  return out;
+});
+/** 回合完成 / 失败通知（雷达页自带通知栈，不重复） */
+const globalTaskNotices = computed(() => {
+  if (onRadarPage.value) return [];
+  const viewed = viewedSessionId.value;
+  return agentRuns.taskNotices.filter((n) => !viewed || n.sessionId !== viewed);
+});
+const pendingActionKey = ref('');
+const pendingErrors = ref<Record<string, string>>({});
+async function decideGlobal(id: string, decision: 'allow_once' | 'allow_session' | 'deny') {
+  if (pendingActionKey.value) return;
+  const key = `ap-${id}`;
+  pendingActionKey.value = key;
+  delete pendingErrors.value[key];
+  try {
+    const res = await agentRuns.decide(id, decision);
+    if (!res?.ok) pendingErrors.value[key] = res?.error || '审批操作失败';
+  } finally {
+    pendingActionKey.value = '';
+  }
+}
+async function planGlobal(plan: AgentRunPlan, allow: boolean) {
+  if (pendingActionKey.value) return;
+  const key = `plan-${plan.pid}`;
+  pendingActionKey.value = key;
+  delete pendingErrors.value[key];
+  try {
+    const res = await agentRuns.devAction({ act: allow ? 'dev_plan_ok' : 'dev_plan_no', pid: plan.pid, sid: plan.sessionId });
+    if (!res?.ok) pendingErrors.value[key] = res?.error || res?.message || '操作失败';
+  } finally {
+    pendingActionKey.value = '';
+  }
+}
+function openKnownSession(sid: string) {
+  if (!sid) return;
+  agentRuns.openSession(sid);
+}
 
 initTheme();
 
@@ -346,4 +494,54 @@ onUnmounted(() => {
   animation: run-dock-pulse 1.4s ease-in-out infinite;
 }
 @keyframes run-dock-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+
+/* 全局通知栈：待审批 / 计划确认 / 等你回答 / 任务完成（右下角，位于运行入口上方，任意页面可见） */
+.gnotice-stack {
+  position: fixed; right: 18px; bottom: 62px; z-index: 190;
+  width: 380px; max-width: calc(100vw - 36px);
+  max-height: calc(100vh - 110px); overflow-y: auto;
+  display: flex; flex-direction: column; gap: 8px;
+}
+.gnotice {
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--warning);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+  padding: 10px 12px;
+  display: flex; flex-direction: column; gap: 6px;
+  animation: gn-in 0.18s ease-out;
+}
+@keyframes gn-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+.gnotice.is-approval { border-left-color: var(--warning); }
+.gnotice.is-plan, .gnotice.is-question { border-left-color: #7c3aed; }
+.gnotice.is-task { border-left-color: var(--success); }
+.gnotice.is-task.fail { border-left-color: var(--danger); }
+.gn-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.gn-tag {
+  flex-shrink: 0; font-size: 10.5px; font-weight: 600; line-height: 1;
+  padding: 3px 6px; border-radius: 5px;
+  background: rgba(217, 119, 6, 0.14); color: #b45309;
+}
+.gnotice.is-plan .gn-tag, .gnotice.is-question .gn-tag { background: rgba(124, 58, 237, 0.12); color: #6d28d9; }
+.gn-title {
+  flex: 1; min-width: 0; font-size: 12.5px; font-weight: 600; color: var(--text-primary);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.gn-close {
+  border: none; background: none; color: var(--text-muted); font: inherit;
+  font-size: 16px; line-height: 1; cursor: pointer; padding: 0 2px; flex-shrink: 0;
+}
+.gn-close:hover { color: var(--text-primary); }
+.gn-brief {
+  font-size: 12px; line-height: 1.5; color: var(--text-secondary); word-break: break-word;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+.gn-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.gn-link {
+  border: none; background: none; color: var(--primary); font: inherit; font-size: 12px;
+  cursor: pointer; padding: 2px 0; margin-left: auto;
+}
+.gn-link:hover { text-decoration: underline; }
+.gn-error { font-size: 11.5px; color: var(--danger); }
 </style>

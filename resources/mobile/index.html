@@ -2935,6 +2935,9 @@
   </div>
 </div>
 
+<!-- 全局实时通知横幅（任意页面可见：待审批 / 等你回答 / 计划确认 / 任务完成） -->
+<div id="noticeStack" class="notice-stack"></div>
+
 <script src="/vendor/marked.umd.js"></script>
 <script>
 (function () {
@@ -3432,6 +3435,7 @@
     loadSessions();
     loadProjects();
     loadApprovalsBadge();
+    syncGlobalNotices();
     connectEvents();
   }
 
@@ -4540,7 +4544,8 @@
       .then(function (res) {
         if (res.status === 401) { logout(); return null; }
         if (!res.ok || !res.body) throw new Error('事件流不可用');
-        // 断线重连后以数据库对账：先把当前会话的历史重拉一遍
+        // 断线重连后以数据库对账：补拉挂起的审批 / 提问 / 计划提醒，并重拉当前会话历史
+        syncGlobalNotices();
         if (state.current) loadMessages();
         var reader = res.body.getReader();
         var decoder = new TextDecoder();
@@ -4605,12 +4610,14 @@
       renderTabBadge();
     }
   }
-  var NOTICE_MAX = 3;
+  var NOTICE_MAX = 5;
   function pushNotice(opts) {
+    if (!noticeStack) return;
     if (opts.id && noticeStack.querySelector('[data-id="' + opts.id + '"]')) return;
     var el = document.createElement('div');
     el.className = 'notice ' + (opts.kind || 'ok') + (opts.onClick ? ' tap' : '');
     if (opts.id) el.setAttribute('data-id', opts.id);
+    el.setAttribute('data-ts', String(Date.now()));
     el.innerHTML = '<div class="n-ico">' + opts.icon + '</div>'
       + '<div class="n-body"><div class="n-title">' + escHtml(opts.title) + '</div>'
       + (opts.brief ? '<div class="n-brief">' + escHtml(opts.brief) + '</div>' : '')
@@ -4630,6 +4637,87 @@
     el.classList.add('out');
     setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 180);
   }
+  function showApprovalNotice(req) {
+    if (!req || !req.id) return;
+    pushNotice({
+      id: 'ap-' + req.id,
+      kind: 'appr',
+      icon: '🛡️',
+      title: '待审批 · ' + (req.tool || '') + '（' + (req.agent || '') + '）',
+      brief: req.inputSummary || '点击去事项 → 审批处理',
+      sticky: true,
+      onClick: function () { removeNotice(noticeStack.querySelector('[data-id="ap-' + req.id + '"]')); openApprovalsTab(); }
+    });
+  }
+  function showDevInterNotice(isQ, payload) {
+    if (!payload) return;
+    var sid = String(payload.sessionId || '');
+    var nid = (isQ ? 'devq-' : 'devp-') + (isQ ? payload.qid : payload.pid);
+    var qText = isQ && payload.questions && payload.questions[0] ? (payload.questions[0].question || payload.questions[0].header || '') : '';
+    pushNotice({
+      id: nid,
+      kind: 'appr',
+      icon: isQ ? '❓' : '📋',
+      title: isQ ? 'Claude Code 等待你的选择' : 'Claude Code 提交了执行计划',
+      brief: isQ ? (qText || '点击去远程开发会话回答') : String(payload.plan || '').replace(/\s+/g, ' ').slice(0, 100),
+      sticky: true,
+      onClick: function () {
+        removeNotice(noticeStack.querySelector('[data-id="' + nid + '"]'));
+        if (devDetailView.classList.contains('active') && state.devId === sid) loadDevDetail(false, true);
+        else openDevDetail(sid, 'projects');
+      }
+    });
+  }
+  function pruneNotices(prefix, alive) {
+    if (!noticeStack) return;
+    [].slice.call(noticeStack.querySelectorAll('[data-id]')).forEach(function (el) {
+      var id = el.getAttribute('data-id') || '';
+      if (id.indexOf(prefix) !== 0 || alive[id]) return;
+      // 刚推入的留 3 秒缓冲，避免与同时到达的 SSE 事件竞态
+      if (Date.now() - Number(el.getAttribute('data-ts') || 0) < 3000) return;
+      removeNotice(el);
+    });
+  }
+  // 补单：进入应用 / 断线重连时按服务端挂起列表补齐漏掉的审批 / 提问 / 计划提醒，并收掉已处理的旧提醒
+  function syncGlobalNotices() {
+    if (!state.token || !noticeStack) return;
+    Promise.all([
+      request('/api/approvals').catch(function () { return null; }),
+      request('/api/dev/interactions').catch(function () { return null; })
+    ]).then(function (res) {
+      if (state.stopped) return;
+      var ap = res[0];
+      if (ap) {
+        var pending = ap.pending || [];
+        var aliveAp = {};
+        pending.forEach(function (req) {
+          if (!req || !req.id) return;
+          aliveAp['ap-' + req.id] = true;
+          showApprovalNotice(req);
+        });
+        pruneNotices('ap-', aliveAp);
+        state.approvalsPending = pending;
+        state.approvalsPendingCount = pending.length;
+        renderApprovalBadges();
+      }
+      var di = res[1];
+      if (di && di.ok !== false) {
+        var aliveDev = {};
+        (di.questions || []).forEach(function (q) {
+          if (!q || !q.qid) return;
+          aliveDev['devq-' + q.qid] = true;
+          showDevInterNotice(true, q);
+        });
+        (di.plans || []).forEach(function (p) {
+          if (!p || !p.pid) return;
+          aliveDev['devp-' + p.pid] = true;
+          showDevInterNotice(false, p);
+        });
+        pruneNotices('devq-', aliveDev);
+        pruneNotices('devp-', aliveDev);
+      }
+    });
+  }
 
   // 外部 agent 审批通道 / 远程开发事件（与桌面通知栈同源）
   function onApproverEvent(e) {
@@ -4637,15 +4725,7 @@
     scheduleTodayReload();
     if (e.type === 'approval.required' && e.request) {
       var req = e.request;
-      pushNotice({
-        id: 'ap-' + req.id,
-        kind: 'appr',
-        icon: '🛡️',
-        title: '待审批 · ' + (req.tool || '') + '（' + (req.agent || '') + '）',
-        brief: req.inputSummary || '点击去事项 → 审批处理',
-        sticky: true,
-        onClick: function () { removeNotice(noticeStack.querySelector('[data-id="ap-' + req.id + '"]')); openApprovalsTab(); }
-      });
+      showApprovalNotice(req);
       loadApprovalsBadge();
       if (itemsView.classList.contains('active') && state.itemsTab === 'approvals') loadApprovals();
       if (devDetailView.classList.contains('active') && state.devId) loadDevDetail(true, true);
@@ -4657,21 +4737,7 @@
       if (devDetailView.classList.contains('active') && state.devDetail && state.devId) loadDevDetail(false, true);
     } else if (e.type === 'dev.question' || e.type === 'dev.plan') {
       var isQ = e.type === 'dev.question';
-      var nid = (isQ ? 'devq-' : 'devp-') + (isQ ? e.qid : e.pid);
-      var qText = isQ && e.questions && e.questions[0] ? (e.questions[0].question || e.questions[0].header || '') : '';
-      pushNotice({
-        id: nid,
-        kind: 'appr',
-        icon: isQ ? '❓' : '📋',
-        title: isQ ? 'Claude Code 等待你的选择' : 'Claude Code 提交了执行计划',
-        brief: isQ ? (qText || '点击去远程开发会话回答') : String(e.plan || '').replace(/\s+/g, ' ').slice(0, 100),
-        sticky: true,
-        onClick: function () {
-          removeNotice(noticeStack.querySelector('[data-id="' + nid + '"]'));
-          if (devDetailView.classList.contains('active') && state.devId === String(e.sessionId)) loadDevDetail(false, true);
-          else openDevDetail(e.sessionId, 'projects');
-        }
-      });
+      showDevInterNotice(isQ, e);
       if (devDetailView.classList.contains('active') && state.devId === String(e.sessionId)) loadDevDetail(false, true);
       if (projectsView.classList.contains('active')) loadDevSessions(true);
     } else if (e.type === 'dev.interaction.done') {
@@ -4681,16 +4747,21 @@
     } else if (e.type === 'task-done' && e.report) {
       var r = e.report;
       var ok = r.ok !== false;
+      var rsid = String(r.sessionId || '');
+      var canOpen = !!(rsid && r.dev);
       pushNotice({
         kind: ok ? 'ok' : 'err',
         icon: ok ? '✅' : '❌',
         title: (ok ? '任务完成' : '任务失败') + ' · ' + dirName(r.cwd) + '（' + (r.agent || '') + '）',
         brief: String(ok ? (r.task || '') : (r.error || r.task || '')).replace(/\s+/g, ' ').trim().slice(0, 120),
         sticky: !ok,
-        onClick: r.sessionId && state.devDetail && state.devId === String(r.sessionId) ? function () { loadDevDetail(false, true); } : undefined
+        onClick: canOpen ? function () {
+          if (devDetailView.classList.contains('active') && state.devId === rsid) loadDevDetail(false, true);
+          else openDevDetail(rsid, 'projects');
+        } : undefined
       });
       if (!ok) markUnread();
-      if (devDetailView.classList.contains('active') && r.sessionId && state.devId === String(r.sessionId)) loadDevDetail(false, true);
+      if (devDetailView.classList.contains('active') && rsid && state.devId === rsid) loadDevDetail(false, true);
       if (projectsView.classList.contains('active')) loadDevSessions(true);
       if (homeView.classList.contains('active')) loadToday();
     }

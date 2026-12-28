@@ -86,6 +86,16 @@ export interface AgentRunQuestion {
   selected: Record<number, string[]>;
 }
 
+/** 回合完成 / 失败通知（全局页面提示用；非任务运行页也能收到） */
+export interface AgentRunTaskNotice {
+  id: string;
+  sessionId: string;
+  title: string;
+  brief: string;
+  ok: boolean;
+  ts: number;
+}
+
 const TERMINAL_STATUSES: AgentRunStatus[] = ['idle', 'failed', 'aborted'];
 const TRANSCRIPT_MEMORY_CAP = 1200;
 
@@ -100,6 +110,8 @@ export const useAgentRunsStore = defineStore('agent-runs', () => {
   /** 挂起的计划审批 / 提问（AskUserQuestion），按会话 id 归档 */
   const plans = ref<Record<string, AgentRunPlan[]>>({});
   const questions = ref<Record<string, AgentRunQuestion[]>>({});
+  /** 回合完成 / 失败通知：任何页面都能看到（成功 15 秒自动消退，失败保留到手动关闭） */
+  const taskNotices = ref<AgentRunTaskNotice[]>([]);
   /** 会话进入终态的时刻：用于在窗口里定格显示耗时 */
   const endedAt = ref<Record<string, number>>({});
   /** 当前打开的会话（项目页内嵌开发对话 /project?run=<会话 id> 读取） */
@@ -308,6 +320,31 @@ export const useAgentRunsStore = defineStore('agent-runs', () => {
     }
   }
 
+  function addTaskNotice(r: any): void {
+    if (!r) return;
+    const sid = String(r.sessionId || '');
+    const ok = r.ok !== false;
+    const dir = String(r.cwd || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() || '?';
+    const brief = String(ok ? (r.task || '') : (r.error || r.task || '')).replace(/\s+/g, ' ').trim().slice(0, 140);
+    const notice: AgentRunTaskNotice = {
+      id: `task-${sid || 'x'}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      sessionId: sid,
+      title: `${ok ? '✅ 任务完成' : '❌ 任务失败'} · ${dir}`,
+      brief,
+      ok,
+      ts: Date.now(),
+    };
+    taskNotices.value = [notice, ...taskNotices.value].slice(0, 5);
+    if (ok) {
+      setTimeout(() => dismissTaskNotice(notice.id), 15_000);
+    }
+  }
+
+  function dismissTaskNotice(id: string): void {
+    if (!id) return;
+    taskNotices.value = taskNotices.value.filter((n) => n.id !== id);
+  }
+
   function handleEvent(e: any): void {
     if (!e || !e.type) return;
     switch (e.type) {
@@ -341,6 +378,7 @@ export const useAgentRunsStore = defineStore('agent-runs', () => {
         if (s && isLiveAgentStatus(s.status)) {
           upsertSession({ ...s, status: r.ok === false ? 'failed' : 'idle', lastError: r.ok === false ? (r.error || '任务失败') : s.lastError });
         }
+        addTaskNotice(r);
         break;
       }
       case 'open-session': {
@@ -536,8 +574,8 @@ export const useAgentRunsStore = defineStore('agent-runs', () => {
   }
 
   return {
-    sessions, transcripts, approvals, plans, questions, endedAt, openId, hydrated,
+    sessions, transcripts, approvals, plans, questions, taskNotices, endedAt, openId, hydrated,
     list, runningIds, runningCount, current, currentEntries, currentApprovals, currentPlans, currentQuestions, currentRunning,
-    hasPendingAction, bind, hydrate, loadTranscript, loadInteractions, openSession, openLatestRunning, abort, decide, devAction, restartSession, sendPrompt, endedAtOf,
+    hasPendingAction, bind, hydrate, loadTranscript, loadInteractions, openSession, openLatestRunning, abort, decide, devAction, restartSession, sendPrompt, endedAtOf, dismissTaskNotice,
   };
 });

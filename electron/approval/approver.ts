@@ -1436,7 +1436,7 @@ class ApproverService {
     const dirName = (cur.cwd || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() || cur.cwd || '?';
     notify(`${ok ? '✅ 开发任务完成' : '❌ 开发任务失败'} · ${dirName}`, cur.title || 'Claude Code 开发任务');
     for (const fn of this.eventSubs) {
-      try { fn({ type: 'task-done', report: { agent: 'claude', sessionId: session.id, label: cur.title, cwd: cur.cwd, task, ok, durationMs, error: session.lastError, result } }); } catch { /* ignore */ }
+      try { fn({ type: 'task-done', report: { agent: 'claude', sessionId: session.id, label: cur.title, cwd: cur.cwd, task, ok, durationMs, error: session.lastError, result, dev: true } }); } catch { /* ignore */ }
     }
     this.releasePowerBlockerIfIdle();
   }
