@@ -61,6 +61,31 @@ export interface AgentRunApproval {
   status?: string;
 }
 
+/** ExitPlanMode 计划审批（等待用户批准 / 继续完善） */
+export interface AgentRunPlan {
+  pid: string;
+  sessionId: string;
+  plan: string;
+}
+
+/** AskUserQuestion 提问（等待用户选择） */
+export interface AgentRunQuestionOption {
+  label: string;
+  description: string;
+}
+export interface AgentRunQuestionItem {
+  question: string;
+  header: string;
+  multiSelect: boolean;
+  options: AgentRunQuestionOption[];
+}
+export interface AgentRunQuestion {
+  qid: string;
+  sessionId: string;
+  questions: AgentRunQuestionItem[];
+  selected: Record<number, string[]>;
+}
+
 const TERMINAL_STATUSES: AgentRunStatus[] = ['idle', 'failed', 'aborted'];
 const TRANSCRIPT_MEMORY_CAP = 1200;
 
@@ -72,6 +97,9 @@ export const useAgentRunsStore = defineStore('agent-runs', () => {
   const sessions = ref<Record<string, AgentRunSession>>({});
   const transcripts = ref<Record<string, AgentRunEntry[]>>({});
   const approvals = ref<Record<string, AgentRunApproval[]>>({});
+  /** 挂起的计划审批 / 提问（AskUserQuestion），按会话 id 归档 */
+  const plans = ref<Record<string, AgentRunPlan[]>>({});
+  const questions = ref<Record<string, AgentRunQuestion[]>>({});
   /** 会话进入终态的时刻：用于在窗口里定格显示耗时 */
   const endedAt = ref<Record<string, number>>({});
   /** 当前打开的会话（项目页内嵌开发对话 /project?run=<会话 id> 读取） */
@@ -84,11 +112,11 @@ export const useAgentRunsStore = defineStore('agent-runs', () => {
     Object.values(sessions.value).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))),
   );
 
-  /** 正在跑（或等审批）的会话：侧栏徽标、项目页运行列表用 */
+  /** 正在跑（或等审批 / 等回答）的会话：侧栏徽标、项目页运行列表用 */
   const runningIds = computed(() =>
     Object.keys(sessions.value).filter((id) => {
       const s = sessions.value[id];
-      return isLiveAgentStatus(s?.status) || (approvals.value[id]?.length || 0) > 0;
+      return isLiveAgentStatus(s?.status) || hasPendingAction(id);
     }),
   );
   const runningCount = computed(() => runningIds.value.length);
@@ -96,7 +124,87 @@ export const useAgentRunsStore = defineStore('agent-runs', () => {
   const current = computed(() => (openId.value ? sessions.value[openId.value] || null : null));
   const currentEntries = computed(() => (openId.value ? transcripts.value[openId.value] || [] : []));
   const currentApprovals = computed(() => (openId.value ? approvals.value[openId.value] || [] : []));
+  const currentPlans = computed(() => (openId.value ? plans.value[openId.value] || [] : []));
+  const currentQuestions = computed(() => (openId.value ? questions.value[openId.value] || [] : []));
   const currentRunning = computed(() => isLiveAgentStatus(current.value?.status));
+
+  /** 该会话是否有挂起、等用户处理的事项（审批 / 计划 / 提问） */
+  function hasPendingAction(sessionId: string): boolean {
+    return (
+      (approvals.value[sessionId]?.length || 0) > 0 ||
+      (plans.value[sessionId]?.length || 0) > 0 ||
+      (questions.value[sessionId]?.length || 0) > 0
+    );
+  }
+
+  function normalizeQuestion(raw: any): AgentRunQuestion | null {
+    const qid = String(raw?.qid || '');
+    const sid = String(raw?.sessionId || '');
+    if (!qid || !sid) return null;
+    const items = (Array.isArray(raw.questions) ? raw.questions : []).map((it: any) => ({
+      question: String(it?.question || ''),
+      header: String(it?.header || ''),
+      multiSelect: !!it?.multiSelect,
+      options: (Array.isArray(it?.options) ? it.options : []).map((o: any) => ({
+        label: String(o?.label || ''),
+        description: String(o?.description || ''),
+      })),
+    }));
+    const selected: Record<number, string[]> = {};
+    if (raw.selected && typeof raw.selected === 'object') {
+      for (const k of Object.keys(raw.selected)) {
+        const arr = (raw.selected as any)[k];
+        if (Array.isArray(arr) && arr.length) selected[Number(k)] = arr.map((v: any) => String(v));
+      }
+    }
+    return { qid, sessionId: sid, questions: items, selected };
+  }
+
+  function upsertQuestion(raw: any): void {
+    const q = normalizeQuestion(raw);
+    if (!q) return;
+    const arr = questions.value[q.sessionId] || (questions.value[q.sessionId] = []);
+    const idx = arr.findIndex((x) => x.qid === q.qid);
+    if (idx >= 0) arr[idx] = q; else arr.push(q);
+  }
+
+  function upsertPlan(raw: any): void {
+    const pid = String(raw?.pid || '');
+    const sid = String(raw?.sessionId || '');
+    if (!pid || !sid) return;
+    const arr = plans.value[sid] || (plans.value[sid] = []);
+    const item: AgentRunPlan = { pid, sessionId: sid, plan: String(raw?.plan || '') };
+    const idx = arr.findIndex((x) => x.pid === pid);
+    if (idx >= 0) arr[idx] = item; else arr.push(item);
+  }
+
+  function removeInteraction(kind: string, id: string): void {
+    if (!id) return;
+    if (kind === 'plan') {
+      for (const sid of Object.keys(plans.value)) {
+        const next = (plans.value[sid] || []).filter((p) => p.pid !== id);
+        if (next.length) plans.value[sid] = next; else delete plans.value[sid];
+      }
+    } else if (kind === 'question') {
+      for (const sid of Object.keys(questions.value)) {
+        const next = (questions.value[sid] || []).filter((q) => q.qid !== id);
+        if (next.length) questions.value[sid] = next; else delete questions.value[sid];
+      }
+    }
+  }
+
+  /** 用主进程快照覆盖某会话的挂起计划 / 提问（重连、轮询或操作后对齐状态） */
+  function setInteractions(sessionId: string, data: any): void {
+    if (!sessionId || !data) return;
+    const qs = (Array.isArray(data.questions) ? data.questions : [])
+      .map((q: any) => normalizeQuestion({ ...q, sessionId: q?.sessionId || sessionId }))
+      .filter(Boolean) as AgentRunQuestion[];
+    const ps = (Array.isArray(data.plans) ? data.plans : [])
+      .filter((p: any) => p?.pid)
+      .map((p: any) => ({ pid: String(p.pid), sessionId: String(p.sessionId || sessionId), plan: String(p.plan || '') }));
+    if (qs.length) questions.value[sessionId] = qs; else delete questions.value[sessionId];
+    if (ps.length) plans.value[sessionId] = ps; else delete plans.value[sessionId];
+  }
 
   function upsertSession(raw: any): void {
     if (!raw?.id) return;
@@ -216,6 +324,15 @@ export const useAgentRunsStore = defineStore('agent-runs', () => {
       case 'approval.decided':
         removeApproval(String(e.request?.id || ''));
         break;
+      case 'dev.plan':
+        upsertPlan(e);
+        break;
+      case 'dev.question':
+        upsertQuestion(e);
+        break;
+      case 'dev.interaction.done':
+        removeInteraction(String(e.kind || ''), String(e.id || ''));
+        break;
       case 'task-done': {
         // 兜底：适配器收尾的 session.updated 偶尔可能晚于/早于 task-done，这里按上报结果落终态
         const r = e.report;
@@ -254,16 +371,44 @@ export const useAgentRunsStore = defineStore('agent-runs', () => {
     const API: any = (window as any).electronAPI;
     if (!API?.approver?.sessions) { hydrated.value = true; return; }
     try {
-      const [sRes, pRes] = await Promise.all([
+      const [sRes, pRes, iRes] = await Promise.all([
         API.approver.sessions(),
         API.approver.pending ? API.approver.pending() : Promise.resolve([]),
+        API.approver.devInteractions ? API.approver.devInteractions('') : Promise.resolve(null),
       ]);
       for (const s of sRes?.sessions || []) upsertSession(s);
       for (const a of Array.isArray(pRes) ? pRes : []) {
         if (String(a?.status || 'pending') === 'pending') addApproval(a);
       }
+      for (const q of iRes?.questions || []) upsertQuestion(q);
+      for (const p of iRes?.plans || []) upsertPlan(p);
     } catch { /* 忽略：下次事件到达仍会补上 */ }
     hydrated.value = true;
+  }
+
+  /** 拉取某会话挂起的计划审批 / 提问（主进程快照覆盖本地） */
+  async function loadInteractions(sessionId: string): Promise<void> {
+    const API: any = (window as any).electronAPI;
+    if (!sessionId || !API?.approver?.devInteractions) return;
+    try {
+      const data = await API.approver.devInteractions(sessionId);
+      if (data) setInteractions(sessionId, data);
+    } catch { /* 忽略 */ }
+  }
+
+  /** 回答 / 批准远程开发交互（计划审批、AskUserQuestion 选项），完成后刷新该会话挂起项 */
+  async function devAction(value: Record<string, any>): Promise<{ ok: boolean; message?: string; error?: string }> {
+    const API: any = (window as any).electronAPI;
+    if (!API?.approver?.devAction) return { ok: false, error: '当前环境不支持远程交互' };
+    const sid = String(value?.sid || '');
+    try {
+      const res = await API.approver.devAction(value);
+      if (sid) await loadInteractions(sid);
+      if (res && !res.ok) return { ok: false, error: res.error || res.message || '操作失败' };
+      return res || { ok: true };
+    } catch (e: any) {
+      return { ok: false, error: e?.message || '操作失败' };
+    }
   }
 
   /** 拉一次该会话的完整转录（打开窗口/切会话时用；实时事件已在本地累积的不覆盖） */
@@ -303,6 +448,7 @@ export const useAgentRunsStore = defineStore('agent-runs', () => {
         createdAt: String(r.createdAt || ''),
       }));
     } catch { /* 忽略 */ }
+    await loadInteractions(sessionId);
   }
 
   /** 在项目页打开某条开发对话（/project?run=<id>；项目开发不再弹窗，也不单独开页面） */
@@ -317,9 +463,9 @@ export const useAgentRunsStore = defineStore('agent-runs', () => {
     void router.push({ path: '/project', query: { ...(cur.path === '/project' ? cur.query : {}), run: sessionId } }).catch(() => {});
   }
 
-  /** 打开最近一条运行中（或等审批）的会话；没有运行中的就打开最近一条（全局悬浮入口用） */
+  /** 打开最近一条运行中（或等审批 / 等回答）的会话；没有运行中的就打开最近一条（全局悬浮入口用） */
   function openLatestRunning(): void {
-    const target = list.value.find((s) => isLiveAgentStatus(s.status) || (approvals.value[s.id]?.length || 0) > 0) || list.value[0];
+    const target = list.value.find((s) => isLiveAgentStatus(s.status) || hasPendingAction(s.id)) || list.value[0];
     if (target) openSession(target.id);
   }
 
@@ -390,8 +536,8 @@ export const useAgentRunsStore = defineStore('agent-runs', () => {
   }
 
   return {
-    sessions, transcripts, approvals, endedAt, openId, hydrated,
-    list, runningIds, runningCount, current, currentEntries, currentApprovals, currentRunning,
-    bind, hydrate, loadTranscript, openSession, openLatestRunning, abort, decide, restartSession, sendPrompt, endedAtOf,
+    sessions, transcripts, approvals, plans, questions, endedAt, openId, hydrated,
+    list, runningIds, runningCount, current, currentEntries, currentApprovals, currentPlans, currentQuestions, currentRunning,
+    hasPendingAction, bind, hydrate, loadTranscript, loadInteractions, openSession, openLatestRunning, abort, decide, devAction, restartSession, sendPrompt, endedAtOf,
   };
 });

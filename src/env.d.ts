@@ -482,6 +482,16 @@ interface ElectronAPI {
     pending: () => Promise<ApprovalRequest[]>;
     history: (limit?: number) => Promise<ApprovalRequest[]>;
     decide: (id: string, decision: 'allow_once' | 'allow_session' | 'deny') => Promise<{ ok: boolean; error?: string }>;
+    devInteractions?: (sessionId?: string) => Promise<{
+      questions: Array<{
+        qid: string;
+        sessionId: string;
+        questions: Array<{ question: string; header: string; multiSelect: boolean; options: Array<{ label: string; description: string }> }>;
+        selected: Record<number, string[]>;
+      }>;
+      plans: Array<{ pid: string; sessionId: string; plan: string }>;
+    }>;
+    devAction?: (value: Record<string, any>) => Promise<{ ok: boolean; message?: string; error?: string }>;
     deployGate: () => Promise<{
       ok: boolean;
       error?: string;

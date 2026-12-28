@@ -91,6 +91,17 @@ function isMobileChannel(chatId: string): boolean {
   return /^mobile(?:[:#_-]|$)/i.test(String(chatId || '').trim());
 }
 
+/**
+ * 开发交互卡（提问 / 计划审批）的飞书目标会话：
+ * 真实来源聊天优先；手机端虚拟渠道（mobile*）或空 chatId 回落配置的默认飞书会话。
+ * 这样手机发起、在桌面续聊的会话，人不在 H5 时也能在飞书收到并处理。
+ */
+function feishuTargetChat(chatId: string): string {
+  const cid = String(chatId || '').trim();
+  if (cid && !isMobileChannel(cid)) return cid;
+  return String(appConfig.getConfig('feishuChatId') || '').trim();
+}
+
 function approvalDataDir(): string {
   return path.join(os.homedir(), '.qihang-ai-desktop', 'approval');
 }
@@ -815,8 +826,9 @@ class ApproverService {
         const devRec = devStore.getDevSession(input.sessionId);
         const isDev = !!devRec || this.devTurnStart.has(input.sessionId);
         if (isDev) this.setDevPhase(input.sessionId, 'waiting_approval');
-        // 远程开发会话的审批卡发到来源飞书聊天（私聊窗口），而不是配置里的默认群
-        const devChatId = devRec?.chatId || undefined;
+        // 远程开发会话的审批卡发到来源飞书聊天（私聊窗口），而不是配置里的默认群；
+        // 手机端虚拟渠道（mobile*）不是真实聊天，直接回落配置的默认飞书聊天，避免对无效 chatId 发卡
+        const devChatId = devRec?.chatId && !isMobileChannel(devRec.chatId) ? devRec.chatId : undefined;
         try {
           return await center.request({ ...input, chatId: devChatId });
         } finally {
@@ -1466,9 +1478,9 @@ class ApproverService {
         description: String(o?.description || ''),
       })),
     })).filter((q) => q.question && q.options.length);
-    // 手机端 H5 会话（chatId = mobile）没有飞书聊天：照样挂起交互，由手机端直接回答
-    const useFeishu = !!chatId && !isMobileChannel(chatId) && feishu.isRunning();
-    if (!questions.length || !chatId || (!useFeishu && !isMobileChannel(chatId))) return null;
+    // 手机端 H5 / 桌面开发对话都能直接回答；飞书照常同步推一张选项卡到默认飞书会话，方便手机不在 H5 时处理
+    if (!questions.length) return null;
+    const useFeishu = feishu.isRunning() && !!feishuTargetChat(chatId);
     const qid = `dq-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     let resolveFn!: (answers: Record<string, string> | null) => void;
     const promise = new Promise<Record<string, string> | null>((resolve) => { resolveFn = resolve; });
@@ -1485,7 +1497,7 @@ class ApproverService {
     this.emitEvent({ type: 'dev.question', qid, sessionId: input.sessionId, questions });
     if (useFeishu) {
       try {
-        state.cardId = (await feishu.sendCardToChat(chatId, buildDevQuestionCard(qid, questions, {}))) || '';
+        state.cardId = (await feishu.sendCardToChat(feishuTargetChat(chatId), buildDevQuestionCard(qid, questions, {}))) || '';
       } catch (e: any) {
         logger.warn('[Approver] 发送提问卡失败: %s', e?.message || e);
       }
@@ -1496,9 +1508,8 @@ class ApproverService {
   private async requestDevPlanApproval(input: { sessionId: string; cwd: string; plan: string; toolUseID: string }): Promise<Decision> {
     const rec = devStore.getDevSession(input.sessionId);
     const chatId = rec?.chatId || appConfig.getConfig('feishuChatId') || '';
-    // 手机端 H5 会话（chatId = mobile）没有飞书聊天：照样挂起，由手机端直接批准/拒绝
-    const useFeishu = !!chatId && !isMobileChannel(chatId) && feishu.isRunning();
-    if (!chatId || (!useFeishu && !isMobileChannel(chatId))) return 'deny';
+    // 手机端 H5 / 桌面开发对话都能直接批准或拒绝；飞书照常同步推一张计划卡（mobile 渠道回落默认飞书会话）
+    const useFeishu = feishu.isRunning() && !!feishuTargetChat(chatId);
     const pid = `dp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     let resolveFn!: (d: Decision) => void;
     const promise = new Promise<Decision>((resolve) => { resolveFn = resolve; });
@@ -1508,7 +1519,7 @@ class ApproverService {
     this.emitEvent({ type: 'dev.plan', pid, sessionId: input.sessionId, plan: input.plan || '' });
     if (useFeishu) {
       try {
-        state.cardId = (await feishu.sendCardToChat(chatId, buildDevPlanCard(pid, input.plan))) || '';
+        state.cardId = (await feishu.sendCardToChat(feishuTargetChat(chatId), buildDevPlanCard(pid, input.plan))) || '';
       } catch (e: any) {
         logger.warn('[Approver] 发送计划卡失败: %s', e?.message || e);
       }

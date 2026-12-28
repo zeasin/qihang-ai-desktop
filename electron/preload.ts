@@ -271,6 +271,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
     restart: (sessionId: string) => ipcRenderer.invoke('approver:session:restart', String(sessionId || '')),
     history: (limit?: number) => ipcRenderer.invoke('approver:history', limit ?? 20),
     decide: (id: string, decision: string) => ipcRenderer.invoke('approver:decide', id, decision),
+    devInteractions: (sessionId?: string) => ipcRenderer.invoke('approver:devInteractions', sessionId ? String(sessionId) : ''),
+    devAction: (value: Record<string, any>) => {
+      // 只传纯对象，避免渲染层 Proxy 触发结构化克隆失败
+      const plain: Record<string, any> = {};
+      for (const k of Object.keys(value || {})) plain[k] = value[k];
+      return ipcRenderer.invoke('approver:devAction', plain);
+    },
     deployGate: () => ipcRenderer.invoke('approver:deployGate'),
   },
 

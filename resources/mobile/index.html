@@ -693,6 +693,10 @@
   .dev-title { font-size: 14px; font-weight: 600; color: var(--text-primary); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .dev-sub { font-size: 11.5px; color: var(--text-secondary); margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .dev-head-card { background: var(--surface); border-radius: 14px; padding: 14px; box-shadow: 0 2px 10px rgba(28, 34, 26, .06); margin-bottom: 10px; }
+  /* 待回答交互（计划审批 / 提问）固定展示在会话详情顶部，不随执行记录滚动，避免被长记录/自动滚底顶出视野 */
+  .dev-inter-bar { flex-shrink: 0; max-height: 48vh; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 10px 14px 4px; background: var(--bg-main); border-bottom: 1px solid var(--border); }
+  .dev-inter-bar.hidden { display: none; }
+  .dev-inter-bar .card { margin-bottom: 8px; }
   .dev-head-title { font-size: 16px; font-weight: 600; color: var(--text-primary); word-break: break-word; }
   .dev-meta-grid { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; font-size: 12px; color: var(--text-secondary); margin-top: 10px; }
   .dev-meta-grid b { color: var(--text-muted); font-weight: 500; }
@@ -2681,6 +2685,7 @@
     <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 工作区 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
   </div>
   <button id="devDetailBackBtnFloat" class="float-back" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
+  <div id="devInteractionBar" class="dev-inter-bar hidden"></div>
   <div id="devDetailBody" class="scroll-body no-tab"></div>
   <div id="devComposer" class="dev-composer hidden">
     <textarea id="devFollowupInput" rows="1" placeholder="追问 / 继续调整…"></textarea>
@@ -3092,6 +3097,7 @@
   var devStartBtn = document.getElementById('devStartBtn');
   var devStartStatus = document.getElementById('devStartStatus');
   var devDetailBody = document.getElementById('devDetailBody');
+  var devInteractionBar = document.getElementById('devInteractionBar');
   var devDetailTitle = document.getElementById('devDetailTitle');
   var devComposer = document.getElementById('devComposer');
   var devFollowupInput = document.getElementById('devFollowupInput');
@@ -8506,6 +8512,7 @@
     devDetailTitle.textContent = '远程开发';
     devDetailBody.innerHTML = '';
     devDetailBody.appendChild(emptyNode('加载中…'));
+    if (devInteractionBar) { devInteractionBar.innerHTML = ''; devInteractionBar.classList.add('hidden'); }
     devComposer.classList.add('hidden');
     show(devDetailView);
     pushScreen('devDetail');
@@ -8771,10 +8778,15 @@
       pending.forEach(function (ap) { devDetailBody.appendChild(approvalCardEl(ap, true)); });
     }
 
-    // 提问 / 计划
+    // 提问 / 计划：固定展示在顶部交互区，不随执行记录滚走
     var inter = d.interactions || {};
-    (inter.questions || []).forEach(function (q) { devDetailBody.appendChild(renderQuestionCard(q)); });
-    (inter.plans || []).forEach(function (p) { devDetailBody.appendChild(renderPlanCard(p)); });
+    var hasInter = (inter.questions && inter.questions.length) || (inter.plans && inter.plans.length);
+    if (devInteractionBar) {
+      devInteractionBar.innerHTML = '';
+      devInteractionBar.classList.toggle('hidden', !hasInter);
+      (inter.questions || []).forEach(function (q) { devInteractionBar.appendChild(renderQuestionCard(q)); });
+      (inter.plans || []).forEach(function (p) { devInteractionBar.appendChild(renderPlanCard(p)); });
+    }
 
     // 进度
     var pv = d.progress || {};

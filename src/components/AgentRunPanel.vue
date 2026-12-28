@@ -106,8 +106,57 @@
         </div>
       </div>
 
-      <!-- 挂起审批：内联在窗口里，无需切去飞书 / 通知 -->
-      <div v-if="runs.currentApprovals.length" class="as-approvals">
+      <!-- 挂起交互：计划审批 / 提问 / 权限审批内联在窗口里，无需切去手机 / 飞书 / 通知 -->
+      <div v-if="runs.currentPlans.length || runs.currentQuestions.length || runs.currentApprovals.length" class="as-approvals">
+        <!-- ExitPlanMode：计划审批 -->
+        <div v-for="p in runs.currentPlans" :key="'plan-' + p.pid" class="as-approval as-plan">
+          <div class="as-approval-head">
+            <b>📋 Claude 提交了执行计划 · 待确认</b>
+          </div>
+          <div class="as-plan-body markdown-body" v-html="renderMd(p.plan || '（计划内容见上方输出）')"></div>
+          <div class="as-approval-actions">
+            <button class="btn btn-primary btn-sm" :disabled="!!decidingId" @click="planAction(p, true)">批准并执行</button>
+            <button class="btn btn-secondary btn-sm" :disabled="!!decidingId" @click="planAction(p, false)">不批准，继续完善</button>
+          </div>
+        </div>
+
+        <!-- AskUserQuestion：选择题 -->
+        <div v-for="q in runs.currentQuestions" :key="'q-' + q.qid" class="as-approval as-question">
+          <template v-for="(item, qi) in q.questions" :key="qi">
+            <div class="as-approval-head">
+              <b>{{ item.header || ('问题 ' + (qi + 1)) }}</b>
+              <span v-if="item.multiSelect" class="as-dim">可多选</span>
+            </div>
+            <div class="as-question-text">{{ item.question }}</div>
+            <div class="as-q-options">
+              <button
+                v-for="(opt, oi) in item.options"
+                :key="oi"
+                type="button"
+                class="as-q-option"
+                :class="{ on: questionSelected(q, qi).includes(opt.label) }"
+                :disabled="!!decidingId"
+                @click="questionOption(q, qi, oi)"
+              >
+                <b>{{ opt.label }}</b>
+                <span v-if="opt.description">{{ opt.description }}</span>
+              </button>
+            </div>
+            <div class="as-approval-actions">
+              <button
+                v-if="q.questions.length > 1 || item.multiSelect"
+                class="btn btn-primary btn-sm"
+                :disabled="!!decidingId || !questionSelected(q, qi).length"
+                @click="questionConfirm(q, qi)"
+              >确认本题选择</button>
+              <button class="btn btn-secondary btn-sm" :disabled="!!decidingId" @click="questionSkip(q, qi)">跳过本题</button>
+            </div>
+          </template>
+          <div class="as-approval-actions">
+            <button class="btn btn-secondary btn-sm" :disabled="!!decidingId" @click="questionCancel(q)">取消提问，让 Claude 自行判断</button>
+          </div>
+        </div>
+
         <div v-for="a in runs.currentApprovals" :key="a.id" class="as-approval">
           <div class="as-approval-head">
             <b>等待审批：{{ a.tool }}</b>
@@ -184,7 +233,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import AppIcon from '@/components/AppIcon.vue';
 import { renderMarkdown } from '@/utils/md-render';
 import { isLiveAgentStatus, useAgentRunsStore } from '@/stores/agent-runs';
-import type { AgentRunEntry, AgentRunImage, AgentRunSession } from '@/stores/agent-runs';
+import type { AgentRunEntry, AgentRunImage, AgentRunPlan, AgentRunQuestion, AgentRunSession } from '@/stores/agent-runs';
 
 const API: any = (window as any).electronAPI;
 const props = defineProps<{ sessionId: string }>();
@@ -240,13 +289,16 @@ async function restartSession() {
   if (res.ok) nextTick(() => scrollDown(true));
 }
 
+const hasPendingAnswer = computed(() => runs.currentPlans.length > 0 || runs.currentQuestions.length > 0);
+
 const statusKey = computed(() => {
-  if (runs.currentApprovals.length && currentRunning.value) return 'wait';
+  if (hasPendingAnswer.value || (runs.currentApprovals.length && currentRunning.value)) return 'wait';
   const st = String(current.value?.status || 'starting');
   return st === 'idle' ? 'ok' : st === 'failed' ? 'err' : st === 'aborted' ? 'warn' : 'run';
 });
 
 const statusText = computed(() => {
+  if (hasPendingAnswer.value) return '等待回答';
   if (runs.currentApprovals.length && currentRunning.value) return '等待审批';
   const map: Record<string, string> = {
     starting: '启动中', running: '执行中', idle: '已完成', failed: '失败', aborted: '已中止',
@@ -256,6 +308,7 @@ const statusText = computed(() => {
 });
 
 const liveHint = computed(() => {
+  if (hasPendingAnswer.value) return '等待你的选择后继续…';
   if (runs.currentApprovals.length) return '等待审批决策后继续…';
   if (current.value?.status === 'starting') return '正在启动智能体…';
   return '智能体执行中…';
@@ -301,7 +354,7 @@ function renderMd(text: string): string {
 }
 
 function dotClass(s: AgentRunSession): string {
-  if ((runs.approvals[s.id]?.length || 0) > 0) return 'wait';
+  if (runs.hasPendingAction(s.id)) return 'wait';
   return s.status === 'idle' ? 'ok' : s.status === 'failed' ? 'err' : s.status === 'aborted' ? 'warn' : 'run';
 }
 
@@ -331,6 +384,8 @@ watch(
       last ? (last.text || '').length : 0,
       last?.tool?.status || '',
       runs.currentApprovals.length,
+      runs.currentPlans.length,
+      runs.currentQuestions.length,
       runs.current?.status || '',
     ].join('|');
   },
@@ -348,6 +403,36 @@ async function decide(id: string, decision: 'allow_once' | 'allow_session' | 'de
   } finally {
     decidingId.value = '';
   }
+}
+
+async function runDevAction(key: string, value: Record<string, any>) {
+  if (!key || decidingId.value) return;
+  decidingId.value = key;
+  actionError.value = '';
+  try {
+    const res = await runs.devAction(value);
+    if (!res?.ok) actionError.value = res?.error || '操作失败';
+  } finally {
+    decidingId.value = '';
+  }
+}
+function planAction(p: AgentRunPlan, allow: boolean) {
+  return runDevAction(p.pid, { act: allow ? 'dev_plan_ok' : 'dev_plan_no', pid: p.pid, sid: p.sessionId });
+}
+function questionSelected(q: AgentRunQuestion, qi: number): string[] {
+  return (q.selected && q.selected[qi]) || [];
+}
+function questionOption(q: AgentRunQuestion, qi: number, oi: number) {
+  return runDevAction(q.qid, { act: 'dev_q_opt', qid: q.qid, qi, oi, sid: q.sessionId });
+}
+function questionConfirm(q: AgentRunQuestion, qi: number) {
+  return runDevAction(q.qid, { act: 'dev_q_done', qid: q.qid, qi, sid: q.sessionId });
+}
+function questionSkip(q: AgentRunQuestion, qi: number) {
+  return runDevAction(q.qid, { act: 'dev_q_skip', qid: q.qid, qi, sid: q.sessionId });
+}
+function questionCancel(q: AgentRunQuestion) {
+  return runDevAction(q.qid, { act: 'dev_q_cancel', qid: q.qid, sid: q.sessionId });
 }
 
 async function stopTask() {
@@ -628,11 +713,29 @@ onUnmounted(() => {
 .as-spin { animation: as-rotate 1s linear infinite; }
 @keyframes as-rotate { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 
-.as-approvals { display: flex; flex-direction: column; gap: 8px; padding: 10px 16px 0; flex-shrink: 0; max-height: 240px; overflow-y: auto; }
+.as-approvals { display: flex; flex-direction: column; gap: 8px; padding: 10px 16px 0; flex-shrink: 0; max-height: 46vh; overflow-y: auto; }
 .as-approval {
   border: 1px solid var(--warning); border-radius: 9px;
   background: var(--warning-soft); padding: 8px 10px; display: flex; flex-direction: column; gap: 6px;
 }
+.as-approval.as-plan, .as-approval.as-question { border-color: var(--primary); background: var(--primary-soft); }
+.as-plan-body {
+  max-height: 200px; overflow-y: auto; background: var(--surface); border-radius: 6px;
+  padding: 6px 8px; font-size: 12px; line-height: 1.6;
+}
+.as-question-text { font-size: 12.5px; font-weight: 600; color: var(--text-primary); line-height: 1.5; }
+.as-q-options { display: flex; flex-direction: column; gap: 5px; }
+.as-q-option {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
+  border: 1px solid var(--border); border-radius: 7px; background: var(--surface);
+  padding: 6px 9px; text-align: left; font: inherit; font-size: 12px; color: var(--text-primary); cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+.as-q-option b { font-weight: 600; }
+.as-q-option span { font-size: 11px; color: var(--text-secondary); line-height: 1.45; }
+.as-q-option:hover:not(:disabled) { border-color: var(--primary); }
+.as-q-option.on { border-color: var(--primary); background: var(--primary-soft); }
+.as-q-option:disabled { opacity: 0.6; cursor: default; }
 .as-approval-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; min-width: 0; }
 .as-approval-head .as-dim { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; font-size: 11.5px; color: var(--text-secondary); }
 .as-approval pre {

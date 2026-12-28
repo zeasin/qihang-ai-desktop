@@ -2255,6 +2255,16 @@ ipcMain.handle('approver:history', (_, limit: number) => approver.history(Number
 ipcMain.handle('approver:decide', (_, id: string, decision: string) =>
   approver.decide(String(id || ''), String(decision || '')),
 );
+// 远程开发交互（AskUserQuestion / ExitPlanMode）：桌面开发对话里直接回答/批准，无需切去手机或飞书
+ipcMain.handle('approver:devInteractions', (_, sessionId?: string) =>
+  approver.listDevInteractions(sessionId ? String(sessionId) : undefined),
+);
+ipcMain.handle('approver:devAction', (_, value: any) => {
+  const v = value && typeof value === 'object' ? value : {};
+  const r = approver.handleDevAction(v, '', 'desktop', 'desktop');
+  const type = r?.toast?.type || 'info';
+  return { ok: type !== 'error', message: r?.toast?.content || '' };
+});
 
 // pi-approver-gate 扩展手动重新部署（UI「重新部署」按钮）；启动时已自动部署一次
 ipcMain.handle('approver:deployGate', () => {

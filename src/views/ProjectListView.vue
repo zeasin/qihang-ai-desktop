@@ -182,7 +182,7 @@ function runsOf(w: WorkspaceOverview): AgentRunSession[] {
   });
 }
 function isRunLive(r: AgentRunSession): boolean {
-  return isLiveAgentStatus(r.status) || (agentRuns.approvals[r.id]?.length || 0) > 0;
+  return isLiveAgentStatus(r.status) || agentRuns.hasPendingAction(r.id);
 }
 /** 根据开发对话的 cwd 反查它属于哪个工作区 */
 function workspaceIdOfRun(runId: string): number {
