@@ -4,8 +4,8 @@
   这里只建立关系，并在开发结束时把结果带回来。
 -->
 <template>
-  <div class="page wk-view">
-    <header class="wk-head">
+  <div class="page wk-view" :class="{ 'wk-view-full': creating || !!currentId }">
+    <header v-if="!creating && !currentId" class="wk-head">
       <div class="wk-head-main">
         <h1 class="wk-title"><span class="wk-title-ico"><AppIcon name="workflow" :size="18" /></span>工作项</h1>
         <p class="wk-sub">把同一件事的资料、工单和开发收在一起；对象还是原来的对象，工作项只承接上下文和下一步。</p>
@@ -25,8 +25,40 @@
 
     <div v-if="error" class="wk-error"><AppIcon name="alert-triangle" :size="13" />{{ error }}</div>
 
+    <!-- ========== 新建：整屏 Markdown 工作台（标题与选项收进顶部条，正文铺满剩余空间） ========== -->
+    <section v-if="creating" class="wk-create-full">
+      <div class="wk-cf-bar">
+        <button class="wk-back wk-cf-back" type="button" :disabled="saving" @click="backToList"><AppIcon name="chevron-left" :size="13" />返回</button>
+        <input v-model="newForm.title" class="wk-cf-title" type="text" maxlength="80" placeholder="这件事叫什么（必填）" @keyup.enter="createItem" />
+        <select v-model="newForm.workspaceId" class="wk-cf-field" title="关联工作区（可选）">
+          <option :value="null">暂不关联工作区</option>
+          <option v-for="w in workspaces" :key="w.id" :value="w.id">{{ w.name }}</option>
+        </select>
+        <input v-model="newForm.nextAction" class="wk-cf-field" type="text" title="下一步（可选）" placeholder="下一步（可选），如：先确认影响范围" />
+        <span v-if="draftSavedAt" class="wk-cf-draft" title="草稿自动保存在本机；创建成功后自动清除">
+          草稿已自动保存 {{ draftSavedAt }}
+          <button type="button" class="wk-cf-draft-clear" @click="discardNewDraft">清空</button>
+        </span>
+        <button class="btn btn-secondary btn-sm wk-cf-btn" type="button" :disabled="saving" @click="backToList">取消</button>
+        <button class="btn btn-primary btn-sm wk-cf-btn" type="button" :disabled="saving || !newForm.title.trim()" @click="createItem">
+          {{ saving ? '创建中…' : '创建工作项' }}
+        </button>
+      </div>
+      <div class="wk-cf-editor">
+        <MarkdownEditor
+          :model-value="newForm.goal"
+          :assets="goalAssets"
+          :uploader="uploadWorkImage"
+          :show-actions="false"
+          placeholder="目标、范围、验收标准…（支持 Markdown，截图可直接 Ctrl+V 粘贴或拖入）"
+          @update:model-value="newForm.goal = $event"
+          @save="createItem"
+        />
+      </div>
+    </section>
+
     <!-- ========== 列表 ========== -->
-    <template v-if="!currentId && !creating">
+    <template v-else-if="!currentId">
       <div v-if="loading && !items.length" class="wk-empty">加载中…</div>
       <div v-else-if="!items.length" class="wk-empty">
         <div class="wk-empty-ico"><AppIcon name="workflow" :size="22" /></div>
@@ -49,193 +81,138 @@
       </div>
     </template>
 
-    <!-- ========== 新建 / 详情 ========== -->
+    <!-- ========== 详情：整屏 Markdown 工作台（字段收进顶部条，关联 / 智能体收进右侧抽屉） ========== -->
     <template v-else>
-      <div class="wk-crumb">
-        <button class="wk-back" type="button" @click="backToList"><AppIcon name="chevron-left" :size="13" />全部工作项</button>
-        <span v-if="current" class="wk-status" :class="'st-' + current.status">{{ statusLabel(current.status) }}</span>
-      </div>
-
-      <section v-if="creating" class="wk-panel wk-create">
-        <h2>新建工作项</h2>
-        <label class="wk-label">这件事叫什么 <em>必填</em></label>
-        <input v-model="newForm.title" class="wk-input wk-input-title" type="text" maxlength="80" placeholder="如：修复供应商登录异常" @keyup.enter="createItem" />
-        <label class="wk-label">想达到什么结果 <span>Markdown 图文 · 截图可直接 Ctrl+V 粘贴或拖入</span></label>
-        <div class="wk-md-editor wk-md-create">
-          <MarkdownEditor
-            :model-value="newForm.goal"
-            :assets="{}"
-            :uploader="uploadWorkImage"
-            :show-actions="false"
-            placeholder="目标、范围、验收标准…（支持 Markdown，截图可直接粘贴）"
-            @update:model-value="newForm.goal = $event"
-            @save="createItem"
-          />
-        </div>
-        <div class="wk-two">
-          <div>
-            <label class="wk-label">关联工作区 <span>可选</span></label>
-            <select v-model="newForm.workspaceId" class="wk-input">
-              <option :value="null">暂不关联</option>
-              <option v-for="w in workspaces" :key="w.id" :value="w.id">{{ w.name }}</option>
-            </select>
-          </div>
-          <div>
-            <label class="wk-label">下一步 <span>可选</span></label>
-            <input v-model="newForm.nextAction" class="wk-input" type="text" placeholder="如：先确认影响范围" />
-          </div>
-        </div>
-        <div class="wk-form-foot">
-          <button class="btn btn-secondary btn-sm" type="button" :disabled="saving" @click="creating = false">取消</button>
-          <button class="btn btn-primary btn-sm" type="button" :disabled="saving || !newForm.title.trim()" @click="createItem">
-            {{ saving ? '创建中…' : '创建工作项' }}
+      <section v-if="current" class="wk-detail-full">
+        <div class="wk-cf-bar wk-df-bar">
+          <button class="wk-back wk-cf-back" type="button" @click="backToList"><AppIcon name="chevron-left" :size="13" />返回</button>
+          <input v-model="draft.title" class="wk-cf-title" type="text" maxlength="80" placeholder="这件事叫什么" />
+          <select v-model="draft.status" class="wk-cf-field wk-cf-status" title="状态">
+            <option v-for="s in STATUS_OPTIONS" :key="s.value" :value="s.value">{{ s.label }}</option>
+          </select>
+          <select v-model="draft.workspaceId" class="wk-cf-field" title="工作区">
+            <option :value="null">暂不关联</option>
+            <option v-for="w in workspaces" :key="w.id" :value="w.id">{{ w.name }}</option>
+          </select>
+          <input v-model="draft.owner" class="wk-cf-field wk-cf-owner" type="text" title="负责人" placeholder="负责人（可选）" />
+          <input v-model="draft.due" class="wk-cf-field wk-cf-due" type="text" title="时间要求" placeholder="时间要求，如 2026-12-31" />
+          <input v-model="draft.nextAction" class="wk-cf-field wk-cf-next" type="text" title="下一步" placeholder="下一步：现在最需要推进什么" />
+          <button class="btn btn-secondary btn-sm wk-cf-btn wk-cf-toggle" :class="{ on: sidePanel === 'links' }" type="button" title="这件事里的东西：关联的单据、资料、会话" @click="toggleSide('links')">
+            <AppIcon name="link" :size="13" />关联 {{ current.links.length }}
+          </button>
+          <button class="btn btn-secondary btn-sm wk-cf-btn wk-cf-toggle" :class="{ on: sidePanel === 'runs' }" type="button" title="交给智能体：开发记录与派发" @click="toggleSide('runs')">
+            <AppIcon name="terminal" :size="13" />智能体 {{ current.runs.length }}
+          </button>
+          <button class="btn btn-primary btn-sm wk-cf-btn" type="button" :disabled="saving || !draft.title.trim()" :title="'最近更新 ' + current.updatedAt + (current.noteRel ? ' · 卷宗 ' + current.noteRel : '')" @click="saveItem">
+            {{ saving ? '保存中…' : '保存' }}
           </button>
         </div>
-      </section>
 
-      <template v-else-if="current">
-        <section class="wk-panel wk-hero">
-          <input v-model="draft.title" class="wk-title-input" type="text" maxlength="80" placeholder="这件事叫什么" />
-          <div class="wk-fields">
-            <label>
-              <span>状态</span>
-              <select v-model="draft.status" class="wk-input">
-                <option v-for="s in STATUS_OPTIONS" :key="s.value" :value="s.value">{{ s.label }}</option>
-              </select>
-            </label>
-            <label>
-              <span>工作区</span>
-              <select v-model="draft.workspaceId" class="wk-input">
-                <option :value="null">暂不关联</option>
-                <option v-for="w in workspaces" :key="w.id" :value="w.id">{{ w.name }}</option>
-              </select>
-            </label>
-            <label>
-              <span>负责人</span>
-              <input v-model="draft.owner" class="wk-input" type="text" placeholder="可选" />
-            </label>
-            <label>
-              <span>时间要求</span>
-              <input v-model="draft.due" class="wk-input" type="text" placeholder="如 2026-12-31" />
-            </label>
+        <div class="wk-cf-editor">
+          <MarkdownEditor
+            :model-value="draft.goal"
+            :assets="goalAssets"
+            :uploader="uploadWorkImage"
+            :show-actions="false"
+            placeholder="目标、范围、验收标准…（支持 Markdown，截图可直接 Ctrl+V 粘贴或拖入）"
+            @update:model-value="draft.goal = $event"
+            @save="saveItem"
+          />
+        </div>
+
+        <!-- 右侧抽屉：关联 / 智能体（不占正文空间） -->
+        <aside v-if="sidePanel" class="wk-drawer">
+          <div class="wk-drawer-head">
+            <b>{{ sidePanel === 'links' ? '这件事里的东西' : '交给智能体' }}</b>
+            <button class="wk-icon-btn" type="button" title="关闭" @click="sidePanel = ''"><AppIcon name="x" :size="14" /></button>
           </div>
-          <label class="wk-label">目标 <span>Markdown 图文 · 截图可直接 Ctrl+V 粘贴或拖入</span></label>
-          <div class="wk-md-editor">
-            <MarkdownEditor
-              :model-value="draft.goal"
-              :assets="goalAssets"
-              :uploader="uploadWorkImage"
-              :show-actions="false"
-              placeholder="想达到什么结果、范围与验收标准…（支持 Markdown，截图可直接粘贴）"
-              @update:model-value="draft.goal = $event"
-              @save="saveItem"
-            />
-          </div>
-          <label class="wk-label">下一步 <span>完成后回来改这一句</span></label>
-          <input v-model="draft.nextAction" class="wk-input" type="text" placeholder="现在最需要推进什么" />
-          <div class="wk-form-foot">
-            <span class="wk-updated">最近更新 {{ current.updatedAt }}<template v-if="current.noteRel"> · 卷宗 {{ current.noteRel }}</template></span>
-            <button class="btn btn-primary btn-sm" type="button" :disabled="saving || !draft.title.trim()" @click="saveItem">
-              {{ saving ? '保存中…' : '保存' }}
-            </button>
-          </div>
-        </section>
-
-        <div class="wk-grid">
-          <!-- 关联 -->
-          <section class="wk-panel wk-links">
-            <div class="wk-sec-head">
-              <h2><AppIcon name="link" :size="14" />这件事里的东西</h2>
-              <em>{{ current.links.length }}</em>
-            </div>
-            <div class="wk-add-link">
-              <select v-model="linkType" class="wk-input" @change="linkRef = ''">
-                <option value="ticket">工单</option>
-                <option value="requirement">需求</option>
-                <option value="run">开发会话</option>
-                <option value="note">笔记</option>
-              </select>
-              <input v-if="linkType === 'note'" v-model="notePath" class="wk-input" type="text" placeholder="相对笔记库的路径，如 qihang-work/…md" />
-              <select v-else v-model="linkRef" class="wk-input">
-                <option value="">选择一项…</option>
-                <option v-for="o in linkOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
-              </select>
-              <button class="btn btn-secondary btn-sm" type="button" :disabled="linking || !canLink" @click="addLink">
-                {{ linking ? '关联中…' : '关联' }}
-              </button>
-            </div>
-            <div v-if="!current.links.length" class="wk-hint">还没有关联。可以把这张工单、需求、笔记或已有开发会话挂进来。</div>
-            <div v-else class="wk-link-list">
-              <div v-for="l in current.links" :key="l.id" class="wk-link-row">
-                <span class="wk-kind">{{ kindLabel(l.entityType) }}</span>
-                <button class="wk-link-title" type="button" :title="l.entityRef" @click="openLink(l)">{{ l.title || l.entityRef }}</button>
-                <span class="wk-role">{{ roleLabel(l.role) }}</span>
-                <button class="wk-icon-btn" type="button" title="解除关联" @click="removeLink(l)"><AppIcon name="x" :size="12" /></button>
-              </div>
-            </div>
-          </section>
-
-          <!-- 开发 -->
-          <section class="wk-panel wk-runs">
-            <div class="wk-sec-head">
-              <h2><AppIcon name="terminal" :size="14" />交给智能体</h2>
-              <em>{{ current.runs.length }}</em>
-            </div>
-
-            <button v-if="!dispatchOpen" class="wk-dispatch-open" type="button" @click="openDispatch">
-              <span><b>把这件交出去做</b><i>带着目标、关联单据和上次结果，直接在工作区里开工</i></span>
-              <AppIcon name="arrow-right" :size="14" />
-            </button>
-
-            <div v-else class="wk-dispatch">
-              <div v-if="!workspaces.length" class="wk-warn">还没有登记代码工作区，请先到「Coding 工作区」登记。</div>
-              <label class="wk-label">在哪个工作区做</label>
-              <select v-model="dispatchWorkspaceId" class="wk-input" :disabled="dispatching">
-                <option :value="null">选择工作区…</option>
-                <option v-for="w in workspaces" :key="w.id" :value="w.id" :disabled="!(w.localDirs && w.localDirs.length)">{{ w.name }}{{ w.localDirs && w.localDirs.length ? '' : '（本机没有目录）' }}</option>
-              </select>
-              <label class="wk-label">任务标题</label>
-              <input v-model="dispatchTitle" class="wk-input" type="text" maxlength="80" :disabled="dispatching" />
-              <label class="wk-label">交给智能体的上下文 <span>可直接改；不会带上整段聊天记录</span></label>
-              <textarea v-model="dispatchPrompt" class="wk-textarea wk-prompt" rows="10" :disabled="dispatching" spellcheck="false"></textarea>
-              <div v-if="contextCounts" class="wk-context-meta">
-                已带入 {{ contextCounts.links }} 个关联、{{ contextCounts.notes }} 份资料、{{ contextCounts.runs }} 次开发结果
-              </div>
-              <div class="wk-dispatch-row">
-                <select v-model="dispatchAgent" class="wk-input" :disabled="dispatching">
-                  <option value="claude">Claude Code</option>
-                  <option value="dsh">DSH</option>
+          <div class="wk-drawer-body">
+            <!-- 关联 -->
+            <template v-if="sidePanel === 'links'">
+              <div class="wk-add-link">
+                <select v-model="linkType" class="wk-input" @change="linkRef = ''">
+                  <option value="ticket">工单</option>
+                  <option value="requirement">需求</option>
+                  <option value="run">开发会话</option>
+                  <option value="note">笔记</option>
                 </select>
-                <select v-model="dispatchPermission" class="wk-input" :disabled="dispatching || dispatchAgent !== 'claude'">
-                  <option v-for="m in CLAUDE_PERMISSION_MODES" :key="m.value" :value="m.value">{{ m.label }}</option>
+                <input v-if="linkType === 'note'" v-model="notePath" class="wk-input" type="text" placeholder="相对笔记库的路径，如 qihang-work/…md" />
+                <select v-else v-model="linkRef" class="wk-input">
+                  <option value="">选择一项…</option>
+                  <option v-for="o in linkOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
                 </select>
-                <button class="btn btn-secondary btn-sm" type="button" :disabled="dispatching" @click="refreshContext">重新生成上下文</button>
-              </div>
-              <div v-if="dispatchError" class="wk-warn">{{ dispatchError }}</div>
-              <div class="wk-form-foot">
-                <button class="btn btn-secondary btn-sm" type="button" :disabled="dispatching" @click="dispatchOpen = false">取消</button>
-                <button class="btn btn-primary btn-sm" type="button" :disabled="dispatching || !dispatchPrompt.trim() || !dispatchWorkspaceId" @click="startDispatch">
-                  <AppIcon :name="dispatching ? 'loader' : 'terminal'" :size="13" :class="{ spin: dispatching }" />{{ dispatching ? '正在启动…' : '开始开发' }}
+                <button class="btn btn-secondary btn-sm" type="button" :disabled="linking || !canLink" @click="addLink">
+                  {{ linking ? '关联中…' : '关联' }}
                 </button>
               </div>
-            </div>
-
-            <div v-if="!current.runs.length" class="wk-hint">还没有开发记录。开发结束后，摘要和下一步会自动回到这里。</div>
-            <div v-else class="wk-run-list">
-              <div v-for="run in current.runs" :key="run.id" class="wk-run">
-                <div class="wk-run-top">
-                  <span class="wk-run-status" :class="'run-' + run.status">{{ runStatusLabel(run.status) }}</span>
-                  <b>{{ run.title || '开发任务' }}</b>
-                  <button class="wk-icon-btn" type="button" title="打开开发对话" @click="openRun(run)"><AppIcon name="external-link" :size="12" /></button>
+              <div v-if="!current.links.length" class="wk-hint">还没有关联。可以把这张工单、需求、笔记或已有开发会话挂进来。</div>
+              <div v-else class="wk-link-list">
+                <div v-for="l in current.links" :key="l.id" class="wk-link-row">
+                  <span class="wk-kind">{{ kindLabel(l.entityType) }}</span>
+                  <button class="wk-link-title" type="button" :title="l.entityRef" @click="openLink(l)">{{ l.title || l.entityRef }}</button>
+                  <span class="wk-role">{{ roleLabel(l.role) }}</span>
+                  <button class="wk-icon-btn" type="button" title="解除关联" @click="removeLink(l)"><AppIcon name="x" :size="12" /></button>
                 </div>
-                <p v-if="run.error" class="wk-run-result err">{{ run.error }}</p>
-                <p v-else-if="run.resultSummary" class="wk-run-result">{{ run.resultSummary }}</p>
-                <div class="wk-run-meta">{{ run.createdAt }}<template v-if="run.endedAt"> · 结束 {{ run.endedAt }}</template></div>
               </div>
-            </div>
-          </section>
-        </div>
-      </template>
+            </template>
+
+            <!-- 开发 -->
+            <template v-else>
+              <button v-if="!dispatchOpen" class="wk-dispatch-open" type="button" @click="openDispatch">
+                <span><b>把这件交出去做</b><i>带着目标、关联单据和上次结果，直接在工作区里开工</i></span>
+                <AppIcon name="arrow-right" :size="14" />
+              </button>
+
+              <div v-else class="wk-dispatch">
+                <div v-if="!workspaces.length" class="wk-warn">还没有登记代码工作区，请先到「Coding 工作区」登记。</div>
+                <label class="wk-label">在哪个工作区做</label>
+                <select v-model="dispatchWorkspaceId" class="wk-input" :disabled="dispatching">
+                  <option :value="null">选择工作区…</option>
+                  <option v-for="w in workspaces" :key="w.id" :value="w.id" :disabled="!(w.localDirs && w.localDirs.length)">{{ w.name }}{{ w.localDirs && w.localDirs.length ? '' : '（本机没有目录）' }}</option>
+                </select>
+                <label class="wk-label">任务标题</label>
+                <input v-model="dispatchTitle" class="wk-input" type="text" maxlength="80" :disabled="dispatching" />
+                <label class="wk-label">交给智能体的上下文 <span>可直接改；不会带上整段聊天记录</span></label>
+                <textarea v-model="dispatchPrompt" class="wk-textarea wk-prompt" rows="10" :disabled="dispatching" spellcheck="false"></textarea>
+                <div v-if="contextCounts" class="wk-context-meta">
+                  已带入 {{ contextCounts.links }} 个关联、{{ contextCounts.notes }} 份资料、{{ contextCounts.runs }} 次开发结果
+                </div>
+                <div class="wk-dispatch-row">
+                  <select v-model="dispatchAgent" class="wk-input" :disabled="dispatching">
+                    <option value="claude">Claude Code</option>
+                    <option value="dsh">DSH</option>
+                  </select>
+                  <select v-model="dispatchPermission" class="wk-input" :disabled="dispatching || dispatchAgent !== 'claude'">
+                    <option v-for="m in CLAUDE_PERMISSION_MODES" :key="m.value" :value="m.value">{{ m.label }}</option>
+                  </select>
+                  <button class="btn btn-secondary btn-sm" type="button" :disabled="dispatching" @click="refreshContext">重新生成上下文</button>
+                </div>
+                <div v-if="dispatchError" class="wk-warn">{{ dispatchError }}</div>
+                <div class="wk-form-foot">
+                  <button class="btn btn-secondary btn-sm" type="button" :disabled="dispatching" @click="dispatchOpen = false">取消</button>
+                  <button class="btn btn-primary btn-sm" type="button" :disabled="dispatching || !dispatchPrompt.trim() || !dispatchWorkspaceId" @click="startDispatch">
+                    <AppIcon :name="dispatching ? 'loader' : 'terminal'" :size="13" :class="{ spin: dispatching }" />{{ dispatching ? '正在启动…' : '开始开发' }}
+                  </button>
+                </div>
+              </div>
+
+              <div v-if="!current.runs.length" class="wk-hint">还没有开发记录。开发结束后，摘要和下一步会自动回到这里。</div>
+              <div v-else class="wk-run-list">
+                <div v-for="run in current.runs" :key="run.id" class="wk-run">
+                  <div class="wk-run-top">
+                    <span class="wk-run-status" :class="'run-' + run.status">{{ runStatusLabel(run.status) }}</span>
+                    <b>{{ run.title || '开发任务' }}</b>
+                    <button class="wk-icon-btn" type="button" title="打开开发对话" @click="openRun(run)"><AppIcon name="external-link" :size="12" /></button>
+                  </div>
+                  <p v-if="run.error" class="wk-run-result err">{{ run.error }}</p>
+                  <p v-else-if="run.resultSummary" class="wk-run-result">{{ run.resultSummary }}</p>
+                  <div class="wk-run-meta">{{ run.createdAt }}<template v-if="run.endedAt"> · 结束 {{ run.endedAt }}</template></div>
+                </div>
+              </div>
+            </template>
+          </div>
+        </aside>
+      </section>
       <div v-else-if="loading" class="wk-empty">加载中…</div>
     </template>
   </div>
@@ -270,6 +247,8 @@ const linking = ref(false);
 const error = ref('');
 
 const creating = ref(false);
+const sidePanel = ref<'' | 'links' | 'runs'>('');
+function toggleSide(p: 'links' | 'runs') { sidePanel.value = sidePanel.value === p ? '' : p; }
 const newForm = reactive({ title: '', goal: '', nextAction: '', workspaceId: null as number | null });
 const draft = reactive({
   title: '', goal: '', status: 'active', nextAction: '', workspaceId: null as number | null,
@@ -401,15 +380,87 @@ async function loadLinkOptions() {
 function open(id: number) {
   router.push(`/work/${id}`);
 }
+
+// ========== 新建工作项草稿自动缓存（仅新建；编辑不缓存） ==========
+// 防止意外关闭窗口或跳转页面丢失正在写的内容；创建成功后清除，显式「取消 / 返回」保留草稿。
+const NEW_DRAFT_KEY = 'work_item_new_draft_v1';
+const draftSavedAt = ref('');
+let draftTimer: ReturnType<typeof setTimeout> | null = null;
+function fmtDraftTime(ts: number): string {
+  const d = new Date(Number(ts) || Date.now());
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+function newDraftEmpty(): boolean {
+  // 只选了工作区不算有内容，避免出现「空草稿」
+  return !newForm.title.trim() && !newForm.goal.trim() && !newForm.nextAction.trim();
+}
+function saveNewDraft(): void {
+  if (!creating.value) return;
+  try {
+    if (newDraftEmpty()) { localStorage.removeItem(NEW_DRAFT_KEY); draftSavedAt.value = ''; return; }
+    localStorage.setItem(NEW_DRAFT_KEY, JSON.stringify({
+      form: { title: newForm.title, goal: newForm.goal, nextAction: newForm.nextAction, workspaceId: newForm.workspaceId },
+      savedAt: Date.now(),
+    }));
+    draftSavedAt.value = fmtDraftTime(Date.now());
+  } catch { /* localStorage 满等场景静默跳过，不打断编辑 */ }
+}
+function flushNewDraft(): void {
+  if (draftTimer) { clearTimeout(draftTimer); draftTimer = null; }
+  saveNewDraft();
+}
+function loadNewDraft(): { form: any; savedAt: number } | null {
+  try {
+    const raw = localStorage.getItem(NEW_DRAFT_KEY);
+    if (!raw) return null;
+    const d = JSON.parse(raw);
+    return d && d.form ? d : null;
+  } catch { return null; }
+}
+function clearNewDraft(): void {
+  if (draftTimer) { clearTimeout(draftTimer); draftTimer = null; }
+  try { localStorage.removeItem(NEW_DRAFT_KEY); } catch {}
+  draftSavedAt.value = '';
+}
+/** 清空当前新建草稿：回到空白表单 */
+function discardNewDraft(): void {
+  clearNewDraft();
+  newForm.title = '';
+  newForm.goal = '';
+  newForm.nextAction = '';
+  newForm.workspaceId = null;
+  goalAssets.value = {};
+}
+watch(newForm, () => {
+  if (!creating.value) return;
+  if (draftTimer) clearTimeout(draftTimer);
+  draftTimer = setTimeout(() => { draftTimer = null; saveNewDraft(); }, 400);   // 停止输入 400ms 后落盘
+}, { deep: true });
+
 function startNew() {
   creating.value = true;
   newForm.title = '';
   newForm.goal = '';
   newForm.nextAction = '';
   newForm.workspaceId = null;
+  goalAssets.value = {};
+  draftSavedAt.value = '';
+  // 有未提交的草稿就恢复（含正文里引用的图片预览）
+  const d = loadNewDraft();
+  if (d && d.form) {
+    newForm.title = String(d.form.title || '');
+    newForm.goal = String(d.form.goal || '');
+    newForm.nextAction = String(d.form.nextAction || '');
+    newForm.workspaceId = d.form.workspaceId ?? null;
+    if (!newDraftEmpty()) {
+      draftSavedAt.value = fmtDraftTime(d.savedAt);
+      void loadGoalAssets(newForm.goal);
+    }
+  }
 }
 function backToList() {
-  if (creating.value) { creating.value = false; return; }
+  if (creating.value) { flushNewDraft(); creating.value = false; return; }
   router.push('/work');
 }
 
@@ -424,6 +475,7 @@ async function createItem() {
       nextAction: newForm.nextAction,
       workspaceId: newForm.workspaceId,
     });
+    clearNewDraft();
     creating.value = false;
     router.push(`/work/${item.id}`);
   } catch (e: any) {
@@ -577,7 +629,9 @@ async function reload() {
 }
 
 watch(currentId, async (id) => {
+  if (creating.value) flushNewDraft();
   creating.value = false;
+  sidePanel.value = '';
   if (id) await loadCurrent(id);
   else {
     current.value = null;
@@ -599,6 +653,8 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+  if (creating.value) flushNewDraft();
+  if (draftTimer) clearTimeout(draftTimer);
   if (offEvent) offEvent();
   if (eventTimer) clearTimeout(eventTimer);
 });
@@ -606,6 +662,30 @@ onUnmounted(() => {
 
 <style scoped>
 .wk-view { max-width: 1120px; margin: 0 auto; padding: 24px 24px 56px; }
+/* 新建 / 编辑工作项：整屏铺开，去掉页边距与最大宽度，Markdown 编辑器占满剩余空间 */
+.wk-view.wk-view-full { max-width: none; margin: 0; padding: 0; overflow: hidden; display: flex; flex-direction: column; }
+.wk-create-full, .wk-detail-full { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
+.wk-cf-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex-shrink: 0; padding: 10px 14px; border-bottom: 1px solid var(--border); background: var(--bg-card, var(--surface)); }
+.wk-cf-back { flex-shrink: 0; }
+.wk-cf-title { flex: 1 1 260px; min-width: 180px; height: 34px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; outline: 0; background: var(--bg-input, var(--bg)); color: var(--text-primary); font: inherit; font-size: 15px; font-weight: 600; }
+.wk-cf-field { flex: 0 1 150px; min-width: 100px; height: 34px; padding: 0 9px; border: 1px solid var(--border); border-radius: 8px; outline: 0; background: var(--bg-input, var(--bg)); color: var(--text-primary); font: inherit; font-size: 12.5px; }
+.wk-cf-status { flex: 0 0 100px; min-width: 92px; }
+.wk-cf-owner { flex: 0 0 112px; }
+.wk-cf-due { flex: 0 0 140px; }
+.wk-cf-next { flex: 1 1 180px; }
+.wk-cf-title:focus, .wk-cf-field:focus { border-color: var(--primary); box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 12%, transparent); }
+.wk-cf-btn { flex-shrink: 0; }
+.wk-cf-draft { flex-shrink: 0; color: var(--text-muted); font-size: 11px; white-space: nowrap; }
+.wk-cf-draft-clear { margin-left: 3px; padding: 0; border: 0; background: none; color: var(--text-secondary); font-size: 11px; text-decoration: underline; cursor: pointer; }
+.wk-cf-draft-clear:hover { color: var(--danger, #dc2626); }
+.wk-cf-toggle.on { border-color: var(--primary); color: var(--primary); background: color-mix(in srgb, var(--primary) 8%, transparent); }
+.wk-cf-editor { flex: 1; min-height: 0; display: flex; }
+.wk-view-full > .wk-error { margin: 8px 14px 0; flex-shrink: 0; }
+.wk-drawer { position: absolute; top: 0; right: 0; bottom: 0; z-index: 6; width: 420px; max-width: 92vw; display: flex; flex-direction: column; background: var(--bg-card, var(--surface)); border-left: 1px solid var(--border); box-shadow: -12px 0 32px rgba(0, 0, 0, .12); }
+.wk-drawer-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
+.wk-drawer-head b { font-size: 13.5px; }
+.wk-drawer-body { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 14px 18px; display: flex; flex-direction: column; gap: 8px; }
+.wk-drawer-body .wk-hint { padding: 4px 0; }
 .wk-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; margin-bottom: 22px; }
 .wk-head-main { min-width: 0; }
 .wk-title { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 24px; letter-spacing: -0.02em; }
@@ -648,14 +728,8 @@ onUnmounted(() => {
 .wk-input:focus, .wk-textarea:focus { border-color: var(--primary); box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 12%, transparent); }
 .wk-form-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 .wk-updated { margin-right: auto; color: var(--text-muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wk-create { max-width: 760px; margin: 0 auto; }
-.wk-create h2 { margin: 0 0 14px; font-size: 16px; }
-.wk-create .wk-input, .wk-create .wk-textarea { margin-top: 6px; }
-.wk-input-title { font-size: 15px; }
-.wk-two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 10px; }
 .wk-md-editor { display: flex; height: 360px; margin-top: 6px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--surface); }
 .wk-md-editor:focus-within { border-color: var(--primary); box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 12%, transparent); }
-.wk-md-create { height: 300px; }
 
 .wk-grid { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(360px, 0.95fr); gap: 14px; align-items: start; }
 .wk-sec-head { display: flex; align-items: center; gap: 7px; margin-bottom: 12px; }
