@@ -44,7 +44,7 @@ import { syncDevSessionToClaudeDesktop } from './claude-desktop-sync';
 import { startApproverServer } from './server';
 import { scanLocalSessions, readLocalTranscript } from './local-sessions';
 import { DECISIONS } from './types';
-import type { Decision, AgentSession, ImageAttachment, TranscriptEntry } from './types';
+import type { Decision, AgentSession, ImageAttachment, TranscriptEntry, ApprovalRequest } from './types';
 import { deployPiGate, removePiGate, piGateTargetDir, PI_GATE_FILENAME } from './pi-gate-deploy';
 import type { PiGateDeployResult } from './pi-gate-deploy';
 import { deployOpenCodeGate, removeOpenCodeGate, openCodeGateTargetDir, OPENCODE_GATE_FILENAME } from './opencode-gate-deploy';
@@ -54,6 +54,7 @@ import type { ClaudeHookDeployResult } from './claude-hook-deploy';
 import * as feishu from '../services/feishu';
 import * as appConfig from '../services/app-config';
 import { notify } from '../services/notify';
+import { isDesktopForeground, onDesktopBackground } from '../services/desktop-presence';
 import logger from '../services/logger';
 
 /** 外部会话 hook 等待上限：hook 客户端默认超时 600s，必须在它超时前给出响应；超限返回空决策回落正常权限提示 */
@@ -196,6 +197,23 @@ class ApproverService {
     resolve: (d: Decision) => void;
   }>();
   private powerBlockId: number | null = null;
+  /** 桌面端在前台时暂缓的飞书卡片发送：窗口切到后台时补发（已处理的不再发） */
+  private readonly deferredFeishu: Array<() => void> = [];
+  /** 同一远程开发会话最近一轮结果的序号：兜底判断暂缓补发的结果卡是否已过时 */
+  private readonly devResultSeq = new Map<string, number>();
+
+  private deferFeishu(fn: () => void): void {
+    this.deferredFeishu.push(fn);
+  }
+
+  /** 桌面窗口失焦 / 隐藏 / 最小化：把此前因前台暂缓的飞书卡片补发出去 */
+  private flushDeferredFeishu(): void {
+    if (!this.deferredFeishu.length) return;
+    const queue = this.deferredFeishu.splice(0, this.deferredFeishu.length);
+    for (const fn of queue) {
+      try { fn(); } catch (e: any) { logger.warn('[Approver] 补发暂缓飞书卡片失败: %s', e?.message || e); }
+    }
+  }
 
   isRunning(): boolean {
     return this.runningFlag;
@@ -704,20 +722,41 @@ class ApproverService {
     });
 
     const chatId = appConfig.getConfig('feishuChatId') || '';
+    // 桌面端切到后台（失焦 / 隐藏到托盘 / 最小化）时，把前台期间暂缓的飞书卡片补发出去
+    onDesktopBackground(() => this.flushDeferredFeishu());
+    const deliverApprovalCard = async (req: ApprovalRequest): Promise<string | undefined> => {
+      if (!feishu.isRunning()) return undefined;
+      // 远程开发会话：审批卡发到发起任务的飞书聊天（来源 chatId），找不到再回落配置的默认聊天
+      const target = req.chatId || chatId;
+      if (!target) return undefined;
+      const mid = await feishu.sendCardToChat(target, buildApprovalCard(req));
+      if (mid) return mid;
+      if (req.chatId && chatId && req.chatId !== chatId) {
+        return feishu.sendCardToChat(chatId, buildApprovalCard(req));
+      }
+      return undefined;
+    };
     const center: ApprovalCenter = new ApprovalCenter({
       bus,
       history,
       sendCard: async (req) => {
         if (!feishu.isRunning()) return undefined;
-        // 远程开发会话：审批卡发到发起任务的飞书聊天（来源 chatId），找不到再回落配置的默认聊天
-        const target = req.chatId || chatId;
-        if (!target) return undefined;
-        const mid = await feishu.sendCardToChat(target, buildApprovalCard(req));
-        if (mid) return mid;
-        if (req.chatId && chatId && req.chatId !== chatId) {
-          return feishu.sendCardToChat(chatId, buildApprovalCard(req));
+        // 用户正看着桌面端：应用内全局通知已够，不重复推飞书；等窗口切后台时若仍挂起再补发
+        if (isDesktopForeground()) {
+          this.deferFeishu(() => {
+            if (req.status !== 'pending') return;
+            void deliverApprovalCard(req)
+              .then((mid) => {
+                if (!mid) return;
+                req.feishuMessageId = mid;
+                // 补发期间若已被决策，顺手把卡片更新成已处理态
+                if (req.status !== 'pending') void feishu.patchCard(mid, buildDecidedCard(req)).catch(() => {});
+              })
+              .catch((e: any) => logger.error('[Approver] 发卡失败: %s', e?.message || e));
+          });
+          return undefined;
         }
-        return undefined;
+        return deliverApprovalCard(req);
       },
       patchCard: async (req) => {
         if (!req.feishuMessageId) return;
@@ -752,26 +791,34 @@ class ApproverService {
         .replace(/\s+/g, ' ').trim().slice(0, 120);
       // 受管会话（项目页派发）点击通知直达智能体运行窗口；外部终端会话没有可打开的运行窗口，不挂点击
       const managedSid = report.sessionId && manager?.get(report.sessionId) ? report.sessionId : '';
-      notify(
-        `${report.ok ? '✅ 任务完成' : '❌ 任务失败'} · ${dir}`,
-        brief || `${report.label || report.agent} 回合${report.ok ? '完成' : '失败'}`,
-        managedSid
-          ? () => {
-              for (const fn of this.eventSubs) {
-                try { fn({ type: 'open-session', sessionId: managedSid }); } catch { /* 订阅者异常不影响 */ }
+      // 桌面端在前台：应用内全局通知已展示完成提醒，不再弹系统通知
+      if (!isDesktopForeground()) {
+        notify(
+          `${report.ok ? '✅ 任务完成' : '❌ 任务失败'} · ${dir}`,
+          brief || `${report.label || report.agent} 回合${report.ok ? '完成' : '失败'}`,
+          managedSid
+            ? () => {
+                for (const fn of this.eventSubs) {
+                  try { fn({ type: 'open-session', sessionId: managedSid }); } catch { /* 订阅者异常不影响 */ }
+                }
               }
-            }
-          : undefined,
-      );
+            : undefined,
+        );
+      }
       if (!feishu.isRunning() || !chatId) {
         logger.warn('[Approver] 飞书未启用或未配 feishuChatId，通知未发送');
         return;
       }
-      feishu.sendCardToChat(chatId, buildTaskCard(body, report, followupRefOf(report)))
-        .catch(async (e: any) => {
-          logger.error('[Approver] 任务卡片发送失败，降级纯文本: %s', e?.message || e);
-          await feishu.sendTextToChat(chatId, text);
-        });
+      const sendTaskCard = (): void => {
+        void feishu.sendCardToChat(chatId, buildTaskCard(body, report, followupRefOf(report)))
+          .catch(async (e: any) => {
+            logger.error('[Approver] 任务卡片发送失败，降级纯文本: %s', e?.message || e);
+            await feishu.sendTextToChat(chatId, text);
+          });
+      };
+      // 桌面端在前台先不推飞书卡片，窗口切到后台再补发
+      if (isDesktopForeground()) this.deferFeishu(sendTaskCard);
+      else sendTaskCard();
     };
     /**
      * Claude Code 回合收口处理（Stop 事件）：
@@ -1317,10 +1364,25 @@ class ApproverService {
       try {
         // 手机端 H5 会话没有飞书聊天：进度由手机端轮询/事件查看，不发飞书进度卡
         if (!isMobileChannel(chatId) && feishu.isRunning()) {
-          const msgId = await feishu.sendCardToChat(chatId, buildDevProgressCard(rec, progressViewOf([], 'running', rec.id, 0)));
-          if (msgId) {
-            rec.progressCardId = msgId;
-            devStore.updateDevSession(rec.id, { progressCardId: msgId });
+          const sendProgressCard = async (): Promise<void> => {
+            const msgId = await feishu.sendCardToChat(chatId, buildDevProgressCard(rec, progressViewOf([], 'running', rec.id, 0)));
+            if (msgId) {
+              rec.progressCardId = msgId;
+              devStore.updateDevSession(rec.id, { progressCardId: msgId });
+            }
+          };
+          // 桌面端在前台：应用内能看到执行过程，先不发飞书进度卡；切到后台时若任务仍在跑再补发
+          if (isDesktopForeground()) {
+            this.deferFeishu(() => {
+              if (!this.devTurnStart.has(rec.id)) return;
+              const latest = devStore.getDevSession(rec.id);
+              if (latest?.progressCardId) return;
+              void sendProgressCard()
+                .then(() => { if (this.devTurnStart.has(rec.id)) this.scheduleDevProgress(rec.id, 2500); })
+                .catch((e: any) => logger.warn('[Approver] 发送开发进度卡失败: %s', e?.message || e));
+            });
+          } else {
+            await sendProgressCard();
           }
         }
       } catch (e: any) {
@@ -1382,6 +1444,8 @@ class ApproverService {
   private async finishDevTurn(rec: DevSessionRecord, session: AgentSession, task: string, ok: boolean, durationMs: number, result?: string): Promise<void> {
     // 收尾前抓一份最后进度，用于旧进度卡收尾态（保留任务执行过程）
     const lastView = this.manager ? progressViewOf(this.manager.transcript(session.id), 'stopping', session.id, durationMs) : undefined;
+    const seq = (this.devResultSeq.get(session.id) || 0) + 1;
+    this.devResultSeq.set(session.id, seq);
     this.devTurnStart.delete(session.id);
     this.devPhase.delete(session.id);
     const timer = this.devProgressTimers.get(session.id);
@@ -1411,30 +1475,45 @@ class ApproverService {
       followup: task.startsWith('追问'),
     });
     // 手机端 H5 会话没有飞书聊天：结果由手机端会话详情页展示
-    if (!isMobileChannel(cur.chatId)) {
-    try {
-      // 结果一律作为新消息发到聊天底部：进度卡后面往往堆了多张审批卡，
-      // 原位 patch 进度卡用户翻不到，也不会产生新消息提醒。
-      let sentNewId: string | undefined;
-      if (cur.chatId) {
-        sentNewId = await feishu.sendCardToChat(cur.chatId, card);
-      }
-      if (sentNewId) {
-        if (cur.progressCardId && cur.progressCardId !== sentNewId) {
-          await feishu.patchCard(cur.progressCardId, buildDevDoneNoticeCard(cur, { ok, durationMs, view: lastView }));
+    const sendResultCard = async (): Promise<void> => {
+      try {
+        // 结果一律作为新消息发到聊天底部：进度卡后面往往堆了多张审批卡，
+        // 原位 patch 进度卡用户翻不到，也不会产生新消息提醒。
+        let sentNewId: string | undefined;
+        if (cur.chatId) {
+          sentNewId = await feishu.sendCardToChat(cur.chatId, card);
         }
-        // 后续续聊时把这张结果卡切回进度态
-        devStore.updateDevSession(session.id, { progressCardId: sentNewId });
-      } else if (cur.progressCardId) {
-        // 兜底：新卡发不出去（例如没配 chatId）时才退回原位更新进度卡
-        await feishu.patchCard(cur.progressCardId, card);
+        if (sentNewId) {
+          if (cur.progressCardId && cur.progressCardId !== sentNewId) {
+            await feishu.patchCard(cur.progressCardId, buildDevDoneNoticeCard(cur, { ok, durationMs, view: lastView }));
+          }
+          // 后续续聊时把这张结果卡切回进度态
+          devStore.updateDevSession(session.id, { progressCardId: sentNewId });
+        } else if (cur.progressCardId) {
+          // 兜底：新卡发不出去（例如没配 chatId）时才退回原位更新进度卡
+          await feishu.patchCard(cur.progressCardId, card);
+        }
+      } catch (e: any) {
+        logger.warn('[Approver] 发送开发结果卡失败: %s', e?.message || e);
       }
-    } catch (e: any) {
-      logger.warn('[Approver] 发送开发结果卡失败: %s', e?.message || e);
-    }
+    };
+    if (!isMobileChannel(cur.chatId)) {
+      if (isDesktopForeground()) {
+        // 桌面端在前台：完成提醒由应用内全局通知承担，结果卡先暂存；切到后台时若这仍是该会话最新结果再补发
+        this.deferFeishu(() => {
+          if (this.devResultSeq.get(session.id) !== seq) return;
+          if (this.devTurnStart.has(session.id)) return;
+          void sendResultCard();
+        });
+      } else {
+        await sendResultCard();
+      }
     }
     const dirName = (cur.cwd || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() || cur.cwd || '?';
-    notify(`${ok ? '✅ 开发任务完成' : '❌ 开发任务失败'} · ${dirName}`, cur.title || 'Claude Code 开发任务');
+    // 桌面端在前台：应用内全局通知已展示完成提醒，不再弹系统通知
+    if (!isDesktopForeground()) {
+      notify(`${ok ? '✅ 开发任务完成' : '❌ 开发任务失败'} · ${dirName}`, cur.title || 'Claude Code 开发任务');
+    }
     for (const fn of this.eventSubs) {
       try { fn({ type: 'task-done', report: { agent: 'claude', sessionId: session.id, label: cur.title, cwd: cur.cwd, task, ok, durationMs, error: session.lastError, result, dev: true } }); } catch { /* ignore */ }
     }
@@ -1478,9 +1557,10 @@ class ApproverService {
         description: String(o?.description || ''),
       })),
     })).filter((q) => q.question && q.options.length);
-    // 手机端 H5 / 桌面开发对话都能直接回答；飞书照常同步推一张选项卡到默认飞书会话，方便手机不在 H5 时处理
+    // 手机端 H5 / 桌面开发对话都能直接回答；不在桌面端前台时同步推一张选项卡到飞书，方便离开电脑后处理
     if (!questions.length) return null;
-    const useFeishu = feishu.isRunning() && !!feishuTargetChat(chatId);
+    const targetChat = feishuTargetChat(chatId);
+    const useFeishu = feishu.isRunning() && !!targetChat;
     const qid = `dq-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     let resolveFn!: (answers: Record<string, string> | null) => void;
     const promise = new Promise<Record<string, string> | null>((resolve) => { resolveFn = resolve; });
@@ -1496,10 +1576,25 @@ class ApproverService {
     this.setDevPhase(input.sessionId, 'waiting_answer');
     this.emitEvent({ type: 'dev.question', qid, sessionId: input.sessionId, questions });
     if (useFeishu) {
-      try {
-        state.cardId = (await feishu.sendCardToChat(feishuTargetChat(chatId), buildDevQuestionCard(qid, questions, {}))) || '';
-      } catch (e: any) {
-        logger.warn('[Approver] 发送提问卡失败: %s', e?.message || e);
+      const sendQuestionCard = (): void => {
+        if (!this.devQuestions.has(qid) || state.cardId) return;
+        void feishu.sendCardToChat(targetChat, buildDevQuestionCard(qid, questions, {}))
+          .then((mid) => {
+            if (!mid) return;
+            if (this.devQuestions.has(qid)) state.cardId = mid;
+            else void feishu.patchCard(mid, buildDevQuestionCard(qid, questions, state.selected, true)).catch(() => {});
+          })
+          .catch((e: any) => logger.warn('[Approver] 发送提问卡失败: %s', e?.message || e));
+      };
+      // 桌面端在前台：应用内已有全局通知，先不推飞书；窗口切到后台且问题仍挂起时再补发
+      if (isDesktopForeground()) {
+        this.deferFeishu(sendQuestionCard);
+      } else {
+        try {
+          state.cardId = (await feishu.sendCardToChat(targetChat, buildDevQuestionCard(qid, questions, {}))) || '';
+        } catch (e: any) {
+          logger.warn('[Approver] 发送提问卡失败: %s', e?.message || e);
+        }
       }
     }
     return promise;
@@ -1508,8 +1603,9 @@ class ApproverService {
   private async requestDevPlanApproval(input: { sessionId: string; cwd: string; plan: string; toolUseID: string }): Promise<Decision> {
     const rec = devStore.getDevSession(input.sessionId);
     const chatId = rec?.chatId || appConfig.getConfig('feishuChatId') || '';
-    // 手机端 H5 / 桌面开发对话都能直接批准或拒绝；飞书照常同步推一张计划卡（mobile 渠道回落默认飞书会话）
-    const useFeishu = feishu.isRunning() && !!feishuTargetChat(chatId);
+    // 手机端 H5 / 桌面开发对话都能直接批准或拒绝；不在桌面端前台时同步推一张计划卡（mobile 渠道回落默认飞书会话）
+    const targetChat = feishuTargetChat(chatId);
+    const useFeishu = feishu.isRunning() && !!targetChat;
     const pid = `dp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     let resolveFn!: (d: Decision) => void;
     const promise = new Promise<Decision>((resolve) => { resolveFn = resolve; });
@@ -1518,10 +1614,25 @@ class ApproverService {
     this.setDevPhase(input.sessionId, 'waiting_answer');
     this.emitEvent({ type: 'dev.plan', pid, sessionId: input.sessionId, plan: input.plan || '' });
     if (useFeishu) {
-      try {
-        state.cardId = (await feishu.sendCardToChat(feishuTargetChat(chatId), buildDevPlanCard(pid, input.plan))) || '';
-      } catch (e: any) {
-        logger.warn('[Approver] 发送计划卡失败: %s', e?.message || e);
+      const sendPlanCard = (): void => {
+        if (!this.devPlans.has(pid) || state.cardId) return;
+        void feishu.sendCardToChat(targetChat, buildDevPlanCard(pid, input.plan))
+          .then((mid) => {
+            if (!mid) return;
+            if (this.devPlans.has(pid)) state.cardId = mid;
+            else void feishu.patchCard(mid, buildDevPlanCard(pid, '', 'deny')).catch(() => {});
+          })
+          .catch((e: any) => logger.warn('[Approver] 发送计划卡失败: %s', e?.message || e));
+      };
+      // 桌面端在前台：应用内已有全局通知，先不推飞书；窗口切到后台且计划仍待确认时再补发
+      if (isDesktopForeground()) {
+        this.deferFeishu(sendPlanCard);
+      } else {
+        try {
+          state.cardId = (await feishu.sendCardToChat(targetChat, buildDevPlanCard(pid, input.plan))) || '';
+        } catch (e: any) {
+          logger.warn('[Approver] 发送计划卡失败: %s', e?.message || e);
+        }
       }
     }
     return promise;
