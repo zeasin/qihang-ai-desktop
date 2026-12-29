@@ -1,11 +1,10 @@
 /**
  * 数据库服务（database.ts）
  *
- * 本地 SQLite（better-sqlite3）单存储：会话、项目、提醒、任务、工单（tickets）、
+ * 本地 SQLite（better-sqlite3）单存储：会话、项目、提醒、任务、用户、
  * 工具历史、知识库索引全部保存在用户主目录 .qihang-ai-desktop 下。
- * （2026-11-21：data_center 三层与 plan_todos 退役——工单迁入 tickets 专表、
- * 待办并入 tickets（类型='待办'），见 migrateDataCenterToTickets / migrateTodosIntoTickets；
- * 2026-12-18：ai_analysis 退役——写入方全部下线，直接 DROP，见 initSchema 注释）
+ * （2026-12-28：工单 / 需求体系整体下线——内容正本已迁笔记库 md、功能由工作项替代，
+ * 相关表在 initSchema 末尾直接 DROP）
  */
 import * as path from 'path';
 import * as fs from 'fs';
@@ -96,131 +95,7 @@ function initSchema() {
       updated_at TEXT DEFAULT (datetime('now', '+8 hours'))
     );
 
-    -- 工单（事项体系唯一实体表，2026-11-21 从 data_center_datasets/records 迁入）：
-    -- 10 个核心字段用中文列名（SELECT * 出来即消费方熟悉的中文键对象，零映射层），
-    -- 用户自定义字段统一进 extra_json（读路径合并、写路径拆分，见 services/tickets.ts）
-    CREATE TABLE IF NOT EXISTS tickets (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      "标题" TEXT DEFAULT '',
-      "类型" TEXT DEFAULT '',
-      "来源" TEXT DEFAULT '',
-      "项目" TEXT DEFAULT '',
-      "新建人" TEXT DEFAULT '',
-      "处理人" TEXT DEFAULT '',
-      "内容" TEXT DEFAULT '',
-      "备注" TEXT DEFAULT '',
-      "状态" TEXT DEFAULT '待处理',
-      "承诺时间" TEXT DEFAULT '',
-      "处理时间" TEXT DEFAULT '',
-      "完结时间" TEXT DEFAULT '',
-      extra_json TEXT DEFAULT '{}',
-      created_at TEXT DEFAULT (datetime('now', '+8 hours')),
-      updated_at TEXT DEFAULT (datetime('now', '+8 hours'))
-    );
 
-    -- 工单枚举/字段定义（单行）：schema_json 结构与迁移前的 datasets.schema_json 完全相同
-    -- （fields/statusOptions/terminalStatuses/typeOptions/sourceOptions），事项页工单设置读写它
-    CREATE TABLE IF NOT EXISTS ticket_settings (
-      id INTEGER PRIMARY KEY CHECK (id = 1),
-      schema_json TEXT DEFAULT '{}',
-      updated_at TEXT DEFAULT (datetime('now', '+8 hours'))
-    );
-
-    -- 工单 → 笔记库正本文件的映射（相对笔记库根，笔记库换位置也不失效）
-    -- 2026-12-18 起工单正本在笔记库 md（qihang-work/工单/），tickets 表是其本机索引；
-    -- sync_mark 记上次写入/回填时文件内容的 sha1：指纹一致 → 文件没动过，扫描直接跳过
-    CREATE TABLE IF NOT EXISTS ticket_note_files (
-      ticket_id INTEGER PRIMARY KEY,
-      rel_path TEXT DEFAULT '',
-      sync_mark TEXT DEFAULT '',
-      updated_at TEXT DEFAULT (datetime('now', '+8 hours'))
-    );
-
-    -- 原始需求（需求 → 工单 → 跟进 的上游实体）：
-    -- original_md 是笔记库文件的快照（权威仍是文件），analyze_md 是 AI 整理后的需求（DB 是唯一权威）；
-    -- status/progress 由派生工单聚合（只读），pipeline_stage/pipeline_state 是流水线跑到哪（机器视角）
-    CREATE TABLE IF NOT EXISTS requirements (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      ticket_id INTEGER DEFAULT 0,
-      title TEXT DEFAULT '',
-      project TEXT DEFAULT '',
-      note_project TEXT DEFAULT '',
-      note_file TEXT DEFAULT '',
-      customer TEXT DEFAULT '',
-      source TEXT DEFAULT '',
-      requester TEXT DEFAULT '',
-      original_md TEXT DEFAULT '',
-      analyze_md TEXT DEFAULT '',
-      status TEXT DEFAULT '新建',
-      progress INTEGER DEFAULT 0,
-      pipeline_stage TEXT DEFAULT 'registered',
-      pipeline_state TEXT DEFAULT 'pending',
-      next_action TEXT DEFAULT '',
-      last_error TEXT DEFAULT '',
-      auto_created INTEGER DEFAULT 0,
-      batch TEXT DEFAULT '',
-      analyze_at TEXT DEFAULT '',
-      closed_at TEXT DEFAULT '',
-      created_at TEXT DEFAULT (datetime('now', '+8 hours')),
-      updated_at TEXT DEFAULT (datetime('now', '+8 hours'))
-    );
-    CREATE INDEX IF NOT EXISTS idx_requirements_status ON requirements(status);
-    CREATE INDEX IF NOT EXISTS idx_requirements_project ON requirements(project);
-    CREATE INDEX IF NOT EXISTS idx_requirements_pipeline ON requirements(pipeline_state, pipeline_stage);
-
-    -- 需求 ↔ 工单（独立关联表：工单表单怎么改都不会丢；一张工单只能来自一条需求）
-    CREATE TABLE IF NOT EXISTS requirement_tickets (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      requirement_id INTEGER NOT NULL,
-      ticket_id INTEGER NOT NULL,
-      item TEXT DEFAULT '',
-      snippet TEXT DEFAULT '',
-      images_json TEXT DEFAULT '[]',
-      progress INTEGER DEFAULT NULL,
-      created_at TEXT DEFAULT (datetime('now', '+8 hours'))
-    );
-    CREATE UNIQUE INDEX IF NOT EXISTS uk_req_ticket ON requirement_tickets(ticket_id);
-    CREATE INDEX IF NOT EXISTS idx_req_ticket_req ON requirement_tickets(requirement_id);
-
-    -- 需求流转事件（登记/整理/建单/分配/状态变化/关闭），只追加不改
-    CREATE TABLE IF NOT EXISTS requirement_events (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      requirement_id INTEGER NOT NULL,
-      event TEXT DEFAULT '',
-      from_status TEXT DEFAULT '',
-      to_status TEXT DEFAULT '',
-      note TEXT DEFAULT '',
-      created_at TEXT DEFAULT (datetime('now', '+8 hours'))
-    );
-    CREATE INDEX IF NOT EXISTS idx_req_events_req ON requirement_events(requirement_id);
-
-    -- 自动分配规则（项目默认处理人放 ticket_settings.projectHandlers，这里放模块/关键词级）
-    CREATE TABLE IF NOT EXISTS ticket_assign_rules (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      match_type TEXT DEFAULT 'module',
-      match_value TEXT DEFAULT '',
-      handler_name TEXT DEFAULT '',
-      priority INTEGER DEFAULT 100,
-      enabled INTEGER DEFAULT 1,
-      created_at TEXT DEFAULT (datetime('now', '+8 hours'))
-    );
-
-    CREATE TABLE IF NOT EXISTS plan_reminders (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      message TEXT DEFAULT '',
-      type TEXT NOT NULL,
-      time TEXT DEFAULT '09:00',
-      date TEXT DEFAULT '',
-      day_of_week INTEGER DEFAULT 0,
-      day_of_month INTEGER DEFAULT 1,
-      month_day TEXT DEFAULT '',
-      enabled INTEGER DEFAULT 1,
-      created_at TEXT NOT NULL,
-      last_triggered TEXT DEFAULT '',
-      project_id INTEGER DEFAULT NULL,
-      notify_feishu INTEGER DEFAULT 1
-    );
 
     CREATE TABLE IF NOT EXISTS plan_tasks (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -253,75 +128,6 @@ function initSchema() {
       updated_at TEXT DEFAULT (datetime('now', '+8 hours'))
     );
 
-    -- 工单处理记录：新建/状态变化/流转的流水（工单的记录级日志）
-    CREATE TABLE IF NOT EXISTS ticket_logs (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      record_id INTEGER,
-      action TEXT DEFAULT '',
-      field TEXT DEFAULT '',
-      from_value TEXT DEFAULT '',
-      to_value TEXT DEFAULT '',
-      note TEXT DEFAULT '',
-      created_at TEXT DEFAULT (datetime('now', '+8 hours'))
-    );
-    CREATE INDEX IF NOT EXISTS idx_ticket_logs_record ON ticket_logs(record_id);
-
-    -- 工单 ↔ 待办工单 关联（一单可拆多条待办；待办本身是 tickets 表里 类型='待办' 的行）
-    CREATE TABLE IF NOT EXISTS ticket_todos (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      record_id INTEGER,
-      todo_id INTEGER,
-      created_at TEXT DEFAULT (datetime('now', '+8 hours'))
-    );
-    CREATE INDEX IF NOT EXISTS idx_ticket_todos_record ON ticket_todos(record_id);
-    CREATE INDEX IF NOT EXISTS idx_ticket_todos_todo ON ticket_todos(todo_id);
-
-    -- 处理人节点：人=名字+webhook一体；流转/指派到该节点时触发通知到其 url
-    -- （保留表名兼容旧库；新版本用户体系统一走 app_users，旧行由 users.migrateUsers 迁入）
-    CREATE TABLE IF NOT EXISTS ticket_handlers (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      name TEXT NOT NULL UNIQUE,
-      webhook_url TEXT DEFAULT '',
-      enabled INTEGER DEFAULT 1,
-      remark TEXT DEFAULT '',
-      created_at TEXT DEFAULT (datetime('now', '+8 hours')),
-      updated_at TEXT DEFAULT (datetime('now', '+8 hours'))
-    );
-
-    -- 统一用户表：飞书身份（open_id）、工单处理人/指派通知（webhook_url）、角色权限
-    CREATE TABLE IF NOT EXISTS app_users (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      name TEXT NOT NULL UNIQUE,
-      feishu_open_id TEXT DEFAULT '',
-      webhook_url TEXT DEFAULT '',
-      role TEXT DEFAULT 'member',
-      enabled INTEGER DEFAULT 1,
-      remark TEXT DEFAULT '',
-      created_at TEXT DEFAULT (datetime('now', '+8 hours')),
-      updated_at TEXT DEFAULT (datetime('now', '+8 hours'))
-    );
-    CREATE INDEX IF NOT EXISTS idx_app_users_open_id ON app_users(feishu_open_id);
-
-    -- 流转节点实例：一次状态变更一行，工单的完整生命周期账本（可回放/审计）
-    CREATE TABLE IF NOT EXISTS ticket_flow_nodes (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      record_id INTEGER NOT NULL,
-      node_index INTEGER NOT NULL DEFAULT 1,
-      status TEXT DEFAULT '',
-      handler_name TEXT DEFAULT '',
-      handler_id INTEGER,
-      entered_at TEXT DEFAULT (datetime('now', '+8 hours')),
-      exited_at TEXT,
-      duration_minutes INTEGER,
-      result TEXT DEFAULT '',
-      result_kind TEXT DEFAULT '',
-      trigger TEXT DEFAULT '',
-      notified INTEGER DEFAULT 0,
-      notify_error TEXT DEFAULT '',
-      created_at TEXT DEFAULT (datetime('now', '+8 hours'))
-    );
-    CREATE INDEX IF NOT EXISTS idx_flow_nodes_record ON ticket_flow_nodes(record_id, node_index);
-
     CREATE TABLE IF NOT EXISTS plan_executions (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       task_id INTEGER,
@@ -333,16 +139,6 @@ function initSchema() {
       log_text TEXT DEFAULT '',
       result_text TEXT DEFAULT '',
       error_message TEXT DEFAULT '',
-      created_at TEXT DEFAULT (datetime('now', '+8 hours'))
-    );
-
-    CREATE TABLE IF NOT EXISTS ai_tools_history (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      tool TEXT NOT NULL,
-      name TEXT DEFAULT '',
-      params TEXT DEFAULT '',
-      result TEXT DEFAULT '',
-      result_type TEXT DEFAULT 'text',
       created_at TEXT DEFAULT (datetime('now', '+8 hours'))
     );
 
@@ -366,20 +162,6 @@ function initSchema() {
       created_at TEXT DEFAULT (datetime('now', '+8 hours')),
       decided_at TEXT DEFAULT ''
     );
-
-    -- 记忆 MCP 全局活动时间线（迁移自 mcp4j/ProjectMemory）：
-    -- 记忆正文全部落笔记库 md（项目记忆/过程记忆/用户记忆），SQLite 只留这张活动时间线；
-    -- pm_entries（随手记/交接摘要）已废弃——2026-12-18 一次性导出到 qihang-work/过程记忆/ 后删表
-    CREATE TABLE IF NOT EXISTS pm_activity (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      root_path TEXT NOT NULL,
-      project TEXT DEFAULT '',
-      agent TEXT DEFAULT '',
-      done TEXT DEFAULT '',
-      next TEXT DEFAULT '',
-      ts TEXT DEFAULT (datetime('now', '+8 hours'))
-    );
-    CREATE INDEX IF NOT EXISTS idx_pm_activity_root ON pm_activity(root_path, id);
 
     -- 知识库 MCP（electron/kb/）：笔记全文索引。
     -- 上次的向量索引路线已作废（kb_documents / kb_chunks 见下方 DROP），
@@ -451,62 +233,23 @@ function initSchema() {
     );
     CREATE INDEX IF NOT EXISTS idx_agent_run_entries_session ON agent_run_entries(session_id, seq);
 
-    -- 工作项（一件事的上下文容器）：工单、笔记、对话、开发会话通过通用关联表挂在它下面。
-    CREATE TABLE IF NOT EXISTS work_items (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      title TEXT NOT NULL DEFAULT '',
-      goal TEXT DEFAULT '',
-      status TEXT NOT NULL DEFAULT 'active',
-      next_action TEXT DEFAULT '',
-      workspace_id INTEGER DEFAULT NULL,
-      project_name TEXT DEFAULT '',
-      owner TEXT DEFAULT '',
-      due TEXT DEFAULT '',
-      note_rel TEXT DEFAULT '',
-      created_at TEXT DEFAULT (datetime('now', '+8 hours')),
-      updated_at TEXT DEFAULT (datetime('now', '+8 hours'))
-    );
-    CREATE INDEX IF NOT EXISTS idx_work_items_status ON work_items(status, updated_at);
-
-    -- 通用关联：对象本身仍是正本，这里只记「谁属于哪件事、扮演什么角色」。
-    CREATE TABLE IF NOT EXISTS work_item_links (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      work_item_id INTEGER NOT NULL,
-      entity_type TEXT NOT NULL DEFAULT '',
-      entity_ref TEXT NOT NULL DEFAULT '',
-      role TEXT NOT NULL DEFAULT 'related',
-      title TEXT DEFAULT '',
-      created_by TEXT DEFAULT 'user',
-      created_at TEXT DEFAULT (datetime('now', '+8 hours')),
-      UNIQUE(work_item_id, entity_type, entity_ref)
-    );
-    CREATE INDEX IF NOT EXISTS idx_work_item_links_entity ON work_item_links(entity_type, entity_ref);
-    CREATE INDEX IF NOT EXISTS idx_work_item_links_item ON work_item_links(work_item_id);
-
-    -- 开发执行关系：比普通关联多一份结构化上下文与结果；消息正文仍由 agent_run_sessions / entries 保存。
-    CREATE TABLE IF NOT EXISTS work_item_runs (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      work_item_id INTEGER NOT NULL,
-      run_id TEXT NOT NULL UNIQUE,
-      workspace_id INTEGER DEFAULT NULL,
-      title TEXT DEFAULT '',
-      goal TEXT DEFAULT '',
-      context_text TEXT DEFAULT '',
-      status TEXT DEFAULT 'starting',
-      result_summary TEXT DEFAULT '',
-      result_text TEXT DEFAULT '',
-      error TEXT DEFAULT '',
-      created_at TEXT DEFAULT (datetime('now', '+8 hours')),
-      updated_at TEXT DEFAULT (datetime('now', '+8 hours')),
-      ended_at TEXT DEFAULT ''
-    );
-    CREATE INDEX IF NOT EXISTS idx_work_item_runs_item ON work_item_runs(work_item_id, created_at);
-    CREATE INDEX IF NOT EXISTS idx_work_item_runs_run ON work_item_runs(run_id);
-
+    -- 工作项（一件事的上下文容器）：2026-12-28 起以笔记库 qihang-work/工作项/*.md 为唯一正本，
+    -- 不再建 SQLite 表；旧库遗留的 work_items / work_item_links / work_item_runs 由
+    -- work-items.ts initWorkItemNotes() 一次性导出为 md，运行期不再读写。
   `);
   // ai_analysis 表已废弃（2026-12-18）：写入方全部下线（综合日报 2026-11-24 下线、模块分析下线、
   // 周报改走 radar-weekly 落盘笔记库 qihang-work/周报/），死代码一并清除，存量表直接 DROP。
   try { getDb().exec('DROP TABLE IF EXISTS ai_analysis'); } catch (e) {}
+  // 工单 / 需求 / 用户体系下线（2026-12-28）：相关表与 data_center 历史表一次性 DROP（笔记库里的 工单/*.md 文件不动）
+  for (const t of [
+    'tickets', 'ticket_settings', 'ticket_note_files', 'ticket_logs', 'ticket_todos',
+    'ticket_flow_nodes', 'ticket_handlers', 'ticket_assign_rules',
+    'requirements', 'requirement_tickets', 'requirement_events',
+    'data_center_datasets', 'data_center_modules', 'data_center_records',
+    'app_users', 'ai_tools_history', 'pm_activity',
+  ]) {
+    try { getDb().exec(`DROP TABLE IF EXISTS ${t}`); } catch (e) {}
+  }
   // 托管会话权限模式持久化（应用重启后恢复历史会话按原权限模式 --resume）
   try { getDb().exec("ALTER TABLE agent_run_sessions ADD COLUMN permission_mode TEXT DEFAULT ''"); } catch (e) {}
   try { getDb().exec("ALTER TABLE plan_tasks ADD COLUMN task_type TEXT DEFAULT ''"); } catch (e) {}
@@ -528,41 +271,6 @@ function initSchema() {
   try { getDb().exec("ALTER TABLE plan_tasks ADD COLUMN last_status TEXT DEFAULT ''"); } catch (e) {}
   try { getDb().exec("ALTER TABLE plan_tasks ADD COLUMN session_id TEXT DEFAULT ''"); } catch (e) {}
   try { getDb().exec("ALTER TABLE plan_tasks ADD COLUMN source TEXT DEFAULT ''"); } catch (e) {}
-  // 工单联动：一次性提醒可关联到来源工单（ticket_dataset_id 2026-11-21 起恒为 'tickets'）
-  try { getDb().exec("ALTER TABLE plan_reminders ADD COLUMN ticket_dataset_id TEXT DEFAULT ''"); } catch (e) {}
-  try { getDb().exec("ALTER TABLE plan_reminders ADD COLUMN source_record_id TEXT DEFAULT ''"); } catch (e) {}
-  // 提醒是否推送飞书：老提醒默认开启，与加开关之前「配了 Webhook 就推」的行为一致
-  try { getDb().exec("ALTER TABLE plan_reminders ADD COLUMN notify_feishu INTEGER DEFAULT 1"); } catch (e) {}
-  // 工单镜像同步标记：记上次写入时工单的 updated_at，没变化不重写笔记库文件
-  try { getDb().exec("ALTER TABLE ticket_note_files ADD COLUMN sync_mark TEXT DEFAULT ''"); } catch (e) {}
-  // 文件上次解析出的字段快照（只用于人工改 md 时比对变化触发钩子；工单内容本身只存笔记库 md）
-  try { getDb().exec("ALTER TABLE ticket_note_files ADD COLUMN state_json TEXT DEFAULT ''"); } catch (e) {}
-  // 需求与工单同体：requirements 行挂在「类型=需求」的工单上（先有工单，再做 AI 整理/拆单）
-  // 注意：索引必须放在补列之后建（老库 requirements 还没有 ticket_id 列时应先 ALTER）
-  try {
-    const rcols = getDb().prepare('PRAGMA table_info(requirements)').all() as any[];
-    if (rcols.length && !rcols.some((c: any) => c.name === 'ticket_id')) {
-      getDb().exec('ALTER TABLE requirements ADD COLUMN ticket_id INTEGER DEFAULT 0');
-      logger.info('[DB] requirements 补列：ticket_id');
-    }
-    if (rcols.length) getDb().exec('CREATE INDEX IF NOT EXISTS idx_requirements_ticket ON requirements(ticket_id)');
-  } catch (e) {}
-  // 工单表补列：tickets 专表落地后又加的核心字段（缺哪补哪，已有列不动）
-  // 「项目」固定字段（2026-11-21 用户要求）：枚举存 ticket_settings.projectOptions，与类型/来源同机制
-  try {
-    const tcols = getDb().prepare('PRAGMA table_info(tickets)').all() as any[];
-    if (tcols.length && !tcols.some((c: any) => c.name === '项目')) {
-      getDb().exec(`ALTER TABLE tickets ADD COLUMN "项目" TEXT DEFAULT ''`);
-      logger.info('[DB] tickets 补列：项目');
-    }
-  } catch (e) { logger.warn('[DB] tickets 补列失败: ' + (e && e.message)); }
-  // 工单存储迁移（2026-11-21 去 data_center 通用层，全部幂等，失败只告警不阻断启动）：
-  //   ① side 表去 dataset_id；② 「工单」数据集记录迁入 tickets（保留原 id）；
-  //   ③ plan_todos 待办并入 tickets（类型='待办'，迁完删旧表）；④ 无节点账的工单补初始节点
-  try { rebuildTicketSideTables(); } catch (e) { logger.warn('[DB] 工单 side 表重建失败: ' + (e && e.message)); }
-  try { migrateDataCenterToTickets(); } catch (e) { logger.warn('[DB] 工单迁移失败: ' + (e && e.message)); }
-  try { migrateTodosIntoTickets(); } catch (e) { logger.warn('[DB] 待办并入工单迁移失败: ' + (e && e.message)); }
-  try { backfillTicketNodes(); } catch (e) { logger.warn('[DB] 节点账回填失败: ' + (e && e.message)); }
   // 移动端可逐会话指定模型；桌面 UI 仍用全局默认，空串即跟随全局
   try { getDb().exec("ALTER TABLE prj_sessions ADD COLUMN model_id TEXT DEFAULT ''"); } catch (e) {}
   // 飞书来源会话的锚点（chat_id）：供「继续」按群/私聊定位最近对话，也为回推飞书留映射
@@ -579,187 +287,6 @@ function initSchema() {
   ensureMessageExtraColumns();
   // prj_sessions 旧版迁移：id TEXT → id INTEGER AUTOINCREMENT + session_id TEXT
   migrateSessionKeyTable();
-}
-
-/**
- * 工单 side 表结构升级：去掉 dataset_id 列（2026-11-21 起 record_id 直接指 tickets.id）。
- * 旧结构（含 dataset_id）按 _new 重建拷贝；新结构或全新库自然跳过。
- * 记录 id 在工单迁移中保留原值，side 表按 record_id 的关联不受重建影响。
- */
-function rebuildTicketSideTables(): void {
-  const dbi = getDb();
-  const defs = [
-    {
-      table: 'ticket_logs',
-      ddl: `CREATE TABLE ticket_logs_new (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        record_id INTEGER,
-        action TEXT DEFAULT '', field TEXT DEFAULT '', from_value TEXT DEFAULT '',
-        to_value TEXT DEFAULT '', note TEXT DEFAULT '',
-        created_at TEXT DEFAULT (datetime('now', '+8 hours'))
-      )`,
-      copyCols: 'id, record_id, action, field, from_value, to_value, note, created_at',
-      indexSql: ['CREATE INDEX IF NOT EXISTS idx_ticket_logs_record ON ticket_logs(record_id)'],
-    },
-    {
-      table: 'ticket_todos',
-      ddl: `CREATE TABLE ticket_todos_new (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        record_id INTEGER,
-        todo_id INTEGER,
-        created_at TEXT DEFAULT (datetime('now', '+8 hours'))
-      )`,
-      copyCols: 'id, record_id, todo_id, created_at',
-      indexSql: [
-        'CREATE INDEX IF NOT EXISTS idx_ticket_todos_record ON ticket_todos(record_id)',
-        'CREATE INDEX IF NOT EXISTS idx_ticket_todos_todo ON ticket_todos(todo_id)',
-      ],
-    },
-    {
-      table: 'ticket_flow_nodes',
-      ddl: `CREATE TABLE ticket_flow_nodes_new (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        record_id INTEGER NOT NULL,
-        node_index INTEGER NOT NULL DEFAULT 1,
-        status TEXT DEFAULT '', handler_name TEXT DEFAULT '', handler_id INTEGER,
-        entered_at TEXT DEFAULT (datetime('now', '+8 hours')), exited_at TEXT,
-        duration_minutes INTEGER, result TEXT DEFAULT '', result_kind TEXT DEFAULT '',
-        trigger TEXT DEFAULT '', notified INTEGER DEFAULT 0, notify_error TEXT DEFAULT '',
-        created_at TEXT DEFAULT (datetime('now', '+8 hours'))
-      )`,
-      copyCols: `id, record_id, node_index, status, handler_name, handler_id, entered_at,
-        exited_at, duration_minutes, result, result_kind, trigger, notified, notify_error, created_at`,
-      indexSql: ['CREATE INDEX IF NOT EXISTS idx_flow_nodes_record ON ticket_flow_nodes(record_id, node_index)'],
-    },
-  ];
-  for (const d of defs) {
-    const cols = dbi.prepare(`PRAGMA table_info(${d.table})`).all() as any[];
-    if (!cols.length) continue;                                              // 全新库：initSchema 已建新结构
-    if (!cols.some((c: any) => c.name === 'dataset_id')) continue;           // 已是新结构
-    dbi.transaction(() => {
-      dbi.exec(`DROP TABLE IF EXISTS ${d.table}_new`);
-      dbi.exec(d.ddl);
-      dbi.exec(`INSERT INTO ${d.table}_new (${d.copyCols}) SELECT ${d.copyCols} FROM ${d.table}`);
-      dbi.exec(`DROP TABLE ${d.table}`);
-      dbi.exec(`ALTER TABLE ${d.table}_new RENAME TO ${d.table}`);
-      for (const idx of d.indexSql) dbi.exec(idx);
-    })();
-    logger.info('[DB] 工单 side 表重建（去 dataset_id）：' + d.table);
-  }
-}
-
-/**
- * 「工单」数据集 → tickets 表迁移（2026-11-21）。
- * 幂等：tickets 已有行即跳过。原记录 id 原样保留（AUTOINCREMENT 序列自动抬到 max），
- * side 表（logs/todos/flow_nodes）与提醒绑定按 record_id 的关联因此无需重映射。
- * 同名「工单」数据集可能不止一个（套件模板 builtin_ticket_tickets 同名）→ 取记录数最多者。
- * 枚举/字段定义（schema_json）携带进 ticket_settings；核心字段进列，其余键进 extra_json；
- * 英文镜像键（type/status/source）不入 extra_json（列里已有中文正名）。
- * 旧 data_center_* 表与数据原地保留（隐藏不删，休眠无入口）。
- */
-function migrateDataCenterToTickets(): void {
-  const dbi = getDb();
-  dbi.exec(`CREATE TABLE IF NOT EXISTS app_migrations (id TEXT PRIMARY KEY, applied_at TEXT DEFAULT (datetime('now','+8 hours')))`);
-  const hasLegacy = dbi.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='data_center_records'").get();
-  if (!hasLegacy) return;
-  // 一次性迁移：tickets 表会由 ticket-notes 清理成只存笔记库正本的索引（启动时可能为空），
-  // 不能再用「tickets 是否有行」判断是否迁移过，否则每次启动都会重跑并覆盖用户的 ticket_settings
-  const done = dbi.prepare("SELECT 1 AS ok FROM app_migrations WHERE id = 'data_center_to_tickets'").get();
-  if (done) return;
-  const markDone = () => dbi.prepare("INSERT OR REPLACE INTO app_migrations (id) VALUES ('data_center_to_tickets')").run();
-  const cnt = (dbi.prepare('SELECT COUNT(*) AS c FROM tickets').get() as any).c;
-  if (cnt > 0) { markDone(); return; }
-  const dsRows = dbi.prepare("SELECT id, schema_json FROM data_center_datasets WHERE name = '工单'").all() as any[];
-  if (!dsRows.length) { markDone(); return; }
-  // 提醒绑定改写：旧 dataset key → 'tickets'（record id 在迁移中保留，source_record_id 不动）
-  for (const ds of dsRows) {
-    const upd = dbi.prepare("UPDATE plan_reminders SET ticket_dataset_id = 'tickets' WHERE ticket_dataset_id = ?").run(String(ds.id));
-    if (upd.changes) logger.info(`[DB] 提醒绑定改写：${upd.changes} 条（dataset=${ds.id} → tickets）`);
-  }
-  let best: any = null; let bestCount = -1;
-  for (const ds of dsRows) {
-    const c = (dbi.prepare('SELECT COUNT(*) AS c FROM data_center_records WHERE dataset_id = ?').get(String(ds.id)) as any).c;
-    if (c > bestCount) { bestCount = c; best = ds; }
-  }
-  if (best && best.schema_json) {
-    // 只在从未写过工单设置时带入旧枚举；已有 ticket_settings 说明用户改过设置，绝不覆盖
-    const hasSettings = dbi.prepare('SELECT 1 AS ok FROM ticket_settings WHERE id = 1').get();
-    if (!hasSettings) dbi.prepare('INSERT OR REPLACE INTO ticket_settings (id, schema_json) VALUES (1, ?)').run(String(best.schema_json));
-  }
-  if (!best || bestCount === 0) { logger.info('[DB] 工单迁移：无存量工单记录，跳过'); markDone(); return; }
-  const CORE = ['标题', '类型', '来源', '新建人', '处理人', '内容', '备注', '状态', '承诺时间', '处理时间', '完结时间'];
-  const rows = dbi.prepare('SELECT id, data_json, created_at FROM data_center_records WHERE dataset_id = ? ORDER BY id ASC').all(String(best.id)) as any[];
-  const ins = dbi.prepare(`INSERT INTO tickets (id, "标题", "类型", "来源", "新建人", "处理人", "内容", "备注", "状态", "承诺时间", "处理时间", "完结时间", extra_json, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
-  const tx = dbi.transaction((rs: any[]) => {
-    for (const r of rs) {
-      let d: any = {};
-      try { d = JSON.parse(r.data_json || '{}'); } catch {}
-      const extra: any = {};
-      for (const [k, v] of Object.entries(d)) {
-        if (CORE.includes(k) || k === 'type' || k === 'status' || k === 'source') continue;
-        extra[k] = v;
-      }
-      ins.run(r.id,
-        String(d['标题'] || ''), String(d['类型'] || ''), String(d['来源'] || ''),
-        String(d['新建人'] || ''), String(d['处理人'] || ''), String(d['内容'] || ''), String(d['备注'] || ''),
-        String(d['状态'] || '待处理'), String(d['承诺时间'] || ''), String(d['处理时间'] || ''), String(d['完结时间'] || ''),
-        JSON.stringify(extra), r.created_at || null);
-    }
-  });
-  tx(rows);
-  markDone();
-  logger.info(`[DB] 工单迁移：${rows.length} 条从 data_center_records 迁入 tickets（id 保留，源数据集=${best.id}）`);
-}
-
-/**
- * plan_todos 待办并入 tickets（2026-11-21「所有事项都放进工单」）。
- * 类型='待办'；status done→已完成、pending→待处理；scheduled_start 纯日期补 18:00。
- * 待办拿到新 id（旧 plan_todos.id 与工单 id 是两个序列，保留会撞），ticket_todos.todo_id 重映射。
- * 迁移成功后删除旧表（数据已全部搬走）；失败保持原样下次再试。
- */
-function migrateTodosIntoTickets(): void {
-  const dbi = getDb();
-  const hasOld = dbi.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='plan_todos'").get();
-  if (!hasOld) return;
-  const rows = dbi.prepare('SELECT * FROM plan_todos ORDER BY id ASC').all() as any[];
-  if (!rows.length) {
-    dbi.exec('DROP TABLE plan_todos');
-    logger.info('[DB] 待办并入：plan_todos 为空，旧表已删');
-    return;
-  }
-  const idMap = new Map<number, number>();
-  const ins = dbi.prepare(`INSERT INTO tickets ("标题", "内容", "类型", "状态", "承诺时间", created_at) VALUES (?, ?, '待办', ?, ?, ?)`);
-  dbi.transaction(() => {
-    for (const t of rows) {
-      const st = String(t.status || 'pending') === 'done' ? '已完成' : '待处理';
-      const sched = String(t.scheduled_start || '').trim();
-      const promise = /^\d{4}-\d{2}-\d{2}$/.test(sched) ? sched + ' 18:00' : sched;
-      const info = ins.run(String(t.title || ''), String(t.description || ''), st, promise, t.created_at || null);
-      idMap.set(Number(t.id), Number(info.lastInsertRowid));
-    }
-    const upd = dbi.prepare('UPDATE ticket_todos SET todo_id = ? WHERE todo_id = ?');
-    for (const [oldId, newId] of idMap) upd.run(newId, oldId);
-    dbi.exec('DROP TABLE plan_todos');
-  })();
-  logger.info(`[DB] 待办并入工单：${rows.length} 条迁入 tickets（类型='待办'），ticket_todos 关联已重映射，旧表已删`);
-}
-
-/** 节点账回填：给没有节点行的工单补「当前状态」初始节点，账本从启用那天起完整（幂等） */
-function backfillTicketNodes(): void {
-  const dbi = getDb();
-  const rows = dbi.prepare(`
-    SELECT t.id, t."状态" AS st, t."处理人" AS hd, t.updated_at
-      FROM tickets t
-     WHERE NOT EXISTS (SELECT 1 FROM ticket_flow_nodes n WHERE n.record_id = t.id)
-  `).all() as any[];
-  if (!rows.length) return;
-  const ins = dbi.prepare(`INSERT INTO ticket_flow_nodes (record_id, node_index, status, handler_name, handler_id, entered_at, result, result_kind, trigger, notified)
-    VALUES (?, 1, ?, ?, NULL, ?, '', 'auto', 'backfill', 0)`);
-  dbi.transaction((rs: any[]) => {
-    for (const r of rs) ins.run(r.id, String(r.st || '待处理'), String(r.hd || ''), r.updated_at || null);
-  })(rows);
-  logger.info('[DB] 节点账回填：' + rows.length + ' 单');
 }
 
 function ensureMessageExtraColumns(): void {
@@ -1093,43 +620,6 @@ const chat = {
   },
 };
 
-// ========== Reminders ==========
-const reminder = {
-  list: () => q('SELECT * FROM plan_reminders ORDER BY created_at DESC'),
-  get: (id) => qOne('SELECT * FROM plan_reminders WHERE id = ?', id),
-  add: (data) => {
-    const id = data.id || 'R' + Date.now();
-    run('INSERT OR IGNORE INTO plan_reminders (id, name, message, type, time, date, day_of_week, day_of_month, month_day, enabled, created_at, last_triggered, project_id, ticket_dataset_id, source_record_id, notify_feishu) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      id, data.name, data.message || '', data.type, data.time || '09:00', data.date || '',
-      data.day_of_week || 0, data.day_of_month || 1, data.month_day || '',
-      data.enabled !== undefined ? (data.enabled ? 1 : 0) : 1,
-      data.created_at || new Date().toISOString().slice(0, 19).replace('T', ' '),
-      data.last_triggered || '', data.project_id || null,
-      data.ticket_dataset_id || '', data.source_record_id != null ? String(data.source_record_id) : '',
-      data.notify_feishu !== undefined ? (data.notify_feishu ? 1 : 0) : 1);
-    return { id };
-  },
-  update: (id, data) => {
-    const fields: any[] = []; const params: any[] = [];
-    if (data.name !== undefined) { fields.push('name = ?'); params.push(data.name); }
-    if (data.message !== undefined) { fields.push('message = ?'); params.push(data.message); }
-    if (data.type !== undefined) { fields.push('type = ?'); params.push(data.type); }
-    if (data.time !== undefined) { fields.push('time = ?'); params.push(data.time); }
-    if (data.date !== undefined) { fields.push('date = ?'); params.push(data.date); }
-    if (data.day_of_week !== undefined) { fields.push('day_of_week = ?'); params.push(data.day_of_week || 0); }
-    if (data.day_of_month !== undefined) { fields.push('day_of_month = ?'); params.push(data.day_of_month || 1); }
-    if (data.month_day !== undefined) { fields.push('month_day = ?'); params.push(data.month_day || ''); }
-    if (data.notify_feishu !== undefined) { fields.push('notify_feishu = ?'); params.push(data.notify_feishu ? 1 : 0); }
-    if (data.enabled !== undefined) { fields.push('enabled = ?'); params.push(data.enabled ? 1 : 0); }
-    if (data.ticket_dataset_id !== undefined) { fields.push('ticket_dataset_id = ?'); params.push(data.ticket_dataset_id || ''); }
-    if (data.source_record_id !== undefined) { fields.push('source_record_id = ?'); params.push(data.source_record_id != null ? String(data.source_record_id) : ''); }
-    if (fields.length) { params.push(id); run(`UPDATE plan_reminders SET ${fields.join(', ')} WHERE id = ?`, ...params); }
-  },
-  remove: (id) => run('DELETE FROM plan_reminders WHERE id = ?', id),
-  setEnabled: (id, enabled) => run('UPDATE plan_reminders SET enabled = ? WHERE id = ?', enabled ? 1 : 0, id),
-  getActive: () => q("SELECT * FROM plan_reminders WHERE enabled = 1"),
-};
-
 // ========== AI 任务（挂在笔记库下） ==========
 const task = {
   // 任务列表（仅定时/循环任务）。待办已独立到 plan_todos（见 todo 对象），不再存 plan_tasks；
@@ -1196,27 +686,6 @@ const task = {
   listByProject: (projectId: number) => q('SELECT * FROM plan_tasks WHERE project_id = ? ORDER BY created_at DESC', projectId),
 };
 
-// ========== AI 工具箱历史 ==========
-const aitoolHistory = {
-  add: (tool, name, params, result, resultType = 'text') => {
-    run("INSERT INTO ai_tools_history (tool, name, params, result, result_type, created_at) VALUES (?, ?, ?, ?, ?, datetime('now', '+8 hours'))",
-      tool, name || '', params || '', result || '', resultType);
-    const r = qOne<{id: number}>('SELECT id FROM ai_tools_history ORDER BY id DESC LIMIT 1');
-    return r ? r.id : null;
-  },
-  list: (tool?: string, limit = 100) => {
-    const sql = tool ? 'SELECT id, tool, name, result_type, created_at FROM ai_tools_history WHERE tool = ? ORDER BY id DESC LIMIT ?'
-      : 'SELECT id, tool, name, result_type, created_at FROM ai_tools_history ORDER BY id DESC LIMIT ?';
-    return tool ? q(sql, tool, limit) : q(sql, limit);
-  },
-  get: (id) => qOne('SELECT * FROM ai_tools_history WHERE id = ?', id),
-  remove: (id) => run('DELETE FROM ai_tools_history WHERE id = ?', id),
-  clear: (tool?: string) => {
-    if (tool) run('DELETE FROM ai_tools_history WHERE tool = ?', tool);
-    else run('DELETE FROM ai_tools_history');
-  },
-};
-
 // ========== 飞书会话 → 项目 绑定 ==========
 const feishuContext = {
   get: (chatId: string) => qOne('SELECT * FROM feishu_contexts WHERE chat_id = ?', chatId),
@@ -1264,4 +733,4 @@ const taskExecution = {
   get: (id: number) => qOne('SELECT * FROM plan_executions WHERE id = ?', id),
 };
 
-export { getDb, close, q, qOne, run, runInsertId, runRaw, transaction, save, project, chat, reminder, task, taskExecution, aitoolHistory, feishuContext };
+export { getDb, close, q, qOne, run, runInsertId, runRaw, transaction, save, project, chat, task, taskExecution, feishuContext };

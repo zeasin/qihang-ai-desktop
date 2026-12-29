@@ -1,4 +1,4 @@
-﻿import { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, dialog, shell, session, clipboard } from 'electron';
+import { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, dialog, shell, session, clipboard } from 'electron';
 import * as path from 'path';
 import * as fs from 'fs';
 
@@ -36,36 +36,29 @@ try {
   }
 } catch {} // worker_threads not available
 import * as db from './services/database';
-import * as ticketStore from './services/tickets';
-import * as requirementStore from './services/requirements';
-import * as requirementOrganizer from './services/requirement-organizer';
-import * as ticketNotes from './services/ticket-notes';
 import * as agentPrefs from './services/agent-prefs';
 import * as prefDrafts from './services/pref-drafts';
+import * as chatDigest from './services/chat-digest';
 import * as appConfig from './services/app-config';
 import { quickCaptureNote, safeNoteAbs, toNoteRel } from './services/note-files';
-import { runPi, listPiModels, listBuiltinModelConfigs, saveBuiltinModelConfigs, testBuiltinModelConnection, syncDefaultModelSettings, abortSession, resetPiSession, resetAllPiSessions } from './services/pi-agent';
+import { runPi, listPiModels, listBuiltinModelConfigs, saveBuiltinModelConfigs, testBuiltinModelConnection, syncDefaultModelSettings, resetPiSession, resetAllPiSessions } from './services/pi-agent';
 import * as mcpManager from './services/mcp-manager';
 import { agentVersions } from './services/agent-versions';
 import { buildDataToolDefs } from './services/tools';
 import { followUpFeishuSession, buildKbPrompt } from './services/task-runner';
-import * as aitool from './services/ai-tools';
-import { getSearchConfig, saveSearchConfig, webSearch } from './services/search';
 import * as backup from './services/backup';
 import * as feishu from './services/feishu';
 import { recordInboxMessage } from './services/inbox-store';
 import * as emailImap from './services/email-imap';
 import * as workspace from './services/workspace';
 import * as workItems from './services/work-items';
-import * as userStore from './services/users';
 import { resolveFeishuTarget, listRoutingProjects, bindChatToProject, buildProjectChoiceText, stashPendingBody, takePendingBody, markAskedChoice, isAwaitingChoice, clearAskedChoice, buildProjectButtons, boundProjectId, needsProjectChoice, stashPendingFollowup, peekPendingFollowup, clearPendingFollowup, resolveFeishuAsker, buildAskerNote, describeFeishuAsker, buildFeishuAckText, isFeishuAccessAllowed } from './services/feishu-router';
 import * as scheduler from './services/scheduler';
-import * as ticketLink from './services/ticket-link';
-import * as tracker from './services/ticket-tracker';
-import * as ticketFlow from './services/ticket-flow';
 import * as pageData from './services/page-data';
 import * as noteTodo from './services/note-todo';
 import * as todoFile from './services/todo-file';
+import * as noteReminder from './services/note-reminder';
+import { nowLocal } from './services/time-util';
 import * as recurringTodo from './services/recurring-todo';
 import { agentRadar } from './services/agent-radar';
 import { askRadar } from './radar/radar-ask';
@@ -439,34 +432,6 @@ function projectOrNoteLib(id: any): any {
   return lib && Number(lib.id) === n ? { ...lib, is_default: 1 } : null;
 }
 
-/** 工单记录指令 → 确定性写入"项目工单"数据集（不经过 AI，保证落库） */
-function parseWorkOrderRecord(text: string) {
-  const m = text.match(/帮我记录\s*[：:]\s*([^\s，。；;]+?)(?:项目)?(工单|需求|BUG|bug)/)
-    || text.match(/(?:帮我|请)记录\s*([^\s，。；;]+?)项目(工单|需求)/);
-  if (!m) return null;
-  const projectRaw = m[1].replace(/项目$/, '').trim();
-  const content = text.slice((m.index || 0) + m[0].length).trim();
-  if (!projectRaw || !content) return null;
-  if (/^(这|那|一|该|把|给|一个|一条|一下)/.test(projectRaw)) return null;
-  if (projectRaw === '项目' || projectRaw === m[2] || projectRaw === '无') return null;
-  return { project: projectRaw, kind: m[2], content };
-}
-
-/** 按 "1、" "2、" 编号切分为多条工单；无编号则整段为一条 */
-function splitWorkOrderItems(content: string): string[] {
-  const segs = content.split(/(?=\d+\s*[、.．])/).map(s => s.trim()).filter(Boolean);
-  return segs.length ? segs : [content];
-}
-
-/** 从工单文本中识别端（总部/商户/门店），未识别默认总部 */
-function detectWorkOrderEnd(text: string): string {
-  const found: string[] = [];
-  for (const kw of ['总部', '商户', '门店']) {
-    if (text.includes(kw) && !found.includes(kw)) found.push(kw);
-  }
-  return found.length ? found.join('、') : '总部';
-}
-
 // ========== 飞书卡片按钮回调 ==========
 // 卡片回调事件里只有 chatId，没有 chatType；这里记住每个会话的类型，
 // 供回调时构造伪消息走既有派活流程（/项目 N）。
@@ -652,15 +617,15 @@ const feishuMessageHandler = async (msg) => {
     });
   } catch { /* 收件箱写入失败不影响消息处理 */ }
 
-  // ===== 提问人识别：统一用户表按飞书 open_id 匹配已登记且启用的用户，提示词据此区分「我」指谁 =====
-  const memberRow = userStore.findEnabledByOpenId(msg.sender);
+  // ===== 提问人识别：按旧版单主人配置（feishuOwnerOpenId）判断是否主人，提示词据此区分「我」指谁 =====
+  const ownerOpenId = String(appConfig.getConfig('feishuOwnerOpenId') || '').trim();
   const asker = resolveFeishuAsker(msg.sender, {
     chatType: msg.chatType,
     name: feishu.getSenderName(msg.sender),
-    member: memberRow ? { id: memberRow.id, name: memberRow.name, role: memberRow.role } : null,
+    ownerOpenId,
   });
   const askerNote = buildAskerNote(asker);
-  // 接单回复里的称呼：优先用用户表里的姓名，其次飞书昵称，未配置时回落「用户」
+  // 接单回复里的称呼：飞书昵称，未配置时回落「用户」
   const ackName = asker.name || '';
   logger.info('[Feishu] 提问人: %s', describeFeishuAsker(asker));
 
@@ -673,15 +638,15 @@ const feishuMessageHandler = async (msg) => {
     notify('飞书新消息', preview ? preview.slice(0, 50) + (preview.length > 50 ? '…' : '') : '收到一条消息', () => showWindow());
   }
 
-  // 未登记 / 已停用的飞书用户 → 一律拒绝，避免泄露知识库、项目与工单信息
-  if (!isFeishuAccessAllowed(asker)) {
-    logger.warn('[Feishu] 未登记或已停用的用户，已拒绝消息（避免泄露知识库 / 项目信息）');
+  // 配置了主人 open_id 时只允许主人本人使用；未配置则不限制发送者
+  if (ownerOpenId && !isFeishuAccessAllowed(asker)) {
+    logger.warn('[Feishu] 非工作台主人的飞书用户，已拒绝消息（避免泄露知识库 / 项目信息）');
     feishu.replyCard(
       msg,
-      `🔒 你还不是启航AI工作台的登记用户，暂时不能通过飞书使用对话或查询信息。
+      `🔒 你不是这台工作台的主人（open_id 不匹配），暂时不能通过飞书使用对话或查询信息。
 
-请联系管理员在电脑端「设置 → 移动端 → 用户管理」里添加你的飞书 open_id 并启用，然后再发消息。`,
-      '🔒 请先联系管理员登记'
+如需调整，请在电脑端设置里修改主人 open_id 配置。`,
+      '🔒 仅工作台主人可用'
     );
     return;
   }
@@ -863,43 +828,6 @@ const feishuMessageHandler = async (msg) => {
     return;
   }
 
-  // 工单记录指令 → 确定性写入 tickets 表（不经过 AI，保证落库）
-  // 2026-11-21 起不再有独立「项目工单」数据集：项目名进标题、端进备注、需求/BUG/优化映射到工单类型
-  try {
-    const wo = parseWorkOrderRecord(msg.text);
-    if (wo) {
-      const items = splitWorkOrderItems(wo.content);
-      const kindType = /bug/i.test(wo.kind) ? '问题' : (wo.kind === '优化' ? '跟进' : '需求');
-      const inserted: number[] = [];
-      for (const it of items) {
-        const endTag = detectWorkOrderEnd(it);
-        inserted.push(ticketStore.create({
-          '标题': it.slice(0, 24),
-          '类型': kindType,
-          '项目': wo.project,
-          '内容': it,
-          '备注': `端：${endTag}`,
-          '新建人': '飞书',
-        }));
-      }
-      const summary = `✅ 已记录 ${inserted.length} 条工单（项目：${wo.project}）\n\n${items.map((it, i) => `${i + 1}. ${it.slice(0, 60)}${it.length > 60 ? '…' : ''}`).join('\n')}\n\n可在「事项」页时间线查看与跟进，到承诺时间会自动提醒。`;
-      // 工单本身点名了项目（「…金箔雲项目工单…」）→ 落到该项目；
-      // 认不出来时退回默认项目，不阻断工单记录（工单里已单独存了标题）。
-      const woTarget = resolveFeishuTarget({ text: `项目：${wo.project}`, chatId: msg.chatId, chatType: msg.chatType, db });
-      const noteProj = woTarget.project || (() => { const l = getNoteLibrary(); return l ? { id: l.id } : null; })();
-      // 会话化（2026-10-31）：工单记录也是纯会话，不落 plan_tasks
-      const sessionId = 'feishu_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
-      try { db.chat.createSession(sessionId, noteProj ? noteProj.id : null, msg.text.slice(0, 30), 'kb', 'pi', 'feishu', msg.chatId || ''); } catch {}
-      db.chat.addMessage(sessionId, 'user', msg.text, 'general');
-      db.chat.addMessage(sessionId, 'assistant', summary, 'general');
-      feishu.replyCard(msg, convertMarkdownForFeishu(summary), '📋 工单已记录');
-      return;
-    }
-  } catch (e) {
-    logger.error('[Feishu] Work order record error: %s', e.message);
-    feishu.replyCard(msg, `❌ 工单记录失败：${e.message}`, '❌ 执行失败');
-  }
-
   // 派活流程里已创建的会话 id：catch 里据它判断是否要把失败同步给对话页
   let activeSessionId: string | null = null;
 
@@ -1025,7 +953,7 @@ const feishuMessageHandler = async (msg) => {
     const feishuProject = target.project;
     const feishuProjectId = feishuProject.id;
     // 工作区（type='code'）：在真实代码目录里跑 pi——工作目录取本机存在的目录（跨设备路径以本机为准），
-    // 提示词走项目口径（项目身份 + 项目记忆 / 蒸馏档案 / 未完结工单），与桌面「工作区问答」同一套
+    // 提示词走项目口径（项目身份 + 项目记忆 / 蒸馏档案），与桌面「工作区问答」同一套
     const feishuWs = feishuProject.type === 'code' ? workspace.resolveChatProject(feishuProjectId) : null;
     if (feishuWs && (!feishuWs.ok || !feishuWs.cwd)) {
       feishu.replyCard(msg, `❌ ${feishuWs.error || '本机没有这个项目的目录，无法派活'}`, '⚠️ 项目目录不可用');
@@ -1073,9 +1001,6 @@ const feishuMessageHandler = async (msg) => {
     activeSessionId = sessionId;
     logger.info(' SessionId: %s | project: %s (%s)', sessionId, feishuProject.name, feishuProjectId);
 
-    const recordHint = /(记录|登记|新建).{0,16}(工单|需求|BUG)/.test(bodyText)
-      ? '\n\n【记录要求】用户要求"记录/登记/新建 工单/需求/BUG"时，必须调用 insert_dataset_record 工具写入"项目工单"数据集（字段：项目、端、详细、优先级；一条工单一条记录），不要只写入笔记文件。'
-      : '';
     // 检索由 agent 自己跑：用 bash（rg/find/grep）搜、用 read 读，直接对着项目目录操作。
     // 笔记库项目走 buildKbPrompt；工作区走项目口径 buildProjectPrompt（与桌面项目对话同一份）。
     // 工作区派活：与桌面工作区问答共用 buildProjectContext——自动检索本工作区相关历史对话片段注入提示词，
@@ -1086,17 +1011,11 @@ const feishuMessageHandler = async (msg) => {
     const projectRefs = projectCtx ? projectCtx.refs : [];
     const prompt = projectCtx
       ? projectCtx.prompt
-      : buildKbPrompt(feishuProject.name, projectDir, bodyText, undefined, askerNote) + recordHint;
+      : buildKbPrompt(feishuProject.name, projectDir, bodyText, undefined, askerNote);
     const toolDefs: any[] = [];
     // 数据集工具按目标项目目录绑定、cwd 也用目标项目目录，两者必须与落库的 project_id 同源，
     // 否则会出现「会话记在项目 B、AI 却读写项目 A 目录」的跨项目错位。
     toolDefs.push(...(await buildDataToolDefs(projectDir)));
-    if (feishuWs) {
-      // 工作区派活 = 项目查询（只读梳理线索），只补只读的工单查询工具；建/改工单等写操作不在这里做
-      const { buildTicketToolDefs } = require('./services/tools');
-      const ticketDefs = await buildTicketToolDefs();
-      toolDefs.push(...ticketDefs.filter((d: any) => d.name === 'query_tickets'));
-    }
     // 同步广播 chat:* 事件：对话页按 sessionId 消费这组事件，
     // 飞书轮次在软件内实时流式可见（列表 ⏳、气泡滚动），无需任何 UI 专项代码。
     emitChatEvent('chat:status', { sessionId, text: `已接单（项目：${feishuProject.name}）` });
@@ -1550,55 +1469,6 @@ ipcMain.handle('kb:search', async (_, { dir, query }) => {
     return [];
   }
 });
-// ---- 工单数据（tickets 专表，2026-11-21 起 datasetId 不再存在） ----
-// 2026-12 起应用只保留工单（待办改由笔记库 md 复选框承担，见 todo-file.ts）
-ipcMain.handle('ticket:data:list', () => ticketStore.list());
-ipcMain.handle('ticket:data:create', (_, form) => ticketStore.create(form || {}));
-ipcMain.handle('ticket:data:update', (_, { id, form }) => ticketStore.update(Number(id), form || {}));
-ipcMain.handle('ticket:data:remove', (_, { id }) => ticketStore.remove(Number(id)));
-ipcMain.handle('ticket:settings:get', () => ticketStore.getSettings());
-ipcMain.handle('ticket:settings:save', (_, schema) => { ticketStore.saveSettings(schema); return true; });
-// ---- 工单内容里的图片（Markdown 图文）：落笔记库 工单/_附件/，md 里存相对引用 ----
-ipcMain.handle('ticket:image:upload', (_, { dataUrl }) => ticketNotes.uploadImage(dataUrl));
-ipcMain.handle('ticket:readAssets', (_, { content }) => ticketNotes.readAssets(content));
-ipcMain.handle('ticket:noteFile', (_, { id }) => ticketNotes.noteFileOf(Number(id)));
-// ---- 原始需求（需求 → 工单 → 跟进；需求是 DB 实体，笔记库文件是原始素材） ----
-ipcMain.handle('requirement:list', (_, opts) => requirementStore.listRequirements(opts || {}));
-ipcMain.handle('requirement:get', (_, { id }) => requirementStore.getRequirement(Number(id)));
-ipcMain.handle('requirement:create', (_, input) => requirementStore.createRequirement(input || {}));
-ipcMain.handle('requirement:update', (_, { id, patch }) => requirementStore.updateRequirement(Number(id), patch || {}));
-ipcMain.handle('requirement:remove', (_, { id }) => { requirementStore.removeRequirement(Number(id)); return true; });
-// 闭环：AI 整理 → 拆工单（自动建单 + 自动分配）→ 撤销本批
-ipcMain.handle('requirement:organize', (_, { id }) => requirementOrganizer.organizeRequirement(Number(id)));
-ipcMain.handle('requirement:planTickets', (_, { id }) => requirementOrganizer.planAndCreateTickets(Number(id)));
-ipcMain.handle('requirement:undoTickets', (_, { id }) => requirementOrganizer.undoTickets(Number(id)));
-// 与工单同体：需求 = 「类型=需求」的工单，原始需求就是工单本身
-ipcMain.handle('requirement:byTicket', (_, { ticketId }) => requirementOrganizer.stateByTicket(Number(ticketId)));
-ipcMain.handle('requirement:organizeByTicket', (_, { ticketId }) => requirementOrganizer.organizeByTicket(Number(ticketId)));
-ipcMain.handle('requirement:planByTicket', (_, { ticketId }) => requirementOrganizer.planByTicket(Number(ticketId)));
-ipcMain.handle('requirement:undoByTicket', (_, { ticketId }) => requirementOrganizer.undoByTicket(Number(ticketId)));
-// ---- 工单追踪：处理记录 + 工单↔待办联动（待办=类型'待办'的工单） ----
-ipcMain.handle('ticket:log:list', (_, { recordId }) => tracker.listLogs(Number(recordId)));
-ipcMain.handle('ticket:log:add', (_, { recordId, note }) => tracker.addManualLog(Number(recordId), String(note || '')));
-ipcMain.handle('ticket:todo:list', (_, { recordId }) => tracker.listLinkedTodos(Number(recordId)));
-ipcMain.handle('ticket:todo:counts', () => tracker.linkedCounts());
-ipcMain.handle('ticket:todo:link', (_, { recordId, todoId }) => tracker.linkTodo(Number(recordId), Number(todoId)));
-ipcMain.handle('ticket:todo:unlink', (_, { recordId, todoId }) => tracker.unlinkTodo(Number(recordId), Number(todoId)));
-ipcMain.handle('ticket:todo:create', (_, { recordId, title, priority, scheduled_start }) =>
-  tracker.createTodoForTicket(Number(recordId), { title, priority, scheduled_start }));
-ipcMain.handle('ticket:todo:toggle', (_, { todoId, done }) => tracker.toggleLinkedTodo(Number(todoId), !!done));
-// ---- 工单流转：处理人节点 + 节点时间轴 ----
-ipcMain.handle('ticket:handler:list', () => ticketFlow.listHandlers());
-ipcMain.handle('ticket:handler:add', (_, data) => ticketFlow.addHandler(data || {}));
-ipcMain.handle('ticket:handler:update', (_, { id, data }) => ticketFlow.updateHandler(Number(id), data || {}));
-ipcMain.handle('ticket:handler:remove', (_, { id }) => ticketFlow.removeHandler(Number(id)));
-
-// ---- 用户管理（统一用户：飞书身份 + 工单处理人 + 角色） ----
-ipcMain.handle('users:list', () => userStore.listUsers());
-ipcMain.handle('users:add', (_, data) => userStore.addUser(data || {}));
-ipcMain.handle('users:update', (_, { id, data }) => userStore.updateUser(Number(id), data || {}));
-ipcMain.handle('users:remove', (_, { id }) => userStore.removeUser(Number(id)));
-ipcMain.handle('ticket:flowNodes:list', (_, { recordId }) => ticketFlow.listFlowNodes(Number(recordId)));
 
 // --- Backup / Restore ---
 ipcMain.handle('backup:create', async (_, { dir }) => {
@@ -1759,22 +1629,20 @@ async function runChatTurn(
     if (projectDir) {
       toolDefs.push(...(await buildDataToolDefs(projectDir)));
     }
-    // 工单工具：桌面对话也能建/查/改工单（与飞书通道同一套，写入都走钩子链）。
-    // MCP 专属对话除外——那里只允许所选 MCP 服务暴露的工具。
+    // MCP 专属对话只允许所选 MCP 服务暴露的工具。
     if (!scopedServer) {
-      const { buildTicketToolDefs, buildReportToolDefs } = require('./services/tools');
-      const ticketDefs = await buildTicketToolDefs();
-      // 项目查询只允许查工单；建/改工单等写操作不下放
-      toolDefs.push(...(isProjectQuery ? ticketDefs.filter((d: any) => d.name === 'query_tickets') : ticketDefs));
       // 输出到笔记库模式补齐报告/任务类工具（与定时任务同一套口径）
-      if (outputMode) toolDefs.push(...(await buildReportToolDefs(undefined)));
+      if (outputMode) {
+        const { buildReportToolDefs } = require('./services/tools');
+        toolDefs.push(...(await buildReportToolDefs(undefined)));
+      }
     }
 
     // 项目库会话（mode='kb'，飞书来源）在软件内续聊时，与飞书侧同一份提示词骨架：
     // pi 会话文件每轮只带本轮 prompt，上一轮的项目路径/AGENTS.md 约束不会自动延续
     let turnPrompt = question;
     if (wsChat && wsChat.ok && wsChat.workspace) {
-      // 项目对话：工作目录是真实代码目录，提示词带上项目身份、项目记忆 / 档案 / 工单，
+      // 项目对话：工作目录是真实代码目录，提示词带上项目身份、项目记忆 / 档案，
       // 以及系统自动检索出的本项目相关历史对话片段（参考记录随回答落库并返回前端）
       const ctx = workspace.buildProjectContext(wsChat.workspace, question, projectDir, undefined, { excludeSessionId: sid, mode: 'query' });
       turnPrompt = ctx.prompt;
@@ -1839,6 +1707,10 @@ async function runChatTurn(
         // 偏好自动沉淀：回合收口后后台判断是否值得沉淀偏好（fire-and-forget，fail-open 绝不阻塞）
         if (!scopedServer) {
           try { prefDrafts.maybeDraftFromChat(sid, question, reply); } catch {}
+          // 工作台对话沉淀：空闲后把摘要写到笔记库 qihang-work/AI对话/
+          if (String(sessionRow?.source || 'ui') === 'ui') {
+            try { chatDigest.scheduleChatDraft(sid); } catch {}
+          }
         }
       },
       onError: (err) => emit('chat:error', { sessionId: sid, text: err }),
@@ -1875,6 +1747,13 @@ ipcMain.handle('chat:session:delete', (_, { sessionId }) => {
 });
 ipcMain.handle('chat:session:updateTitle', (_, { sessionId, title }) => {
   db.chat.updateSessionTitle(sessionId, title);
+});
+ipcMain.handle('chat:digest', async (_, { sessionId } = {}) => {
+  try {
+    return await chatDigest.digestChatSession(String(sessionId || ''), 'manual');
+  } catch (e: any) {
+    return { ok: false, error: e?.message || String(e) };
+  }
 });
 
 /** 一轮对话的广播：桌面窗口演一遍，同时推给在线手机 */
@@ -2411,26 +2290,6 @@ ipcMain.handle('pi:config:test', async (_, { baseUrl, apiKey, modelName }) => {
   return testBuiltinModelConnection({ baseUrl: String(baseUrl || ''), apiKey: String(apiKey || ''), modelName: String(modelName || '') });
 });
 
-// --- 网络搜索配置（免费多引擎默认可用，可选配博查/Serper API Key 增强） ---
-ipcMain.handle('search:config:get', () => getSearchConfig());
-ipcMain.handle('search:config:set', async (_, { provider, apiKey }) => {
-  try {
-    saveSearchConfig({ provider: String(provider || 'auto'), apiKey: String(apiKey || '') });
-    return { ok: true };
-  } catch (e: any) {
-    return { ok: false, error: e && e.message ? e.message : String(e) };
-  }
-});
-ipcMain.handle('search:test', async () => {
-  try {
-    const cfg = getSearchConfig();
-    const text = await webSearch('启航 AI 工作台', 3);
-    return { ok: !text.startsWith('搜索失败') && !text.includes('未找到'), source: cfg.apiKey ? cfg.provider : '免费引擎', text: text.slice(0, 200) };
-  } catch (e: any) {
-    return { ok: false, error: e && e.message ? e.message : String(e) };
-  }
-});
-
 // --- Projects ---
 // 笔记库已脱离 prj_projects（单笔记库的唯一正身是 config.notesDir）；prj_projects 只登记工作区（type='code'）。
 // 旧前端按「项目 = 笔记库」取列表/详情时，返回合成的单笔记库对象以保持兼容。
@@ -2534,7 +2393,6 @@ ipcMain.handle('work:link', (_, { workItemId, entityType, entityRef, role, title
   workItems.linkEntity(Number(workItemId), entityType, entityRef, role, title));
 ipcMain.handle('work:unlink', (_, { workItemId, linkId }) => workItems.unlinkEntity(Number(workItemId), Number(linkId)));
 ipcMain.handle('work:byEntity', (_, { entityType, entityRef }) => workItems.byEntity(entityType, entityRef));
-ipcMain.handle('work:fromTicket', (_, { ticketId }) => workItems.fromTicket(Number(ticketId)));
 ipcMain.handle('work:fromNote', (_, { entityRef, title }) => workItems.fromNote({ entityRef: String(entityRef || ''), title: title ? String(title) : '' }));
 ipcMain.handle('work:context', (_, { id }) => workItems.contextFor(Number(id)));
 ipcMain.handle('work:image:upload', (_, { dataUrl }) => workItems.uploadImage(String(dataUrl || '')));
@@ -2609,25 +2467,25 @@ ipcMain.handle('service:reloadScheduler', () => {
   return true;
 });
 
-// 提醒已并入待办/工单属性（2026-12）：旧 reminder:* IPC 作为兼容层，读笔记待办提醒投影 / 新建写进行内 @提醒
-ipcMain.handle('reminder:list', () => ticketLink.listLegacyReminders());
+// 提醒是笔记待办的行内 @提醒 标记：旧 reminder:* IPC 作为兼容层，读笔记待办提醒投影 / 新建写进行内 @提醒
+ipcMain.handle('reminder:list', () => noteReminder.listLegacyReminders());
 ipcMain.handle('reminder:add', (_, data) => {
-  const r = ticketLink.saveLegacyReminder(data);
+  const r = noteReminder.saveLegacyReminder(data);
   if (!r.ok) throw new Error(r.error || '创建提醒失败');
   refreshNoteTodoDigest();
   return { id: r.reminder?.id, ticket_id: r.reminder?.ticket_id };
 });
 ipcMain.handle('reminder:update', (_, id, data) => {
-  const r = ticketLink.saveLegacyReminder({ ...(data || {}), id });
+  const r = noteReminder.saveLegacyReminder({ ...(data || {}), id });
   if (!r.ok) throw new Error(r.error || '更新提醒失败');
   return true;
 });
 ipcMain.handle('reminder:remove', (_, id) => {
-  ticketLink.removeLegacyReminder(id);
+  noteReminder.removeLegacyReminder(id);
   return true;
 });
 ipcMain.handle('reminder:setEnabled', (_, id, enabled) => {
-  ticketLink.setLegacyReminderEnabled(id, !!enabled);
+  noteReminder.setLegacyReminderEnabled(id, !!enabled);
   return true;
 });
 ipcMain.handle('noteDigest:syncDone', async () => {
@@ -2651,7 +2509,7 @@ ipcMain.handle('noteDigest:checkFollowup', (_, { projectId, file, line, text }) 
   if (result.ok) pageData.invalidateDigest();
   return result;
 });
-// 笔记待办的「稍后 / 忽略 / 恢复」：只存应用侧状态表，不改笔记文件
+// 笔记待办的「稍后 / 忽略 / 恢复」：状态存笔记库 qihang-work/待办状态.md，不改原笔记文件
 ipcMain.handle('noteDigest:snooze', (_, item) => noteTodo.setTodoState('snoozed', item || {}));
 ipcMain.handle('noteDigest:ignore', (_, item) => noteTodo.setTodoState('ignored', item || {}));
 ipcMain.handle('noteDigest:restore', (_, key, occurrence) => {
@@ -2661,7 +2519,7 @@ ipcMain.handle('noteDigest:restore', (_, key, occurrence) => {
 });
 // 循环待办：勾选 = 记录本轮（到期日）已完成，下个周期自动重新出现
 ipcMain.handle('noteDigest:recurringDone', (_, item) => recurringTodo.markOccurrenceDone(item || {}));
-// ---- 笔记库待办（qihang-work/待办.md 的 - [ ] 行）：增 / 改 / 删 / 转为工单 ----
+// ---- 笔记库待办（qihang-work/待办.md 的 - [ ] 行）：增 / 改 / 删 ----
 function refreshNoteTodoDigest(): void {
   try { pageData.invalidateDigest(); } catch { /* ignore */ }
   try { pageData.getDigest(true).then(() => {}).catch(() => {}); } catch { /* ignore */ }
@@ -2679,11 +2537,6 @@ ipcMain.handle('noteTodo:update', (_, input) => {
 });
 ipcMain.handle('noteTodo:remove', (_, input) => {
   const r = todoFile.removeNoteTodo(input || {});
-  if (r.ok) refreshNoteTodoDigest();
-  return r;
-});
-ipcMain.handle('noteTodo:toTicket', (_, input) => {
-  const r = todoFile.noteTodoToTicket(input || {});
   if (r.ok) refreshNoteTodoDigest();
   return r;
 });
@@ -2710,12 +2563,8 @@ ipcMain.handle('task:executions', (_, taskId) => db.taskExecution.listByTask(tas
 ipcMain.handle('task:execution:list', (_, page, pageSize) => db.taskExecution.list(page, pageSize));
 ipcMain.handle('task:execution:get', (_, id) => db.taskExecution.get(id));
 ipcMain.handle('reminder:test', (_, id) => {
-  // 兼容旧 id：T_<ticketId> 或内部投影 id 都可用；只触发一次通知，不改提醒属性
-  const raw = String(id || '');
-  const m = raw.match(/^T_(\d+)$/);
-  const tid = m ? Number(m[1]) : 0;
-  const pid = tid ? `TR_${tid}` : raw;
-  return scheduler.triggerReminderNow(pid);
+  // 内部投影 id（NT_xxx）；只触发一次通知，不改提醒属性
+  return scheduler.triggerReminderNow(String(id || ''));
 });
 
 // --- 综合日报已下线（2026-11-24）---
@@ -2737,11 +2586,15 @@ ipcMain.handle('insights:stats', async () => {
   const projectCount = getNoteLibrary() ? 1 : 0;
   const todoPending = (db.qOne("SELECT COUNT(*) as c FROM plan_tasks WHERE status IN ('pending','in_progress') AND IFNULL(task_type, '') != 'coding'") || {}).c || 0;
   const todoOverdue = (db.qOne("SELECT COUNT(*) as c FROM plan_tasks WHERE scheduled_start != '' AND scheduled_start < datetime('now', '+8 hours') AND status IN ('pending','in_progress') AND IFNULL(task_type, '') != 'coding'") || {}).c || 0;
-  const remindersActive = (db.qOne("SELECT COUNT(*) as c FROM plan_reminders WHERE enabled = 1") || {}).c || 0;
+  const remindersActive = noteReminder.listLegacyReminders().length;
   let radarSessions = 0;
   try { radarSessions = Number(agentRadar.status()?.stats?.sessions) || 0; } catch { /* 雷达未启用 / 未初始化 */ }
-  // 2026-11-21 数据中心退役：今日新增记录改为统计今日新增工单（tickets）
-  const todayDataRecords = ticketStore.list().filter((t: any) => String(t.created_at || '').startsWith(ticketStore.nowLocal().slice(0, 10))).length;
+  // 今日新增记录 = 今日新建的工作项（工单体系已下线）
+  let todayDataRecords = 0;
+  try {
+    const today = nowLocal().slice(0, 10);
+    todayDataRecords = workItems.list().filter((it: any) => String(it.createdAt || '').startsWith(today)).length;
+  } catch { todayDataRecords = 0; }
   return {
     fileCount: scan.fileCount,
     notesFileCount: scan.fileCount,
@@ -2979,168 +2832,6 @@ ipcMain.handle('email:test', async (_, cfg) => {
   }
 });
 
-// ========== AI 工具箱（aitool:*） ==========
-
-ipcMain.handle('aitool:generate', async (event, { tool, prompt, sessionId, name, params, model }) => {
-  try {
-    const { buildReportToolDefs, buildDataToolDefs } = require('./services/tools');
-    let customTools: any[] | undefined;
-
-    // 笔记库工具：PPT / 周报日报 基于所有项目内容（后端直接读取笔记内容注入 prompt，AI 有真实素材）
-    let kbPrompt = prompt;
-    if (tool === 'ppt' || tool === 'report') {
-      const notesRoot = getDefaultNoteRoot();
-      if (notesRoot) {
-        const notesText = aitool.collectNotesTextAll([notesRoot], 25000);
-        const fileCount = notesText ? (notesText.match(/【/g) || []).length : 0;
-        const notesBlock = notesText
-          ? `以下是笔记库中的文件内容（共 ${fileCount} 个文件，内容来自你的真实笔记，创作时请引用其中具体的项目、数据、名称）：\n\n${notesText}\n\n`
-          : '';
-        const kbTools: any[] = [];
-        kbTools.push(...(await buildDataToolDefs(notesRoot, { noWeb: true })));
-        if (tool === 'report') kbTools.unshift(...(await buildReportToolDefs(undefined)));
-        customTools = kbTools;
-        kbPrompt = `${notesBlock}${prompt}`;
-      } else if (tool === 'report') {
-        customTools = await buildReportToolDefs(undefined);
-      }
-    }
-
-    const text = await aitool.generateWithPi({
-      prompt: kbPrompt,
-      // generateWithPi 内部会加 aitool_ 前缀；这里不再重复拼 tool，保证与 aitool:cancel 传来的 sessionId 对得上
-      sessionId: sessionId || String(Date.now()),
-      // 工具箱由用户显式选模型，未选时走 pi 默认模型
-      modelPattern: model || undefined,
-      customTools,
-      onDelta: (delta) => {
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.webContents.send('aitool:delta', { sessionId, text: delta });
-        }
-      },
-    });
-    try { db.aitoolHistory.add(tool, name || '', params || '', text, 'text'); } catch {}
-    return { ok: true, text };
-  } catch (e: any) {
-    return { ok: false, error: e.message || String(e) };
-  }
-});
-
-async function saveWithDialog(defaultName: string, filters: Electron.FileFilter[], writeFn: (path: string) => void | Promise<void>) {
-  if (!mainWindow) return { ok: false, error: '窗口未就绪' };
-  const result = await dialog.showSaveDialog(mainWindow, {
-    title: '导出文件',
-    defaultPath: path.join(aitool.defaultExportDir(), defaultName),
-    filters,
-  });
-  if (result.canceled || !result.filePath) return { ok: false, canceled: true };
-  try {
-    await writeFn(result.filePath);
-    return { ok: true, path: result.filePath };
-  } catch (e: any) {
-    return { ok: false, error: e.message || String(e) };
-  }
-}
-
-ipcMain.handle('aitool:cancel', async (_, { sessionId }) => {
-  // 生成会话在 pi-agent 侧的 id 为 aitool_<tool>_<seq>，与渲染端传来的 sessionId 对应
-  try { await abortSession('aitool_' + (sessionId || '')); } catch {}
-  return { ok: true };
-});
-
-ipcMain.handle('aitool:exportPptx', async (_, { md, defaultName }) => {
-  const name = aitool.safeFileName(defaultName || '演示文稿') + '.pptx';
-  return saveWithDialog(name, [{ name: 'PPT', extensions: ['pptx'] }], (p) => aitool.exportPptx(md, p));
-});
-
-ipcMain.handle('aitool:exportHtml', async (_, { md, defaultName }) => {
-  const name = aitool.safeFileName(defaultName || '演示文稿') + '.html';
-  return saveWithDialog(name, [{ name: 'HTML 演示', extensions: ['html'] }], (p) => aitool.exportHtml(md, p));
-});
-
-ipcMain.handle('aitool:exportMindmap', async (_, { md, defaultName }) => {
-  const name = aitool.safeFileName(defaultName || '思维导图') + '.mm';
-  return saveWithDialog(name, [{ name: 'FreeMind', extensions: ['mm'] }], (p) => aitool.exportMindmap(md, p));
-});
-
-ipcMain.handle('aitool:exportText', async (_, { text, defaultName, ext }) => {
-  const e = ext || '.md';
-  const name = aitool.safeFileName(defaultName || '文档') + e;
-  return saveWithDialog(name, [{ name: '文档', extensions: [e.replace('.', '')] }], (p) => aitool.exportText(text, p, e));
-});
-
-ipcMain.handle('aitool:fetch', async (_, { url }) => {
-  return await aitool.fetchUrl(url);
-});
-
-ipcMain.handle('aitool:image:generate', async (_, { prompt, width, height, name }) => {
-  const res = await aitool.generateImage(prompt, { width, height });
-  if (res.ok) {
-    try {
-      const imgDir = path.join(aitool.defaultExportDir(), '历史图片');
-      fs.mkdirSync(imgDir, { recursive: true });
-      const fileName = aitool.safeFileName(name || prompt.slice(0, 20)) + '_' + Date.now() + '.png';
-      const filePath = path.join(imgDir, fileName);
-      fs.writeFileSync(filePath, Buffer.from(res.b64!, 'base64'));
-      db.aitoolHistory.add('image', name || prompt.slice(0, 30), prompt, filePath, 'image');
-    } catch (e) {
-      logger.warn('[AI-Tool] image history save failed: %s', (e as any).message);
-    }
-  }
-  return res;
-});
-
-ipcMain.handle('aitool:image:save', async (_, { b64, mimeType, defaultName }) => {
-  if (!mainWindow) return { ok: false, error: '窗口未就绪' };
-  const name = aitool.safeFileName(defaultName || '图片') + '.png';
-  return saveWithDialog(name, [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp'] }], (p) => { aitool.saveBase64Image(b64, p, mimeType); });
-});
-
-ipcMain.handle('aitool:history:list', (_, { tool } = {}) => {
-  return db.aitoolHistory.list(tool || undefined, 100);
-});
-ipcMain.handle('aitool:history:get', (_, { id }) => {
-  return db.aitoolHistory.get(id);
-});
-ipcMain.handle('aitool:history:remove', (_, { id }) => {
-  db.aitoolHistory.remove(id);
-  return { ok: true };
-});
-ipcMain.handle('aitool:history:clear', (_, { tool } = {}) => {
-  db.aitoolHistory.clear(tool || undefined);
-  return { ok: true };
-});
-
-ipcMain.handle('aitool:history:image', (_, { filePath }) => {
-  try {
-    if (!filePath || !fs.existsSync(filePath)) return { ok: false, error: '图片文件不存在' };
-    const buf = fs.readFileSync(filePath);
-    const ext = path.extname(filePath).toLowerCase();
-    const mime = ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : ext === '.webp' ? 'image/webp' : 'image/png';
-    return { ok: true, dataUrl: `data:${mime};base64,${buf.toString('base64')}` };
-  } catch (e) {
-    return { ok: false, error: (e as any).message };
-  }
-});
-
-ipcMain.handle('aitool:image:config', () => {
-  const cfg = aitool.getImageGenConfig();
-  return {
-    baseUrl: cfg.baseUrl,
-    apiKey: cfg.apiKey,
-    model: cfg.model,
-  };
-});
-
-ipcMain.handle('aitool:image:setConfig', (_, { baseUrl, apiKey, model }) => {
-  appConfig.saveConfig({
-    imageGenBaseUrl: (baseUrl || '').trim(),
-    imageGenApiKey: (apiKey || '').trim(),
-    imageGenModel: (model || '').trim(),
-  });
-  return { ok: true };
-});
-
 // ========== App Lifecycle ==========
 
 (app as any).isQuitting = false;
@@ -3172,27 +2863,10 @@ app.whenReady().then(async () => {
   try { approver.applyExternalHooksSetting(); } catch (e: any) { logger.warn('[Approver] 同步外部会话接入开关失败: %s', e?.message || e); }
   // Agent 偏好记忆：确保笔记库根目录有 Agent偏好.md（首次自动建模板；无笔记库则跳过）
   try { agentPrefs.ensurePrefsFile(); } catch (e: any) { logger.warn('[AgentPrefs] 初始化失败: %s', e?.message || e); }
-  // 工单联动：工单承诺时间 → 一次性提醒（挂在 tickets.onSave 上，覆盖所有写入路径）
-  try { ticketLink.registerTicketLink(); } catch (e: any) { logger.warn('[TicketLink] 注册失败: %s', e?.message || e); }
-  // 工单追踪：处理记录流水 + 工单↔待办终态联动（同样挂在保存回调上）
-  try { tracker.registerTicketTracker(); } catch (e: any) { logger.warn('[TicketTracker] 注册失败: %s', e?.message || e); }
-  // 工单流转：节点账 + 处理人变更通知（挂在同一钩子链）
-  try { ticketFlow.registerTicketFlow(); } catch (e: any) { logger.warn('[TicketFlow] 注册失败: %s', e?.message || e); }
-  // 提醒合并到待办：清理存量待办工单、旧独立提醒迁入笔记库待办文件，并同步工单提醒投影
-  try { ticketLink.migrateLegacyReminders(); } catch (e: any) { logger.warn('[TicketLink] 旧提醒迁移失败: %s', e?.message || e); }
+  // 旧版独立提醒迁入笔记库待办文件（幂等）
+  try { noteReminder.migrateLegacyReminders(); } catch (e: any) { logger.warn('[NoteReminder] 旧提醒迁移失败: %s', e?.message || e); }
   // 笔记库待办行内 @提醒 同步成调度投影（不阻塞启动，扫描完成后自动补上）
   setTimeout(() => { pageData.getDigest().catch(() => {}); }, 1200);
-  // 工单内容正本在笔记库（qihang-work/工单/*.md），写 md 由 tickets 服务内置完成；
-  // 流转节点/处理记录仍在本机 SQLite。这里只保留数据变更广播。
-  // 工单数据变更广播：任何写入路径（页面 / AI / 飞书 / 移动端 / 笔记库正本回填）落库后通知渲染层实时刷新
-  ticketStore.onSave(() => {
-    try { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('tickets:changed', Date.now()); } catch {}
-  });
-  // 偏好自动沉淀：AI 建单被人工修改 → 后台判断是否值得沉淀偏好（fail-open，不影响落库）
-  ticketStore.onSave((kind, recordId, data, prev) => {
-    if (kind !== 'update' || recordId == null) return;
-    try { prefDrafts.maybeDraftFromTicketUpdate(Number(recordId), prev, data); } catch {}
-  });
   createTray();
 
   // 旧版飞书写入暂存区（~/.qihang-ai-desktop/pending）已随笔记工具下线而废弃：
@@ -3227,13 +2901,6 @@ app.whenReady().then(async () => {
     logger.error('ensureNotesLibraryMigration error: %s', e);
   }
 
-  // 统一用户迁移：旧处理人节点 + 旧单主人身份配置 → app_users（幂等）
-  try {
-    userStore.migrateUsers();
-  } catch (e: any) {
-    logger.error('migrateUsers error: %s', e?.message || e);
-  }
-
   // 飞书一次性消息不再算任务（2026-10-31 会话化）：任务页只保留后台调度任务，
   // 存量 source='feishu' 且 trigger_type='now' 的任务行转为纯会话——
   // 只删任务/执行记录，会话与消息保留（source='feishu' 的会话会在对话页合并展示）。
@@ -3258,27 +2925,28 @@ app.whenReady().then(async () => {
   createWindow();
   startupElapsed('window created');
 
-  // 工单落笔记库：先把旧版落在用户目录的图片迁进笔记库 <工单/_附件>，
-  // 再把旧顶层 工单/ 目录迁进 qihang-work/工单/，最后全量补一遍历史工单镜像
   runAfterWindowReady(() => {
-    try {
-      const mig = ticketNotes.migrateLegacyAssets();
-      if (mig.moved) logger.info('[TicketNotes] 旧图片迁移完成：%d 张', mig.moved);
-    } catch (e: any) { logger.warn('[TicketNotes] 旧图片迁移失败: %s', e?.message || e); }
-    try { ticketNotes.migrateToWorkDir(); } catch (e: any) { logger.warn('[TicketNotes] 工单目录迁移失败: %s', e?.message || e); }
     // MCP 记忆迁入 qihang-work：旧顶层「项目记忆/」「用户记忆.md」一次性迁入（幂等）
     try { migrateMemoryIntoWork(); } catch (e: any) { logger.warn('[MemoryStore] 记忆迁移失败: %s', e?.message || e); }
-    // 工单正本在笔记库：启动回填（md → 索引，升级旧格式镜像）→ 存量补写正本 → 目录 watcher
-    try {
-      const r = ticketStore.initTicketNotes();
-      logger.info('[TicketNotes] 工单正本初始化：回填扫描 %d（新增 %d / 更新 %d），存量补写 %d',
-        r.imported.scanned, r.imported.inserted, r.imported.updated, r.exported);
-    } catch (e: any) { logger.warn('[TicketNotes] 正本初始化失败: %s', e?.message || e); }
     // 循环待办定义文件：默认笔记库没有「循环待办.md」时创建模板（已有则不覆盖）
     try { recurringTodo.ensureRecurringFile(); } catch (e: any) { logger.warn('[RecurringTodo] 初始化失败: %s', e?.message || e); }
     // 笔记库布局初始化契约：建 qihang-work/ 目录树 + README/AGENTS 初始文件（已有不覆盖）
     // + 旧位置（AI活动/、日报/AI活动/）存量 .md 一次性幂等迁入
     try { ensureNoteLayout(); } catch (e: any) { logger.warn('[NoteLayout] 初始化失败: %s', e?.message || e); }
+    // 工作项正本在笔记库：把旧版 SQLite 里的工作项一次性导出为 md（幂等；旧表保留作备份）
+    try {
+      const wr = workItems.initWorkItemNotes();
+      if (wr.migrated || (wr.skipped && !['没有旧工作项数据', '已迁移过', '没有可用的笔记库'].includes(wr.skipped))) {
+        logger.info('[WorkItems] 旧工作项导出 md：%d 条%s', wr.migrated, wr.skipped ? `（${wr.skipped}）` : '');
+      }
+    } catch (e: any) { logger.warn('[WorkItems] 工作项正本初始化失败: %s', e?.message || e); }
+    // 待办状态（忽略/稍后/循环本轮完成）一次性从旧 SQLite 迁入笔记库 qihang-work/待办状态.md（成功后删旧表）
+    try {
+      const tr = noteTodo.initTodoStateNotes();
+      if (tr.migrated || (tr.skipped && !['没有旧待办状态', '已迁移过', '没有可用的笔记库'].includes(tr.skipped))) {
+        logger.info('[NoteTodo] 旧待办状态迁入 md：%d 条%s', tr.migrated, tr.skipped ? `（${tr.skipped}）` : '');
+      }
+    } catch (e: any) { logger.warn('[NoteTodo] 待办状态初始化失败: %s', e?.message || e); }
     // 记忆存储收口：pm_entries（随手记/交接摘要）一次性导出到 qihang-work/过程记忆/ 后删表
     // （依赖 qihang-work 目录已就绪；无笔记库时保留旧表，下次启动重试）
     try {
@@ -3325,6 +2993,8 @@ app.whenReady().then(async () => {
   agentRadar.onRound((stat) => sendToRenderer('radar:event', { type: 'round', stat }));
   // 提炼层②：AI 会话摘要（订阅 idle 收口事件；价值分门槛挡住水会话，达标才调模型）
   startRadarDigest();
+  // 工作台 AI 对话沉淀：空闲暂存稿 + 日界/启动补定稿落盘笔记库 qihang-work/AI对话/
+  chatDigest.startChatDigest();
   // 雷达采集线程（重 IO/CPU：整文件解析、SQLCipher 解密、批量入库）等窗口显示后再启动：
   // 之前随服务启动与渲染进程同时竞争 CPU/磁盘，启动日志显示曾把首帧从 ~1s 拖到 3s+（白屏几秒）。
   if (agentRadar.isEnabled()) {

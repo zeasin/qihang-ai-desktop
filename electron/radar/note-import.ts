@@ -1,5 +1,5 @@
 /**
- * 索引回填管道（文件 → radar.db，跨设备方案前置，见 docs/跨设备数据共享设计方案.md §4.2）：
+ * 索引回填管道（文件 → radar.db，跨设备方案前置）：
  * 扫描默认笔记库「qihang-work/会话/*.md」正本文件 → 解析 frontmatter + 轮次时间线 →
  * 经 worker 差量回填本机 radar.db（影子会话 origin='file' / 本机行内容同步 / 轮次 upsert）。
  *

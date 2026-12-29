@@ -105,7 +105,6 @@ Module._load = function (request, parent, isMain) {
     if (request === 'node-cron') return { schedule: () => ({}), validate: () => true };
     if (request === './agent-radar') return { agentRadar: { listSessions: () => ({ rows: [] }) } };
     if (request === './project-scan') return { collectPerProject: () => [], collectStats: () => ({}) };
-    if (request === './search') return { webSearch: async () => '', fetchPage: async () => '', getSearchConfig: () => ({}) };
   }
   return origLoad.apply(this, arguments);
 };

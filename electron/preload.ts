@@ -4,7 +4,7 @@ const VALID_CHANNELS = [
   'chat:delta', 'chat:status', 'chat:thinking', 'chat:tool', 'chat:done', 'chat:error',
   'chat:remote', 'chat:created', 'nav:open-session',
   'service:status', 'service:toggle', 'feishu:message',
-  'aitool:delta', 'task:changed', 'tickets:changed',
+  'task:changed',
   'radar:event', 'radar:brief:event', 'win:maximized', 'approver:event',
 ];
 
@@ -93,7 +93,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ensureLayout: () => ipcRenderer.invoke('kb:ensureLayout'),
   },
 
-  // （2026-11-21：dm / ds / suites 已随 data_center 通用层退役，工单改走 ticket.*）
+  // （2026-11-21：dm / ds / suites 已随 data_center 通用层退役）
 
   // Backup / Restore
   backup: {
@@ -123,6 +123,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     updateSessionTitle: (sessionId: string, title: string) => ipcRenderer.invoke('chat:session:updateTitle', { sessionId, title }),
     updateAgent: (sessionId: string, agent: string) => ipcRenderer.invoke('chat:session:updateAgent', { sessionId, agent }),
     updateProject: (sessionId: string, projectId: number | null) => ipcRenderer.invoke('chat:session:updateProject', { sessionId, projectId }),
+    digest: (sessionId: string) => ipcRenderer.invoke('chat:digest', { sessionId }),
   },
 
   // 智能体雷达（监控本机其他 AI 工具 + 会话对话本地沉淀）
@@ -231,7 +232,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('work:link', payload),
     unlink: (workItemId: number, linkId: number) => ipcRenderer.invoke('work:unlink', { workItemId, linkId }),
     byEntity: (entityType: string, entityRef: string) => ipcRenderer.invoke('work:byEntity', { entityType, entityRef }),
-    fromTicket: (ticketId: number) => ipcRenderer.invoke('work:fromTicket', { ticketId }),
     fromNote: (entityRef: string, title?: string) => ipcRenderer.invoke('work:fromNote', { entityRef, title }),
     context: (id: number) => ipcRenderer.invoke('work:context', { id }),
     image: {
@@ -254,13 +254,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
     configGet: () => ipcRenderer.invoke('pi:config:get'),
     configSet: (providers: unknown) => ipcRenderer.invoke('pi:config:set', { providers }),
     configTest: (cfg: { baseUrl: string; apiKey: string; modelName: string }) => ipcRenderer.invoke('pi:config:test', cfg),
-  },
-
-  // 网络搜索（多引擎聚合）
-  search: {
-    configGet: () => ipcRenderer.invoke('search:config:get'),
-    configSet: (cfg: { provider: string; apiKey: string }) => ipcRenderer.invoke('search:config:set', cfg),
-    test: () => ipcRenderer.invoke('search:test'),
   },
 
   // Service Management
@@ -302,7 +295,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
     deployGate: () => ipcRenderer.invoke('approver:deployGate'),
   },
 
-
   // Reminders
   reminder: {
     list: () => ipcRenderer.invoke('reminder:list'),
@@ -311,64 +303,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
     remove: (id: number) => ipcRenderer.invoke('reminder:remove', id),
     setEnabled: (id: number, enabled: boolean) => ipcRenderer.invoke('reminder:setEnabled', id, enabled),
     test: (id: string) => ipcRenderer.invoke('reminder:test', id),
-  },
-
-  // 工单（tickets 专表，2026-11-21 起待办并入：类型='待办' 的工单）
-  ticket: {
-    data: {
-      list: () => ipcRenderer.invoke('ticket:data:list'),
-      create: (form: Record<string, any>) => ipcRenderer.invoke('ticket:data:create', form),
-      update: (id: number, form: Record<string, any>) => ipcRenderer.invoke('ticket:data:update', { id, form }),
-      remove: (id: number) => ipcRenderer.invoke('ticket:data:remove', { id }),
-    },
-    settings: {
-      get: () => ipcRenderer.invoke('ticket:settings:get'),
-      save: (schema: unknown) => ipcRenderer.invoke('ticket:settings:save', schema),
-    },
-    // 内容里的图片（Markdown 图文）：上传落盘 + 读取成 dataURL
-    image: {
-      upload: (dataUrl: string) => ipcRenderer.invoke('ticket:image:upload', { dataUrl }),
-    },
-    readAssets: (content: string) => ipcRenderer.invoke('ticket:readAssets', { content }),
-    noteFile: (id: number) => ipcRenderer.invoke('ticket:noteFile', { id }),
-    // 追踪：处理记录流水 + 工单↔待办联动
-    logList: (recordId: number) => ipcRenderer.invoke('ticket:log:list', { recordId }),
-    logAdd: (recordId: number, note: string) => ipcRenderer.invoke('ticket:log:add', { recordId, note }),
-    todoList: (recordId: number) => ipcRenderer.invoke('ticket:todo:list', { recordId }),
-    todoCounts: () => ipcRenderer.invoke('ticket:todo:counts'),
-    todoLink: (recordId: number, todoId: number) => ipcRenderer.invoke('ticket:todo:link', { recordId, todoId }),
-    todoUnlink: (recordId: number, todoId: number) => ipcRenderer.invoke('ticket:todo:unlink', { recordId, todoId }),
-    todoCreate: (recordId: number, data: { title: string; priority?: string; scheduled_start?: string }) =>
-      ipcRenderer.invoke('ticket:todo:create', { recordId, ...data }),
-    todoToggle: (todoId: number, done: boolean) => ipcRenderer.invoke('ticket:todo:toggle', { todoId, done }),
-    // 流转：处理人节点 + 节点时间轴
-    handler: {
-      list: () => ipcRenderer.invoke('ticket:handler:list'),
-      add: (data: { name: string; webhook_url?: string; remark?: string }) => ipcRenderer.invoke('ticket:handler:add', data),
-      update: (id: number, data: { name?: string; webhook_url?: string; remark?: string; enabled?: boolean }) =>
-        ipcRenderer.invoke('ticket:handler:update', { id, data }),
-      remove: (id: number) => ipcRenderer.invoke('ticket:handler:remove', { id }),
-    },
-    flowNodes: {
-      list: (recordId: number) => ipcRenderer.invoke('ticket:flowNodes:list', { recordId }),
-    },
-  },
-
-  // 原始需求（需求 → 工单 → 跟进 的上游实体）
-  requirement: {
-    list: (opts?: { status?: string; includeClosed?: boolean }) => ipcRenderer.invoke('requirement:list', opts || {}),
-    get: (id: number) => ipcRenderer.invoke('requirement:get', { id }),
-    create: (input: Record<string, any>) => ipcRenderer.invoke('requirement:create', input),
-    update: (id: number, patch: Record<string, any>) => ipcRenderer.invoke('requirement:update', { id, patch }),
-    remove: (id: number) => ipcRenderer.invoke('requirement:remove', { id }),
-    organize: (id: number) => ipcRenderer.invoke('requirement:organize', { id }),
-    planTickets: (id: number) => ipcRenderer.invoke('requirement:planTickets', { id }),
-    undoTickets: (id: number) => ipcRenderer.invoke('requirement:undoTickets', { id }),
-    // 与工单同体：需求 = 「类型=需求」的工单
-    byTicket: (ticketId: number) => ipcRenderer.invoke('requirement:byTicket', { ticketId }),
-    organizeByTicket: (ticketId: number) => ipcRenderer.invoke('requirement:organizeByTicket', { ticketId }),
-    planByTicket: (ticketId: number) => ipcRenderer.invoke('requirement:planByTicket', { ticketId }),
-    undoByTicket: (ticketId: number) => ipcRenderer.invoke('requirement:undoByTicket', { ticketId }),
   },
 
   // 笔记提炼（概览「来自笔记」）
@@ -394,7 +328,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
     add: (input: Record<string, any>) => ipcRenderer.invoke('noteTodo:add', input),
     update: (input: Record<string, any>) => ipcRenderer.invoke('noteTodo:update', input),
     remove: (input: Record<string, any>) => ipcRenderer.invoke('noteTodo:remove', input),
-    toTicket: (input: Record<string, any>) => ipcRenderer.invoke('noteTodo:toTicket', input),
   },
 
   // AI 自执行任务
@@ -428,34 +361,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
     moduleOverview: (moduleId: string) => ipcRenderer.invoke('archive:moduleOverview', { moduleId }),
   },
 
-  // AI 工具箱
-  aitool: {
-    generate: (tool: string, prompt: string, sessionId: string, name?: string, params?: string, model?: string) =>
-      ipcRenderer.invoke('aitool:generate', { tool, prompt, sessionId, name, params, model }),
-    cancel: (sessionId: string) => ipcRenderer.invoke('aitool:cancel', { sessionId }),
-    exportPptx: (md: string, defaultName: string) =>
-      ipcRenderer.invoke('aitool:exportPptx', { md, defaultName }),
-    exportHtml: (md: string, defaultName: string) =>
-      ipcRenderer.invoke('aitool:exportHtml', { md, defaultName }),
-    exportMindmap: (md: string, defaultName: string) =>
-      ipcRenderer.invoke('aitool:exportMindmap', { md, defaultName }),
-    exportText: (text: string, defaultName: string, ext?: string) =>
-      ipcRenderer.invoke('aitool:exportText', { text, defaultName, ext }),
-    fetch: (url: string) => ipcRenderer.invoke('aitool:fetch', { url }),
-    imageGenerate: (prompt: string, width: number, height: number, name?: string) =>
-      ipcRenderer.invoke('aitool:image:generate', { prompt, width, height, name }),
-    imageSave: (b64: string, mimeType: string, defaultName: string) =>
-      ipcRenderer.invoke('aitool:image:save', { b64, mimeType, defaultName }),
-    imageConfig: () => ipcRenderer.invoke('aitool:image:config'),
-    imageSetConfig: (baseUrl: string, apiKey: string, model: string) =>
-      ipcRenderer.invoke('aitool:image:setConfig', { baseUrl, apiKey, model }),
-    historyList: (tool?: string) => ipcRenderer.invoke('aitool:history:list', { tool }),
-    historyGet: (id: number) => ipcRenderer.invoke('aitool:history:get', { id }),
-    historyRemove: (id: number) => ipcRenderer.invoke('aitool:history:remove', { id }),
-    historyClear: (tool?: string) => ipcRenderer.invoke('aitool:history:clear', { tool }),
-    historyImage: (filePath: string) => ipcRenderer.invoke('aitool:history:image', { filePath }),
-  },
-
   // 本机知识库 MCP 服务（qihang-kb，对外提供笔记/会话检索）
   kbmcp: {
     status: () => ipcRenderer.invoke('kbmcp:status'),
@@ -479,15 +384,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('frpc:set', payload),
   },
 
-  // 用户管理（统一用户：飞书身份 + 工单处理人 + 角色）
-  users: {
-    list: () => ipcRenderer.invoke('users:list'),
-    add: (data: { name: string; feishu_open_id?: string; webhook_url?: string; role?: string; enabled?: number | boolean; remark?: string }) =>
-      ipcRenderer.invoke('users:add', data),
-    update: (id: number, data: { name?: string; feishu_open_id?: string; webhook_url?: string; role?: string; enabled?: number | boolean; remark?: string }) =>
-      ipcRenderer.invoke('users:update', { id, data }),
-    remove: (id: number) => ipcRenderer.invoke('users:remove', { id }),
-  },
 
   // Config
   config: {

@@ -554,13 +554,13 @@ export function resolveFeishuAsker(
 }
 
 /**
- * 访问闸门：飞书 Bot 只允许统一用户表里已登记且启用的用户使用；
- * 未登记 / 已停用的人一律拒绝，避免泄露知识库、项目与工单信息。
- * （旧调用未传 member 时按 ownerConfigured 判断，兼容旧测试与旧逻辑）
+ * 访问闸门：飞书 Bot 只允许已登记且启用的用户使用；
+ * 未登记 / 已停用的人一律拒绝，避免泄露知识库、项目与记忆信息。
+ * （旧调用未传 member 时：配置了主人 open_id 则只允许主人本人，未配置时返回 false 由调用方决定是否限制）
  */
 export function isFeishuAccessAllowed(asker: FeishuAsker): boolean {
   if (asker.registered !== undefined) return asker.registered;
-  return asker.ownerConfigured;
+  return asker.ownerConfigured && asker.isOwner;
 }
 
 /** 日志用的一行描述 */

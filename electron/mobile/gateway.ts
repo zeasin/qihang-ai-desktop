@@ -12,7 +12,6 @@ import * as os from 'node:os';
 import * as crypto from 'node:crypto';
 import { app } from 'electron';
 import * as db from '../services/database';
-import * as ticketStore from '../services/tickets';
 import { listPiModels } from '../services/pi-agent';
 import { askRadar } from '../radar/radar-ask';
 import { requestBrief, getBriefStatus, getBriefCounts } from '../radar/radar-brief';
@@ -22,12 +21,9 @@ import * as noteTodo from '../services/note-todo';
 import * as recurringTodo from '../services/recurring-todo';
 import * as pageData from '../services/page-data';
 import { getNoteLibrary } from '../radar/note-layout';
-import * as ticketTracker from '../services/ticket-tracker';
-import * as ticketFlow from '../services/ticket-flow';
-import * as ticketLink from '../services/ticket-link';
+import * as noteReminder from '../services/note-reminder';
 import * as todoFile from '../services/todo-file';
 import { quickCaptureNote } from '../services/note-files';
-import * as userStore from '../services/users';
 import * as scheduler from '../services/scheduler';
 import * as workspace from '../services/workspace';
 import { knowledgeSearch, sanitizeQueryOverride } from '../kb/knowledge-search';
@@ -279,50 +275,6 @@ function authorizedDeviceName(req: http.IncomingMessage): string {
   } catch {
     return '';
   }
-}
-
-function toTicket(row: any) {
-  if (!row) return null;
-  const status = String(row['状态'] || '待处理');
-  const rem = ticketLink.readTicketReminder(row);
-  return {
-    id: Number(row.id),
-    title: String(row['标题'] || '(无标题)'),
-    type: String(row['类型'] || ''),
-    source: String(row['来源'] || ''),
-    project: String(row['项目'] || ''),
-    creator: String(row['新建人'] || ''),
-    owner: String(row['处理人'] || ''),
-    content: String(row['内容'] || ''),
-    remark: String(row['备注'] || ''),
-    status,
-    promiseTime: String(row['承诺时间'] || ''),
-    handleTime: String(row['处理时间'] || ''),
-    closeTime: String(row['完结时间'] || ''),
-    reminder: { ...rem },
-    createdAt: String(row.created_at || ''),
-    updatedAt: String(row.updated_at || ''),
-    closed: ticketStore.isClosed(status),
-  };
-}
-
-function ticketSettingsView() {
-  const s: any = ticketStore.getSettings() || {};
-  const handlers = (ticketFlow.listHandlers() || [])
-    .filter((h: any) => h && (h.enabled === undefined || h.enabled === 1 || h.enabled === true))
-    .map((h: any) => String(h.name || ''))
-    .filter(Boolean);
-  return {
-    typeOptions: Array.isArray(s.typeOptions) ? s.typeOptions : [],
-    statusOptions: Array.isArray(s.statusOptions) ? s.statusOptions : [],
-    sourceOptions: Array.isArray(s.sourceOptions) ? s.sourceOptions : [],
-    projectOptions: Array.isArray(s.projectOptions) && s.projectOptions.length
-      ? s.projectOptions.map((p: any) => String(p || '').trim()).filter(Boolean)
-      : ['金箔雲'],
-    terminalStatuses: Array.isArray(s.terminalStatuses) ? s.terminalStatuses : [],
-    fields: Array.isArray(s.fields) ? s.fields : [],
-    handlers,
-  };
 }
 
 /** 下一次提醒触发时刻（与桌面今天页 nextReminderTime 同一口径） */
@@ -1003,16 +955,6 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
       return sendJson(res, 200, { ok: false, error: e?.message || String(e) });
     }
   }
-  if (req.method === 'POST' && pathname === '/api/todos/to-ticket') {
-    const body = await readBody(req);
-    try {
-      const r = todoFile.noteTodoToTicket(body || {});
-      if (r.ok) refreshNoteTodoDigest();
-      return sendJson(res, 200, r);
-    } catch (e: any) {
-      return sendJson(res, 200, { ok: false, error: e?.message || String(e) });
-    }
-  }
   if (req.method === 'POST' && pathname === '/api/todos/snooze') {
     const body = await readBody(req);
     const r = noteTodo.setTodoState('snoozed', {
@@ -1100,16 +1042,12 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
         sessions: (d2.sessions || []).slice(0, 8),
       };
     } catch { out.radarSessions = 0; out.radar = { enabled: false, cards: [], sessions: [] }; }
-    // 未处理工单（非「待办」类型，与桌面今天页同一口径）
-    try {
-      const openRows = ticketStore.list({ openOnly: true })
-        .filter((t: any) => String(t['类型'] || '') !== '待办');
-      out.openTickets = openRows.length;
-      out.tickets = openRows.map(toTicket).filter(Boolean).slice(0, 8);
-    } catch { out.openTickets = 0; out.tickets = []; }
+    // 工单体系已下线
+    out.openTickets = 0;
+    out.tickets = [];
     // 即将到来的提醒（启用中，按最近触发时间排序）；remindersActive 为启用的提醒总数
     try {
-      const activeReminders = db.reminder.list().map(toReminder).filter((r: any) => r.enabled);
+      const activeReminders = noteReminder.listLegacyReminders().map(toReminder).filter((r: any) => r.enabled);
       out.remindersActive = activeReminders.length;
       out.reminders = activeReminders
         .filter((r: any) => r.nextAt)
@@ -1365,129 +1303,20 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
     return sendJson(res, 200, { ok: type !== 'error', type, message: r?.toast?.content || '' });
   }
 
-  // ---------- 工单 / 待办（对齐桌面「事项」页；待办 = 类型「待办」的工单） ----------
-  if (req.method === 'GET' && pathname === '/api/tickets') {
-    const type = String(url.searchParams.get('type') || '').trim();
-    const openOnly = url.searchParams.get('openOnly') === '1' || url.searchParams.get('openOnly') === 'true';
-    const q = String(url.searchParams.get('q') || '').trim().toLowerCase();
-    let rows: any[] = [];
-    try { rows = ticketStore.list({ type: type || undefined, openOnly }); } catch { rows = []; }
-    if (q) {
-      rows = rows.filter((t: any) => ['标题', '内容', '备注', '处理人', '项目', '类型', '来源', '状态']
-        .some((k) => String(t[k] || '').toLowerCase().includes(q)));
-    }
-    return sendJson(res, 200, { ok: true, tickets: rows.map(toTicket).filter(Boolean), meta: ticketSettingsView() });
-  }
-  if (req.method === 'GET' && pathname === '/api/ticket') {
-    const id = Number(url.searchParams.get('id'));
-    if (!Number.isFinite(id)) return sendJson(res, 400, { ok: false, error: '缺少工单 id' });
-    const row = ticketStore.get(id);
-    if (!row) return sendJson(res, 404, { ok: false, error: '工单不存在' });
-    return sendJson(res, 200, {
-      ok: true,
-      ticket: toTicket(row),
-      logs: ticketTracker.listLogs(id),
-      flowNodes: ticketFlow.listFlowNodes(id),
-      meta: ticketSettingsView(),
-    });
-  }
-  if (req.method === 'POST' && pathname === '/api/tickets/create') {
-    const body = await readBody(req);
-    const form = body?.form && typeof body.form === 'object' ? body.form : {};
-    const title = String(form['标题'] || '').trim().slice(0, 200);
-    if (!title) return sendJson(res, 400, { ok: false, error: '标题不能为空' });
-    const meta = ticketSettingsView();
-    const payload: any = {};
-    for (const k of ['标题', '类型', '来源', '项目', '新建人', '处理人', '内容', '备注', '状态', '承诺时间']) {
-      if (form[k] !== undefined && form[k] !== null) payload[k] = String(form[k]);
-    }
-    // 提醒作为待办/工单属性（存 extra JSON）：布尔/数字保持原生类型，避免前端回读误判
-    for (const k of ['提醒', '飞书通知']) {
-      if (form[k] !== undefined && form[k] !== null) payload[k] = !!form[k];
-    }
-    for (const k of ['提醒星期', '提醒日期号']) {
-      if (form[k] !== undefined && form[k] !== null && form[k] !== '') payload[k] = Number(form[k]);
-    }
-    for (const k of ['提醒周期', '提醒时间', '提醒月日', '提醒日期']) {
-      if (form[k] !== undefined && form[k] !== null) payload[k] = String(form[k]);
-    }
-    payload['标题'] = title;
-    if (!payload['类型'] || payload['类型'] === '待办') {
-      payload['类型'] = meta.typeOptions.find((t: string) => t !== '待办') || meta.typeOptions[0] || '需求';
-    }
-    if (!payload['状态']) payload['状态'] = meta.statusOptions[0] || '待处理';
-    if (!payload['来源']) payload['来源'] = '手机端';
-    if (!payload['新建人']) payload['新建人'] = authorizedDeviceName(req) || '手机端';
-    try {
-      const id = ticketStore.create(payload);
-      return sendJson(res, 200, { ok: true, id, ticket: toTicket(ticketStore.get(id)) });
-    } catch (e: any) {
-      return sendJson(res, 200, { ok: false, error: e?.message || String(e) });
-    }
-  }
-  if (req.method === 'POST' && pathname === '/api/tickets/update') {
-    const body = await readBody(req);
-    const id = Number(body?.id);
-    if (!Number.isFinite(id)) return sendJson(res, 400, { ok: false, error: '缺少工单 id' });
-    if (!ticketStore.get(id)) return sendJson(res, 404, { ok: false, error: '工单不存在' });
-    const form = body?.form && typeof body.form === 'object' ? body.form : {};
-    const allowed = new Set(['标题', '类型', '来源', '项目', '新建人', '处理人', '内容', '备注', '状态', '承诺时间']);
-    const patch: any = {};
-    for (const [k, v] of Object.entries(form)) {
-      if (allowed.has(k)) patch[k] = v === null || v === undefined ? '' : String(v);
-    }
-    for (const k of ['提醒', '飞书通知']) {
-      if (form[k] !== undefined && form[k] !== null) patch[k] = !!form[k];
-    }
-    for (const k of ['提醒星期', '提醒日期号']) {
-      if (form[k] !== undefined && form[k] !== null && form[k] !== '') patch[k] = Number(form[k]);
-    }
-    for (const k of ['提醒周期', '提醒时间', '提醒月日', '提醒日期']) {
-      if (form[k] !== undefined && form[k] !== null) patch[k] = String(form[k]);
-    }
-    if (patch['标题'] !== undefined) {
-      patch['标题'] = String(patch['标题']).trim().slice(0, 200);
-      if (!patch['标题']) return sendJson(res, 400, { ok: false, error: '标题不能为空' });
-    }
-    try {
-      const ok = ticketStore.update(id, patch);
-      return sendJson(res, 200, ok ? { ok: true, ticket: toTicket(ticketStore.get(id)) } : { ok: false, error: '更新失败' });
-    } catch (e: any) {
-      return sendJson(res, 200, { ok: false, error: e?.message || String(e) });
-    }
-  }
-  if (req.method === 'POST' && pathname === '/api/tickets/remove') {
-    const body = await readBody(req);
-    const id = Number(body?.id);
-    if (!Number.isFinite(id)) return sendJson(res, 400, { ok: false, error: '缺少工单 id' });
-    if (!ticketStore.get(id)) return sendJson(res, 404, { ok: false, error: '工单不存在' });
-    const ok = ticketStore.remove(id);
-    return sendJson(res, 200, ok ? { ok: true } : { ok: false, error: '删除失败' });
-  }
-  if (req.method === 'POST' && pathname === '/api/tickets/log') {
-    const body = await readBody(req);
-    const id = Number(body?.id ?? body?.recordId);
-    const note = String(body?.note || '').trim().slice(0, 2000);
-    if (!Number.isFinite(id) || !note) return sendJson(res, 400, { ok: false, error: '缺少工单或记录内容' });
-    if (!ticketStore.get(id)) return sendJson(res, 404, { ok: false, error: '工单不存在' });
-    const ok = ticketTracker.addManualLog(id, note);
-    return sendJson(res, 200, ok ? { ok: true } : { ok: false, error: '添加失败' });
-  }
-
   // ---------- 提醒（兼容旧接口：提醒已并入待办属性，统一翻译成「带提醒的待办」） ----------
   if (req.method === 'GET' && pathname === '/api/reminders') {
-    try { return sendJson(res, 200, { ok: true, reminders: ticketLink.listLegacyReminders() }); }
+    try { return sendJson(res, 200, { ok: true, reminders: noteReminder.listLegacyReminders() }); }
     catch (e: any) { return sendJson(res, 200, { ok: false, error: e?.message || String(e), reminders: [] }); }
   }
   if (req.method === 'POST' && pathname === '/api/reminders/toggle') {
     const body = await readBody(req);
     const id = String(body?.id || '');
-    if (!id || !ticketLink.setLegacyReminderEnabled(id, !!body?.enabled)) return sendJson(res, 404, { ok: false, error: '提醒不存在' });
+    if (!id || !noteReminder.setLegacyReminderEnabled(id, !!body?.enabled)) return sendJson(res, 404, { ok: false, error: '提醒不存在' });
     return sendJson(res, 200, { ok: true });
   }
   if (req.method === 'POST' && pathname === '/api/reminders/save') {
     const body = await readBody(req);
-    const res2 = ticketLink.saveLegacyReminder(body?.reminder && typeof body.reminder === 'object' ? body.reminder : {});
+    const res2 = noteReminder.saveLegacyReminder(body?.reminder && typeof body.reminder === 'object' ? body.reminder : {});
     if (!res2.ok) return sendJson(res, 400, { ok: false, error: res2.error || '保存失败' });
     refreshNoteTodoDigest();
     return sendJson(res, 200, { ok: true, reminder: res2.reminder });
@@ -1496,7 +1325,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
     const body = await readBody(req);
     const id = String(body?.id || '');
     if (!id) return sendJson(res, 400, { ok: false, error: '缺少提醒 id' });
-    ticketLink.removeLegacyReminder(id);
+    noteReminder.removeLegacyReminder(id);
     return sendJson(res, 200, { ok: true });
   }
 

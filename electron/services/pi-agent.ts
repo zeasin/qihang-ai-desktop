@@ -858,7 +858,7 @@ function providerHasAuth(prov: any, auth: any, providerKey: string): boolean {
 
 /**
  * 同步 pi SDK 的默认模型（~/.pi/agent/settings.json 的 defaultProvider/defaultModel）。
- * 仍会回落到该默认值的链路：未显式选型的对话/追问、任务未选模型时、问雷达/工具箱（用户选「默认」时）；
+ * 仍会回落到该默认值的链路：未显式选型的对话/追问、任务未选模型时、问雷达（用户选「默认」时）；
  * 若默认值仍指向已删除的接入点（或没有 API Key 的模型），SDK 会选中它并报
  * 「当前模型未配置 API Key」，因此这里改为应用内配置的第一个模型。
  * 默认模型仍可用时保持不动，不干扰用户在 pi CLI 里的选择。

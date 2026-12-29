@@ -9,10 +9,9 @@
  *     （它已按文件夹名聚合了会话数与最近活跃时间——认领一下、起个名字即可）。
  *   - 按项目聚合的只读视图：雷达的真实对话按「目录及其子目录」归项目（雷达库只按 project_dir
  *     精确匹配，在子目录里开的会话会各自算一个"项目"）；笔记库里的项目记忆 / 蒸馏档案、
- *     工单按「名称 / 别名 / 目录名」归项目。
  *
  * 在工作区目录里跑 pi 的「项目对话」与飞书路由不在这里，见后续阶段。
- * 雷达 / 知识库 / 工单三个模块一律惰性 require：它们之间已有循环依赖，顶层 import 会在启动期拿到半成品。
+ * 雷达 / 知识库两个模块一律惰性 require：它们之间已有循环依赖，顶层 import 会在启动期拿到半成品。
  */
 import * as fs from 'fs';
 import * as path from 'path';
@@ -143,9 +142,6 @@ function memories(): MemoryList {
   try { return require('../kb/knowledge-search').listProjectMemories() as MemoryList; }
   catch (e: any) { logger.warn('[Workspace] 读取项目记忆失败: %s', e?.message || e); return { ok: false, libId: null, libName: '', files: [], memories: [] }; }
 }
-function allTickets(): any[] {
-  try { return require('./tickets').list() as any[]; } catch { return []; }
-}
 function noteRoot(): string {
   try { return require('../radar/note-layout').getDefaultNoteRoot() || ''; } catch { return ''; }
 }
@@ -199,15 +195,6 @@ function knowledgeOf(ws: Workspace, mem: MemoryList): WorkspaceKnowledge {
     archive: archive ? { rel: archive.rel, rounds: archive.rounds || 0, updatedLabel: archive.updatedLabel || '' } : null,
   };
 }
-
-function ticketsOf(ws: Workspace, all: any[]): WorkspaceTicket[] {
-  const keys = new Set(nameKeysOf(ws));
-  return all
-    .filter(t => keys.has(normName(t['项目'])))
-    .map(t => ({ id: Number(t.id), title: String(t['标题'] || ''), type: String(t['类型'] || ''), status: String(t['状态'] || '') }));
-}
-
-const isOpenTicket = (status: string) => !['已完成', '已关闭'].includes(status);
 
 /** 库里 datetime('now', '+8 hours') 的东八区墙上时间（无时区后缀）→ 毫秒时间戳 */
 function parseDbTime(s: unknown): number {
@@ -739,7 +726,6 @@ export function buildProjectContext(
   const kn = knowledgeOf(ws, memories());
   const root = noteRoot();
   const abs = (rel: string) => (root ? path.join(root, rel) : rel);
-  const openTickets = ticketsOf(ws, allTickets()).filter(t => isOpenTicket(t.status));
   let refs: ProjectHistoryRef[] = [];
   let keywords: string[] = [];
   try {
@@ -756,8 +742,8 @@ export function buildProjectContext(
     ? [
         `你现在在「项目查询」中：项目「${ws.name}」的工作目录是 ${workDir}（本次会话的当前工作目录）。`,
         '你的任务不是改代码或执行操作，而是查项目历史、把零散记录串成完整线索并回答用户。',
-        '只读要求：禁止修改、创建、删除任何文件，禁止运行会改变项目或系统状态的命令；只能只读查看（read / grep / find / ls / read_project_file，以及项目记忆 / 档案 / 工单 / 知识库）。',
-        '输出要求：用中文按时间线或主题把相关历史串成一条完整线索——背景与目标、关键进展与结论、当前未闭环 / 风险 / 分歧、建议的下一步；引用历史时标明来源（如 [历史记录 3] / 项目记忆 / 工单 #12 / 代码路径）。找不到或不确定的地方明确说明，不要编造。',
+        '只读要求：禁止修改、创建、删除任何文件，禁止运行会改变项目或系统状态的命令；只能只读查看（read / grep / find / ls / read_project_file，以及项目记忆 / 档案 / 知识库）。',
+        '输出要求：用中文按时间线或主题把相关历史串成一条完整线索——背景与目标、关键进展与结论、当前未闭环 / 风险 / 分歧、建议的下一步；引用历史时标明来源（如 [历史记录 3] / 项目记忆 / 代码路径）。找不到或不确定的地方明确说明，不要编造。',
       ]
     : [
         `你现在在「项目对话」中：项目「${ws.name}」的工作目录是 ${workDir}（也是本次会话的当前工作目录）。`,
@@ -772,9 +758,6 @@ export function buildProjectContext(
     lines.push('', mode === 'query'
       ? '知识库里这个项目已有的沉淀（可按需用只读方式查阅，补全线索）：'
       : '知识库里这个项目已有的沉淀（动手前可按需先读，了解历史与既有约定）：', ...kbLines);
-  }
-  if (openTickets.length) {
-    lines.push('', `未完结工单（${openTickets.length} 条）：` + openTickets.slice(0, 8).map(t => `#${t.id} [${t.type || '工单'}/${t.status}] ${t.title}`).join('；'));
   }
   if (refs.length) {
     lines.push(
@@ -852,7 +835,6 @@ export function buildDispatchSummary(
     const kn = knowledgeOf(ws, memories());
     const root = noteRoot();
     const abs = (rel: string) => (root ? path.join(root, rel) : rel);
-    const openTickets = ticketsOf(ws, allTickets()).filter(t => isOpenTicket(t.status));
     const shortQ = question.length > 40 ? question.slice(0, 40) + '…' : question;
     const title = `项目派发：${shortQ || ws.name}`;
     const lines: string[] = [
@@ -883,9 +865,6 @@ export function buildDispatchSummary(
     const kb: string[] = [];
     if (kn.memory) kb.push(`- 项目记忆：${abs(kn.memory.rel)}（${kn.memory.entries} 条，需要时可查阅）`);
     if (kn.archive) kb.push(`- 项目蒸馏档案：${abs(kn.archive.rel)}（${kn.archive.rounds} 轮）`);
-    if (openTickets.length) {
-      kb.push(`- 未完结工单：${openTickets.slice(0, 8).map(t => `#${t.id} [${t.type || '工单'}/${t.status}] ${t.title}`).join('；')}`);
-    }
     if (kb.length) lines.push('', '## 项目沉淀', ...kb);
     lines.push(
       '',
@@ -990,7 +969,6 @@ export function listCandidates(): WorkspaceCandidate[] {
 
 export function workspaceOverview(): WorkspaceOverview[] {
   const mem = memories();
-  const tickets = allTickets();
   const index = radar().projectIndex();
   return listWorkspaces()
     .map(ws => {
@@ -1004,7 +982,7 @@ export function workspaceOverview(): WorkspaceOverview[] {
         lastAt: act.lastAt,
         lastTitle: last ? (last.title || last.firstUser || '') : '',
         lastTool: last ? last.tool : '',
-        openTickets: ticketsOf(ws, tickets).filter(t => isOpenTicket(t.status)).length,
+        openTickets: 0,
       };
     })
     .sort((a, b) => b.lastAt - a.lastAt || a.name.localeCompare(b.name));
@@ -1021,7 +999,6 @@ export function workspaceDetail(id: number, opts: { limit?: number; offset?: num
     limit: Math.min(Math.max(Number(opts.limit) || 30, 1), 200), offset, tool, scope: opts.scope,
   });
   const mem = memories();
-  const tickets = ticketsOf(ws, allTickets());
   const last = act.first;
   return {
     ok: true,
@@ -1033,13 +1010,13 @@ export function workspaceDetail(id: number, opts: { limit?: number; offset?: num
       lastAt: act.lastAt,
       lastTitle: last ? (last.title || last.firstUser || '') : '',
       lastTool: last ? last.tool : '',
-      openTickets: tickets.filter(t => isOpenTicket(t.status)).length,
+      openTickets: 0,
       tools: act.tools,
       sessionsAll: act.totalAll,
       sessionsRows: act.rows,
       loaded: offset + act.rows.length,
       scopes: act.scopes,
-      tickets,
+      tickets: [],
     },
   };
 }
@@ -1084,7 +1061,7 @@ export function saveWorkspace(input: WorkspaceInput, id?: number):
   return { ok: true, workspace: toWorkspace(db.project.get(target)) };
 }
 
-/** 解除登记：只删登记行，雷达里的对话、笔记库里的记忆与工单都不动 */
+/** 解除登记：只删登记行，雷达里的对话、笔记库里的记忆都不动 */
 export function unregisterWorkspace(id: number): { ok: boolean; error?: string } {
   const row = db.project.get(Number(id));
   if (!row || row.type !== 'code') return { ok: false, error: '项目不存在或已解除登记' };

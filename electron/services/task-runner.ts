@@ -107,7 +107,7 @@ export async function runFollowupTurn(db: any, sessionId: string, question: stri
     try { opts.onError && opts.onError(String(err)); } catch (e: any) { logger.warn('[Followup] onError callback failed: %s', e?.message); }
   };
 
-  const { buildReportToolDefs, buildDataToolDefs, buildTicketToolDefs } = require('./tools');
+  const { buildReportToolDefs, buildDataToolDefs } = require('./tools');
   const customTools: any[] = [];
   let prompt: string;
   let isProjectQuery = false;
@@ -118,8 +118,6 @@ export async function runFollowupTurn(db: any, sessionId: string, question: stri
     prompt = ctx.prompt;
     projectRefs = ctx.refs || [];
     customTools.push(...(await buildDataToolDefs(wsChat.cwd)));
-    // 项目查询只下放只读的工单查询工具
-    customTools.push(...(await buildTicketToolDefs()).filter((d: any) => d.name === 'query_tickets'));
   } else {
     customTools.push(...(await buildReportToolDefs(undefined)));
     if (notesDir) customTools.push(...(await buildDataToolDefs(notesDir)));

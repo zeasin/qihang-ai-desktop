@@ -60,7 +60,7 @@ export interface SessionRow {
   /** 首条用户消息（未存档会话没有摘要，列表副标题用它占位） */
   firstUser?: string;
   /** 行来源：local=本机采集（生产面）；file=笔记库会话文件回填的影子行（只读参与消费面，
-   *  不进蒸馏/周报/补摘——见 docs/跨设备数据共享设计方案.md §4.5 单写者规则） */
+   *  不进蒸馏/周报/补摘——单写者规则） */
   origin?: string;
 }
 
@@ -279,7 +279,7 @@ export class RadarDb {
     if (!cols.includes('summary_updated_at')) {
       this.db.exec("ALTER TABLE radar_session ADD COLUMN summary_updated_at INTEGER NOT NULL DEFAULT 0");
     }
-    // 增量迁移：跨设备影子索引（2026-12-18，见 docs/跨设备数据共享设计方案.md §4.2）——
+    // 增量迁移：跨设备影子索引（2026-12-18）——
     // origin 标记行来源（file=笔记库会话文件回填的影子行）；shadow_missing_since 记影子文件
     // 消失时刻（只标记不删行：2026-12-19 起不再有宽限期清理）
     if (!cols.includes('origin')) {

@@ -4,7 +4,7 @@
  * 把本地知识资产以 MCP 工具形式提供给外部 agent（Claude Code / Codex / ZCode / opencode / Trae…），
  * 同时本应用 agent 经 mcp-manager.buildLoadedMcpConfig 注入同一端点（后续阶段接）。
  *
- * 实现要点（详见 docs/知识库MCP设计方案.md §2）：
+ * 实现要点：
  *   - node:http 监听 127.0.0.1:8792（可配 kbMcpPort），仅路由 /mcp；公网入口一律不走这里
  *   - 官方 @modelcontextprotocol/sdk：stateless 模式（sessionIdGenerator: undefined + enableJsonResponse），
  *     每个新建请求一套 McpServer+transport，无会话表、无悬挂 SSE；SDK 为 ESM-only，

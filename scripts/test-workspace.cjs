@@ -252,7 +252,7 @@ ticketRows = [
   check('最近一条取最近活动的', [erp.lastTitle, erp.lastTool], ['登录报错', 'zcode']);
   check('记忆按别名对上', [erp.memory.rel, erp.memory.entries], ['qihang-work/项目记忆/ERP.md', 12]);
   check('档案按名字对上（忽略分隔符）', [erp.archive.rel, erp.archive.rounds], ['qihang-work/项目/qihang_erp_pro.md', 36]);
-  check('未完结工单数（已完成的、别的项目的不算）', erp.openTickets, 1);
+  check('工单体系下线后未完结工单数恒为 0', erp.openTickets, 0);
   check('没有对话、没有记忆的项目', [jby.sessions, jby.lastAt, jby.memory, jby.archive], [0, 0, null, null]);
   check('列表按最近活动倒序', list.map(w => w.id), [9, 11]);
 }
