@@ -1,8 +1,6 @@
 # 知识库 MCP（qihang-kb）使用说明
 
 > 本机知识库 MCP 服务把「启航AI工作台」里沉淀的知识资产以标准 MCP 工具暴露给外部 AI 工具（Claude Code / Codex / Trae / opencode / ZCode 等），也自动注入应用内对话。
->
-> 设计稿与决策记录见 [知识库MCP设计方案.md](./知识库MCP设计方案.md)。
 
 ## 1. 它能查什么
 
@@ -17,7 +15,8 @@
 知识检索工具（6 个）全部**只读**；记忆工具（迁移自 mcp4j/ProjectMemory，2026-12-15）可读写：
 长期记忆（用户级/项目级）与过程记忆（随手记/交接摘要）都以笔记库 md 为权威，
 位于 `qihang-work/` 下的 `用户记忆.md`、`项目记忆/<项目名>.md`、`过程记忆/<项目名>.md`；
-只有跨项目活动时间线存工作台 SQLite（`pm_activity`）。
+跨项目活动时间线（`recent_activity`）与项目盘点（`project_list`）直接扫描 `过程记忆/` 下的交接摘要分节，
+不再写 SQLite（旧 `pm_activity` 表已废弃并在启动时删除）。
 
 ## 2. 启动与配置
 
@@ -119,9 +118,9 @@
 | `memory_write(projectRoot, name, content)` | 写一条项目记忆（同名追加，不覆盖） | 笔记库 `qihang-work/项目记忆/<项目名>.md` |
 | `memory_note(projectRoot, content, agent?)` | 随手记一条过程笔记（只追加） | 笔记库 `qihang-work/过程记忆/<项目名>.md` |
 | `memory_notes_recent(projectRoot, limit?)` | 读最近过程笔记 | 笔记库 `qihang-work/过程记忆/<项目名>.md` |
-| `memory_handoff(projectRoot, done, next, agent?)` | 会话交接 + 登记全局活动 | 笔记库 `qihang-work/过程记忆/<项目名>.md` + SQLite `pm_activity` |
-| `recent_activity(limit?)` | 跨项目最近活动时间线（新→旧） | SQLite `pm_activity` |
-| `project_list()` | 登记过的项目盘点 | SQLite `pm_activity` + 过程记忆文件 |
+| `memory_handoff(projectRoot, done, next, agent?)` | 会话交接 | 笔记库 `qihang-work/过程记忆/<项目名>.md` |
+| `recent_activity(limit?)` | 跨项目最近活动时间线（新→旧） | 笔记库 `qihang-work/过程记忆/`（交接摘要分节） |
+| `project_list()` | 登记过的项目盘点 | 笔记库 `qihang-work/过程记忆/` |
 | `user_memory_write(name, content)` | 用户级全局记忆，同名整节替换 | 笔记库 `qihang-work/用户记忆.md` |
 | `user_memory_read(name?)` | 读用户级记忆 | 笔记库 `qihang-work/用户记忆.md` |
 
