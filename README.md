@@ -500,3 +500,9 @@ A：数据在本机数据库和笔记库里，正常退出不丢失。「设置 
 ## License
 
 [MIT](LICENSE)
+
+## 公众号
+
+扫码关注 **MengTide 梦涛** 公众号，获取版本更新与个人 AI 工作台的使用实践：
+
+<img src="docs/wxmp.png" alt="MengTide 梦涛 公众号二维码" width="240" />

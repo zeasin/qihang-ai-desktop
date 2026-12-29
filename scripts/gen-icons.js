@@ -12,6 +12,7 @@
  *   resources/tray-16.png 16（托盘，macOS）
  *   resources/tray-32.png 32（托盘，Windows/Linux）
  *   src/assets/app-icon.png 256（欢迎引导页 logo）
+ *   docs/logo.png         1024（正面正方形品牌 LOGO，用于 README / 仓库头像 / 宣传图）
  *
  * 运行：npx electron scripts/gen-icons.js
  */
@@ -62,6 +63,7 @@ app.whenReady().then(async () => {
 
   // sizes: [输出尺寸, emoji 字号比例]；小尺寸托盘适当放大 emoji 保证可辨认
   const jobs = [
+    { size: 1024, ratio: EMOJI_RATIO },
     { size: 512, ratio: EMOJI_RATIO },
     { size: 256, ratio: EMOJI_RATIO },
     { size: 128, ratio: EMOJI_RATIO },
@@ -115,8 +117,9 @@ app.whenReady().then(async () => {
   fs.writeFileSync(path.join(root, 'resources', 'tray-16.png'), png(16));
   fs.writeFileSync(path.join(root, 'resources', 'tray-32.png'), png(32));
   fs.writeFileSync(path.join(root, 'src', 'assets', 'app-icon.png'), png(256));
+  fs.writeFileSync(path.join(root, 'docs', 'logo.png'), png(1024));
 
-  console.log('[gen-icons] done: build/icon.ico, build/icon.png, resources/icon.png, tray-16.png, tray-32.png, src/assets/app-icon.png');
+  console.log('[gen-icons] done: build/icon.ico, build/icon.png, resources/icon.png, tray-16.png, tray-32.png, src/assets/app-icon.png, docs/logo.png');
   win.destroy();
   app.quit();
 });
