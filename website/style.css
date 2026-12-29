@@ -261,6 +261,8 @@ details p { margin: 0 0 18px; color: var(--ink-2); font-size: 15px; }
 .footer a { color: var(--ink-2); }
 .footer a:hover { color: var(--blue); }
 .footer-links { display: flex; gap: 20px; }
+.footer-visits { color: var(--ink-3); font-size: 13px; }
+.footer-visits span { color: var(--ink-2); font-weight: 600; font-variant-numeric: tabular-nums; }
 
 /* Responsive */
 @media (max-width: 960px) {
