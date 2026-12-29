@@ -20,7 +20,7 @@
           spellcheck="false"
           @keydown.enter="submit"
         >
-        <label class="ws-label">别名<span class="ws-hint">可选，用逗号分开；笔记库里的记忆和工单按名字匹配这个工作区</span></label>
+        <label class="ws-label">别名<span class="ws-hint">可选，用逗号分开；笔记库里的记忆按名字匹配这个工作区</span></label>
         <input v-model="aliases" class="ws-input" placeholder="ERP, 启航ERP" @keydown.enter="submit">
         <label class="ws-label">代码目录<span class="ws-hint">每行一个；同一个工作区在别的电脑上的路径也可以写进来</span></label>
         <textarea v-model="dirs" class="ws-input ws-area" rows="3" placeholder="D:\projects\xxx" spellcheck="false"></textarea>

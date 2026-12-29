@@ -10,8 +10,8 @@
       <!-- 单笔记库 -->
       <div class="card">
         <h2>📚 笔记库</h2>
-        <div class="text-muted mb-2">全应用只使用一个笔记库根目录：AI 摘要、工单、项目档案、记忆、简报等都写在这里。更换目录只改变应用读取的位置，不会移动磁盘上的文件。</div>
-        <div v-if="!kbLibraries.length" class="text-muted mb-2" style="font-size:13px;">尚未配置笔记库。选择一个本地目录后，AI 对话、AI 摘要、工单与知识库方可使用。</div>
+        <div class="text-muted mb-2">全应用只使用一个笔记库根目录：AI 摘要、项目档案、记忆、简报等都写在这里。更换目录只改变应用读取的位置，不会移动磁盘上的文件。</div>
+        <div v-if="!kbLibraries.length" class="text-muted mb-2" style="font-size:13px;">尚未配置笔记库。选择一个本地目录后，AI 对话、AI 摘要与知识库方可使用。</div>
         <div v-for="lib in kbLibraries" :key="lib.id || lib.dir" class="kb-lib-row">
           <div class="kb-lib-main">
             <span class="kb-lib-name">📚 {{ lib.name }}</span>
@@ -136,7 +136,7 @@
       <!-- 后台任务模型 -->
       <div class="card">
         <h2>🧠 后台任务模型</h2>
-        <div class="text-muted mb-2">昨日简报、会话摘要各有独立的专项模型设置，不选择时跟随 pi 默认模型。定时任务在创建/编辑任务时选择模型（重跑时也可临时换）；MCP 数据分类在点击分类时弹窗选模型；工具箱、问雷达、飞书对话也在各自位置单独设置模型。昨日简报生成失败时，可在首页的错误提示处临时换模型重试。</div>
+        <div class="text-muted mb-2">昨日简报、会话摘要各有独立的专项模型设置，不选择时跟随 pi 默认模型。定时任务在创建/编辑任务时选择模型（重跑时也可临时换）；MCP 数据分类在点击分类时弹窗选模型；问雷达、飞书对话也在各自位置单独设置模型。昨日简报生成失败时，可在首页的错误提示处临时换模型重试。</div>
         <div class="form-row" style="gap:8px;flex-wrap:wrap;align-items:flex-end;">
           <div class="form-group" style="flex:1;min-width:240px;">
             <label style="font-size:12px;">昨日简报模型（简报专属）</label>
@@ -204,7 +204,7 @@
       <!-- Agent 偏好记忆 -->
       <div class="card">
         <h2>📝 Agent 偏好记忆</h2>
-        <div class="text-muted mb-2">把每次纠正 AI 的口径沉淀到这里：工单整理、会话摘要、昨日简报、日报、问雷达、工具箱等所有后台 AI 任务都会自动带上这些偏好，改完即生效、无需重启。文件存在笔记库根目录「Agent偏好.md」，也可以直接在 Obsidian / 笔记库里编辑。</div>
+        <div class="text-muted mb-2">把每次纠正 AI 的口径沉淀到这里：会话摘要、昨日简报、日报、问雷达等所有后台 AI 任务都会自动带上这些偏好，改完即生效、无需重启。文件存在笔记库根目录「Agent偏好.md」，也可以直接在 Obsidian / 笔记库里编辑。</div>
         <button class="btn btn-primary" @click="openPrefsModal">编辑偏好</button>
         <button class="btn btn-secondary" @click="openDraftsModal">🔔 待确认偏好{{ pendingDraftCount ? `（${pendingDraftCount}）` : '' }}</button>
         <span v-if="prefsStatus" style="font-size:12px;margin-left:10px;color:var(--success);">{{ prefsStatus }}</span>
@@ -232,29 +232,6 @@
           <button class="btn btn-secondary" @click="loadAgentVersions" :disabled="versionsLoading">{{ versionsLoading ? '检测中…' : '重新检测' }}</button>
           <span v-if="versionsError" class="text-muted" style="font-size:12px;color:var(--danger);">{{ versionsError }}</span>
         </div>
-      </div>
-
-      <!-- 网络搜索配置 -->
-      <div class="card">
-        <h2>🔍 网络搜索配置</h2>
-        <div class="text-muted mb-2">AI 对话、任务执行中使用的外网搜索。默认「自动引擎」免费可用（百度/Bing/DuckDuckGo 自动降级）；如需更稳定、中文效果更好的搜索，可配置 API Key（博查或 Serper，保存后自动优先使用）。</div>
-        <div class="form-row" style="gap:8px;flex-wrap:wrap;align-items:end;">
-          <div class="form-group" style="flex:0 0 220px;">
-            <label style="font-size:12px;">搜索通道</label>
-            <select v-model="searchProvider" class="form-control">
-              <option value="auto">自动引擎（免费）</option>
-              <option value="bocha">博查 Bocha（推荐，中文强）</option>
-              <option value="serper">Serper (Google)</option>
-            </select>
-          </div>
-          <div class="form-group" style="flex:1;min-width:260px;">
-            <label style="font-size:12px;">API Key（选填）</label>
-            <input v-model="searchApiKey" type="password" class="form-control" placeholder="选择博查/Serper 后填写对应 API Key">
-          </div>
-          <button class="btn btn-primary" @click="saveSearchConfig" style="margin-bottom:12px;">保存</button>
-          <button class="btn btn-secondary" @click="testSearchConfig" style="margin-bottom:12px;" :disabled="searchTesting">{{ searchTesting ? '测试中...' : '测试' }}</button>
-        </div>
-        <span v-if="searchStatus" class="text-muted" :style="{ color: searchStatus.startsWith('✅') ? 'var(--success)' : 'var(--danger)' }" style="display:block;margin-top:8px;">{{ searchStatus }}</span>
       </div>
 
       <!-- Provider Edit Modal -->
@@ -300,12 +277,12 @@
           </div>
           <div class="modal-body" style="flex:1;min-height:0;overflow:auto;">
             <div v-if="!pendingDrafts.length" class="text-muted">
-              暂无待确认的偏好草稿。AI 在对话或工单整理中发现你可能想沉淀的口径时，会在这里列出来等你确认；接受后自动追加进「Agent偏好.md」对应分类。
+              暂无待确认的偏好草稿。AI 在对话中发现你可能想沉淀的口径时，会在这里列出来等你确认；接受后自动追加进「Agent偏好.md」对应分类。
             </div>
             <div v-for="d in pendingDrafts" :key="d.id" style="border:1px solid var(--border);border-radius:8px;padding:12px;margin-bottom:10px;">
               <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap;">
                 <span style="background:var(--surface-muted);border-radius:4px;padding:1px 8px;font-size:12px;">{{ d.category }}</span>
-                <span class="text-muted" style="font-size:12px;">{{ d.source_kind === 'ticket' ? '来自工单修改' : '来自对话' }} · {{ d.created_at }}</span>
+                <span class="text-muted" style="font-size:12px;">来自对话 · {{ d.created_at }}</span>
               </div>
               <textarea v-if="editingDraftId === d.id" v-model="editingDraftText"
                 style="width:100%;min-height:56px;border:1px solid var(--border);border-radius:6px;padding:6px;background:var(--surface-muted);color:var(--text-primary);"></textarea>
@@ -402,74 +379,6 @@
       <div class="card">
         <h2>📱 移动端</h2>
         <div class="text-muted mb-2">手机指挥桌面端：<b>飞书</b>在飞书里 @助手 下发任务、收日报、审批与对话。</div>
-
-        <h3>👥 用户管理（飞书身份 + 工单处理人）</h3>
-        <div class="text-muted mb-2">一个用户 = 姓名 + 飞书 open_id + 通知 Webhook + 角色。<b>飞书 Bot 只允许这里已启用且绑定了 open_id 的用户使用</b>；事项页工单的「处理人」、指派通知也统一使用这份名单。</div>
-        <div v-if="appUsers.length" style="margin-bottom:10px;">
-          <div v-for="u in appUsers" :key="u.id"
-               style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:6px 0;border-bottom:1px solid var(--border);"
-               :style="u.enabled ? {} : { opacity: 0.55 }">
-            <input v-model="u.name" type="text" class="form-control" style="flex:0 1 110px;min-width:90px;" placeholder="姓名" title="用户姓名（工单处理人与飞书对话里的「我」都用这个名字）">
-            <input v-model="u.feishu_open_id" type="text" class="form-control" style="flex:1 1 220px;min-width:180px;" placeholder="飞书 open_id（ou_…）">
-            <input v-model="u.webhook_url" type="text" class="form-control" style="flex:1 1 180px;min-width:150px;" placeholder="通知 Webhook（可选）" title="工单指派给该用户时通知的 webhook">
-            <select v-model="u.role" class="form-control" style="flex:0 0 92px;" title="角色：管理员可管理用户；成员可被指派工单">
-              <option value="admin">管理员</option>
-              <option value="member">成员</option>
-            </select>
-            <button class="btn btn-secondary" style="font-size:12px;padding:3px 10px;"
-                    :title="u.enabled ? '点击停用' : '点击启用'" @click="toggleUserEnabled(u)">
-              {{ u.enabled ? '已启用' : '已停用' }}
-            </button>
-            <button class="btn btn-primary" style="font-size:12px;padding:3px 10px;" @click="saveUserRow(u)">保存</button>
-            <button class="btn btn-danger" style="font-size:12px;padding:3px 10px;" @click="removeUserRow(u)">删除</button>
-          </div>
-        </div>
-        <div v-else class="text-muted" style="font-size:12px;margin-bottom:8px;">
-          还没有用户：至少添加一个管理员（你自己）并绑定飞书 open_id，飞书 Bot 才能使用。
-        </div>
-        <div class="form-row" style="gap:8px;flex-wrap:wrap;align-items:end;">
-          <div class="form-group" style="flex:1;min-width:110px;">
-            <label style="font-size:12px;">新用户姓名</label>
-            <input v-model="newUserName" type="text" class="form-control" placeholder="例如：张三">
-          </div>
-          <div class="form-group" style="flex:1;min-width:200px;">
-            <label style="font-size:12px;">飞书 open_id（可用下方「从最近发消息的人里选」）</label>
-            <input v-model="newUserOpenId" type="text" class="form-control" placeholder="ou_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx">
-          </div>
-          <div class="form-group" style="flex:1;min-width:160px;">
-            <label style="font-size:12px;">通知 Webhook（可选）</label>
-            <input v-model="newUserWebhook" type="text" class="form-control" placeholder="https://…">
-          </div>
-          <div class="form-group" style="flex:0 0 100px;">
-            <label style="font-size:12px;">角色</label>
-            <select v-model="newUserRole" class="form-control">
-              <option value="member">成员</option>
-              <option value="admin">管理员</option>
-            </select>
-          </div>
-          <button class="btn btn-primary" style="margin-bottom:12px;" @click="addUserRow">添加用户</button>
-          <button class="btn btn-secondary" style="margin-bottom:12px;" @click="loadRecentSenders" :disabled="senderLoading">
-            {{ senderLoading ? '查询中…' : '从最近发消息的人里选' }}
-          </button>
-        </div>
-        <div v-if="feishuSenders.length" style="margin-bottom:6px;">
-          <div v-for="s in feishuSenders" :key="'id-' + s.openId"
-               style="font-size:13px;padding:4px 8px;cursor:pointer;border-radius:6px;display:inline-block;margin:2px 6px 2px 0;border:1px solid var(--border);"
-               :style="newUserOpenId.trim() === s.openId ? { borderColor: 'var(--primary)', color: 'var(--primary)' } : {}"
-               @click="pickSender(s)">
-            {{ s.name || s.openId }}<span v-if="s.name" class="text-muted"> · {{ s.openId }}</span>
-            <span class="text-muted"> · {{ s.chatType === 'p2p' ? '私聊' : (s.chatType === 'group' ? '群聊' : '点过卡片') }}</span>
-          </div>
-          <div class="text-muted" style="font-size:12px;">点名字即可填入新用户的 open_id 与姓名，再点「添加用户」。</div>
-        </div>
-        <div class="text-muted" style="font-size:12px;margin-top:4px;">
-          飞书消息按发送者 open_id 匹配用户：匹配到已启用用户才允许使用对话，并知道「我」是谁；未登记或已停用的人会被拒绝，避免泄露知识库与项目信息。
-          角色说明：<b>管理员</b> = 管理用户；<b>成员</b> = 可使用飞书对话、可被指派工单（更细的权限后续扩展）。
-        </div>
-        <div class="flex" style="gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px;">
-          <span class="text-muted" style="font-size:12px;">已登记 {{ appUsers.length }} 人，其中启用 {{ appUsers.filter(u => u.enabled).length }} 人</span>
-          <span v-if="userStatus" class="text-muted" :style="{ color: userStatus.startsWith('✅') ? 'var(--success)' : 'var(--danger)' }">{{ userStatus }}</span>
-        </div>
 
         <hr class="mobile-divider">
 
@@ -1096,72 +1005,6 @@ const feishuModel = ref('');
 const feishuRunning = ref(false);
 const feishuStatus = ref('');
 
-// 统一用户管理：飞书身份（open_id）+ 工单处理人（webhook）+ 角色
-const appUsers = ref<any[]>([]);
-const userStatus = ref('');
-const newUserName = ref('');
-const newUserOpenId = ref('');
-const newUserWebhook = ref('');
-const newUserRole = ref<'admin' | 'member'>('member');
-let userStatusTimer: number | undefined;
-function flashUserStatus(msg: string) {
-  userStatus.value = msg;
-  if (userStatusTimer) clearTimeout(userStatusTimer);
-  if (msg.startsWith('✅')) userStatusTimer = window.setTimeout(() => { if (userStatus.value === msg) userStatus.value = ''; }, 3000);
-}
-async function loadUsers() {
-  try { appUsers.value = await API.users.list(); } catch { appUsers.value = []; }
-}
-async function addUserRow() {
-  const name = newUserName.value.trim();
-  if (!name) { flashUserStatus('❌ 请填写用户姓名'); return; }
-  try {
-    const r = await API.users.add({
-      name,
-      feishu_open_id: newUserOpenId.value.trim(),
-      webhook_url: newUserWebhook.value.trim(),
-      role: newUserRole.value,
-    });
-    if (!r.ok) { flashUserStatus('❌ ' + (r.error || '添加失败')); return; }
-    newUserName.value = ''; newUserOpenId.value = ''; newUserWebhook.value = ''; newUserRole.value = 'member';
-    await loadUsers();
-    flashUserStatus('✅ 用户已添加');
-  } catch (e: any) { flashUserStatus('❌ ' + (e.message || '添加失败')); }
-}
-async function saveUserRow(u: any) {
-  try {
-    const r = await API.users.update(u.id, {
-      name: String(u.name || '').trim(),
-      feishu_open_id: String(u.feishu_open_id || '').trim(),
-      webhook_url: String(u.webhook_url || '').trim(),
-      role: u.role,
-      enabled: !!u.enabled,
-    });
-    if (!r.ok) { flashUserStatus('❌ ' + (r.error || '保存失败')); await loadUsers(); return; }
-    await loadUsers();
-    flashUserStatus('✅ 用户已保存');
-  } catch (e: any) { flashUserStatus('❌ ' + (e.message || '保存失败')); }
-}
-async function toggleUserEnabled(u: any) {
-  try {
-    const r = await API.users.update(u.id, { enabled: !u.enabled });
-    if (!r.ok) { flashUserStatus('❌ ' + (r.error || '操作失败')); return; }
-    await loadUsers();
-    flashUserStatus('✅ 已' + (u.enabled ? '停用' : '启用'));
-  } catch (e: any) { flashUserStatus('❌ ' + (e.message || '操作失败')); }
-}
-async function removeUserRow(u: any) {
-  if (!confirm(`删除用户「${u.name}」？（已有工单上的处理人名字与流转历史不受影响）`)) return;
-  try {
-    const r = await API.users.remove(u.id);
-    if (!r.ok) { flashUserStatus('❌ ' + (r.error || '删除失败')); return; }
-    await loadUsers();
-    flashUserStatus('✅ 用户已删除');
-  } catch (e: any) { flashUserStatus('❌ ' + (e.message || '删除失败')); }
-}
-
-const feishuSenders = ref<FeishuSender[]>([]);
-const senderLoading = ref(false);
 // 长连接状态：Bot「运行中」不代表连接通着，断开 / 重连要能看出来
 const feishuConn = ref<FeishuConnInfo | null>(null);
 let connTimer: number | undefined;
@@ -1181,23 +1024,6 @@ const feishuConnText = computed(() => {
 
 async function loadFeishuConn() {
   try { feishuConn.value = await API.feishu.connection(); } catch { /* ignore */ }
-}
-
-function pickSender(s: FeishuSender) {
-  newUserOpenId.value = s.openId;
-  if (s.name && !newUserName.value.trim()) newUserName.value = s.name;
-}
-
-async function loadRecentSenders() {
-  senderLoading.value = true;
-  try {
-    feishuSenders.value = await API.feishu.recentSenders();
-    if (!feishuSenders.value.length) {
-      feishuStatus.value = '还没有记录：Bot 启动后在群里 @ 它发一句，或点一下卡片按钮，再点这里就有了';
-      setTimeout(() => { if (feishuStatus.value.startsWith('还没有')) feishuStatus.value = ''; }, 6000);
-    }
-  } catch (e: any) { feishuStatus.value = '❌ ' + (e.message || '查询失败'); }
-  finally { senderLoading.value = false; }
 }
 
 // 接收权限自检：连接通着也可能收不到——飞书按应用开通的具体权限决定推不推私聊 / 群 @ 消息
@@ -1284,12 +1110,6 @@ const gateStatusText = ref('');
 
 const schedulerRunning = ref(false);
 
-// 网络搜索
-const searchProvider = ref('auto');
-const searchApiKey = ref('');
-const searchStatus = ref('');
-const searchTesting = ref(false);
-
 // 对话模型（支持多个接入，每个接入可含多个模型）
 interface LlmModelEntry {
   id: string;
@@ -1350,7 +1170,7 @@ async function loadAgentVersions() {
   finally { versionsLoading.value = false; }
 }
 
-// 后台任务模型（仅昨日简报 / 会话摘要两个专项；定时任务在任务上选模型，MCP 分类点击时弹窗选模型，工具箱、问雷达不在此列）
+// 后台任务模型（仅昨日简报 / 会话摘要两个专项；定时任务在任务上选模型，MCP 分类点击时弹窗选模型，问雷达不在此列）
 const bgModels = ref<{ providerLabel: string; name: string; pattern: string; configured: boolean }[]>([]);
 const bgDefaultLabel = ref('');
 const briefModelCfg = ref('');
@@ -2038,45 +1858,6 @@ async function removeLlmProvider(idx: number) {
   await saveLlmConfig(`✅ 已删除接入点「${p.name || '未命名'}」并生效`);
 }
 
-async function loadSearchConfig() {
-  try {
-    const cfg = await API.search.configGet();
-    searchProvider.value = cfg?.provider || 'auto';
-    searchApiKey.value = cfg?.apiKey || '';
-  } catch { /* 默认 auto */ }
-}
-
-async function saveSearchConfig() {
-  try {
-    const res = await API.search.configSet({ provider: searchProvider.value, apiKey: searchApiKey.value });
-    if (res?.ok) {
-      searchStatus.value = '✅ 已保存' + (searchProvider.value === 'auto' ? '（免费引擎通道）' : '，AI 搜索将优先使用该通道');
-    } else {
-      searchStatus.value = '❌ ' + (res?.error || '保存失败');
-    }
-    setTimeout(() => { if (searchStatus.value.startsWith('✅')) searchStatus.value = ''; }, 5000);
-  } catch (e: any) {
-    searchStatus.value = '❌ ' + (e?.message || '保存失败');
-  }
-}
-
-async function testSearchConfig() {
-  searchTesting.value = true;
-  searchStatus.value = '⏳ 正在测试网络搜索...';
-  try {
-    const res = await API.search.test();
-    if (res?.ok) {
-      searchStatus.value = `✅ 搜索正常（${res.text || res.source || '免费引擎'}）`;
-    } else {
-      searchStatus.value = '❌ ' + (res?.error || '搜索失败');
-    }
-  } catch (e: any) {
-    searchStatus.value = '❌ ' + (e?.message || '请求失败');
-  }
-  searchTesting.value = false;
-  setTimeout(() => { if (searchStatus.value.startsWith('✅')) searchStatus.value = ''; }, 8000);
-}
-
 async function saveLlmConfig(okMsg = '✅ 已保存并生效') {
   const providers = llmProviders.value
     .map((p) => ({
@@ -2370,11 +2151,9 @@ async function applyFrpc(): Promise<void> {
 onMounted(async () => {
   try { if (API?.app?.version) appVersion.value = await API.app.version(); } catch { /* ignore */ }
   await loadConfig();
-  await loadUsers();
   await loadStartupSetting();
   await loadLlmConfig();
   await loadBgModels();
-  await loadSearchConfig();
   await loadAgentVersions();
   await loadProjects();
   await loadKbLibraries();

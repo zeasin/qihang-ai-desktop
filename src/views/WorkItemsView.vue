@@ -1,6 +1,6 @@
 <!--
   WorkItemsView —— 工作项（/work、/work/:id）
-  一件事的卷宗：目标、下一步，以及相关单据 / 资料 / 开发执行。工单、笔记和开发会话仍是各自的正本，
+  一件事的卷宗：目标、下一步，以及相关资料 / 开发执行。笔记和开发会话仍是各自的正本，
   这里只建立关系，并在开发结束时把结果带回来。
 -->
 <template>
@@ -8,7 +8,7 @@
     <header v-if="!creating && !currentId" class="wk-head">
       <div class="wk-head-main">
         <h1 class="wk-title"><span class="wk-title-ico"><AppIcon name="workflow" :size="18" /></span>工作项</h1>
-        <p class="wk-sub">把同一件事的资料、工单和开发收在一起；对象还是原来的对象，工作项只承接上下文和下一步。</p>
+        <p class="wk-sub">把同一件事的资料、笔记和开发收在一起；对象还是原来的对象，工作项只承接上下文和下一步。</p>
       </div>
       <div class="page-actions">
         <button class="btn btn-sm btn-secondary" type="button" @click="router.push('/overview')">
@@ -63,7 +63,7 @@
       <div v-else-if="!items.length" class="wk-empty">
         <div class="wk-empty-ico"><AppIcon name="workflow" :size="22" /></div>
         <b>还没有工作项</b>
-        <p>从工单或需求「归入工作项」，或者在这里新建一件需要持续推进的事。</p>
+        <p>从笔记或开发会话「归入工作项」，或者在这里新建一件需要持续推进的事。</p>
         <button class="btn btn-primary btn-sm" type="button" @click="startNew"><AppIcon name="plus" :size="13" />新建工作项</button>
       </div>
       <div v-else class="wk-list">
@@ -131,8 +131,6 @@
             <template v-if="sidePanel === 'links'">
               <div class="wk-add-link">
                 <select v-model="linkType" class="wk-input" @change="linkRef = ''">
-                  <option value="ticket">工单</option>
-                  <option value="requirement">需求</option>
                   <option value="run">开发会话</option>
                   <option value="note">笔记</option>
                 </select>
@@ -145,7 +143,7 @@
                   {{ linking ? '关联中…' : '关联' }}
                 </button>
               </div>
-              <div v-if="!current.links.length" class="wk-hint">还没有关联。可以把这张工单、需求、笔记或已有开发会话挂进来。</div>
+              <div v-if="!current.links.length" class="wk-hint">还没有关联。可以把笔记或已有开发会话挂进来。</div>
               <div v-else class="wk-link-list">
                 <div v-for="l in current.links" :key="l.id" class="wk-link-row">
                   <span class="wk-kind">{{ kindLabel(l.entityType) }}</span>
@@ -271,20 +269,12 @@ async function loadGoalAssets(text: string): Promise<void> {
   try { goalAssets.value = await API.work.readAssets(md); } catch { goalAssets.value = {}; }
 }
 
-const tickets = ref<any[]>([]);
-const requirements = ref<any[]>([]);
 const sessions = ref<any[]>([]);
-const linkType = ref<'ticket' | 'requirement' | 'run' | 'note'>('ticket');
+const linkType = ref<'run' | 'note'>('run');
 const linkRef = ref('');
 const notePath = ref('');
 
 const linkOptions = computed(() => {
-  if (linkType.value === 'ticket') {
-    return tickets.value.map((t) => ({ value: String(t.id), label: `${t.标题 || '未命名工单'} · ${t.状态 || '未知'}` }));
-  }
-  if (linkType.value === 'requirement') {
-    return requirements.value.map((r) => ({ value: String(r.id), label: `${r.title || '未命名需求'} · ${r.status || '新建'}` }));
-  }
   if (linkType.value === 'run') {
     return sessions.value.map((s) => ({ value: String(s.id), label: `${s.title || s.id} · ${s.agent || ''} · ${s.status || ''}` }));
   }
@@ -307,10 +297,10 @@ function statusLabel(s: string): string {
   return STATUS_OPTIONS.find((x) => x.value === s)?.label || '推进中';
 }
 function kindLabel(t: string): string {
-  return ({ ticket: '工单', requirement: '需求', note: '笔记', file: '文件', memory: '资料', run: '开发', chat: '对话', session: '对话' } as Record<string, string>)[t] || '关联';
+  return ({ note: '笔记', file: '文件', memory: '资料', run: '开发', chat: '对话', session: '对话' } as Record<string, string>)[t] || '关联';
 }
 function roleLabel(r: string): string {
-  return ({ source: '来源', discussion: '讨论', decision: '决策', ticket: '单据', execution: '执行', output: '产出', followup: '后续', related: '相关' } as Record<string, string>)[r] || '相关';
+  return ({ source: '来源', discussion: '讨论', decision: '决策', execution: '执行', output: '产出', followup: '后续', related: '相关' } as Record<string, string>)[r] || '相关';
 }
 function runStatusLabel(s: string): string {
   if (s === 'done' || s === 'idle') return '已完成';
@@ -369,8 +359,6 @@ async function loadWorkspaces() {
   } catch { workspaces.value = []; }
 }
 async function loadLinkOptions() {
-  try { tickets.value = await API.ticket.data.list(); } catch { tickets.value = []; }
-  try { requirements.value = await API.requirement.list({ includeClosed: true }) as any[]; } catch { requirements.value = []; }
   try {
     const res = await API.approver.sessions();
     sessions.value = Array.isArray(res?.sessions) ? res.sessions : [];
@@ -509,7 +497,7 @@ async function addLink() {
   try {
     const type = linkType.value;
     const ref = type === 'note' ? notePath.value.trim() : linkRef.value;
-    const role = type === 'ticket' ? 'ticket' : type === 'run' ? 'execution' : 'source';
+    const role = type === 'run' ? 'execution' : 'source';
     const selected = linkOptions.value.find((o) => o.value === ref);
     const updated = await API.work.link({
       workItemId: current.value.id,

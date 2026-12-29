@@ -25,18 +25,7 @@ interface ApprovalRequest {
   feishuMessageId?: string;
 }
 
-/** 统一用户：飞书身份 + 工单处理人 + 角色 */
-interface AppUser {
-  id: number;
-  name: string;
-  feishu_open_id: string;
-  webhook_url: string;
-  role: 'admin' | 'member';
-  enabled: number;
-  remark: string;
-}
-
-/** 飞书发送人（设置页「用户管理」从最近发送人里点选绑定 open_id） */
+/** 飞书发送人（最近发过消息 / 点过卡片按钮的飞书用户） */
 interface FeishuSender {
   openId: string;
   /** 已知姓名，未知为空串 */
@@ -205,7 +194,6 @@ interface WorkspaceDetail extends WorkspaceOverview {
   tools: Array<{ tool: string; count: number }>;
   /** 按用途分区的总数（传 scope 时返回）：工作区问答 / 其他智能体采集 */
   scopes?: { chat: number; radar: number };
-  tickets: Array<{ id: number; title: string; type: string; status: string }>;
 }
 
 /** 雷达里发现、尚未登记的项目（按文件夹名聚合） */
@@ -267,7 +255,7 @@ interface WorkItemInput {
 interface WorkItemLink {
   id: number;
   workItemId: number;
-  entityType: 'ticket' | 'requirement' | 'note' | 'file' | 'memory' | 'run' | 'chat' | 'session';
+  entityType: 'note' | 'file' | 'memory' | 'run' | 'chat' | 'session';
   entityRef: string;
   role: string;
   title: string;
@@ -364,14 +352,6 @@ interface ElectronAPI {
     connection: () => Promise<FeishuConnInfo>;
     scopeCheck: () => Promise<FeishuScopeCheck>;
   };
-  users: {
-    list: () => Promise<AppUser[]>;
-    add: (data: { name: string; feishu_open_id?: string; webhook_url?: string; role?: string; enabled?: number | boolean; remark?: string }) =>
-      Promise<{ ok: boolean; id?: number; error?: string }>;
-    update: (id: number, data: { name?: string; feishu_open_id?: string; webhook_url?: string; role?: string; enabled?: number | boolean; remark?: string }) =>
-      Promise<{ ok: boolean; error?: string }>;
-    remove: (id: number) => Promise<{ ok: boolean; error?: string }>;
-  };
   kb: {
     getDir: () => Promise<string>;
     list: () => Promise<any[]>;
@@ -394,6 +374,7 @@ interface ElectronAPI {
     updateSessionTitle: (sessionId: string, title: string) => Promise<void>;
     updateAgent: (sessionId: string, agent: string) => Promise<void>;
     updateProject: (sessionId: string, projectId: number | null) => Promise<{ ok: boolean; error?: string }>;
+    digest: (sessionId: string) => Promise<{ ok: boolean; rel?: string; skipped?: string; updated?: boolean; error?: string }>;
   };
   radar: {
     status: () => Promise<any>;
@@ -488,7 +469,6 @@ interface ElectronAPI {
     link: (payload: { workItemId: number; entityType: string; entityRef: string; role?: string; title?: string }) => Promise<WorkItemDetail>;
     unlink: (workItemId: number, linkId: number) => Promise<WorkItemDetail>;
     byEntity: (entityType: string, entityRef: string) => Promise<WorkItem[]>;
-    fromTicket: (ticketId: number) => Promise<WorkItemDetail>;
     fromNote: (entityRef: string, title?: string) => Promise<WorkItemDetail>;
     context: (id: number) => Promise<{ ok: boolean; text: string; counts: { links: number; runs: number; notes: number }; error?: string }>;
     image: {
@@ -629,68 +609,6 @@ interface ElectronAPI {
       status: { running: boolean; port: number; address: string; devices: number; clients: number };
     }>;
   };
-  /** 工单（tickets 专表 + 追踪 + 流转，2026-11-21 起待办并入：类型='待办' 的工单） */
-  ticket: {
-    /** 工单数据 CRUD */
-    data: {
-      list: () => Promise<any[]>;
-      create: (form: Record<string, any>) => Promise<number>;
-      update: (id: number, form: Record<string, any>) => Promise<boolean>;
-      remove: (id: number) => Promise<boolean>;
-    };
-    /** 枚举/字段定义（schema_json 结构同旧 datasets.schema_json） */
-    settings: {
-      get: () => Promise<any>;
-      save: (schema: any) => Promise<boolean>;
-    };
-    /** 工单内容里的图片（Markdown 图文） */
-    image: {
-      upload: (dataUrl: string) => Promise<{ ok: boolean; error?: string; relPath?: string; dataUrl?: string }>;
-    };
-    readAssets: (content: string) => Promise<Record<string, string>>;
-    /** 该工单在笔记库里的文件（相对笔记库根；没有返回空串） */
-    noteFile: (id: number) => Promise<string>;
-    logList: (recordId: number) => Promise<any[]>;
-    logAdd: (recordId: number, note: string) => Promise<boolean>;
-    todoList: (recordId: number) => Promise<any[]>;
-    todoCounts: () => Promise<Record<string, number>>;
-    todoLink: (recordId: number, todoId: number) => Promise<boolean>;
-    todoUnlink: (recordId: number, todoId: number) => Promise<boolean>;
-    todoCreate: (recordId: number, data: { title: string; priority?: string; scheduled_start?: string }) => Promise<any>;
-    todoToggle: (todoId: number, done: boolean) => Promise<boolean>;
-    /** 处理人节点（人=名字+webhook 一体） */
-    handler: {
-      list: () => Promise<any[]>;
-      add: (data: { name: string; webhook_url?: string; remark?: string }) => Promise<any>;
-      update: (id: number, data: { name?: string; webhook_url?: string; remark?: string; enabled?: boolean }) => Promise<boolean>;
-      remove: (id: number) => Promise<boolean>;
-    };
-    /** 某工单的流转节点时间轴 */
-    flowNodes: {
-      list: (recordId: number) => Promise<any[]>;
-    };
-  };
-  /** 原始需求（需求 → 工单 → 跟进 的上游实体，需求落 DB，笔记库文件是原始素材） */
-  requirement: {
-    list: (opts?: { status?: string; includeClosed?: boolean }) => Promise<any[]>;
-    get: (id: number) => Promise<any>;
-    create: (input: Record<string, any>) => Promise<any>;
-    update: (id: number, patch: Record<string, any>) => Promise<any>;
-    remove: (id: number) => Promise<boolean>;
-    /** AI 整理原始需求 → analyze_md（失败会把卡点写回需求并抛错） */
-    organize: (id: number) => Promise<any>;
-    /** 按 analyze_md 拆工单并自动建单 + 自动分配 */
-    planTickets: (id: number) => Promise<{ created: Array<{ ticketId: number; title: string }>; requirement: any }>;
-    /** 撤销本批自动建的工单 */
-    undoTickets: (id: number) => Promise<any>;
-    /** 该「类型=需求」工单的流水线记录（没有返回 null） */
-    byTicket: (ticketId: number) => Promise<any>;
-    /** 用工单本身（标题+内容）做 AI 整理 */
-    organizeByTicket: (ticketId: number) => Promise<any>;
-    /** 按分析文档拆工单并自动建单 */
-    planByTicket: (ticketId: number) => Promise<{ created: Array<{ ticketId: number; title: string }>; requirement: any }>;
-    undoByTicket: (ticketId: number) => Promise<any>;
-  };
   noteDigest: {
     extract: (force?: boolean) => Promise<{
       todos: any[];
@@ -710,13 +628,12 @@ interface ElectronAPI {
     restore: (key: string, occurrence?: string) => Promise<{ ok: boolean; error?: string }>;
     recurringDone: (item: { key: string; occurrence: string; text?: string }) => Promise<{ ok: boolean; error?: string }>;
   };
-  /** 笔记库待办（qihang-work/待办.md 的 - [ ] 行）：新增 / 编辑 / 删除 / 转为工单 */
+  /** 笔记库待办（qihang-work/待办.md 的 - [ ] 行）：新增 / 编辑 / 删除 */
   noteTodo: {
     info: () => Promise<{ file: string }>;
     add: (input: { title: string; due?: string; dueTime?: string; reminder?: any }) => Promise<{ ok: boolean; rel?: string; line?: string; error?: string }>;
     update: (input: { file: string; line: number; text: string; title?: string; due?: string | null; dueTime?: string | null; reminder?: any }) => Promise<{ ok: boolean; line?: number; error?: string }>;
     remove: (input: { file: string; line: number; text: string }) => Promise<{ ok: boolean; error?: string }>;
-    toTicket: (input: { project_id?: number; file: string; line: number; text: string; due?: string; dueTime?: string; reminder?: any }) => Promise<{ ok: boolean; id?: number; error?: string }>;
   };
   reminder: {
     list: () => Promise<any[]>;
@@ -751,25 +668,6 @@ interface ElectronAPI {
     heatmap: () => Promise<Record<string, number>>;
     /** 实时扫盘得到的每项目文件统计（原先读索引表） */
     libraryStats: () => Promise<Array<{ projectId: number; name: string; isDefault: boolean; docCount: number; todayModified: number }>>;
-  };
-  /** AI 工具箱（技能页） */
-  aitool: {
-    generate: (tool: string, prompt: string, sessionId: string, name?: string, params?: string, model?: string) => Promise<{ ok: boolean; text?: string; error?: string }>;
-    cancel: (sessionId: string) => Promise<{ ok: boolean }>;
-    exportPptx: (md: string, defaultName: string) => Promise<{ ok: boolean; path?: string; canceled?: boolean; error?: string }>;
-    exportHtml: (md: string, defaultName: string) => Promise<{ ok: boolean; path?: string; canceled?: boolean; error?: string }>;
-    exportMindmap: (md: string, defaultName: string) => Promise<{ ok: boolean; path?: string; canceled?: boolean; error?: string }>;
-    exportText: (text: string, defaultName: string, ext?: string) => Promise<{ ok: boolean; path?: string; canceled?: boolean; error?: string }>;
-    fetch: (url: string) => Promise<{ ok: boolean; url?: string; title?: string; text?: string; contentType?: string; error?: string }>;
-    imageGenerate: (prompt: string, width: number, height: number, name?: string) => Promise<{ ok: boolean; b64?: string; mimeType?: string; error?: string }>;
-    imageSave: (b64: string, mimeType: string, defaultName: string) => Promise<{ ok: boolean; path?: string; canceled?: boolean; error?: string }>;
-    imageConfig: () => Promise<{ baseUrl: string; apiKey: string; model: string }>;
-    imageSetConfig: (baseUrl: string, apiKey: string, model: string) => Promise<{ ok: boolean }>;
-    historyList: (tool?: string) => Promise<any[]>;
-    historyGet: (id: number) => Promise<any>;
-    historyRemove: (id: number) => Promise<any>;
-    historyClear: (tool?: string) => Promise<any>;
-    historyImage: (filePath: string) => Promise<{ ok: boolean; dataUrl?: string; error?: string }>;
   };
   on: (channel: string, callback: (...args: any[]) => void) => () => void;
   removeAllListeners: (channel: string) => void;

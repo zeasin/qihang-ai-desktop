@@ -7,7 +7,7 @@
         <template v-if="desc">{{ desc }}</template>
         <template v-else>
           选择一个本地目录作为本应用的笔记库（全应用只用一个笔记库）。<br />
-          未配置时，AI 对话、AI 摘要、工单与知识库浏览均不可用；选择目录后立即生效。
+          未配置时，AI 对话、AI 摘要与知识库浏览均不可用；选择目录后立即生效。
         </template>
       </div>
       <div class="gate-actions">

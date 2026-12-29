@@ -1,7 +1,7 @@
 <!--
   TodosView —— 独立「待办」页（/todos）
   2026-12：待办唯一事实源是笔记库 Markdown 的 `- [ ]` 行（默认 qihang-work/待办.md + 循环待办.md），
-  不再有本地待办工单；这里集中展示未勾待办，勾选回写笔记，稍后 / 忽略可恢复。
+  这里集中展示未勾待办，勾选回写笔记，稍后 / 忽略可恢复。
 -->
 <template>
   <div class="page todos-view">
@@ -111,7 +111,6 @@
                 <span class="todo-acts">
                   <template v-if="!t.recurring">
                     <button class="todo-act" type="button" title="编辑待办 / 设置行内提醒" @click.stop="openEditTodo(t)">编辑</button>
-                    <button v-if="SHOW_TICKETS" class="todo-act" type="button" title="转为工单（原待办行勾掉）" @click.stop="toTicket(t)">转工单</button>
                     <button class="todo-act" type="button" title="从笔记库删除这一行" @click.stop="removeTodo(t)">删除</button>
                   </template>
                   <button class="todo-act" type="button" title="稍后：明天 09:00 再提醒" @click.stop="snoozeDigestTodo(t)">稍后</button>
@@ -167,7 +166,6 @@ import { ref, computed, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import NotesGate from '@/components/NotesGate.vue';
 import AppIcon from '@/components/AppIcon.vue';
-import { SHOW_TICKETS } from '@/composables/features';
 import NoteTodoFormModal from '@/components/NoteTodoFormModal.vue';
 
 const API: any = window.electronAPI;
@@ -191,16 +189,6 @@ function openEditTodo(t: any): void {
   editingTodo.value = t;
   todoPreset.value = null;
   showTodoModal.value = true;
-}
-async function toTicket(t: any): Promise<void> {
-  try {
-    const r = await API.noteTodo.toTicket({
-      project_id: t.project_id, file: t.file, line: t.line, text: t.text,
-      due: t.due || '', dueTime: t.dueTime || '', reminder: t.reminder || null,
-    });
-    if (!r?.ok) { alert(r?.error || '转为工单失败'); return; }
-    await loadNoteDigest(true);
-  } catch (e: any) { alert('转为工单失败: ' + (e?.message || e)); }
 }
 async function removeTodo(t: any): Promise<void> {
   if (!confirm(`从笔记库删除待办「${t.text}」？\n将删除 ${t.file}:${t.line} 这一行，无法撤销。`)) return;

@@ -2,7 +2,7 @@
   ProjectListView —— 「Coding 工作区」一级模块 · 工作台（左侧工作区列表 + 右侧工作区问答 / 开发对话）
   工作区 = 本机代码目录（登记在 prj_projects，type='code'）。
   左侧切换已登记工作区（雷达发现的候选项折叠在底部，需要时展开认领）；
-  右侧嵌入工作区详情：记忆/档案/工单概要与真实对话时间线，底部固定「随时对话」输入框，
+  右侧嵌入工作区详情：记忆/档案概要与真实对话时间线，底部固定「随时对话」输入框，
   不离开工作区页就能直接发起工作区问答（只读查历史、理线索）。
 -->
 <template>
@@ -36,7 +36,6 @@
               </div>
               <div class="pj-side-meta">
                 <span>{{ w.sessions }} 对话</span>
-                <span v-if="w.openTickets">工单 {{ w.openTickets }}</span>
                 <span v-if="!w.localDirs.length" class="pj-warn">本机无目录</span>
               </div>
               <div v-if="w.lastTitle" class="pj-side-last" :title="w.lastTitle">{{ w.lastTitle }}</div>

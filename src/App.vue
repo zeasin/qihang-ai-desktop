@@ -8,7 +8,7 @@
     >
       <template v-if="!isMac">
         <div class="tb-brand">
-          <span class="tb-mark"><AppIcon name="sailboat" :size="15" /></span>
+          <span class="tb-mark">⛵</span>
           <span class="tb-text"><b>启航</b><small>AI 工作台</small></span>
         </div>
         <div class="tb-spacer"></div>
@@ -315,13 +315,17 @@ onUnmounted(() => {
 .tb-mark {
   width: 26px;
   height: 26px;
-  border-radius: 8px;
-  background: var(--primary);
+  border-radius: 7px;
+  background: linear-gradient(135deg, #0ea5e9, #2563eb);
   color: #fff;
   display: flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  font-size: 13px;
+  line-height: 1;
+  font-family: "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif;
+  box-shadow: 0 3px 10px rgba(37, 99, 235, .25);
 }
 
 .tb-text b { display: block; font-size: 13px; font-weight: 600; line-height: 1.25; color: var(--text-primary); }

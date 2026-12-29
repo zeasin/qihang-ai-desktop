@@ -65,7 +65,7 @@
       <!-- ② 蒸馏档案 -->
       <div v-if="loaded && files.length" class="pm-archive">
         <div class="pm-sec-head">
-          <h3 class="pm-sec-title">蒸馏档案 <span class="text-muted pm-sec-sub">雷达自动蒸馏的会话总结（qihang-work/项目/，整文件覆盖更新）</span></h3>
+          <h3 class="pm-sec-title">蒸馏档案 <span class="text-muted pm-sec-sub">雷达与工作台 AI 对话自动蒸馏的会话总结（qihang-work/项目/，整文件覆盖更新）</span></h3>
           <button class="btn btn-secondary btn-sm" :disabled="distilling" title="忽略去重游标，全部项目重新蒸馏并覆盖档案文件" @click="distill">
             <AppIcon :name="distilling ? 'loader' : 'refresh-cw'" :size="13" />{{ distilling ? '蒸馏中…' : '重新蒸馏' }}
           </button>

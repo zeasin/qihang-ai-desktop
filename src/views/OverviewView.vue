@@ -3,8 +3,8 @@
   结构：
     1. 顶部：日期问候 + 今日概况 + 全局入口（Ctrl+K）
     2. 统一输入：一句话查历史 / 找笔记会话工作区 / 问问题（内联 AI 回答 + 来源），或「记待办：…」
-    3. 今天重点：审批 / 运行中的智能体 / 临期工单 / 今日提醒 / 紧急待办，按优先级排好并给出下一步动作
-    4. 昨天回顾（AI 昨日简报 + 昨天会话/笔记更新）与 待你处理（本地待办 + 笔记待办 + 工单）
+    3. 今天重点：审批 / 运行中的智能体 / 今日提醒 / 紧急待办，按优先级排好并给出下一步动作
+    4. 昨天回顾（AI 昨日简报 + 昨天会话/笔记更新）与 待你处理（本地待办 + 笔记待办）
     5. 需要时再打开：笔记 / 档案（AI 会话 + 项目记录）/ 雷达 / Coding 工作区 / 完整速查
 -->
 <template>
@@ -40,7 +40,7 @@
     <NotesGate
       v-if="notesLoaded && !kbCount"
       compact
-      desc="昨日回顾由笔记库生成，待办也来自笔记库 Markdown 复选框（默认 qihang-work/待办.md）；添加至少一个笔记库后自动可用，工单不受影响。"
+      desc="昨日回顾由笔记库生成，待办也来自笔记库 Markdown 复选框（默认 qihang-work/待办.md）；添加至少一个笔记库后自动可用。"
       @ready="onGateReady"
     />
 
@@ -60,8 +60,7 @@
           <button class="ha-mode" :class="{ active: askMode === 'ask' }" type="button" role="tab" :aria-selected="askMode === 'ask'" title="AI 速查：直接输入问题，汇总本地检索与 AI 答案" @click="selectMode('ask')"><AppIcon name="sparkles" :size="12" />速查</button>
           <button class="ha-mode" :class="{ active: chatMode }" type="button" role="tab" :aria-selected="chatMode" title="在输入框里选上下文与模型，直接输入内容开始新对话" @click="selectMode('chat')"><AppIcon name="message-square" :size="12" />新对话</button>
           <button class="ha-mode" :class="{ active: devMode }" type="button" role="tab" :aria-selected="devMode" title="选工作区、写正文，用 Claude Code 直接开工" @click="selectMode('dev')"><AppIcon name="terminal" :size="12" />coding</button>
-          <button class="ha-mode" :class="{ active: findMode }" type="button" role="tab" :aria-selected="findMode" title="本地查找笔记文件 / 资料 / 会话 / 工单，不调用 AI" @click="selectMode('find')"><AppIcon name="search" :size="12" />找资料</button>
-          <button v-if="SHOW_TICKETS" class="ha-mode" :class="{ active: ticketMode }" type="button" role="tab" :aria-selected="ticketMode" title="快速建工单；需要完整表单可进工单页" @click="selectMode('ticket')"><AppIcon name="clipboard-list" :size="12" />建工单</button>
+          <button class="ha-mode" :class="{ active: findMode }" type="button" role="tab" :aria-selected="findMode" title="本地查找笔记文件 / 资料 / 会话，不调用 AI" @click="selectMode('find')"><AppIcon name="search" :size="12" />找资料</button>
           <button class="ha-mode" :class="{ active: workMode }" type="button" role="tab" :aria-selected="workMode" title="快速登记一件事为工作项；详细内容可进工作项页写" @click="selectMode('work')"><AppIcon name="link" :size="12" />登记事项</button>
           <button class="ha-mode" :class="{ active: noteMode }" type="button" role="tab" :aria-selected="noteMode" title="快速记一条笔记，追加到今日收件箱" @click="selectMode('note')"><AppIcon name="square-pen" :size="12" />记笔记</button>
           <button class="ha-mode" :class="{ active: todoMode }" type="button" role="tab" :aria-selected="todoMode" title="快捷记待办" @click="selectMode('todo')"><AppIcon name="check-square" :size="12" />记待办</button>
@@ -107,7 +106,6 @@
                     <b>{{ w.name || ('工作区 ' + w.id) }}</b>
                     <small>{{ localDirOf(w) }}</small>
                   </span>
-                  <span v-if="SHOW_TICKETS && w.openTickets" class="dev-menu-tag">{{ w.openTickets }} 个工单</span>
                   <AppIcon v-if="devWorkspaceId === Number(w.id)" name="check" :size="13" class="dev-menu-check" />
                 </button>
               </div>
@@ -137,43 +135,6 @@
                     <small class="dev-opt-desc">{{ m.short }}</small>
                   </span>
                   <AppIcon v-if="devPermMode === m.value" name="check" :size="13" class="dev-menu-check" />
-                </button>
-              </div>
-            </div>
-          </template>
-          <template v-else-if="ticketMode">
-            <div ref="ticketProjWrap" class="dev-proj-pick">
-              <button
-                class="dev-proj-btn dev-opt-btn"
-                type="button"
-                :disabled="askLoading"
-                title="工单项目"
-                @click="ticketProjOpen = !ticketProjOpen"
-              >
-                <AppIcon name="folder" :size="13" />
-                <b>{{ ticketProject || '未指定' }}</b>
-                <AppIcon name="chevrons-up-down" :size="12" class="dev-proj-caret" />
-              </button>
-              <div v-if="ticketProjOpen" class="dev-proj-menu dev-opt-menu dev-opt-menu-narrow" @mousedown.prevent>
-                <button
-                  class="dev-menu-item"
-                  :class="{ on: !ticketProject }"
-                  type="button"
-                  @click="pickTicketProject('')"
-                >
-                  <span class="dev-menu-main"><b>未指定</b></span>
-                  <AppIcon v-if="!ticketProject" name="check" :size="13" class="dev-menu-check" />
-                </button>
-                <button
-                  v-for="p in ticketProjects"
-                  :key="p"
-                  class="dev-menu-item"
-                  :class="{ on: ticketProject === p }"
-                  type="button"
-                  @click="pickTicketProject(p)"
-                >
-                  <span class="dev-menu-main"><b>{{ p }}</b></span>
-                  <AppIcon v-if="ticketProject === p" name="check" :size="13" class="dev-menu-check" />
                 </button>
               </div>
             </div>
@@ -317,22 +278,6 @@
             <span class="dev-hint-err"><AppIcon name="alert-triangle" :size="12" />还没有本机可用的代码工作区，请先到「Coding 工作区」页登记</span>
           </template>
         </div>
-        <div v-else-if="ticketMode" class="dev-mode-hint">
-          <template v-if="ticketError">
-            <span class="dev-hint-err"><AppIcon name="alert-triangle" :size="12" />{{ ticketError }}</span>
-          </template>
-          <template v-else-if="ticketProjectFirst && ticketProjectParse.state === 'unknown'">
-            <span class="dev-hint-warn"><AppIcon name="alert-triangle" :size="12" />未找到项目「{{ ticketProjectParse.name }}」，请检查项目名，或从输入框内选择项目</span>
-          </template>
-          <template v-else-if="ticketProjectFirst && (ticketProjectParse.state === 'empty' || ticketProjectParse.state === 'pending')">
-            <AppIcon name="info" :size="12" /><span>输入「项目名 + 空格 + 工单标题」，例如：金箔雲 供应商登录报错</span>
-          </template>
-          <template v-else>
-            <AppIcon name="info" :size="12" />
-            <span>回车直接创建工单（项目：<b>{{ ticketProject || '未指定' }}</b>，类型：需求）；需要填内容 / 处理人请</span>
-            <button class="dev-menu-link" type="button" @click="goNewTicket">打开完整表单 →</button>
-          </template>
-        </div>
         <div v-else-if="noteMode" class="dev-mode-hint">
           <AppIcon name="info" :size="12" /><span>输入要记的内容，回车追加到今日收件箱（qihang-work/收件箱/YYYY-MM-DD.md）；也支持在速查框输入「记笔记：…」，或按 Ctrl+Shift+N 打开完整弹窗</span>
         </div>
@@ -361,7 +306,7 @@
           </template>
         </div>
         <div v-else-if="findMode" class="dev-mode-hint">
-          <AppIcon name="info" :size="12" /><span>仅本地检索笔记文件 / AI 会话 / 轮次定稿 / 工单，不调用 AI；也支持在速查框输入「找：关键词」</span>
+          <AppIcon name="info" :size="12" /><span>仅本地检索笔记文件 / AI 会话 / 轮次定稿，不调用 AI；也支持在速查框输入「找：关键词」</span>
         </div>
         <div v-if="askNotice" class="ask-notice" :class="{ error: askNoticeError }"><AppIcon :name="askNoticeError ? 'alert-triangle' : 'circle-check'" :size="14" /><span>{{ askNotice }}</span></div>
 
@@ -381,7 +326,7 @@
           </div>
           <div v-if="askLoading" class="ask-thinking">
             <AppIcon name="loader" :size="14" class="spin" />
-            <span>{{ askKind === 'find' ? '正在本地检索笔记文件、AI 会话、定稿与工单…' : '正在检索笔记与 AI 会话，并汇总答案…' }}</span>
+            <span>{{ askKind === 'find' ? '正在本地检索笔记文件、AI 会话与定稿…' : '正在检索笔记与 AI 会话，并汇总答案…' }}</span>
           </div>
           <template v-else>
             <div v-if="askError" class="ask-warn">
@@ -425,7 +370,7 @@
             </div>
             <div v-if="!askAnswer && !askError && !askHits.length" class="ask-empty">
               <AppIcon name="circle-help" :size="16" />
-              <span v-if="askKind === 'find'">本地没有找到相关笔记文件、会话或工单。换个关键词再试，或点「用 AI 速查」。</span>
+              <span v-if="askKind === 'find'">本地没有找到相关笔记文件或会话。换个关键词再试，或点「用 AI 速查」。</span>
               <span v-else>没有找到直接相关的内容。换个说法再试，或点「在对话中继续」直接问。</span>
             </div>
           </template>
@@ -438,11 +383,6 @@
           <span class="ts-ic"><AppIcon name="list-checks" :size="15" /></span>
           <span class="ts-label">待办</span>
           <span class="ts-num" :class="{ zero: !todoStats.total }">{{ todoStats.total }}</span>
-        </button>
-        <button v-if="SHOW_TICKETS" class="ts-chip" type="button" title="打开工单列表" @click="goItemsTickets">
-          <span class="ts-ic"><AppIcon name="clipboard-list" :size="15" /></span>
-          <span class="ts-label">工单</span>
-          <span class="ts-num" :class="{ zero: !openTicketsTotal }">{{ openTicketsTotal }}</span>
         </button>
         <button class="ts-chip" type="button" title="查看待审批操作" @click="goItemsApprovals">
           <span class="ts-ic" :class="{ danger: approvalsPending.length }"><AppIcon name="alert-triangle" :size="15" /></span>
@@ -470,7 +410,6 @@
       <footer class="today-more">
         <span class="tm-label">需要时再打开</span>
         <button class="tm-link" type="button" @click="goChatCenter"><AppIcon name="message-square" :size="13" />对话中心</button>
-        <button v-if="SHOW_TICKETS" class="tm-link" type="button" @click="goItems"><AppIcon name="clipboard-list" :size="13" />工单与审批</button>
         <button class="tm-link" type="button" @click="goTodos"><AppIcon name="list-checks" :size="13" />待办清单</button>
         <button class="tm-link" type="button" @click="goWork"><AppIcon name="link" :size="13" />工作项</button>
         <button class="tm-link" type="button" @click="openNotes"><AppIcon name="book-open" :size="13" />笔记</button>
@@ -534,7 +473,6 @@ import AppIcon from '@/components/AppIcon.vue';
 import ModelPicker from '@/components/ModelPicker.vue';
 import { renderMarkdown } from '@/utils/md-render';
 import { openCommandPalette } from '@/composables/command-palette';
-import { SHOW_TICKETS } from '@/composables/features';
 import { CLAUDE_PERMISSION_MODES, loadDevPermissionMode, saveDevPermissionMode } from '@/composables/dev-permission';
 import type { ClaudePermissionMode } from '@/composables/dev-permission';
 import { toggleTheme, useTheme } from '@/composables/theme';
@@ -553,8 +491,6 @@ const refreshing = ref(false);
 
 const openNotes = () => router.push('/notes');
 const openConfig = () => router.push('/config');
-const goItems = () => router.push('/items');
-const goItemsTickets = () => router.push({ path: '/items', query: { section: 'tickets' } });
 const goItemsApprovals = () => router.push({ path: '/items', query: { section: 'approvals' } });
 const goChatCenter = () => router.push('/chat');
 const goKnowledge = () => router.push('/radar');
@@ -563,8 +499,6 @@ const goProjects = () => router.push('/project');
 const goWork = () => router.push('/work');
 const goFullQuery = () => router.push('/query');
 const goTodos = () => router.push('/todos');
-const goNewTicket = () => router.push({ path: '/items', query: { action: 'new-ticket' } });
-const goItemsReminders = goItems;
 
 const stats = ref({
   fileCount: 0, notesFileCount: 0, chunkCount: 0, todayModified: 0, projectCount: 0, totalChats: 0, todoPending: 0, todoOverdue: 0, remindersActive: 0, radarSessions: 0, todayDataRecords: 0
@@ -588,12 +522,6 @@ const greeting = computed(() => {
   if (h < 18) return '下午好';
   return '晚上好';
 });
-const tomorrowLabel = (() => {
-  const d = new Date();
-  d.setDate(d.getDate() + 1);
-  return `${d.getMonth() + 1}月${d.getDate()}日`;
-})();
-
 // ========== 引擎简报（由现有数据汇编，不额外调用 AI） ==========
 const briefLines = computed<string[]>(() => []);
 
@@ -612,9 +540,20 @@ const briefDefaultModelLabel = computed(() => {
   const hit = briefModels.value.find((m: any) => m.pattern === briefDefaultModel.value);
   return '（' + (hit ? hit.providerLabel + ' · ' + hit.name : briefDefaultModel.value) + '）';
 });
+/** 兼容历史落盘：模型偶尔把整理过程 / 草稿连同「最终简报如下：」一起输出，只保留最终简报正文 */
+function stripBriefDraft(raw: string): string {
+  let text = String(raw || '').replace(/\r\n/g, '\n').trim();
+  const marker = /(?:^|\n)(?:#{1,6}\s*[^\n]{0,20}最终(?:版)?(?:昨日)?简报[^\n]*|[^\n#]{0,30}最终(?:版)?(?:昨日)?简报(?:如下)?\s*[：:]?\s*[*_]{0,2}[ \t]*)(?:\n|$)/g;
+  let cut = -1;
+  let m: RegExpExecArray | null;
+  while ((m = marker.exec(text))) cut = m.index + m[0].length;
+  if (cut >= 0) text = text.slice(cut).trim().replace(/^(?:-{3,}|\*{3,}|_{3,})\s*\n+/, '').trim();
+  return text;
+}
 const briefHtml = computed(() => {
   // 卡片标题已经是「昨天干了什么」，去掉 AI 简报自带的同义开头标题，避免重复
-  const src = String(briefMd.value || '').replace(/^\s*#{1,3}\s*(?:昨天|昨日)[^\n]*\n+/, '');
+  // 兼容历史落盘：模型偶尔把整理过程连同「最终简报如下：」一起输出，只显示最终简报正文
+  const src = stripBriefDraft(String(briefMd.value || '')).replace(/^\s*#{1,3}\s*(?:昨天|昨日)[^\n]*\n+/, '');
   try { return marked.parse(src, { async: false }) as string; } catch { return src; }
 });
 const briefMetaText = computed(() => {
@@ -625,13 +564,13 @@ const briefMetaText = computed(() => {
 
 let modelsRequested = false;
 // ========== 首页快速入口：昨日动态计数（不生成简报）+ 弹层开关 ==========
-const briefCounts = ref<{ total: number; sessions: number; notes: number; tickets: number; external: number } | null>(null);
+const briefCounts = ref<{ total: number; sessions: number; notes: number; external: number } | null>(null);
 const briefCountsLoading = ref(false);
 const briefModalOpen = ref(false);
 const briefCountsTitle = computed(() => {
   const c = briefCounts.value;
   if (!c) return '查看昨日简报';
-  return `昨日动态：AI 会话 ${c.sessions} · 笔记 ${c.notes} · 工单 ${c.tickets} · 外部消息 ${c.external}`;
+  return `昨日动态：AI 会话 ${c.sessions} · 笔记 ${c.notes} · 外部消息 ${c.external}`;
 });
 async function loadBriefCounts(force = false) {
   if (briefCountsLoading.value && !force) return;
@@ -642,7 +581,6 @@ async function loadBriefCounts(force = false) {
       total: Number(r.total) || 0,
       sessions: Number(r.sessions) || 0,
       notes: Number(r.notes) || 0,
-      tickets: Number(r.tickets) || 0,
       external: Number(r.external) || 0,
     };
   } catch { /* 保持上次结果 */ }
@@ -752,26 +690,6 @@ async function goBriefHistory() {
   } catch { /* 忽略 */ }
 }
 
-// ========== 未处理工单（非「待办」类型、未完结） ==========
-const openTickets = ref<any[]>([]);
-const openTicketsTotal = ref(0);
-
-function ticketPromiseInfo(p: string): { label: string; urgent: boolean } | null {
-  const s = String(p || '').trim();
-  if (!s) return null;
-  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (!m) return { label: s.slice(0, 10), urgent: false };
-  const due = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime();
-  const now = new Date();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const diff = Math.round((due - today) / 86_400_000);
-  const md = `${m[2]}-${m[3]}`;
-  if (diff < 0) return { label: `${md} 已逾期`, urgent: true };
-  if (diff === 0) return { label: `${md} 今天`, urgent: true };
-  if (diff === 1) return { label: `${md} 明天`, urgent: false };
-  return { label: md, urgent: false };
-}
-
 const TOOL_LABELS: Record<string, string> = {
   'claude-code': 'Claude Code', codex: 'Codex', trae: 'Trae', opencode: 'OpenCode',
   qoder: 'Qoder', zcode: 'ZCode', dsh: 'DSH', pi: 'Pi',
@@ -840,20 +758,17 @@ const focusSummary = computed(() => {
   const parts: string[] = [];
   if (approvalsPending.value.length) parts.push(`${approvalsPending.value.length} 个审批待处理`);
   if (agentRuns.runningCount) parts.push(`${agentRuns.runningCount} 个智能体在跑`);
-  const urgent = SHOW_TICKETS ? openTickets.value.filter((t) => t.promiseUrgent).length : 0;
-  if (urgent) parts.push(`${urgent} 个工单临期`);
   if (todoStats.value.total) parts.push(`${todoStats.value.total} 项待办`);
   return parts.length ? parts.join(' · ') : '暂无紧要事项';
 });
 
-// ========== 统一输入：速查 / 新对话 / 记待办 / 建工单 / coding / 找资料 ==========
-type AskMode = 'ask' | 'chat' | 'note' | 'todo' | 'dev' | 'ticket' | 'work' | 'find';
-type SlashCmd = 'new' | 'coding' | 'find' | 'ticket' | 'note' | 'todo' | 'work';
+// ========== 统一输入：速查 / 新对话 / 记待办 / 登记事项 / coding / 找资料 ==========
+type AskMode = 'ask' | 'chat' | 'note' | 'todo' | 'dev' | 'work' | 'find';
+type SlashCmd = 'new' | 'coding' | 'find' | 'note' | 'todo' | 'work';
 const SLASH_COMMANDS: { cmd: SlashCmd; icon: string; desc: string }[] = [
   { cmd: 'new', icon: 'message-square', desc: '新对话（可继续输入内容）' },
   { cmd: 'coding', icon: 'terminal', desc: '工作区名 + 空格 + 问题，用 Claude Code 开工' },
-  { cmd: 'find', icon: 'search', desc: '本地查找笔记文件 / 资料 / 会话 / 工单' },
-  { cmd: 'ticket', icon: 'clipboard-list', desc: '项目名 + 空格 + 标题，快速创建工单' },
+  { cmd: 'find', icon: 'search', desc: '本地查找笔记文件 / 资料 / 会话' },
   { cmd: 'note', icon: 'square-pen', desc: '记一条笔记（追加到今日收件箱）' },
   { cmd: 'todo', icon: 'check-square', desc: '记一条笔记待办' },
   { cmd: 'work', icon: 'link', desc: '登记事项：快速建一个工作项（标题）' },
@@ -876,21 +791,18 @@ const askMode = ref<AskMode>('ask');
 const slashIndex = ref(0);
 const devProjectFirst = ref(false);
 const chatOptionFirst = ref(false);
-const ticketProjectFirst = ref(false);
-const ticketError = ref('');
 const slashItems = computed(() => {
   if (askMode.value !== 'ask') return [];
   const m = askText.value.match(/^\/([^\s]*)$/);
   if (!m) return [];
   const q = m[1].toLowerCase();
-  return SLASH_COMMANDS.filter((c) => (SHOW_TICKETS || c.cmd !== 'ticket') && c.cmd.startsWith(q));
+  return SLASH_COMMANDS.filter((c) => c.cmd.startsWith(q));
 });
 const askKind = ref<'ask' | 'find'>('ask');
 const devMode = computed(() => askMode.value === 'dev');
 const chatMode = computed(() => askMode.value === 'chat');
 const noteMode = computed(() => askMode.value === 'note');
 const todoMode = computed(() => askMode.value === 'todo');
-const ticketMode = computed(() => askMode.value === 'ticket');
 const workMode = computed(() => askMode.value === 'work');
 const findMode = computed(() => askMode.value === 'find');
 // 新对话（内联）：上下文（笔记库 / 项目工作区）+ 模型 + 内容，发送后创建会话并进入对话页继续聊
@@ -923,36 +835,6 @@ watch(chatOptionParse, (p) => {
   const id = p.ws ? Number(p.ws.id) : null;
   if (chatWorkspaceId.value !== id) chatWorkspaceId.value = id;
 });
-const TICKET_TYPE_FIXED = '需求';
-const TICKET_PROJECTS_FALLBACK = ['金箔雲'];
-const TICKET_PROJECT_KEY = 'today_ticket_project';
-const ticketProjects = ref<string[]>([...TICKET_PROJECTS_FALLBACK]);
-const ticketProject = ref(localStorage.getItem(TICKET_PROJECT_KEY) || '');
-const ticketProjOpen = ref(false);
-const ticketProjWrap = ref<HTMLElement | null>(null);
-let ticketProjectsLoaded = false;
-/** 建工单：文本开头按「项目名 + 空格 + 标题」实时识别工单项目 */
-const ticketProjectParse = computed<{ state: 'empty' | 'pending' | 'unknown' | 'matched'; name?: string; value?: string; rest?: string }>(() => {
-  if (!ticketMode.value || !ticketProjectFirst.value) return { state: 'empty' };
-  const s = askText.value.replace(/^\s+/, '');
-  if (!s) return { state: 'empty' };
-  const hit = matchLeadingOption(s, ticketProjects.value);
-  if (hit) return { state: 'matched', value: hit.value, rest: hit.rest };
-  const bare = s.replace(/^@/, '');
-  const sp = bare.search(/\s/);
-  if (sp > 0) return { state: 'unknown', name: bare.slice(0, sp) };
-  return { state: 'pending' };
-});
-watch(ticketProjectParse, (p) => {
-  if (!p || p.state !== 'matched' || !p.value) return;
-  if (ticketProject.value !== p.value) ticketProject.value = p.value;
-});
-watch(ticketProject, (v) => {
-  try {
-    if (v) localStorage.setItem(TICKET_PROJECT_KEY, v);
-    else localStorage.removeItem(TICKET_PROJECT_KEY);
-  } catch { /* ignore */ }
-});
 const askModeMeta = computed(() => {
   switch (askMode.value) {
     case 'chat':
@@ -965,12 +847,10 @@ const askModeMeta = computed(() => {
       return { icon: 'check-square', title: '记待办', sub: '输入标题回车写入笔记库待办文件（- [ ] 标题），不用再写前缀；也支持在速查框输入「记待办：…」' };
     case 'work':
       return { icon: 'link', title: '登记事项', sub: '输入事项标题回车快速登记为工作项（目标、Markdown 图文可进工作项页补充），不用再写前缀；也支持在速查框输入「事项：…」' };
-    case 'ticket':
-      return { icon: 'clipboard-list', title: '快速建工单', sub: '输入「项目名 + 空格 + 工单标题」实时匹配项目，回车直接创建（类型默认需求）；也可在输入框内选好项目后直接输入标题' };
     case 'find':
-      return { icon: 'search', title: '找资料', sub: '仅本地检索笔记文件 / AI 会话 / 轮次定稿 / 工单，不调用 AI；也支持在速查框输入「找：关键词」' };
+      return { icon: 'search', title: '找资料', sub: '仅本地检索笔记文件 / AI 会话 / 轮次定稿，不调用 AI；也支持在速查框输入「找：关键词」' };
     default:
-      return { icon: 'sparkles', title: '想做点什么？', sub: SHOW_TICKETS ? '一句话速查并给出带来源的 AI 总结；也可输入 / 快速切模式（/new、/coding、/find、/ticket、/work、/note、/todo），或直接输入「记笔记：…」「记待办：…」「事项：…」「coding：…」等命令前缀' : '一句话速查并给出带来源的 AI 总结；也可输入 / 快速切模式（/new、/coding、/find、/work、/note、/todo），或直接输入「记笔记：…」「记待办：…」「事项：…」「coding：…」等命令前缀' };
+      return { icon: 'sparkles', title: '想做点什么？', sub: '一句话速查并给出带来源的 AI 总结；也可输入 / 快速切模式（/new、/coding、/find、/work、/note、/todo），或直接输入「记笔记：…」「记待办：…」「事项：…」「coding：…」等命令前缀' };
   }
 });
 const askModeIcon = computed(() => askModeMeta.value.icon);
@@ -981,7 +861,6 @@ const askModeBoxIcon = computed(() => {
   if (askMode.value === 'chat') return 'message-square';
   if (askMode.value === 'note') return 'square-pen';
   if (askMode.value === 'todo') return 'check-square';
-  if (askMode.value === 'ticket') return 'clipboard-list';
   if (askMode.value === 'work') return 'link';
   return 'search';
 });
@@ -997,8 +876,7 @@ const askPlaceholder = computed(() => {
     case 'note': return '输入要记的内容，例如：供应商报价先按旧版走，明天再确认';
     case 'todo': return '输入待办标题，例如：给孟总回电话';
     case 'work': return '输入事项标题，例如：修复供应商登录异常';
-    case 'ticket': return ticketProjectFirst.value ? '项目名 + 空格 + 工单标题，例如：金箔雲 供应商登录报错' : '输入工单标题，例如：供应商登录页报错';
-    case 'find': return '输入关键词，查找笔记文件 / AI 会话 / 工单，例如：报销流程';
+    case 'find': return '输入关键词，查找笔记文件 / AI 会话，例如：报销流程';
     default: return '例如：昨天做了什么 / 输入 / 快速切模式（/coding 工作区名 问题、/todo）';
   }
 });
@@ -1010,7 +888,6 @@ const askGoLabel = computed(() => {
     case 'note': return '记笔记';
     case 'todo': return '记待办';
     case 'work': return '登记事项';
-    case 'ticket': return '建工单';
     case 'find': return '查找';
     default: return '开始';
   }
@@ -1081,7 +958,6 @@ watch(() => slashItems.value.map((c) => c.cmd).join(','), () => { slashIndex.val
 // 速查模式下的 `/` 指令：输入 `/coding `（指令 + 空格）即自动切到对应模式，剩余内容带入正文
 watch(askText, (raw) => {
   if (devError.value) devError.value = '';
-  if (ticketError.value) ticketError.value = '';
   if (askMode.value !== 'ask') { slashIndex.value = 0; return; }
   const m = raw.match(/^\/(\S+)\s+([\s\S]*)$/);
   if (!m) return;
@@ -1150,23 +1026,6 @@ function matchLeadingWorkspace(raw: string, list: any[]): { ws: any; rest: strin
   return { ws: best.ws, rest: s.slice(best.len).replace(/^\s+/, '').trim() };
 }
 
-/** 文本开头匹配枚举选项（如工单项目）：支持「选项 + 空格 + 其余内容」 */
-function matchLeadingOption(raw: string, options: string[]): { value: string; rest: string } | null {
-  const trimmed = String(raw || '').replace(/^\s+/, '');
-  const s = trimmed.startsWith('@') ? trimmed.slice(1) : trimmed;
-  if (!s) return null;
-  const lower = s.toLowerCase();
-  const sorted = [...(options || [])].map((x) => String(x || '').trim()).filter(Boolean).sort((a, b) => b.length - a.length);
-  for (const opt of sorted) {
-    const n = opt.toLowerCase();
-    if (lower === n) return { value: opt, rest: '' };
-    if (lower.startsWith(n) && s.length > n.length && /\s/.test(s.charAt(n.length))) {
-      return { value: opt, rest: s.slice(opt.length).replace(/^\s+/, '').trim() };
-    }
-  }
-  return null;
-}
-
 /** 解析「coding / 直接开发 / 开发：」命令前缀；返回 null = 不是该命令，'' = 只有命令词 */
 function matchDevCommand(raw: string): string | null {
   const s = raw.trim();
@@ -1196,43 +1055,19 @@ function matchWorkCommand(raw: string): string | null {
   const m = raw.trim().match(/^(?:登记事项|记事项|新建事项|登记工作项|记工作项|事项|工作项)\s*[:：]\s*([\s\S]+)$/);
   return m ? m[1].trim() : null;
 }
-function matchTicketCommand(raw: string): string | null {
-  if (!SHOW_TICKETS) return null;
-  const m = raw.trim().match(/^(?:建工单|新建工单|提工单|工单)\s*[:：]\s*([\s\S]+)$/);
-  return m ? m[1].trim() : null;
-}
 function matchFindCommand(raw: string): string | null {
   const m = raw.trim().match(/^(?:找资料|找笔记|找文件|查资料|查笔记|查找|找|查)\s*[:：]\s*([\s\S]+)$/);
   return m ? m[1].trim() : null;
 }
-function parseTicketInput(raw: string): { title: string; type: string } {
-  return { type: TICKET_TYPE_FIXED, title: raw.trim() };
-}
-async function ensureTicketProjects() {
-  if (ticketProjectsLoaded) return;
-  ticketProjectsLoaded = true;
-  try {
-    const schema: any = await API?.ticket?.settings?.get?.();
-    const opts = (schema?.projectOptions || []).map((x: any) => String(x || '').trim()).filter(Boolean);
-    if (opts.length) {
-      ticketProjects.value = opts;
-      if (!opts.includes(ticketProject.value)) ticketProject.value = opts[0];
-    }
-  } catch { ticketProjectsLoaded = false; }
-}
-
 function resetAskFeedback() {
   askNotice.value = '';
   askNoticeError.value = false;
   devError.value = '';
-  ticketError.value = '';
   askError.value = '';
   devProjOpen.value = false;
   devPermOpen.value = false;
-  ticketProjOpen.value = false;
   chatWsOpen.value = false;
   chatOptionFirst.value = false;
-  ticketProjectFirst.value = false;
 }
 
 function enterChatMode(prefill = '', optionFirst = true) {
@@ -1301,7 +1136,6 @@ function exitDevMode() {
 
 /** 应用 `/` 指令：切换到对应模式并把指令后的正文带入（coding 进入「项目名 + 空格 + 问题」流程） */
 function applySlashCommand(cmd: SlashCmd, body = '') {
-  if (cmd === 'ticket' && !SHOW_TICKETS) return;
   const text = String(body || '').replace(/^\s+/, '');
   slashIndex.value = 0;
   if (cmd === 'coding') {
@@ -1311,10 +1145,9 @@ function applySlashCommand(cmd: SlashCmd, body = '') {
   }
   if (cmd === 'new') { enterChatMode(text, true); return; }
   resetAskFeedback();
-  const map: Record<'find' | 'ticket' | 'note' | 'todo' | 'work', AskMode> = { find: 'find', ticket: 'ticket', note: 'note', todo: 'todo', work: 'work' };
+  const map: Record<'find' | 'note' | 'todo' | 'work', AskMode> = { find: 'find', note: 'note', todo: 'todo', work: 'work' };
   askMode.value = map[cmd];
   askText.value = text;
-  if (cmd === 'ticket') { ticketProjectFirst.value = true; void ensureTicketProjects(); }
   focusAskInput();
 }
 
@@ -1371,7 +1204,6 @@ function switchMode(mode: AskMode) {
     dev: matchDevCommand(raw),
     note: matchNoteCommand(raw),
     todo: matchTodoCommand(raw),
-    ticket: matchTicketCommand(raw),
     work: matchWorkCommand(raw),
     find: matchFindCommand(raw),
   };
@@ -1390,8 +1222,6 @@ function switchMode(mode: AskMode) {
   resetAskFeedback();
   askMode.value = mode;
   askText.value = prefill;
-  // 主动切到建工单：进入与 `/ticket` 相同的「项目名 + 空格 + 标题」实时识别流程
-  if (mode === 'ticket') { ticketProjectFirst.value = true; void ensureTicketProjects(); }
   focusAskInput();
 }
 
@@ -1411,14 +1241,6 @@ function pickDevPerm(mode: ClaudePermissionMode) {
   focusAskInput();
 }
 
-function pickTicketProject(p: string) {
-  ticketProject.value = p;
-  ticketProjectFirst.value = false;
-  ticketError.value = '';
-  ticketProjOpen.value = false;
-  focusAskInput();
-}
-
 /** 模式页签：切到对应模式；再次点击当前非速查模式则清空模式回到「速查」 */
 function selectMode(mode: AskMode) {
   if (askMode.value === mode) {
@@ -1428,7 +1250,6 @@ function selectMode(mode: AskMode) {
     askMode.value = 'ask';
     devProjectFirst.value = false;
     chatOptionFirst.value = false;
-    ticketProjectFirst.value = false;
     slashIndex.value = 0;
     focusAskInput();
     return;
@@ -1436,23 +1257,11 @@ function selectMode(mode: AskMode) {
   switchMode(mode);
 }
 
-/** 快捷入口「coding」：切到开发模式（工作区下拉 + 任务正文），再次点击或 Esc 退出 */
-function startDevCommand() {
-  if (devMode.value) { exitDevMode(); return; }
-  switchMode('dev');
-}
-
 function pickChatWorkspace(w: any | null) {
   chatWorkspaceId.value = w ? Number(w.id) : null;
   chatOptionFirst.value = false;
   chatWsOpen.value = false;
   focusAskInput();
-}
-
-/** 快捷入口「新对话」：不跳页，在输入框里选上下文（笔记库 / 工作区）+ 模型 + 输入内容，发送后才进入对话页 */
-function startChatCommand() {
-  if (chatMode.value) { exitChatMode(); return; }
-  switchMode('chat');
 }
 
 /** 启动开发：固定 Claude Code + 所选权限模式托管执行，启动后进入 Coding 工作区右侧的开发对话（/project?run=<会话 id>） */
@@ -1522,7 +1331,7 @@ async function startDevInline() {
 
 type AskHit = {
   key: string;
-  kind: 'note' | 'session' | 'round' | 'file' | 'ticket';
+  kind: 'note' | 'session' | 'round' | 'file';
   tag: string;
   title: string;
   sub?: string;
@@ -1568,19 +1377,6 @@ function showNotice(msg: string, error = false) {
   askNoticeError.value = error;
   if (noticeTimer) window.clearTimeout(noticeTimer);
   noticeTimer = window.setTimeout(() => { askNotice.value = ''; askNoticeError.value = false; }, 5000);
-}
-
-function startTodoCommand() {
-  if (todoMode.value) { switchMode('ask'); return; }
-  switchMode('todo');
-}
-function startTicketCommand() {
-  if (ticketMode.value) { switchMode('ask'); return; }
-  switchMode('ticket');
-}
-function startFindCommand() {
-  if (findMode.value) { switchMode('ask'); return; }
-  switchMode('find');
 }
 
 async function quickAddNote(text: string) {
@@ -1638,61 +1434,6 @@ async function quickAddWork(raw: string) {
   }
 }
 
-async function quickAddTicket(raw: string) {
-  await ensureTicketProjects();
-  let titleRaw = raw;
-  if (ticketMode.value && ticketProjectFirst.value) {
-    const p = ticketProjectParse.value;
-    if (p.state === 'unknown') {
-      ticketError.value = `未找到项目「${p.name}」，请检查项目名，或从输入框内选择项目`;
-      focusAskInput();
-      return;
-    }
-    if (p.state === 'empty' || p.state === 'pending') {
-      ticketError.value = '请输入「项目名 + 空格 + 工单标题」，例如：金箔雲 供应商登录报错';
-      focusAskInput();
-      return;
-    }
-    if (!p.rest) {
-      ticketError.value = '请在项目名后输入工单标题';
-      focusAskInput();
-      return;
-    }
-    if (p.value) ticketProject.value = p.value;
-    titleRaw = p.rest;
-  } else if (!ticketMode.value) {
-    // 速查框直接「工单：项目 标题」也支持项目前缀识别
-    const hit = matchLeadingOption(raw, ticketProjects.value);
-    if (hit) {
-      ticketProject.value = hit.value;
-      titleRaw = hit.rest;
-    }
-  }
-  const parsed = parseTicketInput(titleRaw);
-  if (!parsed.title) {
-    askError.value = '请输入工单标题';
-    ticketError.value = '请输入工单标题';
-    showNotice('请输入工单标题', true);
-    return;
-  }
-  ticketError.value = '';
-  const type = TICKET_TYPE_FIXED;
-  const project = ticketProject.value || '';
-  askLoading.value = true;
-  askError.value = '';
-  try {
-    await API.ticket.data.create({ '标题': parsed.title, '类型': type, '项目': project, '状态': '待处理', '承诺时间': '' });
-    askText.value = '';
-    showNotice(`已创建工单（${project || '未指定项目'}）：${parsed.title}`);
-    await loadOverviewData();
-  } catch (e: any) {
-    askError.value = e?.message || '创建工单失败';
-    showNotice('创建工单失败：' + askError.value, true);
-  } finally {
-    askLoading.value = false;
-  }
-}
-
 function pushKnowledgeHits(hits: AskHit[], lr: any, opts: { notes: number; sessions: number; rounds: number; snippet?: boolean }) {
   const cleanSnippet = (s: any) => String(s || '').replace(/[『』]/g, '').replace(/\s+/g, ' ').trim().slice(0, 120);
   for (const n of (lr?.notes || []).slice(0, opts.notes)) {
@@ -1728,7 +1469,7 @@ function pushKnowledgeHits(hits: AskHit[], lr: any, opts: { notes: number; sessi
   }
 }
 
-/** 找资料：只做本地检索（笔记 / 资料文件 / 会话 / 定稿 / 工单），不调用 AI */
+/** 找资料：只做本地检索（笔记 / 资料文件 / 会话 / 定稿），不调用 AI */
 async function runFindQuery(text: string) {
   const q = String(text || '').trim();
   if (!q) return;
@@ -1742,10 +1483,9 @@ async function runFindQuery(text: string) {
   askHits.value = [];
   try {
     const notesDir = await Promise.resolve(API?.kb?.getDir?.()).catch(() => '');
-    const [lr, kbFiles, allTickets] = await Promise.all([
+    const [lr, kbFiles] = await Promise.all([
       Promise.resolve(API?.knowledge?.search?.(q)).catch((e: any) => ({ ok: false, error: e?.message || String(e) })),
       notesDir ? Promise.resolve(API?.kb?.search?.(notesDir, q)).catch(() => []) : Promise.resolve([]),
-      Promise.resolve(API?.ticket?.data?.list?.()).catch(() => []),
     ]);
     const hits: AskHit[] = [];
     pushKnowledgeHits(hits, lr, { notes: 5, sessions: 4, rounds: 2, snippet: true });
@@ -1765,20 +1505,6 @@ async function runFindQuery(text: string) {
         sub: noteWhere(rel),
         snippet: String(f?.text || '').replace(/\s+/g, ' ').trim().slice(0, 120),
         go: () => router.push({ path: '/notes', query: { file: rel } }),
-      });
-    }
-    const low = q.toLowerCase();
-    const matchedTickets = (Array.isArray(allTickets) ? allTickets : []).filter((t: any) =>
-      ['标题', '内容', '备注', '处理人', '项目', '类型', '来源', '状态'].some((k) => String(t?.[k] || '').toLowerCase().includes(low))
-    ).slice(0, 4);
-    for (const t of matchedTickets) {
-      hits.push({
-        key: 'ticket:' + t.id,
-        kind: 'ticket',
-        tag: '工单',
-        title: String(t['标题'] || '（无标题）'),
-        sub: [t['类型'], t['状态']].filter(Boolean).join(' · '),
-        go: () => { void router.push('/items'); },
       });
     }
     askHits.value = hits.slice(0, 14);
@@ -1873,11 +1599,6 @@ async function submitAsk() {
     await quickAddWork(matchWorkCommand(text) || text);
     return;
   }
-  if (ticketMode.value) {
-    if (!text) return;
-    await quickAddTicket(text);
-    return;
-  }
   if (findMode.value) {
     if (!text) return;
     await runFindQuery(matchFindCommand(text) || text);
@@ -1894,12 +1615,6 @@ async function submitAsk() {
   const devCmd = matchDevCommand(text);
   if (devCmd !== null) {
     enterDevMode(devCmd, false);
-    return;
-  }
-  // 轻量命令：工单：标题（可前置类型：工单：问题 标题）
-  const ticketCmd = matchTicketCommand(text);
-  if (ticketCmd) {
-    await quickAddTicket(ticketCmd);
     return;
   }
   // 轻量命令：记笔记 / 笔记：xxx → 追加到今日收件箱
@@ -1992,36 +1707,6 @@ async function loadOverviewData() {
   const d = new Date();
   todayStr.value = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
   try { stats.value = await API.insights.stats(); } catch {}
-  // 工单入口已隐藏（SHOW_TICKETS=false）时首页不再拉工单列表，避免无关的 IPC 拖慢首屏
-  if (!SHOW_TICKETS) { openTickets.value = []; openTicketsTotal.value = 0; return; }
-  try {
-    const all = (await API.ticket.data.list()) || [];
-    const isClosed = (t: any) => ['已完成', '已关闭'].includes(String(t['状态'] || ''));
-    const ts = (v: any): number => {
-      const s = String(v || '').trim().replace(' ', 'T');
-      const d = new Date(s);
-      return isNaN(d.getTime()) ? Number.MAX_SAFE_INTEGER : d.getTime();
-    };
-    const openList = all
-      .filter((t: any) => !isClosed(t))
-      .map((t: any) => {
-        const pinfo = ticketPromiseInfo(String(t['承诺时间'] || ''));
-        return {
-          id: t.id,
-          title: String(t['标题'] || '(无标题)'),
-          type: String(t['类型'] || '工单'),
-          status: String(t['状态'] || '待处理'),
-          owner: String(t['处理人'] || ''),
-          promiseLabel: pinfo?.label || '',
-          promiseUrgent: !!pinfo?.urgent,
-          _sort: ts(t['承诺时间']),
-          _created: String(t.created_at || ''),
-        };
-      })
-      .sort((a: any, b: any) => (a._sort - b._sort) || b._created.localeCompare(a._created));
-    openTicketsTotal.value = openList.length;
-    openTickets.value = openList.slice(0, 5);
-  } catch {}
 }
 
 async function loadKbCount() {
@@ -2085,10 +1770,6 @@ function onDocMousedown(e: MouseEvent) {
   if (devPermOpen.value) {
     const el = devPermWrap.value;
     if (!(el && e.target instanceof Node && el.contains(e.target))) devPermOpen.value = false;
-  }
-  if (ticketProjOpen.value) {
-    const el = ticketProjWrap.value;
-    if (!(el && e.target instanceof Node && el.contains(e.target))) ticketProjOpen.value = false;
   }
 }
 
@@ -2326,7 +2007,6 @@ onUnmounted(() => {
 .ask-hit-tag.k-note { background: var(--warning-soft); color: var(--warning); }
 .ask-hit-tag.k-session { background: var(--primary-soft); color: var(--primary); }
 .ask-hit-tag.k-file { background: var(--success-soft); color: var(--success); }
-.ask-hit-tag.k-ticket { background: var(--primary-soft); color: var(--primary); }
 .ask-hit-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .ask-hit-top { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .ask-hit-title { flex: 0 1 auto; min-width: 0; font-size: 12.5px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2604,17 +2284,6 @@ onUnmounted(() => {
   display: flex; align-items: center; justify-content: center;
 }
 
-/* ========== 未处理工单 ========== */
-.ticket-row {
-  display: flex; align-items: center; gap: 10px; padding: 9px 15px;
-  border-top: 1px solid var(--border); cursor: pointer; transition: background 0.15s;
-}
-.ticket-row:first-child { border-top: none; }
-.ticket-row:hover { background: var(--primary-soft); }
-.ticket-main { flex: 1; min-width: 0; }
-.ticket-title { font-size: 12.5px; font-weight: 500; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ticket-meta { display: flex; align-items: center; gap: 6px; margin-top: 4px; flex-wrap: wrap; }
-.badge-type { background: var(--primary-soft); color: var(--primary); font-weight: 500; }
 
 /* ========== 提醒日程 ========== */
 .reminder-row {
@@ -2698,7 +2367,7 @@ onUnmounted(() => {
 .ha-box.dev-on, .ha-box.mode-on { border-color: var(--primary); box-shadow: 0 0 0 4px var(--primary-soft); }
 .dev-prefix { flex-shrink: 0; font-size: 11px; font-weight: 400; color: var(--text-muted); user-select: none; }
 .dev-proj-pick { position: relative; flex-shrink: 0; }
-/* 输入框内选项（项目 / 权限 / 工单项目）：小号浅色低对比，弱化存在感，突出输入框 */
+/* 输入框内选项（项目 / 权限）：小号浅色低对比，弱化存在感，突出输入框 */
 .dev-proj-btn {
   display: inline-flex; align-items: center; gap: 4px;
   height: 26px; padding: 0 7px; max-width: 200px;

@@ -29,6 +29,7 @@
             >📁 {{ currentProject.name }}</span>
           </div>
           <div class="chat-header-right">
+            <button class="btn btn-secondary btn-sm" :disabled="digesting" title="把这段对话总结并保存到笔记库 qihang-work/AI对话/" @click="digestCurrentChat">{{ digesting ? '沉淀中…' : '📝 沉淀此对话' }}</button>
             <button v-if="!currentTask" class="btn btn-secondary btn-sm task-open-btn" title="把当前对话设为按周期运行的自动任务，每次结果自动存为笔记" @click="openTaskModal()">⏱ 自动任务</button>
             <span class="agent-status-dot" :class="isStreaming ? 'busy' : 'ready'"></span>
             <span class="agent-state">{{ isStreaming ? '生成中' : '空闲' }}</span>
@@ -53,6 +54,9 @@
         </transition>
         <div v-if="savedNoteHint" class="saved-note-hint">
           📄 回答已另存为笔记：<a href="javascript:void(0)" @click="openNoteRel(savedNoteHint)">{{ savedNoteHint }}</a>
+        </div>
+        <div v-if="digestHint" class="saved-note-hint">
+          📝 {{ digestHint.endsWith('.md') ? '对话已沉淀到笔记库：' : '对话沉淀：' }}<a v-if="digestHint.endsWith('.md')" href="javascript:void(0)" @click="openNoteRel(digestHint)">{{ digestHint }}</a><span v-else>{{ digestHint }}</span>
         </div>
 
         <div class="chat-messages" ref="messagesContainer">
@@ -336,6 +340,22 @@ const modelsLoading = ref(false);
 const outputMode = ref<'chat' | 'notes'>('chat');
 const outputTarget = ref('');
 const savedNoteHint = ref('');
+const digestHint = ref('');
+const digesting = ref(false);
+async function digestCurrentChat() {
+  if (!currentSessionId.value || digesting.value) return;
+  digesting.value = true;
+  digestHint.value = '';
+  try {
+    const r = await API.chat.digest(currentSessionId.value);
+    if (r?.ok) digestHint.value = r.rel || r.skipped || '已是最新';
+    else digestHint.value = r?.error || '沉淀失败';
+  } catch (e: any) {
+    digestHint.value = '沉淀失败：' + (e?.message || String(e));
+  } finally {
+    digesting.value = false;
+  }
+}
 function setOutputMode(m: 'chat' | 'notes') {
   outputMode.value = m;
 }
@@ -664,6 +684,7 @@ async function selectSession(session: any) {
   currentSessionId.value = sid;
   currentSession.value = session;
   savedNoteHint.value = '';
+  digestHint.value = '';
   // 每个会话默认普通对话，不沿用上一个会话选过的「回答存为笔记」
   outputMode.value = 'chat';
   outputTarget.value = '';
@@ -955,13 +976,6 @@ onMounted(async () => {
     // 没有可展示的会话（或 ?session= 没找到）：新建对话走独立页面
     router.replace({ path: '/new' });
     return;
-  }
-
-  // 工具箱跳转：?prompt= 预填输入框
-  const qp = route.query.prompt;
-  if (typeof qp === 'string' && qp.trim()) {
-    inputText.value = qp.trim();
-    nextTick(() => inputRef.value?.focus());
   }
 
   // 新建对话页交接的首条消息（监听已就绪，此时发出不丢流）

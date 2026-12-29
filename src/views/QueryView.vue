@@ -216,7 +216,7 @@
         <template v-else-if="!searching">
           <section v-if="results.notes.length" class="group">
             <div class="group-title">
-              <AppIcon name="library" :size="13" />笔记 / 摘要 / 工单
+              <AppIcon name="library" :size="13" />笔记 / 摘要 / 工作项
               <span class="group-count">{{ results.notes.length }}</span>
             </div>
             <div class="group-body">

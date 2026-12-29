@@ -56,7 +56,7 @@ if (import.meta.env.DEV && !(window as any).electronAPI) {
           stats: { sessions: sessions.length, messages: 128, running: 1, activeToday: 5 },
           lastRound: null,
         }),
-        setEnabled: async (v: any) => ({ ok: true }),
+        setEnabled: async () => ({ ok: true }),
         scanNow: async () => ({ ok: true }),
         toolStats: async () => tools.map((t, i) => ({ tool: t.tool, sessions: 3, running: i === 0 ? 1 : 0, lastActivity: Date.now() - i * 3600_000 })),
         sessions: async (opts: any = {}) => {
@@ -77,7 +77,7 @@ if (import.meta.env.DEV && !(window as any).electronAPI) {
             ? { tool: _tool, sessionId, title: 'ZCode 示例会话 1', projectDir: 'D:/projects/qihang-ai-desktop', state: 'running', messageCount: 2, frozen: 0 }
             : null,
         }),
-        search: async (q: string) => sessions.slice(0, 5),
+        search: async () => sessions.slice(0, 5),
         followup: async (_tool: string, _sessionId: string, _text: string) => ({ ok: true }),
         ask: async (question: string) => ({
           ok: true,
@@ -87,7 +87,7 @@ if (import.meta.env.DEV && !(window as any).electronAPI) {
 2. **供应商后台登录报错**：已定位为网关时间不同步，修复方案待确认 [S1]。
 3. **双 11 预热文案**：终稿已确认，等待排期上线。
 
-今天可以先处理临期工单，再看一眼待审批的权限请求。`,
+今天可以先处理临期待办，再看一眼待审批的权限请求。`,
           refs: [{ tool: 'zcode', sessionId: 'zcode-s0', title: 'AgentHub监控智能体对话存入数据库研究' }],
           hits: [],
           intent: { keywords: [question], range: 'all' },
@@ -195,7 +195,7 @@ if (import.meta.env.DEV && !(window as any).electronAPI) {
           description: '', createdAt: '', updatedAt: '', ...knowledge,
           memory: { rel: 'qihang-work/项目记忆/qihang-erp-pro.md', entries: 12, latestMeta: '2026-12-18 [pi]' },
           archive: { rel: 'qihang-work/项目/qihang-erp-pro.md', rounds: 36, updatedLabel: '2026-12-18' },
-          sessions: 48, running: 1, lastAt: now - 42 * 60000, lastTitle: '供应商后台登录报错 · 诊断', lastTool: 'zcode', openTickets: 3,
+          sessions: 48, running: 1, lastAt: now - 42 * 60000, lastTitle: '供应商后台登录报错 · 诊断', lastTool: 'zcode', openTickets: 0,
         },
         {
           id: 11, name: 'jby-cloud', aliases: ['金箔雲'], dirs: ['D:/projects/jby-cloud'], localDirs: [],
@@ -233,7 +233,6 @@ if (import.meta.env.DEV && !(window as any).electronAPI) {
             detail: {
               ...w, sessionsAll: w.sessions, sessions: all.length, loaded: offset + page.length, sessionsRows: page,
               tools: w.id === 9 ? [{ tool: 'zcode', count: 36 }, { tool: 'claude-code', count: 12 }] : [],
-              tickets: [{ id: 1, title: '供应商后台登录报错', type: '问题', status: '处理中' }],
             },
           };
         },
@@ -278,39 +277,11 @@ if (import.meta.env.DEV && !(window as any).electronAPI) {
         }),
       };
     })(),
-    ticket: {
-      data: (() => {
-        const tickets: any[] = [
-          { id: 201, '标题': '供应商后台登录报错', '类型': '问题', '状态': '处理中', '承诺时间': iso(0).slice(0, 10), '处理人': 'richie', '内容': '', created_at: iso(2) },
-          { id: 202, '标题': '订单导出超时优化', '类型': '需求', '状态': '待处理', '承诺时间': iso(-2).slice(0, 10), '处理人': '', '内容': '', created_at: iso(3) },
-        ];
-        return {
-          list: async () => tickets,
-          create: async (form: any) => {
-            const id = Math.max(0, ...tickets.map((t) => t.id)) + 1;
-            tickets.unshift({ id, '处理人': '', '内容': '', ...form, created_at: iso(0) });
-            return id;
-          },
-          update: async (id: number, form: any) => {
-            const t = tickets.find((x) => x.id === id);
-            if (t) Object.assign(t, form);
-            return true;
-          },
-          remove: async (id: number) => {
-            const i = tickets.findIndex((x) => x.id === id);
-            if (i >= 0) tickets.splice(i, 1);
-            return true;
-          },
-        };
-      })(),
-      settings: { get: async () => ({}), save: async () => true },
-    },
     noteTodo: {
       info: async () => ({ file: 'qihang-work/待办.md' }),
       add: async () => ({ ok: true, rel: 'qihang-work/待办.md' }),
       update: async () => ({ ok: true }),
       remove: async () => ({ ok: true }),
-      toTicket: async () => ({ ok: true, id: 999 }),
     },
     reminder: {
       list: async () => [

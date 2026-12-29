@@ -2,7 +2,7 @@
   ProjectDetailView —— 「Coding 工作区」一级模块 · 详情页（一个工作区一页）
   主体是这个工作区的真实对话时间线：雷达采集的各个 AI 编码工具在工作区代码目录（含子目录）里的会话，
   按最近活动倒序；点一条进入会话详情页看原始记录。这是工作区的原始过程，不是档案里的 AI 摘要。
-  顶部的概要条通往档案里已经提炼好的东西（项目记忆 / 蒸馏档案）和工单——
+  顶部的概要条通往档案里已经提炼好的东西（项目记忆 / 蒸馏档案）和资料——
   工作区产生对话，对话提炼成知识，知识在下次对话时再带回来。
   「工作区问答」（只读查历史、理线索）内嵌在工作区页里，与开发对话同处一个详情面板。
 -->
@@ -83,10 +83,7 @@
       <span v-if="w.archive" class="pj-link" title="在笔记中打开" @click="openNote(w.archive.rel)">
         蒸馏档案 <b>{{ w.archive.rounds }}</b> 轮 ›
       </span>
-      <span v-if="SHOW_TICKETS" class="pj-link" title="前往工单与审批页" @click="router.push('/items')">
-        工单<template v-if="w.openTickets"> · 未完结 <b>{{ w.openTickets }}</b></template> ›
-      </span>
-      <span v-if="!w.memory && !w.archive && !(SHOW_TICKETS && w.tickets.length)" class="pj-dim">档案里还没有这个工作区的项目记录、蒸馏档案或工单</span>
+      <span v-if="!w.memory && !w.archive" class="pj-dim">档案里还没有这个工作区的项目记录或蒸馏档案</span>
     </div>
 
     <!-- 两个分区：工作区问答 / 其他智能体采集 —— 各看各的，不混在一条列表里 -->
@@ -127,7 +124,7 @@
         </div>
       </div>
       <div v-else-if="!workItemsLoading" class="pj-empty small">
-        <p class="pj-dim">这个工作区还没有工作项。可以从工单、笔记或这里新建一件事。</p>
+        <p class="pj-dim">这个工作区还没有工作项。可以从笔记或这里新建一件事。</p>
       </div>
     </div>
 
@@ -252,7 +249,6 @@ import ProjectChatPanel from '@/components/ProjectChatPanel.vue';
 import AgentRunPanel from '@/components/AgentRunPanel.vue';
 import NewDevTask from '@/components/NewDevTask.vue';
 import { toolLabel, shortPath, fmtTime, firstLine } from '@/utils/workspace';
-import { SHOW_TICKETS } from '@/composables/features';
 import { useAgentRunsStore } from '@/stores/agent-runs';
 import '@/styles/project.css';
 
@@ -512,7 +508,7 @@ function openNote(rel: string) {
 async function unregister() {
   if (!w.value || busy.value) return;
   const name = w.value.name;
-  if (!confirm(`解除「${name}」的登记？\n只移除这条登记；雷达里的对话、笔记库里的记忆和工单都不会被删除。`)) return;
+  if (!confirm(`解除「${name}」的登记？\n只移除这条登记；雷达里的对话和笔记库里的记忆都不会被删除。`)) return;
   busy.value = true;
   try {
     const res = await API.project.unregisterWorkspace(wsId.value);
