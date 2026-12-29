@@ -614,9 +614,14 @@ function onApproverEvent(payload?: any) {
   onApproverNotice(payload);
 }
 
+let offRadarEvent: (() => void) | undefined;
+let offApproverEvent: (() => void) | undefined;
+
 onMounted(async () => {
-  API.on('radar:event', onRadarEvent);
-  API.on('approver:event', onApproverEvent);
+  // 只注销本页自己的监听：removeAllListeners 会把 App 级 agent-runs store 注册的
+  // approver:event 监听一起删掉，导致离开雷达页后开发对话再也收不到实时进展
+  offRadarEvent = API.on('radar:event', onRadarEvent);
+  offApproverEvent = API.on('approver:event', onApproverEvent);
   // 状态/服务/待审批并发拉取，减少打开页面时的串行等待
   const [, svc] = await Promise.all([
     loadStatus(),
@@ -627,8 +632,8 @@ onMounted(async () => {
   if (status.value.enabled) await loadDashboard();
 });
 onUnmounted(() => {
-  API.removeAllListeners('radar:event');
-  API.removeAllListeners('approver:event');
+  offRadarEvent?.();
+  offApproverEvent?.();
   if (eventTimer) window.clearTimeout(eventTimer);
 });
 </script>

@@ -369,12 +369,13 @@ function onRadarEvent(payload: any) {
   void loadStateEvents();
 }
 
+let offRadarEvent: (() => void) | undefined;
 onMounted(async () => {
-  API.on('radar:event', onRadarEvent);
+  offRadarEvent = API.on('radar:event', onRadarEvent);
   await Promise.all([loadInfo(), loadMessages(), loadStateEvents()]);
 });
 onUnmounted(() => {
-  API.removeAllListeners('radar:event');
+  offRadarEvent?.();
   if (eventTimer) window.clearTimeout(eventTimer);
 });
 </script>
