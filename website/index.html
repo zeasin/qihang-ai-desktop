@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MengTide 梦涛 · 你的个人 AI 工作台</title>
+  <meta name="description" content="MengTide 梦涛是一个本地优先、以笔记库为中心的个人 AI 工作台：自动采集 Claude Code、Codex 等 11 种 AI 编码工具的会话，沉淀为 Markdown 笔记库；对话即查、任务即执行、数据即分析，一切记录留在本机。梦有潮汐，事有着落。" />
+  <meta property="og:title" content="MengTide 梦涛 · 你的个人 AI 工作台" />
+  <meta property="og:description" content="本地优先、以笔记库为中心的个人 AI 工作台。梦有潮汐，事有着落。" />
+  <meta property="og:image" content="assets/logo.png" />
+  <link rel="icon" type="image/png" href="assets/logo.png" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+<header class="nav">
+  <div class="container nav-inner">
+    <a class="brand" href="#top">
+      <img src="assets/logo.png" alt="MengTide 梦涛" width="32" height="32" />
+      <span>MengTide <em>梦涛</em></span>
+    </a>
+    <nav class="nav-links">
+      <a href="#why">为什么</a>
+      <a href="#features">功能</a>
+      <a href="#screens">截图</a>
+      <a href="#start">上手</a>
+      <a href="#faq">常见问题</a>
+      <a class="nav-gh" href="https://github.com/zeasin/MengTide-AI-workbench" target="_blank" rel="noopener">GitHub ↗</a>
+    </nav>
+  </div>
+</header>
+
+<!-- Hero -->
+<section class="hero" id="top">
+  <div class="hero-glow hero-glow-a"></div>
+  <div class="hero-glow hero-glow-b"></div>
+  <div class="container hero-inner">
+    <div class="hero-copy">
+      <div class="eyebrow">开源 · MIT 协议 · 本地优先</div>
+      <h1>MengTide <span>梦涛</span></h1>
+      <p class="hero-sub">你的个人 AI 工作台</p>
+      <p class="hero-lead">基于本地笔记库、围绕项目库工作的个人 AI 智能体——对话即查、任务即执行、数据即分析，一切记录留在本机。</p>
+      <p class="hero-tag">梦有潮汐，事有着落。</p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="https://github.com/zeasin/MengTide-AI-workbench/releases/latest" target="_blank" rel="noopener">下载 Windows 版</a>
+        <a class="btn btn-ghost" href="https://github.com/zeasin/MengTide-AI-workbench" target="_blank" rel="noopener">GitHub 源码</a>
+        <a class="btn btn-ghost" href="https://gitee.com/qiliping/MengTide-AI-workbench" target="_blank" rel="noopener">Gitee 镜像</a>
+      </div>
+      <ul class="hero-facts">
+        <li>自动采集 11 种 AI 编码工具</li>
+        <li>飞书 / 手机移动入口</li>
+        <li>本机 MCP 开放记忆</li>
+      </ul>
+    </div>
+    <div class="hero-shot">
+      <div class="window-frame">
+        <div class="window-dots"><i></i><i></i><i></i></div>
+        <img src="assets/screens/home.png" alt="MengTide 梦涛 桌面端首页" width="1440" height="900" />
+      </div>
+    </div>
+  </div>
+  <div class="hero-wave" aria-hidden="true">
+    <svg viewBox="0 0 1440 90" preserveAspectRatio="none"><path d="M0,50 C240,90 480,0 720,40 C960,80 1200,10 1440,50 L1440,90 L0,90 Z" fill="#f6f8fb"/><path d="M0,62 C260,96 500,16 740,52 C980,88 1220,26 1440,58 L1440,90 L0,90 Z" fill="#f6f8fb" opacity=".55"/></svg>
+  </div>
+</section>
+
+<!-- Why -->
+<section class="section" id="why">
+  <div class="container">
+    <p class="kicker">为什么是 MengTide</p>
+    <h2 class="quote">AI 越来越强，你的记录却越来越散。</h2>
+    <p class="section-lead center">每天在 AI 上产生的对话、决策和文件改动，比过去任何一个时期都多，但它们大多数只是用完即弃的对话记录，不是可以积累的资产。</p>
+    <div class="grid-3">
+      <div class="card">
+        <div class="card-ico">🕘</div>
+        <h3>不再用完即弃</h3>
+        <p>三天前的方案、上周排过的 bug，自动提炼成摘要与决策，按项目归档，随时查得到。</p>
+      </div>
+      <div class="card">
+        <div class="card-ico">🧭</div>
+        <h3>不再散落各地</h3>
+        <p>笔记、对话、待办、工作项收进同一个笔记库、同一个输入框，一件事做到哪一步一目了然。</p>
+      </div>
+      <div class="card">
+        <div class="card-ico">🛡</div>
+        <h3>动手有边界</h3>
+        <p>查询与改代码分开：对话只读，改代码交给 Claude Code / DSH，有审批、有检查点、可回滚。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Features -->
+<section class="section section-alt" id="features">
+  <div class="container">
+    <p class="kicker">核心能力</p>
+    <h2 class="section-title">围绕笔记库运转的个人 AI 工作台</h2>
+    <div class="grid-2">
+      <div class="feat">
+        <h3>📚 笔记库是数据正本</h3>
+        <p>会话摘要、轮次定稿、项目档案、工作项卷宗、待办、记忆、昨日简报、周报，全部是 <code>qihang-work/</code> 下的 Markdown 文件。Obsidian 直接打开，git 或同步盘就能带走。</p>
+      </div>
+      <div class="feat">
+        <h3>🛰 自动采集与提炼</h3>
+        <p>只读采集 Claude Code、ZCode、Codex、OpenCode、Qoder、Trae、DSH、pi、MiniMax Code、AutoClaw、StepCode 共 11 种工具的会话，自动提炼摘要、项目档案、昨日简报与周报。采集默认关闭、只增不删。</p>
+      </div>
+      <div class="feat">
+        <h3>🎯 一个输入框，什么都能干</h3>
+        <p>速查、新对话、派发开发、记笔记、记待办、登记工作项——首页一个输入框直达意图，输入 <code>/</code> 唤起指令菜单。</p>
+      </div>
+      <div class="feat">
+        <h3>🗂 工作项：一件事的卷宗</h3>
+        <p>目标、下一步、相关笔记、会话和开发记录收在同一份文件里。点「交给智能体」带着上下文直接开工，结果与下一步自动回写。</p>
+      </div>
+      <div class="feat">
+        <h3>⚡ 查询与动手分开</h3>
+        <p>「对话」只读查询与记录；「Coding 工作区」里把改代码的活交给 Claude Code / DSH，敏感操作走审批通道，远程开发前自动打 git 检查点、可回滚。</p>
+      </div>
+      <div class="feat">
+        <h3>📱 飞书 × 手机，一个工作台</h3>
+        <p>飞书 Bot 支持问答、项目路由、远程开发和审批卡；手机浏览器通过本机网关 + frp 完整使用首页、对话、待办、笔记与远程开发。</p>
+      </div>
+      <div class="feat">
+        <h3>🔌 本机 MCP，把记忆借给其他 AI</h3>
+        <p>自带知识库 MCP 服务（6 个知识库工具 + 11 个记忆工具，Token 鉴权），Claude Code、Codex 等工具都能直接接入；也能反向接入外部 MCP。</p>
+      </div>
+      <div class="feat">
+        <h3>🔒 数据留在本机</h3>
+        <p>原始消息存本机 SQLite，笔记库随时可拿走；模型可接任何 OpenAI 兼容接口，也可以配成本地 Ollama，完全离线可用。</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Screens -->
+<section class="section" id="screens">
+  <div class="container">
+    <p class="kicker">看一眼</p>
+    <h2 class="section-title">桌面端打开就是「首页」</h2>
+    <figure class="shot">
+      <div class="window-frame">
+        <div class="window-dots"><i></i><i></i><i></i></div>
+        <img src="assets/screens/coding.png" alt="Coding 工作区" width="1440" height="900" loading="lazy" />
+      </div>
+      <figcaption><b>Coding 工作区</b> 按项目归拢工作项、问答与开发对话，右上角「直接开发」一键开工</figcaption>
+    </figure>
+    <div class="grid-2 shots-2">
+      <figure class="shot">
+        <div class="window-frame">
+          <div class="window-dots"><i></i><i></i><i></i></div>
+          <img src="assets/screens/query.png" alt="速查" width="1440" height="900" loading="lazy" />
+        </div>
+        <figcaption><b>速查</b> 一句话查遍会话、定稿、项目档案与笔记，AI 给出带引用的答案</figcaption>
+      </figure>
+      <figure class="shot">
+        <div class="window-frame">
+          <div class="window-dots"><i></i><i></i><i></i></div>
+          <img src="assets/screens/todos.png" alt="待办" width="1440" height="900" loading="lazy" />
+        </div>
+        <figcaption><b>待办</b> 就是笔记库里的 Markdown 复选框，勾选即回写</figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<!-- Start -->
+<section class="section section-alt" id="start">
+  <div class="container">
+    <p class="kicker">30 秒上手</p>
+    <h2 class="section-title">三步开始</h2>
+    <ol class="steps">
+      <li>
+        <span class="step-no">1</span>
+        <h3>下载安装</h3>
+        <p>从 Releases 下载 Windows 安装包，双击安装。</p>
+      </li>
+      <li>
+        <span class="step-no">2</span>
+        <h3>选一个笔记库</h3>
+        <p>「设置 → 笔记库」选任意 Markdown 文件夹，目录结构自动初始化，数据从这一刻起属于你。</p>
+      </li>
+      <li>
+        <span class="step-no">3</span>
+        <h3>填一个模型接入点</h3>
+        <p>OpenAI 兼容接口或本地 Ollama，填完就能用。雷达、飞书、手机、MCP 都是可选项。</p>
+      </li>
+    </ol>
+    <div class="try-box">
+      <p class="try-title">然后，在首页试着输入：</p>
+      <div class="try-lines">
+        <code>&lt;项目名&gt; 最近一个月改了什么</code>
+        <code>记待办：给客户回电话</code>
+        <code>事项：修复登录异常</code>
+        <code>/coding 项目名 帮我看看这次报错</code>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- FAQ -->
+<section class="section" id="faq">
+  <div class="container narrow">
+    <p class="kicker">常见问题</p>
+    <h2 class="section-title">你可能想问</h2>
+    <details open>
+      <summary>收费吗？</summary>
+      <p>免费开源，MIT 协议。模型调用费用自理；把模型配成本地 Ollama 就是零成本。</p>
+    </details>
+    <details>
+      <summary>我的数据安全吗？</summary>
+      <p>默认一切都在本机：数据库在 <code>~/.qihang-ai-desktop/</code>，AI 生成内容都在你自己的笔记库。会离开本机的只有你主动配置的模型服务商、飞书和外部 MCP。</p>
+    </details>
+    <details>
+      <summary>支持哪些 AI 编码工具？</summary>
+      <p>Claude Code、ZCode、Codex、OpenCode、Qoder、Trae、DSH、pi、MiniMax Code、AutoClaw、StepCode，共 11 种。只读采集，不修改它们的会话文件。</p>
+    </details>
+    <details>
+      <summary>能离线用吗？</summary>
+      <p>可以。模型配成 Ollama 本地模型，不开飞书和手机访问，就没有任何外部依赖。</p>
+    </details>
+    <details>
+      <summary>支持哪些系统？</summary>
+      <p>目前提供 Windows 安装包，macOS / Linux 在计划中。</p>
+    </details>
+    <details>
+      <summary>为什么叫「梦涛」？</summary>
+      <p>女儿名字里的「梦」，加上儿子名字里的「涛」——Meng + Tide。梦是想法，涛是潮水：梦有潮汐，事有着落。</p>
+    </details>
+    <p class="faq-more">更多问题与细节见 <a href="https://github.com/zeasin/MengTide-AI-workbench" target="_blank" rel="noopener">GitHub README</a> 与 <code>docs/</code>。</p>
+  </div>
+</section>
+
+<!-- Download CTA -->
+<section class="cta-final">
+  <div class="container cta-inner">
+    <img src="assets/logo.png" alt="" width="72" height="72" class="cta-logo" />
+    <h2>梦有潮汐，事有着落</h2>
+    <p>把你和 AI 的每一次对话，变成可以用十年的资产。</p>
+    <div class="cta-row center">
+      <a class="btn btn-light" href="https://github.com/zeasin/MengTide-AI-workbench/releases/latest" target="_blank" rel="noopener">下载 Windows 版</a>
+      <a class="btn btn-ghost-light" href="https://github.com/zeasin/MengTide-AI-workbench" target="_blank" rel="noopener">GitHub</a>
+      <a class="btn btn-ghost-light" href="https://gitee.com/qiliping/MengTide-AI-workbench" target="_blank" rel="noopener">Gitee</a>
+    </div>
+    <div class="wx-box">
+      <img src="assets/wxmp.png" alt="微信搜一搜：MengTide梦涛-个人 AI 工作台" width="480" height="110" loading="lazy" />
+      <span>微信扫一扫 · 关注公众号</span>
+    </div>
+  </div>
+</section>
+
+<footer class="footer">
+  <div class="container footer-inner">
+    <div>© 2026 MengTide 梦涛 · <a href="https://github.com/zeasin/MengTide-AI-workbench/blob/master/LICENSE" target="_blank" rel="noopener">MIT License</a></div>
+    <div class="footer-links">
+      <a href="https://github.com/zeasin/MengTide-AI-workbench" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://gitee.com/qiliping/MengTide-AI-workbench" target="_blank" rel="noopener">Gitee</a>
+      <a href="https://github.com/zeasin/MengTide-AI-workbench/releases" target="_blank" rel="noopener">Releases</a>
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>

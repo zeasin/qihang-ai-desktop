@@ -6,7 +6,7 @@
 
 ![License](https://img.shields.io/badge/license-MIT-blue.svg)
 
-相关文档：[更新日志](docs/更新日志.md) · [知识库 MCP 接入](docs/知识库MCP.md) · [飞书连接指南](docs/飞书连接指南.md) · [贡献指南](docs/CONTRIBUTING.md)
+官网：[mengtide.com](https://mengtide.com) · 相关文档：[更新日志](docs/更新日志.md) · [知识库 MCP 接入](docs/知识库MCP.md) · [飞书连接指南](docs/飞书连接指南.md) · [贡献指南](docs/CONTRIBUTING.md)
 
 ## 定位
 
