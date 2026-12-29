@@ -27,3 +27,6 @@ analysis
 .trae
 .zcode
 .zwork/
+release-new/
+release-opt/
+release-opt2/
