@@ -40,7 +40,7 @@ Module._load = function (request, parent, isMain) {
         }),
       };
     }
-    if (request === '../services/ai-tools') {
+    if (request === '../services/ai-generate') {
       if (process.env.REAL_AI === '1') return originalLoad.call(this, request, parent, isMain);
       return {
         generateWithPi: async ({ prompt, sessionId }) => {

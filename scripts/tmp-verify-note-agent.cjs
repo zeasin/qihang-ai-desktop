@@ -35,7 +35,7 @@ async function runCase({ sessionCount, docs, failNote }) {
       sessionMessages: () => [],
     } },
     '../services/note-digest': { extractDigest: () => ({ todos: [], followups: [] }) },
-    '../services/ai-tools': { generateWithPi: async ({ prompt, sessionId }) => {
+    '../services/ai-generate': { generateWithPi: async ({ prompt, sessionId }) => {
       calls.push({ prompt, sessionId });
       active++;
       maxActive = Math.max(maxActive, active);

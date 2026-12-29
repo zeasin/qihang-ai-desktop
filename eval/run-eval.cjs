@@ -39,7 +39,7 @@ const stubs = {
     keywordCorpus: corpus,
     projectRounds: () => new Map(),
   } },
-  [path.join(root, 'services', 'ai-tools.js')]: { generateWithPi: async () => { throw new Error('评测不应调 AI'); } },
+  [path.join(root, 'services', 'ai-generate.js')]: { generateWithPi: async () => { throw new Error('评测不应调 AI'); } },
   [path.join(root, 'services', 'logger.js')]: { info() {}, warn() {}, error() {}, debug() {} },
   [path.join(root, 'services', 'app-config.js')]: { getConfig: () => '', getNotesDir: () => '', saveConfig() {} },
   [path.join(root, 'services', 'database.js')]: { q: () => [], qOne: () => null, run: () => {}, project: { list: () => [], getDefault: () => null } },

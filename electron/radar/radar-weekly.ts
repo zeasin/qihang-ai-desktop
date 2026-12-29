@@ -14,7 +14,7 @@ import * as path from 'node:path';
 import * as appConfig from '../services/app-config';
 import * as db from '../services/database';
 import { agentRadar } from '../services/agent-radar';
-import { generateWithPi } from '../services/ai-tools';
+import { generateWithPi } from '../services/ai-generate';
 import { WEEKLIES_DIR, getDefaultNoteRoot } from './note-layout';
 import logger from '../services/logger';
 

@@ -6,7 +6,8 @@
  *   - 项目级长期记忆（memory_write）→ 笔记库「qihang-work/项目记忆/<项目名>.md」，一条记忆一节（时间戳+agent）；
  *   - 项目级过程记忆（memory_note 随手记 / memory_handoff 交接摘要）→ 笔记库「qihang-work/过程记忆/<项目名>.md」，
  *     同一套「## 名称（时间 [agent]）」分节追加，与长期记忆只是目录不同；
- *   - 全局活动时间线 → SQLite pm_activity（pm_entries 已废弃：存量一次性导出到文件后删表）。
+ *   - 全局活动时间线 / 项目盘点 → 直接扫描「过程记忆」md 文件（不再存 SQLite；
+ *     旧 pm_entries / pm_activity 表已废弃并在启动时 DROP）。
  *
  * 路径归一对齐 Java 版 RootPaths：Windows 盘符路径统一小写正斜杠，保证迁移数据路径无缝沿用。
  * md 写入全部在主进程内串行执行（node:http stateless 每请求处理完才返回），无并发窗口。
@@ -328,52 +329,82 @@ export function memoryHandoff(projectRoot: string, done: string, next: string, a
   // 小节内部用 ### 标题：## 是分节边界，不能被交接内容打断
   const text = `### 已完成\n\n${String(done ?? '').trim() || '（无内容）'}\n\n### 接下来\n\n${String(next ?? '').trim() || '（无内容）'}`;
   const ts = appendEntryToFile(processMemoryFile(canon), HANDOFF_NAME, text, who);
-  run(`INSERT INTO pm_activity (root_path, project, agent, done, next) VALUES (?, ?, ?, ?, ?)`,
-    canon, projectName(canon), who, String(done ?? '').trim(), String(next ?? '').trim());
-  return `交接完成：交接摘要已记录（${projectName(canon)}，过程记忆 ${ts}），并已登记全局活动。`;
+  return `交接完成：交接摘要已记录（${projectName(canon)}，过程记忆 ${ts}）。`;
 }
 
+/** 解析分节 meta（形如「2026-12-18 10:00 [agent]」）为时间与 agent */
+function parseMeta(meta: string): { ts: string; agent: string } {
+  const m = /^(.*?)(?:\s*\[([^\]]*)\])?$/.exec(String(meta || '').trim());
+  return { ts: (m?.[1] || '').trim(), agent: (m?.[2] || '').trim() };
+}
+
+/** 从交接摘要内容（### 已完成 / ### 接下来）拆出 done 与 next */
+function splitHandoff(content: string): { done: string; next: string } {
+  const text = String(content || '');
+  const iDone = text.search(/^###\s*已完成\s*$/m);
+  const iNext = text.search(/^###\s*接下来\s*$/m);
+  const cut = (from: number, to: number) => text.slice(from, to).replace(/^###[^\n]*\n?/, '').trim();
+  if (iDone >= 0 && iNext > iDone) return { done: cut(iDone, iNext), next: cut(iNext, text.length) };
+  if (iDone >= 0) return { done: cut(iDone, text.length), next: '' };
+  if (iNext >= 0) return { done: '', next: cut(iNext, text.length) };
+  return { done: text.trim(), next: '' };
+}
+
+/** 扫描笔记库「过程记忆」目录的全部文件与分节（只读，不创建文件） */
+function scanProcessMemory(): Array<{ file: string; root: string; sections: MdSection[] }> {
+  const out: Array<{ file: string; root: string; sections: MdSection[] }> = [];
+  try {
+    const rootDir = agentPrefs.root();
+    if (!rootDir) return out;
+    const dir = path.join(rootDir, PROCESS_MEMORY_DIR);
+    if (!fs.existsSync(dir)) return out;
+    for (const f of fs.readdirSync(dir)) {
+      if (!f.endsWith('.md')) continue;
+      let raw = '';
+      try { raw = fs.readFileSync(path.join(dir, f), 'utf-8'); } catch { continue; }
+      const root = (raw.match(/^>\s*项目根：(.+)$/m)?.[1] || '').trim();
+      out.push({ file: f, root, sections: parseSections(raw) });
+    }
+  } catch { /* 无笔记库：返回空 */ }
+  return out;
+}
+
+/** 跨项目交接活动时间线（直接读过程记忆 md 里的「交接摘要」分节，新→旧） */
 export function recentActivity(limit?: number): any[] {
   const n = Math.max(1, Math.min(limit || 10, 50));
-  return q(`SELECT * FROM pm_activity ORDER BY id DESC LIMIT ${n}`) as any[];
+  const events: any[] = [];
+  for (const { root, sections } of scanProcessMemory()) {
+    for (const sec of sections) {
+      if (sec.name !== HANDOFF_NAME) continue;
+      const { ts, agent } = parseMeta(sec.meta);
+      const { done, next } = splitHandoff(sec.content);
+      events.push({ root_path: root, project: root ? projectName(root) : '', agent, done, next, ts });
+    }
+  }
+  events.sort((a, b) => String(b.ts).localeCompare(String(a.ts)));
+  return events.slice(0, n);
 }
 
 export function projectList(): any[] {
-  // 每个项目：最后活跃时间 + 最新交接摘要（done/next）——以 pm_activity 为准
-  const rows = q(`SELECT * FROM pm_activity ORDER BY id DESC`) as any[];
+  // 每个项目：最后活跃时间 + 最新交接摘要（done/next）——直接从过程记忆 md 汇总
   const map = new Map<string, any>();
-  for (const r of rows) {
-    if (map.has(r.root_path)) continue;
-    map.set(r.root_path, {
-      root_path: r.root_path,
-      project: projectName(r.root_path),
-      last_activity: r.ts || '',
-      agent: r.agent || '',
-      done: r.done || '',
-      next: r.next || '',
+  for (const { file, root, sections } of scanProcessMemory()) {
+    if (!sections.length) continue;
+    const latest = procByNameNewest(sections);
+    const { ts, agent } = parseMeta(latest.meta);
+    const handoffs = sections.filter((s) => s.name === HANDOFF_NAME);
+    const latestHandoff = handoffs.length ? procByNameNewest(handoffs) : null;
+    const { done, next } = latestHandoff ? splitHandoff(latestHandoff.content) : { done: '', next: '' };
+    const key = root || file;
+    map.set(key, {
+      root_path: root,
+      project: root ? projectName(root) : '',
+      last_activity: ts,
+      agent,
+      done,
+      next,
     });
   }
-  // 只有过程记忆文件、没有交接活动的项目也列出（项目根从文件头取，活跃时间取最新小节）
-  try {
-    const dir = path.join(notesRoot(), PROCESS_MEMORY_DIR);
-    if (fs.existsSync(dir)) {
-      for (const f of fs.readdirSync(dir)) {
-        if (!f.endsWith('.md')) continue;
-        let raw = '';
-        try { raw = fs.readFileSync(path.join(dir, f), 'utf-8'); } catch { continue; }
-        const root = (raw.match(/^>\s*项目根：(.+)$/m)?.[1] || '').trim();
-        if (!root || map.has(root)) continue;
-        const sections = parseSections(raw);
-        const latest = sections.length ? procByNameNewest(sections) : null;
-        map.set(root, {
-          root_path: root,
-          project: projectName(root),
-          last_activity: latest?.meta || '',
-          agent: '', done: '', next: '',
-        });
-      }
-    }
-  } catch { /* 无笔记库：只返回活动记录 */ }
   return [...map.values()].sort((a, b) => String(b.last_activity).localeCompare(String(a.last_activity)));
 }
 

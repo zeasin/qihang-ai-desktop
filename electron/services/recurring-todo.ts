@@ -7,17 +7,25 @@
  *     `[x]` 表示暂停该条（不解析）。
  *   - 展示规则：到期日前 leadDays 天起出现，到到期日当天 23:59 结束；
  *     过期未完成则隐藏，等下一个周期提前窗口再从待办里出现。
- *   - 本轮完成状态存应用 SQLite（recurring_todo_done，按 todoKey + 到期日记录），
+ *   - 本轮完成状态与「忽略 / 稍后」一起存笔记库 qihang-work/待办状态.md（不存 SQLite），
  *     不回写笔记复选框，所以下一个周期会自动重新出现；可在「已忽略 / 稍后」区恢复。
  */
 import * as fs from 'fs';
 import * as path from 'path';
-import * as db from './database';
 import { getDefaultNoteRoot, getNoteLibrary } from '../radar/note-layout';
-import { todoKey, loadOverlay, type TodayTodo, type HiddenTodo } from './note-todo';
+import {
+  todoKey,
+  loadOverlay,
+  loadRecurringDoneSet,
+  markRecurringOccurrenceDone,
+  restoreRecurringOccurrence,
+  RECURRING_TODO_FILE,
+  type TodayTodo,
+  type HiddenTodo,
+} from './note-todo';
 import logger from './logger';
 
-export const RECURRING_FILE = '循环待办.md';
+export const RECURRING_FILE = RECURRING_TODO_FILE;
 export const DEFAULT_LEAD_DAYS = 3;
 const DAY_MS = 86_400_000;
 
@@ -176,58 +184,14 @@ export function activeOccurrence(cycle: RecurringCycle, leadDays: number, nowTs:
   return null;
 }
 
-// ==================== 本轮完成状态（应用 SQLite） ====================
-
-let doneTableReady = false;
-function ensureDoneTable(): void {
-  if (doneTableReady) return;
-  db.run(`CREATE TABLE IF NOT EXISTS recurring_todo_done (
-    key TEXT NOT NULL,
-    occurrence TEXT NOT NULL,
-    text TEXT,
-    done_at TEXT,
-    PRIMARY KEY (key, occurrence)
-  )`);
-  doneTableReady = true;
-}
-
-function loadDoneSet(): Set<string> {
-  const set = new Set<string>();
-  try {
-    ensureDoneTable();
-    const rows = db.q<any>('SELECT key, occurrence FROM recurring_todo_done');
-    for (const r of rows) set.add(`${r.key}|${r.occurrence}`);
-  } catch { /* 状态表不可用时按未完成处理 */ }
-  return set;
-}
+// ==================== 本轮完成状态（笔记库 待办状态.md） ====================
 
 export function markOccurrenceDone(item: { key?: string; occurrence?: string; text?: string; projectId?: number; project_id?: number; file?: string }): { ok: boolean; error?: string } {
-  try {
-    const key = String(item.key || '') || todoKey(Number(item.projectId ?? item.project_id) || 0, String(item.file || RECURRING_FILE), String(item.text || ''));
-    const occurrence = String(item.occurrence || '');
-    if (!key || !occurrence) return { ok: false, error: '缺少循环待办标识或到期日' };
-    ensureDoneTable();
-    db.run(
-      `INSERT INTO recurring_todo_done (key, occurrence, text, done_at)
-       VALUES (?, ?, ?, datetime('now', '+8 hours'))
-       ON CONFLICT(key, occurrence) DO UPDATE SET text = excluded.text, done_at = excluded.done_at`,
-      key, occurrence, String(item.text || ''),
-    );
-    return { ok: true };
-  } catch (e: any) {
-    return { ok: false, error: e?.message || String(e) };
-  }
+  return markRecurringOccurrenceDone({ ...item, file: String(item?.file || RECURRING_FILE) });
 }
 
 export function restoreOccurrence(key: string, occurrence: string): { ok: boolean; error?: string } {
-  try {
-    if (!key || !occurrence) return { ok: false, error: '缺少循环待办标识或到期日' };
-    ensureDoneTable();
-    db.run('DELETE FROM recurring_todo_done WHERE key = ? AND occurrence = ?', key, occurrence);
-    return { ok: true };
-  } catch (e: any) {
-    return { ok: false, error: e?.message || String(e) };
-  }
+  return restoreRecurringOccurrence(key, occurrence);
 }
 
 /** 确保默认笔记库有「循环待办.md」模板文件（首次启动时创建，已有则不覆盖） */
@@ -257,7 +221,7 @@ export interface RecurringView {
 export function buildRecurringView(opts: { now?: number } = {}): RecurringView {
   const nowTs = opts.now ?? Date.now();
   const overlay = loadOverlay();
-  const doneSet = loadDoneSet();
+  const doneSet = loadRecurringDoneSet();
   const todayTodos: TodayTodo[] = [];
   const hiddenTodos: HiddenTodo[] = [];
   const seen = new Set<string>();

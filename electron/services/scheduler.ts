@@ -73,6 +73,9 @@ function convertMarkdownForFeishu(md: string): string {
 
 let jobs = new Map();
 let running = false;
+/** 当前有效提醒（由 note-reminder 从笔记待办行内 @提醒 同步进来，不落 SQLite） */
+let reminderCache = new Map();
+let reminderFingerprints = new Map();
 
 // China timezone helper (UTC+8, no DST)
 function getChinaDate(offsetDays = 0) {
@@ -149,32 +152,53 @@ function start() {
   if (running) return;
   running = true;
 
-  const plan_reminders = db.reminder.getActive();
-  for (const r of plan_reminders) {
-    scheduleReminder(r);
+  let reminderCount = 0;
+  for (const [id, r] of reminderCache) {
+    if (r && r.enabled) {
+      scheduleReminder(r);
+      reminderCount++;
+    }
   }
 
   reloadTasks();
 
-  logger.info(`[Scheduler] started with 0 plan_tasks + ${plan_reminders.length} plan_reminders`);
+  logger.info(`[Scheduler] started with ${reminderCount} reminders + tasks`);
 }
 
-
-
-function linkedTicketId(r: any): number {
-  if (!r || r.ticket_dataset_id !== 'tickets') return 0;
-  const id = Number(r.source_record_id);
-  return Number.isFinite(id) && id > 0 ? id : 0;
+/** 用最新提醒列表替换调度（note-reminder 同步笔记待办后调用；配置没变的任务不重启） */
+function replaceReminders(list) {
+  const fpOf = (r) => JSON.stringify([
+    r.name, r.message, r.type, r.time, r.date, r.day_of_week, r.day_of_month, r.month_day, r.notify_feishu,
+  ]);
+  const next = new Map();
+  for (const r of list || []) {
+    if (r && r.id) next.set(String(r.id), r);
+  }
+  for (const [key, job] of [...jobs]) {
+    if (!String(key).startsWith('reminder_')) continue;
+    const id = String(key).slice('reminder_'.length);
+    const r = next.get(id);
+    const changed = !r || !r.enabled || reminderFingerprints.get(id) !== fpOf(r);
+    if (changed) {
+      try { job.stop(); } catch { /* ignore */ }
+      jobs.delete(key);
+      reminderFingerprints.delete(id);
+    }
+  }
+  reminderCache = next;
+  reminderFingerprints = new Map(reminderFingerprints);
+  if (!running) return;
+  for (const [id, r] of reminderCache) {
+    if (!r.enabled) continue;
+    if (!jobs.has('reminder_' + id)) {
+      scheduleReminder(r);
+      reminderFingerprints.set(id, fpOf(r));
+    }
+  }
 }
-function linkedTicketStillOpen(ticketId: number): boolean {
-  try {
-    const store = require('./tickets');
-    const t = store.get(ticketId);
-    return !!(t && !store.isClosed(String(t['状态'] || '')));
-  } catch { return true; }
-}
+
 function reminderMessage(r: any): { title: string; body: string; msg: string } {
-  const isTodo = !!linkedTicketId(r) || r.ticket_dataset_id === 'note_todos';
+  const isTodo = r.ticket_dataset_id === 'note_todos';
   const label = isTodo ? '⏰ 待办提醒：' + r.name : '⏰ ' + r.name;
   const msg = label + (r.message ? '\n' + r.message : '') + (isTodo ? '\n—— 来自 启航AI工作台' : '');
   return { title: label, body: r.message || '', msg };
@@ -185,23 +209,14 @@ function scheduleReminder(r) {
   if (!cronExpr || !cron.validate(cronExpr)) return;
   const job = cron.schedule(cronExpr, async () => {
     try {
-      const tid = linkedTicketId(r);
-      if (tid && !linkedTicketStillOpen(tid)) {
-        db.reminder.setEnabled(r.id, false);
-        removeReminder(r.id);
-        return;
-      }
       const m = reminderMessage(r);
       sendNotification(m.title, m.body);
       if (r.notify_feishu) await sendFeishu(m.msg);
       logger.info(`[Scheduler] reminder triggered: ${r.name}`);
       if (r.type === 'once') {
-        // 一次性提醒：触发后自动禁用并停止调度；关联事项的「提醒」开关同步关掉，避免重存复活
-        // （笔记库待办的行内 @提醒 一次性标记过了时间点后不再被同步回 projection，无需改文件）
-        if (tid) {
-          try { require('./tickets').update(tid, { '提醒': false }, { source: 'app' }); } catch (e) { logger.warn('[Scheduler] 关闭事项提醒失败: ' + (e && e.message)); }
-        }
-        db.reminder.setEnabled(r.id, false);
+        // 一次性提醒：触发后自动禁用并停止调度
+        // （笔记库待办的行内 @提醒 一次性标记过了时间点后不再被同步进内存列表，无需改文件）
+        r.enabled = 0;
         removeReminder(r.id);
       }
     } catch (e) {
@@ -461,7 +476,7 @@ function executeTaskNow(id: number, overrideModel?: string) {
 
 /** 手动触发一次提醒（测试用） */
 function triggerReminderNow(id: string) {
-  const r = db.reminder.get(id);
+  const r = reminderCache.get(String(id || ''));
   if (!r) return false;
   const m = reminderMessage(r);
   sendNotification(m.title, m.body);
@@ -474,6 +489,7 @@ function stop() {
     job.stop();
   }
   jobs.clear();
+  reminderFingerprints.clear();
   running = false;
   execQueue = [];
   logger.info('[Scheduler] stopped');
@@ -486,4 +502,4 @@ function reload() {
 
 function isRunning() { return running; }
 
-export { start, stop, reload, isRunning, addReminder, removeReminder, reloadTasks, removeTask, executeTaskNow, triggerReminderNow };
+export { start, stop, reload, isRunning, addReminder, removeReminder, replaceReminders, reloadTasks, removeTask, executeTaskNow, triggerReminderNow };

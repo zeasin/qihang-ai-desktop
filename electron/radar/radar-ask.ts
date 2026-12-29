@@ -8,7 +8,7 @@
  *        盘点模式（没有实质关键词，如「qihang-erp-pro 最近一个月改了什么」）：窗口内的轮次定稿 + 会话摘要
  *          （时间倒序、同题去重）+ 项目档案（背景）+ 笔记库「过程记忆 / 项目记忆」里落在窗口内的条目；
  *        检索模式（有关键词）：命中的轮次定稿 → 命中标题 / 摘要的会话摘要 → 其余会话命中的消息片段；
- *   3. 组装带来源编号（S1/S2…）的上下文 → 复用 ai-tools 的 generateWithPi 生成答案；
+ *   3. 组装带来源编号（S1/S2…）的上下文 → 复用 ai-generate 的 generateWithPi 生成答案；
  *   4. 返回 { answer, refs, intent }，refs 为来源会话（前端点击跳详情）。
  * 上下文有字数预算，防止 prompt 爆炸；范围内没有任何素材时不调 AI，直接给出可操作的提示。
  *
@@ -20,7 +20,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { agentRadar } from '../services/agent-radar';
-import { generateWithPi } from '../services/ai-tools';
+import { generateWithPi } from '../services/ai-generate';
 import { sanitizeName } from './radar-note-save';
 import { PROJECTS_DIR, MEMORY_DIR, PROCESS_DIR, getDefaultNoteRoot } from './note-layout';
 import type { QueryScope } from './radar-db';

@@ -11,8 +11,9 @@ import * as path from 'path';
 import * as appConfig from '../services/app-config';
 import * as db from '../services/database';
 import { agentRadar } from '../services/agent-radar';
-import { generateWithPi } from '../services/ai-tools';
+import { generateWithPi } from '../services/ai-generate';
 import { PROJECTS_DIR, getDefaultNoteRoot } from '../radar/note-layout';
+import { listChatDigestNotes } from '../services/chat-digest';
 import { projectMemorySections } from './memory-store';
 import logger from '../services/logger';
 
@@ -58,8 +59,8 @@ export async function distillProjectMemoryDraft(
   const name = String(project || '').trim();
   if (!name) return { ok: false, error: '项目名不能为空' };
 
-  // 素材 1：雷达轮次定稿（按项目目录 basename 匹配）
-  let material = '';
+  // 素材 1：雷达轮次定稿 + 工作台 AI 对话沉淀（按项目目录 basename / 项目名匹配，按时间合并取最近 MAX_ROUNDS 轮）
+  const materialLines: Array<{ ts: number; line: string }> = [];
   try {
     if (agentRadar.isEnabled()) {
       // 单写者规则：记忆蒸馏只取本机会话的轮次（影子轮次只参与检索/问雷达）
@@ -69,15 +70,36 @@ export async function distillProjectMemoryDraft(
         if (projectName(g.projectDir).toLowerCase() === name.toLowerCase()) { hit = g; break; }
       }
       if (hit) {
-        material = hit.rounds.slice(-MAX_ROUNDS).map((r) => {
+        for (const r of hit.rounds) {
           const card = String(r.summary || '').replace(/\s+/g, ' ').trim().slice(0, PER_ROUND_CHARS);
-          return `- ${dateLabel(r.closedAt || 0)} [${r.tool || ''}] ${card}`;
-        }).join('\n');
+          materialLines.push({ ts: Number(r.closedAt) || 0, line: `- ${dateLabel(r.closedAt || 0)} [${r.tool || ''}] ${card}` });
+        }
       }
     }
   } catch (e: any) {
     logger.warn('[MemoryDistill] 轮次定稿查询失败（忽略，继续用档案素材）: %s', e?.message || e);
   }
+  // 素材 1b：工作台 AI 对话沉淀（qihang-work/AI对话/*.md）
+  try {
+    for (const note of listChatDigestNotes()) {
+      const dirName = projectName(note.projectDir || '');
+      const byDir = !!dirName && dirName.toLowerCase() === name.toLowerCase();
+      const byName = !!note.project && note.project.toLowerCase() === name.toLowerCase();
+      if (!byDir && !byName) continue;
+      for (const r of note.rounds) {
+        const card = String(r.summary || '').replace(/\s+/g, ' ').trim().slice(0, PER_ROUND_CHARS);
+        if (!card) continue;
+        materialLines.push({ ts: Number(r.tsMs) || 0, line: `- ${dateLabel(r.tsMs || 0)} [工作台对话] ${card}` });
+      }
+    }
+  } catch (e: any) {
+    logger.warn('[MemoryDistill] 工作台 AI 对话读取失败（忽略）: %s', e?.message || e);
+  }
+  const material = materialLines
+    .sort((a, b) => a.ts - b.ts)
+    .slice(-MAX_ROUNDS)
+    .map((x) => x.line)
+    .join('\n');
 
   // 素材 2：蒸馏项目档案（qihang-work/项目/<项目名>.md）
   let archive = '';
@@ -100,14 +122,14 @@ export async function distillProjectMemoryDraft(
   const out = (
     await generateWithPi({
       prompt: [
-        `你是「项目记忆」蒸馏助手。下面是项目「${name}」的工作素材（AI 会话定稿与项目档案）。`,
+        `你是「项目记忆」蒸馏助手。下面是项目「${name}」的工作素材（AI 会话定稿、工作台 AI 对话与项目档案）。`,
         '请提炼出**值得长期记住的知识**，输出 JSON 数组，每条形如 {"name":"记忆名称","content":"记忆内容"}，最多 6 条：',
         '- 只挑长期有效的知识：架构不变量、踩坑雷区、关键决策与理由、环境/部署约定、接口协议等；',
         '- 不要记「某天做了什么」这类过程性内容（那属于会话摘要）；已有同名记忆的不要重复；',
         '- content 用 Markdown，简洁成文（3-8 行）；name 一眼能看出记的是什么（如「登录模块坑」「部署约定」）。',
         existing.length ? `- 项目已有这些记忆，不要重复：${existing.join('、')}` : '',
         '',
-        material ? `## 会话定稿素材（每轮一行，方括号是工具名）\n${material}` : '',
+        material ? `## 会话定稿素材（每轮一行，方括号是工具名；工作台对话标为 [工作台对话]）\n${material}` : '',
         archive ? `## 项目档案\n${archive}` : '',
       ].filter(Boolean).join('\n\n'),
       sessionId: 'memory_distill_' + name.slice(-12) + '_' + Date.now(),

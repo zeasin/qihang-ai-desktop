@@ -1,0 +1,71 @@
+/**
+ * AI 生成（复用 pi agent 通道）
+ *
+ * 供摘要、简报、问雷达、偏好草稿等后台任务调用；独立 session（前缀 aitool_），
+ * 默认不注入本地工具；可传 customTools（如周报查询工具）。
+ */
+import { runPi } from './pi-agent';
+import * as agentPrefs from './agent-prefs';
+
+export interface AiToolGenerateOptions {
+  prompt: string;
+  sessionId: string;
+  onDelta?: (text: string) => void;
+  customTools?: any[];
+  /** 指定模型（provider/modelId 形如 openrouter/anthropic/claude-sonnet-4）；缺省用 pi 默认模型 */
+  modelPattern?: string;
+  /** 硬超时毫秒数（缺省 5 分钟；超时经由 runPi 中止会话并报「可能是限流」） */
+  timeoutMs?: number;
+  /** 附图（原始需求截图等）：data 为 base64（不含 data: 前缀），交给 pi 多模态识别 */
+  images?: Array<{ data: string; mimeType: string }>;
+  /**
+   * 一次性后台任务：完成后立即释放 pi 会话。
+   * 摘要、简报、问雷达等每次 ID 唯一、无需续聊的调用应传 true。
+   */
+  releaseAfterRun?: boolean;
+}
+
+/**
+ * 用 pi agent 生成内容（非流式返回完整文本）。
+ * 使用独立 session（前缀 aitool_），默认不注入本地工具；可传 customTools。
+ * 模型口径：显式传入的 modelPattern > pi 默认模型。
+ */
+export async function generateWithPi(opts: AiToolGenerateOptions): Promise<string> {
+  const { prompt, sessionId, onDelta, customTools, modelPattern, timeoutMs = 300000, releaseAfterRun = false, images } = opts;
+  const effectiveModel = modelPattern || undefined;
+  // Agent 偏好注入：用户在笔记库「Agent偏好.md」沉淀的长期偏好，统一在咽喉处带上
+  // （fail-open：无偏好 / 读取失败时不加任何东西，绝不阻断调用）
+  const prefsBlock = agentPrefs.getPrefsInjection();
+  const fullPrompt = prefsBlock
+    ? `【用户长期偏好】以下是用户沉淀的长期偏好，请在完成当前任务的前提下尽量遵循；若与当前任务的输出格式要求冲突，以当前任务的格式要求为准。\n${prefsBlock}\n\n${prompt}`
+    : prompt;
+  return new Promise((resolve, reject) => {
+    let done = false;
+    const timeout = setTimeout(() => {
+      if (!done) { done = true; reject(new Error(`生成超时（${Math.round(timeoutMs / 60000)}分钟），请重试`)); }
+    }, timeoutMs + 5000);
+
+    runPi({
+      prompt: fullPrompt,
+      sessionId: 'aitool_' + sessionId,
+      customTools,
+      modelPattern: effectiveModel,
+      timeoutMs,
+      releaseAfterRun,
+      images,
+      onDelta,
+      onDone: (finalText) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timeout);
+        resolve((finalText || '').trim());
+      },
+      onError: (err) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timeout);
+        reject(new Error(err));
+      },
+    });
+  });
+}

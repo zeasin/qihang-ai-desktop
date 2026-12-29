@@ -3,12 +3,18 @@
  *   - 笔记里的未勾复选框 / TODO.md 条目仍是待办来源（Obsidian 里勾掉即消失）；
  *   - 但不再把全库所有未勾项原样丢到今天页：复用「完结/时效/归档/旧账/去重」闸门，
  *     只保留明确来源（TODO.md / 待办.md 始终有效；其余笔记需在窗口期内有更新）；
- *   - 应用侧叠加一层轻量状态（忽略 / 稍后），按「项目+文件+归一化文本」哈希定位，
- *     行号漂移不失效；状态存应用 SQLite（note_todo_state），不改笔记文件本身。
+ *   - 应用侧叠加一层轻量状态（忽略 / 稍后），按「文件 + 归一化文本」哈希定位，行号漂移不失效；
+ *     状态全部存笔记库 qihang-work/待办状态.md（不存 SQLite，也不改原笔记文件本身），跨设备同步可用。
+ *     循环待办的本轮完成记录也存在同一个状态文件里。
  * 纯展示层过滤，不修改 digest 原始数据（昨日简报仍用原始 todos 做自己的挑选）。
  */
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import * as db from './database';
+import { formatLocal, parseLocal } from './time-util';
+import { getDefaultNoteRoot } from '../radar/note-layout';
+import logger from './logger';
 
 export type TodoOverlayState = 'ignored' | 'snoozed';
 
@@ -62,30 +68,21 @@ const MONTH_RE = /(20\d{2})?\s*[-/年]?\s*(\d{1,2})\s*月/;
 // 人工维护的待办清单：不受时效闸限制
 const LIST_FILE_RE = /^(TODO\.md|待办\.md)$/i;
 
-let tableReady = false;
-function ensureTable(): void {
-  if (tableReady) return;
-  db.run(`CREATE TABLE IF NOT EXISTS note_todo_state (
-    key TEXT PRIMARY KEY,
-    project_id INTEGER,
-    file TEXT,
-    line INTEGER,
-    text TEXT,
-    state TEXT NOT NULL,
-    snooze_until INTEGER,
-    updated_at TEXT
-  )`);
-  tableReady = true;
-}
+/** 待办状态文件（笔记库内，跨设备同步）：记录忽略/稍后与循环待办本轮完成 */
+export const TODO_STATE_FILE = 'qihang-work/待办状态.md';
+export const RECURRING_TODO_FILE = '循环待办.md';
 
 /** 归一化文本：去空白标点、转小写，用于去重/旧账判定 */
 function dedupeKey(text: string): string {
   return String(text || '').toLowerCase().replace(/[\s，。、；：,.;:!?！？"'“”‘’()（）\-—_/\\|]+/g, '');
 }
 
-/** 稳定主键：项目 + 文件 + 归一化文本（行号漂移不影响） */
-export function todoKey(projectId: number | string, file: string, text: string): string {
-  const raw = `${Number(projectId) || 0}|${String(file || '').replace(/\\/g, '/')}|${String(text || '').replace(/\s+/g, ' ').trim().toLowerCase()}`;
+/**
+ * 稳定主键：文件 + 归一化文本（行号漂移不影响；不含项目 id，跨设备/换库也能对上）
+ * 保留 projectId 形参兼容旧调用方，但不参与哈希。
+ */
+export function todoKey(_projectId: number | string, file: string, text: string): string {
+  const raw = `${String(file || '').replace(/\\/g, '/')}|${String(text || '').replace(/\s+/g, ' ').trim().toLowerCase()}`;
   return createHash('sha1').update(raw).digest('hex');
 }
 
@@ -161,22 +158,174 @@ function shadowedByDone(text: string, date: number, doneItems: Array<{ text: str
   return false;
 }
 
-// ==================== 应用侧状态（忽略 / 稍后） ====================
+// ==================== 笔记库状态文件（忽略 / 稍后 / 循环本轮完成） ====================
 
+interface StoredOverlayEntry {
+  state: TodoOverlayState;
+  until: string;
+  file: string;
+  text: string;
+}
+interface StoredDoneEntry {
+  occurrence: string;
+  file: string;
+  text: string;
+}
+interface TodoStateData {
+  overlay: StoredOverlayEntry[];
+  done: StoredDoneEntry[];
+}
+
+function stateRoot(): string | null {
+  return getDefaultNoteRoot();
+}
+
+function stateAbs(root: string): string {
+  return path.join(root, TODO_STATE_FILE);
+}
+
+function normalizeFile(file: string): string {
+  return String(file || '').replace(/\\/g, '/').trim();
+}
+
+function entryKey(file: string, text: string): string {
+  return todoKey(0, normalizeFile(file), String(text || ''));
+}
+
+function parseJsonBlock(section: string): any[] {
+  const m = /```json\s*([\s\S]*?)```/i.exec(section);
+  if (!m) return [];
+  try {
+    const parsed = JSON.parse(m[1]);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function splitStateSections(content: string): { overlayPart: string; donePart: string } {
+  const s = String(content || '').replace(/^﻿/, '').replace(/\r\n/g, '\n');
+  const i1 = s.indexOf('## 忽略 / 稍后');
+  const i2 = s.indexOf('## 循环待办本轮完成');
+  if (i1 < 0 && i2 < 0) return { overlayPart: s, donePart: '' };
+  if (i2 < 0) return { overlayPart: s.slice(i1), donePart: '' };
+  if (i1 < 0) return { overlayPart: '', donePart: s.slice(i2) };
+  return i1 < i2
+    ? { overlayPart: s.slice(i1, i2), donePart: s.slice(i2) }
+    : { overlayPart: s.slice(i1), donePart: s.slice(i2, i1) };
+}
+
+function readStateData(): TodoStateData {
+  const out: TodoStateData = { overlay: [], done: [] };
+  const root = stateRoot();
+  if (!root) return out;
+  try {
+    const abs = stateAbs(root);
+    if (!fs.existsSync(abs)) return out;
+    const raw = fs.readFileSync(abs, 'utf-8');
+    const { overlayPart, donePart } = splitStateSections(raw);
+    for (const e of parseJsonBlock(overlayPart)) {
+      if (!e || typeof e !== 'object') continue;
+      const state = e.state === 'ignored' ? 'ignored' : e.state === 'snoozed' ? 'snoozed' : null;
+      const file = normalizeFile(String(e.file || ''));
+      const text = String(e.text || '').trim();
+      if (!state || !file || !text) continue;
+      out.overlay.push({ state, until: String(e.until || ''), file, text });
+    }
+    for (const e of parseJsonBlock(donePart)) {
+      if (!e || typeof e !== 'object') continue;
+      const occurrence = String(e.occurrence || '').trim();
+      const text = String(e.text || '').trim();
+      if (!occurrence || !text) continue;
+      out.done.push({ occurrence, file: normalizeFile(String(e.file || RECURRING_TODO_FILE)), text });
+    }
+  } catch (e: any) {
+    logger.warn('[NoteTodo] 读待办状态文件失败: %s', e?.message || e);
+  }
+  return out;
+}
+
+function buildStateMarkdown(data: TodoStateData): string {
+  const overlayJson = JSON.stringify(data.overlay.map((e) => ({
+    state: e.state,
+    ...(e.until ? { until: e.until } : {}),
+    file: e.file,
+    text: e.text,
+  })), null, 2);
+  const doneJson = JSON.stringify(data.done.map((e) => ({
+    occurrence: e.occurrence,
+    file: e.file,
+    text: e.text,
+  })), null, 2);
+  return [
+    '---',
+    'app: qihang-work',
+    'type: todo-state',
+    `modified: ${JSON.stringify(formatLocal(Date.now(), true))}`,
+    '---',
+    '',
+    '# 待办状态',
+    '',
+    '> 本文件由启航AI工作台维护：记录待办的「忽略 / 稍后」与循环待办「本轮完成」。',
+    '> 待办内容本身在各自的笔记（待办.md / 循环待办.md / 其他笔记的复选框）里，这里只是今天页的展示状态。',
+    '',
+    '## 忽略 / 稍后',
+    '',
+    '```json',
+    overlayJson,
+    '```',
+    '',
+    '## 循环待办本轮完成',
+    '',
+    '```json',
+    doneJson,
+    '```',
+    '',
+  ].join('\n');
+}
+
+function writeStateData(data: TodoStateData): { ok: boolean; error?: string } {
+  const root = stateRoot();
+  if (!root) return { ok: false, error: '还没有可用的笔记库：待办状态保存在笔记库 qihang-work/待办状态.md' };
+  try {
+    const abs = stateAbs(root);
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, buildStateMarkdown(data), 'utf-8');
+    return { ok: true };
+  } catch (e: any) {
+    logger.warn('[NoteTodo] 写待办状态文件失败: %s', e?.message || e);
+    return { ok: false, error: e?.message || String(e) };
+  }
+}
+
+function sameEntryKey(e: StoredOverlayEntry, key: string): boolean {
+  return entryKey(e.file, e.text) === key;
+}
+
+function sameDoneKey(e: StoredDoneEntry, key: string, occurrence: string): boolean {
+  return entryKey(e.file, e.text) === key && e.occurrence === occurrence;
+}
+
+/** 读「忽略 / 稍后」覆盖层（key = 文件+文本哈希） */
 export function loadOverlay(): Map<string, OverlayRow> {
   const map = new Map<string, OverlayRow>();
-  try {
-    ensureTable();
-    const rows = db.q<any>('SELECT key, state, snooze_until FROM note_todo_state');
-    for (const r of rows) {
-      if (!r?.key) continue;
-      map.set(String(r.key), {
-        state: r.state === 'ignored' ? 'ignored' : 'snoozed',
-        snooze_until: r.snooze_until == null ? null : Number(r.snooze_until),
-      });
-    }
-  } catch { /* 状态表不可用时按无覆盖处理 */ }
+  const data = readStateData();
+  for (const e of data.overlay) {
+    map.set(entryKey(e.file, e.text), {
+      state: e.state,
+      snooze_until: e.state === 'snoozed' ? (parseLocal(e.until) || null) : null,
+    });
+  }
   return map;
+}
+
+/** 读循环待办本轮完成集合（`key|occurrence`） */
+export function loadRecurringDoneSet(): Set<string> {
+  const set = new Set<string>();
+  for (const e of readStateData().done) {
+    set.add(`${entryKey(e.file, e.text)}|${e.occurrence}`);
+  }
+  return set;
 }
 
 /** 稍后：默认次日 09:00 本地时间重新出现 */
@@ -193,27 +342,16 @@ export function setTodoState(
   snoozeUntil?: number | null,
 ): { ok: boolean; key?: string; error?: string } {
   try {
-    const projectId = Number(item.projectId ?? item.project_id) || 0;
-    const file = String(item.file || '');
-    const text = String(item.text || '');
+    const file = normalizeFile(String(item.file || ''));
+    const text = String(item.text || '').trim();
     if (!file || !text) return { ok: false, error: '缺少待办来源或文本' };
-    ensureTable();
-    const key = todoKey(projectId, file, text);
-    const until = state === 'snoozed' ? Number(snoozeUntil ?? snoozeUntilTomorrow()) : null;
-    db.run(
-      `INSERT INTO note_todo_state (key, project_id, file, line, text, state, snooze_until, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now', '+8 hours'))
-       ON CONFLICT(key) DO UPDATE SET
-         project_id = excluded.project_id,
-         file = excluded.file,
-         line = excluded.line,
-         text = excluded.text,
-         state = excluded.state,
-         snooze_until = excluded.snooze_until,
-         updated_at = excluded.updated_at`,
-      key, projectId, file.replace(/\\/g, '/'), Number(item.line) || 0, text, state, until,
-    );
-    return { ok: true, key };
+    const key = entryKey(file, text);
+    const until = state === 'snoozed' ? formatLocal(Number(snoozeUntil ?? snoozeUntilTomorrow()), true) : '';
+    const data = readStateData();
+    data.overlay = data.overlay.filter((e) => !sameEntryKey(e, key));
+    data.overlay.push({ state, until, file, text });
+    const out = writeStateData(data);
+    return out.ok ? { ok: true, key } : { ok: false, error: out.error };
   } catch (e: any) {
     return { ok: false, error: e?.message || String(e) };
   }
@@ -222,11 +360,101 @@ export function setTodoState(
 export function restoreTodo(key: string): { ok: boolean; error?: string } {
   try {
     if (!key) return { ok: false, error: '缺少条目 key' };
-    ensureTable();
-    db.run('DELETE FROM note_todo_state WHERE key = ?', key);
-    return { ok: true };
+    const data = readStateData();
+    const next = data.overlay.filter((e) => !sameEntryKey(e, key));
+    if (next.length === data.overlay.length) return { ok: true };
+    return writeStateData({ ...data, overlay: next });
   } catch (e: any) {
     return { ok: false, error: e?.message || String(e) };
+  }
+}
+
+/** 循环待办：记录本轮（到期日）已完成 */
+export function markRecurringOccurrenceDone(item: { key?: string; occurrence?: string; text?: string; projectId?: number; project_id?: number; file?: string }): { ok: boolean; error?: string } {
+  try {
+    const file = normalizeFile(String(item.file || RECURRING_TODO_FILE));
+    const text = String(item.text || '').trim();
+    const occurrence = String(item.occurrence || '').trim();
+    const key = String(item.key || '') || (text ? entryKey(file, text) : '');
+    if (!key || !occurrence) return { ok: false, error: '缺少循环待办标识或到期日' };
+    if (!text) return { ok: false, error: '缺少循环待办文本' };
+    const data = readStateData();
+    data.done = data.done.filter((e) => !sameDoneKey(e, key, occurrence));
+    data.done.push({ occurrence, file, text });
+    const out = writeStateData(data);
+    return out.ok ? { ok: true } : { ok: false, error: out.error };
+  } catch (e: any) {
+    return { ok: false, error: e?.message || String(e) };
+  }
+}
+
+export function restoreRecurringOccurrence(key: string, occurrence: string): { ok: boolean; error?: string } {
+  try {
+    if (!key || !occurrence) return { ok: false, error: '缺少循环待办标识或到期日' };
+    const data = readStateData();
+    const next = data.done.filter((e) => !sameDoneKey(e, key, occurrence));
+    if (next.length === data.done.length) return { ok: true };
+    return writeStateData({ ...data, done: next });
+  } catch (e: any) {
+    return { ok: false, error: e?.message || String(e) };
+  }
+}
+
+/**
+ * 一次性迁移（启动时调用，幂等）：把旧版 SQLite 的待办状态（note_todo_state / recurring_todo_done）
+ * 搬进笔记库 qihang-work/待办状态.md，成功后删掉旧表（状态文件是唯一正本）。
+ */
+export function initTodoStateNotes(): { migrated: number; skipped?: string } {
+  const root = stateRoot();
+  if (!root) return { migrated: 0, skipped: '没有可用的笔记库' };
+  try {
+    const hasOverlay = !!db.qOne("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'note_todo_state'");
+    const hasDone = !!db.qOne("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'recurring_todo_done'");
+    if (!hasOverlay && !hasDone) return { migrated: 0, skipped: '没有旧待办状态' };
+    db.run("CREATE TABLE IF NOT EXISTS app_migrations (id TEXT PRIMARY KEY, applied_at TEXT DEFAULT (datetime('now','+8 hours')))");
+    if (db.qOne("SELECT 1 AS ok FROM app_migrations WHERE id = 'todo_state_to_notes_v1'")) {
+      try { db.run('DROP TABLE IF EXISTS note_todo_state'); } catch { /* 忽略 */ }
+      try { db.run('DROP TABLE IF EXISTS recurring_todo_done'); } catch { /* 忽略 */ }
+      return { migrated: 0, skipped: '已迁移过' };
+    }
+    const data = readStateData();
+    let migrated = 0;
+    if (hasOverlay) {
+      for (const r of db.q<any>('SELECT key, file, text, state, snooze_until FROM note_todo_state')) {
+        const file = normalizeFile(String(r.file || ''));
+        const text = String(r.text || '').trim();
+        if (!file || !text) continue;
+        const state: TodoOverlayState = r.state === 'ignored' ? 'ignored' : 'snoozed';
+        const key = entryKey(file, text);
+        if (data.overlay.some((e) => sameEntryKey(e, key))) continue;
+        const until = state === 'snoozed'
+          ? formatLocal(Number(r.snooze_until ?? snoozeUntilTomorrow()), true)
+          : '';
+        data.overlay.push({ state, until, file, text });
+        migrated++;
+      }
+    }
+    if (hasDone) {
+      for (const r of db.q<any>('SELECT key, occurrence, text FROM recurring_todo_done')) {
+        const occurrence = String(r.occurrence || '').trim();
+        const text = String(r.text || '').trim();
+        if (!occurrence || !text) continue;
+        const key = entryKey(RECURRING_TODO_FILE, text);
+        if (data.done.some((e) => sameDoneKey(e, key, occurrence))) continue;
+        data.done.push({ occurrence, file: RECURRING_TODO_FILE, text });
+        migrated++;
+      }
+    }
+    const out = writeStateData(data);
+    if (!out.ok) return { migrated: 0, skipped: out.error || '写待办状态文件失败' };
+    try { db.run('DROP TABLE IF EXISTS note_todo_state'); } catch { /* 忽略 */ }
+    try { db.run('DROP TABLE IF EXISTS recurring_todo_done'); } catch { /* 忽略 */ }
+    db.run("INSERT OR REPLACE INTO app_migrations (id) VALUES ('todo_state_to_notes_v1')");
+    if (migrated) logger.info('[NoteTodo] 旧 SQLite 待办状态已迁入 %s：%d 条', TODO_STATE_FILE, migrated);
+    return { migrated };
+  } catch (e: any) {
+    logger.warn('[NoteTodo] 旧待办状态迁移失败: %s', e?.message || e);
+    return { migrated: 0, skipped: e?.message || String(e) };
   }
 }
 

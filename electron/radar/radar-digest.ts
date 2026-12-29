@@ -17,7 +17,7 @@
  * → 结果经 worker 写回 radar_session.summary + radar_session_round。限流环境下失败静默丢弃，下次触发自然重试。
  */
 import { agentRadar } from '../services/agent-radar';
-import { generateWithPi } from '../services/ai-tools';
+import { generateWithPi } from '../services/ai-generate';
 import { reportSummaryNote, backfillSummaryNotes } from './radar-note-save';
 import { hasSummaryNotesDir, summariesFromNotes } from './note-summaries';
 import logger from '../services/logger';

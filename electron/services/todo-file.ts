@@ -3,14 +3,11 @@
  *   - 待办唯一数据源是笔记库 Markdown 复选框（- [ ] …），应用不再保存本地待办表/待办工单；
  *   - 新建待办 = 往待办文件追加一行；完成 = 回写 [x]；删除 = 删除对应行；
  *   - 行内可带 @到期 与 @提醒 标记（见 todo-syntax.ts）；
- *   - 「转为工单」= 建一条工单并把原待办行勾掉。
  */
 import * as fs from 'fs';
 import * as path from 'path';
 import * as appConfig from './app-config';
 import { getDefaultNoteRoot } from '../radar/note-layout';
-import * as tickets from './tickets';
-import { checkDigestTodo } from './note-digest';
 import { parseTodoLine, formatTodoLine, type NoteTodoReminder } from './todo-syntax';
 import logger from './logger';
 
@@ -171,54 +168,6 @@ export function removeNoteTodo(input: { file: string; line: number; text: string
     fs.writeFileSync(rd.abs, rd.lines.join('\n'), 'utf-8');
     logger.info('[TodoFile] 删除待办：%s:%d', rel, idx + 1);
     return { ok: true };
-  } catch (e: any) {
-    return { ok: false, error: e?.message || String(e) };
-  }
-}
-
-/** 待办转为工单：建一条工单（承接到期 / 提醒属性）→ 原待办行勾掉 */
-export function noteTodoToTicket(input: {
-  project_id?: number; file: string; line: number; text: string;
-  due?: string; dueTime?: string; reminder?: NoteTodoReminder | null;
-}): { ok: boolean; id?: number; error?: string } {
-  try {
-    const rel = String(input.file || '').replace(/\\/g, '/');
-    const rd = readLines(rel);
-    if (!rd.ok) return { ok: false, error: rd.error };
-    const idx = locateLine(rd.lines, Number(input.line) || 0, String(input.text || ''));
-    if (idx < 0) return { ok: false, error: '笔记里没找到对应的待办行（可能已被修改），请重新扫描' };
-    const parsed = parseTodoLine(rd.lines[idx].replace(/^\s*[-*+]\s+(\[[ xX]\]\s*)?/, ''));
-    const title = parsed.text || String(input.text || '').trim();
-    if (!title) return { ok: false, error: '待办标题为空' };
-    const settings = tickets.getSettings();
-    const typeOptions = (Array.isArray(settings?.typeOptions) ? settings.typeOptions : []).filter((t: any) => String(t) !== '待办');
-    const statusOptions = Array.isArray(settings?.statusOptions) && settings.statusOptions.length ? settings.statusOptions : ['待处理', '处理中', '已完成', '已关闭'];
-    const due = input.due !== undefined ? String(input.due || '') : parsed.due;
-    const dueTime = input.dueTime !== undefined ? String(input.dueTime || '') : parsed.dueTime;
-    const reminder = input.reminder !== undefined ? input.reminder : parsed.reminder;
-    const form: any = {
-      '标题': title,
-      '类型': typeOptions[0] || '需求',
-      '状态': statusOptions[0] || '待处理',
-      '来源': '其他',
-      '承诺时间': due ? `${due} ${dueTime || '18:00'}` : '',
-      '内容': `由待办转入（${rel}:${idx + 1}）`,
-    };
-    if (reminder) {
-      form['提醒'] = true;
-      form['提醒周期'] = reminder.type;
-      form['提醒时间'] = reminder.time || '09:00';
-      form['提醒星期'] = reminder.day_of_week || 1;
-      form['提醒日期号'] = reminder.day_of_month || 1;
-      form['提醒月日'] = reminder.month_day || '1-1';
-      form['提醒日期'] = reminder.date || '';
-      form['飞书通知'] = true;
-    }
-    const id = tickets.create(form, { source: 'app' });
-    // 原行勾掉（保留出处可追溯）
-    try { checkDigestTodo(Number(input.project_id) || 0, rel, idx + 1, parsed.text || String(input.text || ''), true); } catch { /* 回写失败不影响工单 */ }
-    logger.info('[TodoFile] 待办转为工单 #%s：%s ← %s:%d', id, title, rel, idx + 1);
-    return { ok: true, id };
   } catch (e: any) {
     return { ok: false, error: e?.message || String(e) };
   }

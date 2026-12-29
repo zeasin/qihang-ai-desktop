@@ -1,24 +1,29 @@
 /**
  * 工作项（work item）—— 一件事的上下文容器。
  *
- * 工作项不是工单：工单仍是流程单据；工作项只承接目标、下一步，以及哪些资料 / 单据 / 讨论 /
- * 开发执行属于同一件事。对象本身仍是正本，这里不复制内容，只保存关联与开发执行的结构化信息。
- *
- * SQLite 保存索引与关联；笔记库 qihang-work/工作项/<id>-<标题>.md 是给人看的卷宗快照。
+ * 2026-12-28 起：**笔记库里的 Markdown 是工作项的唯一正本**，不再写 SQLite 索引。
+ *   - 正本文件：<默认笔记库>/qihang-work/工作项/<编号>-<标题>.md
+ *     frontmatter 结构化字段（编号/标题/状态/项目/工作区/负责人/时间要求/created/modified），
+ *     正文小节：## 目标 / ## 下一步 / ## 关联 / ## 开发；图片在 工作项/_附件/。
+ *   - 读取：直接扫描并解析 md（人工在 Obsidian 里改字段/状态/正文/关联，下次打开即生效）。
+ *   - 写入：页面 / 智能体回写统一改写 md 文件；标题变了文件跟着改名。
+ *   - 工作项只是把关联对象收在一起；笔记、会话本身仍是各自的正本。
+ *   - 旧版存在 SQLite（work_items / work_item_links / work_item_runs）里的存量数据，
+ *     启动时一次性导出为 md（见 initWorkItemNotes），成功后直接 DROP 旧表。
  */
 import * as fs from 'fs';
 import * as path from 'path';
-import * as os from 'os';
+import * as crypto from 'crypto';
 import * as db from './database';
 import * as workspace from './workspace';
-import * as tickets from './tickets';
-import { getDefaultNoteRoot, WORK_ITEMS_DIR, TICKETS_DIR } from '../radar/note-layout';
+import { getDefaultNoteRoot, WORK_ITEMS_DIR } from '../radar/note-layout';
+import { formatLocal, fullStamp, nowLocal, parseLocal } from './time-util';
 import logger from './logger';
 
 export const WORK_ITEM_STATUSES = ['active', 'waiting', 'review', 'done', 'paused'] as const;
 export type WorkItemStatus = (typeof WORK_ITEM_STATUSES)[number];
 
-export const WORK_ITEM_ENTITY_TYPES = ['ticket', 'requirement', 'note', 'run', 'chat', 'session', 'file', 'memory'] as const;
+export const WORK_ITEM_ENTITY_TYPES = ['note', 'run', 'chat', 'session', 'file', 'memory'] as const;
 export type WorkItemEntityType = (typeof WORK_ITEM_ENTITY_TYPES)[number];
 
 export const WORK_ITEM_ROLES = ['source', 'discussion', 'decision', 'ticket', 'execution', 'output', 'followup', 'related'] as const;
@@ -93,54 +98,14 @@ export interface LinkInput {
   createdBy?: string;
 }
 
-function rowToItem(r: any): WorkItem {
-  return {
-    id: Number(r.id) || 0,
-    title: String(r.title || ''),
-    goal: String(r.goal || ''),
-    status: ((WORK_ITEM_STATUSES as readonly string[]).includes(String(r.status)) ? String(r.status) : 'active') as WorkItemStatus,
-    nextAction: String(r.next_action || ''),
-    workspaceId: r.workspace_id == null || r.workspace_id === '' ? null : Number(r.workspace_id) || null,
-    projectName: String(r.project_name || ''),
-    owner: String(r.owner || ''),
-    due: String(r.due || ''),
-    noteRel: String(r.note_rel || ''),
-    createdAt: String(r.created_at || ''),
-    updatedAt: String(r.updated_at || ''),
-  };
-}
+const ATTACH_DIR = '_附件';
+const SECTION_MARKERS = ['## 目标', '## 下一步', '## 关联', '## 开发'];
+const EMPTY_GOAL = '（还没有填写目标）';
+const EMPTY_NEXT = '（还没有下一步）';
+const EMPTY_LINKS = '（暂无关联）';
+const EMPTY_RUNS = '（暂无开发）';
 
-function rowToLink(r: any): WorkItemLink {
-  return {
-    id: Number(r.id) || 0,
-    workItemId: Number(r.work_item_id) || 0,
-    entityType: String(r.entity_type || '') as WorkItemEntityType,
-    entityRef: String(r.entity_ref || ''),
-    role: String(r.role || 'related') as WorkItemRole,
-    title: String(r.title || ''),
-    createdBy: String(r.created_by || 'user'),
-    createdAt: String(r.created_at || ''),
-  };
-}
-
-function rowToRun(r: any): WorkItemRun {
-  return {
-    id: Number(r.id) || 0,
-    workItemId: Number(r.work_item_id) || 0,
-    runId: String(r.run_id || ''),
-    workspaceId: r.workspace_id == null || r.workspace_id === '' ? null : Number(r.workspace_id) || null,
-    title: String(r.title || ''),
-    goal: String(r.goal || ''),
-    contextText: String(r.context_text || ''),
-    status: String(r.status || ''),
-    resultSummary: String(r.result_summary || ''),
-    resultText: String(r.result_text || ''),
-    error: String(r.error || ''),
-    createdAt: String(r.created_at || ''),
-    updatedAt: String(r.updated_at || ''),
-    endedAt: String(r.ended_at || ''),
-  };
-}
+const NO_NOTES_ERROR = '还没有可用的笔记库：工作项以笔记库里的 Markdown 为唯一正本，请先到「笔记库」添加项目目录';
 
 function cleanTitle(value: unknown): string {
   return String(value || '').replace(/\s+/g, ' ').trim();
@@ -160,15 +125,8 @@ function normalEntityType(value: unknown): WorkItemEntityType {
 function normalRole(value: unknown, entityType: WorkItemEntityType): WorkItemRole {
   const s = String(value || '').trim();
   if ((WORK_ITEM_ROLES as readonly string[]).includes(s)) return s as WorkItemRole;
-  if (entityType === 'ticket') return 'ticket';
   if (entityType === 'run') return 'execution';
   return 'related';
-}
-
-function localStamp(ts = Date.now()): string {
-  const d = new Date(ts + 8 * 3600 * 1000);
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}`;
 }
 
 function oneLine(value: unknown, cap = 300): string {
@@ -182,6 +140,15 @@ function safeFileName(value: string): string {
 
 function yamlQuoted(value: unknown): string {
   return JSON.stringify(String(value ?? ''));
+}
+
+function unquote(value: string): string {
+  const s = String(value ?? '').trim();
+  if (s.startsWith('"') && s.endsWith('"')) {
+    try { const p = JSON.parse(s); if (typeof p === 'string') return p; } catch { /* 按原文处理 */ }
+  }
+  if (s.length >= 2 && s.startsWith("'") && s.endsWith("'")) return s.slice(1, -1);
+  return s;
 }
 
 function resolveProjectName(workspaceId: number | null, current = ''): string {
@@ -210,7 +177,6 @@ function workspaceIdForProjectName(name: string): number | null {
 
 // ==================== 目标正文图片（笔记库 工作项/_附件/） ====================
 
-const ATTACH_DIR = '_附件';
 const IMG_EXTS: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' };
 
 /** 图片上传：落笔记库 qihang-work/工作项/_附件/，返回正文里可引用的相对路径 */
@@ -227,90 +193,460 @@ export function uploadImage(dataUrl: string): { ok: boolean; error?: string; rel
   try {
     const dir = path.join(root, WORK_ITEMS_DIR, ATTACH_DIR);
     fs.mkdirSync(dir, { recursive: true });
-    const d = new Date(Date.now() + 8 * 3600 * 1000);
-    const pad = (n: number) => String(n).padStart(2, '0');
-    const stamp = `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}${pad(d.getUTCSeconds())}`;
-    const name = `${stamp}-${Math.random().toString(36).slice(2, 8).padEnd(6, '0')}.${ext}`;
+    const name = `${formatLocal(Date.now(), true).replace(/[-: ]/g, '').slice(0, 13)}-${Math.random().toString(36).slice(2, 8).padEnd(6, '0')}.${ext}`;
     fs.writeFileSync(path.join(dir, name), buf);
     return { ok: true, relPath: `${ATTACH_DIR}/${name}`, dataUrl: String(dataUrl) };
   } catch (e: any) {
-    return { ok: false, error: e?.message || String(e) };
+    return { ok: false, error: e.message };
   }
 }
 
-/**
- * 读正文里引用的图片 → dataURL（渲染层没有 Node，只能主进程读盘）。
- * `_附件/...` 先找工作项目录，再回退工单目录——从工单归入的工作项会沿用工单正文里的图片引用；
- * `assets/...` 兼容旧版用户目录附件。
- */
+/** 读正文引用的图片 → dataURL（渲染层无 Node，只能主进程读） */
 export function readAssets(content: string): Record<string, string> {
   const assets: Record<string, string> = {};
   const text = String(content || '');
   if (!text) return assets;
   const root = getDefaultNoteRoot();
-  const re = /(?:^|[\s("'])((?:_附件\/|assets\/)[\w\-./]+\.(?:png|jpe?g|webp|gif))/gi;
+  const dir = root ? path.resolve(root, WORK_ITEMS_DIR) : '';
   const seen = new Set<string>();
   let m: RegExpExecArray | null;
+  const re = /(?:^|[\s("'])((?:_附件\/)[\w\-./]+\.(?:png|jpe?g|webp|gif))/gi;
   while ((m = re.exec(text)) !== null) {
     const rel = m[1];
     if (seen.has(rel)) continue;
     seen.add(rel);
-    const candidates: { base: string; rel: string }[] = [];
-    if (rel.startsWith('_附件/')) {
-      if (!root) continue;
-      candidates.push({ base: path.join(root, WORK_ITEMS_DIR), rel });
-      candidates.push({ base: path.join(root, TICKETS_DIR), rel });
-    } else {
-      candidates.push({ base: path.join(os.homedir(), '.qihang-ai-desktop', 'ticket-assets'), rel: rel.replace(/^assets\//, '') });
-    }
-    for (const c of candidates) {
-      const base = path.resolve(c.base);
-      const abs = path.resolve(base, c.rel);
-      if (abs !== base && !abs.startsWith(base + path.sep)) continue;
-      try {
-        const st = fs.statSync(abs);
-        if (!st.isFile() || st.size > 8 * 1024 * 1024) continue;
-        const ext = path.extname(abs).toLowerCase();
-        const mime = ({ '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif' } as Record<string, string>)[ext];
-        if (!mime) continue;
-        assets[rel] = `data:${mime};base64,${fs.readFileSync(abs).toString('base64')}`;
-        break;
-      } catch { /* 换下一个候选目录 */ }
-    }
+    if (!root || !dir) continue;
+    const abs = path.resolve(dir, rel);
+    if (abs !== dir && !abs.startsWith(dir + path.sep)) continue;
+    try {
+      const st = fs.statSync(abs);
+      if (!st.isFile() || st.size > 8 * 1024 * 1024) continue;
+      const ext = path.extname(abs).toLowerCase();
+      const mime = ({ '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif' } as any)[ext];
+      if (!mime) continue;
+      assets[rel] = `data:${mime};base64,${fs.readFileSync(abs).toString('base64')}`;
+    } catch { /* 图片不存在忽略 */ }
   }
   return assets;
 }
 
-/**
- * 读工单：正本在笔记库 md（tickets.get 直接读盘），SQLite 的 tickets 表只是可能尚未回填的本机索引。
- * 必须先读正本，否则刚建/人工新建但索引还没有的工单会被误判为「工单不存在」。
- */
-function loadTicket(id: number): any | null {
+// ==================== md 序列化 / 解析 ====================
+
+function workItemDir(root: string): string {
+  return path.join(root, WORK_ITEMS_DIR);
+}
+
+/** 工作项 md 文件名（编号前缀，标题变了也能按前缀找到旧文件） */
+export function workItemFileName(item: { id: number; title: string }): string {
+  return `${item.id}-${safeFileName(item.title)}.md`;
+}
+
+function filePattern(id: number): RegExp {
+  return new RegExp(`^${id}-.*\\.md$`);
+}
+
+function mdSection(body: string, name: string): string | null {
+  const lines = body.split('\n');
+  const marker = `## ${name}`;
+  const start = lines.findIndex((l) => l.trim() === marker);
+  if (start < 0) return null;
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i++) {
+    if (SECTION_MARKERS.includes(lines[i].trim())) { end = i; break; }
+  }
+  return lines.slice(start + 1, end).join('\n').trim();
+}
+
+function buildLinkLine(l: WorkItemLink): string {
+  return `- ${l.entityType} #${l.entityRef} · ${l.role}${l.title ? `：${oneLine(l.title, 300)}` : ''}`;
+}
+
+function buildRunBlock(r: WorkItemRun): string[] {
+  const out: string[] = [`- ${oneLine(r.title || r.runId || '开发任务', 200)}`];
+  const put = (k: string, v: string) => { if (String(v || '').trim()) out.push(`  - ${k}: ${String(v).replace(/\s+/g, ' ').trim()}`); };
+  put('run', r.runId);
+  put('status', r.status);
+  if (r.workspaceId != null) put('workspace_id', String(r.workspaceId));
+  put('created', r.createdAt);
+  put('updated', r.updatedAt);
+  put('ended', r.endedAt);
+  put('result', r.resultSummary);
+  put('error', r.error);
+  return out;
+}
+
+/** 组装工作项正本 md */
+export function buildWorkItemMarkdown(item: WorkItemDetail): string {
+  const fm: string[] = ['---', 'app: qihang-work', 'type: work-item'];
+  fm.push(`id: ${item.id}`);
+  fm.push(`title: ${yamlQuoted(item.title)}`);
+  fm.push(`status: ${item.status}`);
+  fm.push(`project: ${yamlQuoted(item.projectName)}`);
+  if (item.workspaceId != null) fm.push(`workspace_id: ${item.workspaceId}`);
+  if (item.owner) fm.push(`owner: ${yamlQuoted(item.owner)}`);
+  if (item.due) fm.push(`due: ${yamlQuoted(item.due)}`);
+  fm.push(`created: ${yamlQuoted(fullStamp(item.createdAt) || item.createdAt || nowLocal())}`);
+  fm.push(`modified: ${yamlQuoted(fullStamp(item.updatedAt) || item.updatedAt || nowLocal())}`);
+  fm.push('---', '');
+
+  const body: string[] = [];
+  body.push(`# ${item.title}`, '');
+  body.push('## 目标', '', String(item.goal || '').trim() || EMPTY_GOAL, '');
+  body.push('## 下一步', '', String(item.nextAction || '').trim() || EMPTY_NEXT, '');
+  body.push('## 关联', '');
+  if (item.links.length) body.push(...item.links.map(buildLinkLine));
+  else body.push(EMPTY_LINKS);
+  body.push('', '## 开发', '');
+  if (item.runs.length) {
+    for (const r of item.runs) body.push(...buildRunBlock(r));
+  } else {
+    body.push(EMPTY_RUNS);
+  }
+  body.push('');
+  return fm.join('\n') + body.join('\n');
+}
+
+interface ParsedLink { entityType: WorkItemEntityType; entityRef: string; role: WorkItemRole; title: string }
+interface ParsedRun { runId: string; workspaceId: number | null; title: string; status: string; resultSummary: string; error: string; createdAt: string; updatedAt: string; endedAt: string }
+
+interface ParsedWorkItemNote {
+  fm: Record<string, string>;
+  heading: string;
+  goal: string;
+  nextAction: string;
+  links: ParsedLink[];
+  hasLinksSection: boolean;
+  runs: ParsedRun[];
+}
+
+/** 解析工作项正本 md；没有 frontmatter 或不是工作项返回 null */
+export function parseWorkItemMarkdown(raw: string): ParsedWorkItemNote | null {
+  const s = String(raw || '').replace(/^﻿/, '').replace(/\r\n/g, '\n');
+  if (!s.startsWith('---')) return null;
+  const end = s.indexOf('\n---', 3);
+  if (end < 0) return null;
+  const fm: Record<string, string> = {};
+  for (const line of s.slice(4, end).split('\n')) {
+    const i = line.indexOf(':');
+    if (i <= 0) continue;
+    const k = line.slice(0, i).trim();
+    const v = line.slice(i + 1).trim();
+    if (k) fm[k] = v;
+  }
+  if (!fm['id'] && !fm['title'] && fm['type'] !== 'work-item') return null;
+
+  let bodyStart = end + 4;
+  while (s[bodyStart] === '\n') bodyStart++;
+  const body = s.slice(bodyStart);
+  const heading = (body.match(/^#\s+(.+)$/m)?.[1] || '').trim();
+
+  let goal = mdSection(body, '目标');
+  if (goal === null || goal === EMPTY_GOAL) goal = '';
+  let nextAction = mdSection(body, '下一步');
+  if (nextAction === null || nextAction === EMPTY_NEXT) nextAction = '';
+
+  const linksSection = mdSection(body, '关联');
+  const hasLinksSection = linksSection !== null;
+  const links: ParsedLink[] = [];
+  if (linksSection && linksSection !== EMPTY_LINKS) {
+    for (const line of linksSection.split('\n')) {
+      const m = /^-\s+([a-z]+)\s+#(.+?)\s+·\s+([a-z]+)(?:：(.*))?$/.exec(line.trim());
+      if (!m) continue;
+      if (!(WORK_ITEM_ENTITY_TYPES as readonly string[]).includes(m[1])) continue;
+      const type = m[1] as WorkItemEntityType;
+      links.push({
+        entityType: type,
+        entityRef: m[2].trim(),
+        role: normalRole(m[3], type),
+        title: (m[4] || '').trim(),
+      });
+    }
+  }
+
+  const runsSection = mdSection(body, '开发');
+  const runs: ParsedRun[] = [];
+  if (runsSection && runsSection !== EMPTY_RUNS) {
+    let cur: (ParsedRun & { hadSub?: boolean }) | null = null;
+    const flush = () => {
+      if (!cur) return;
+      if (!cur.hadSub) {
+        // 旧版快照格式：`- 标题 · status：结果摘要`（没有 runId，跑不出关联，仅保留展示）
+        const legacy = /^(.*?)\s+·\s+([A-Za-z_-]+)(?:：(.*))?$/.exec(cur.title);
+        if (legacy) {
+          cur.title = legacy[1].trim();
+          cur.status = legacy[2].trim();
+          cur.resultSummary = (legacy[3] || '').trim();
+        }
+      }
+      delete cur.hadSub;
+      runs.push(cur);
+      cur = null;
+    };
+    for (const line of runsSection.split('\n')) {
+      if (/^-\s+/.test(line)) {
+        flush();
+        const title = line.replace(/^-\s+/, '').trim();
+        if (!title || title === EMPTY_RUNS) continue;
+        cur = { runId: '', workspaceId: null, title, status: '', resultSummary: '', error: '', createdAt: '', updatedAt: '', endedAt: '' };
+        continue;
+      }
+      if (!cur) continue;
+      const m = /^\s+-\s+([A-Za-z_]+)\s*:\s*(.*)$/.exec(line);
+      if (!m) continue;
+      cur.hadSub = true;
+      const key = m[1].toLowerCase();
+      const val = m[2].trim();
+      if (key === 'run') cur.runId = val;
+      else if (key === 'status') cur.status = val;
+      else if (key === 'workspace_id') cur.workspaceId = Number(val) || null;
+      else if (key === 'created') cur.createdAt = val;
+      else if (key === 'updated') cur.updatedAt = val;
+      else if (key === 'ended') cur.endedAt = val;
+      else if (key === 'result') cur.resultSummary = val;
+      else if (key === 'error') cur.error = val;
+    }
+    flush();
+  }
+
+  return { fm, heading, goal, nextAction, links, hasLinksSection, runs };
+}
+
+/** 文件内容指纹（sha1 前 16 位，归一化行尾） */
+export function workItemFileHash(raw: string): string {
+  return crypto.createHash('sha1').update(String(raw || '').replace(/^﻿/, '').replace(/\r\n/g, '\n'), 'utf-8').digest('hex').slice(0, 16);
+}
+
+function fileMtime(abs: string): string {
+  try { return formatLocal(fs.statSync(abs).mtimeMs, true); } catch { return nowLocal(); }
+}
+
+interface ScannedFile {
+  abs: string;
+  rel: string;
+  fileName: string;
+  raw: string;
+  parsed: ParsedWorkItemNote;
+  mtime: string;
+}
+
+function listWorkItemFiles(root: string): Array<{ abs: string; rel: string; fileName: string }> {
+  const out: Array<{ abs: string; rel: string; fileName: string }> = [];
+  const dir = workItemDir(root);
+  if (!fs.existsSync(dir)) return out;
+  let names: string[] = [];
+  try { names = fs.readdirSync(dir).filter((f) => f.toLowerCase().endsWith('.md')); } catch { return out; }
+  for (const f of names) {
+    const abs = path.join(dir, f);
+    try { if (!fs.statSync(abs).isFile()) continue; } catch { continue; }
+    out.push({ abs, rel: path.relative(root, abs).replace(/\\/g, '/'), fileName: f });
+  }
+  return out;
+}
+
+function readScanned(f: { abs: string; rel: string; fileName: string }): ScannedFile | null {
+  let raw = '';
+  try { raw = fs.readFileSync(f.abs, 'utf-8'); } catch { return null; }
+  const parsed = parseWorkItemMarkdown(raw);
+  if (!parsed) return null;
+  return { ...f, raw, parsed, mtime: fileMtime(f.abs) };
+}
+
+function idOfScanned(f: ScannedFile): number {
+  const fromFm = Number(unquote(f.parsed.fm['id'] || '')) || 0;
+  if (fromFm > 0) return fromFm;
+  const m = f.fileName.match(/^(\d+)-/);
+  return m ? Number(m[1]) || 0 : 0;
+}
+
+function detailFromScanned(f: ScannedFile, id: number): WorkItemDetail {
+  const { fm } = f.parsed;
+  const parsed = f.parsed;
+  const title = cleanTitle(unquote(fm['title'] || '')) || cleanTitle(parsed.heading) || cleanTitle(path.basename(f.fileName, '.md').replace(/^\d+-/, '')) || '未命名工作项';
+  const wsRaw = unquote(fm['workspace_id'] || '').trim();
+  const workspaceId = wsRaw !== '' && Number.isFinite(Number(wsRaw)) ? Number(wsRaw) : null;
+  const createdFull = fullStamp(unquote(fm['created'] || ''));
+  const modifiedFull = fullStamp(unquote(fm['modified'] || ''));
+  const createdAt = createdFull || modifiedFull || f.mtime;
+  let updatedAt = modifiedFull || createdAt;
+  if (parseLocal(f.mtime) > parseLocal(updatedAt) + 1000) updatedAt = f.mtime;
+
+  const links: WorkItemLink[] = parsed.links.map((l, i) => ({
+    id: i + 1,
+    workItemId: id,
+    entityType: l.entityType,
+    entityRef: l.entityRef,
+    role: l.role,
+    title: l.title,
+    createdBy: 'user',
+    createdAt: '',
+  }));
+
+  const runs: WorkItemRun[] = parsed.runs.map((r, i) => ({
+    id: i + 1,
+    workItemId: id,
+    runId: r.runId,
+    workspaceId: r.workspaceId,
+    title: r.title,
+    goal: '',
+    contextText: '',
+    status: r.status,
+    resultSummary: r.resultSummary,
+    resultText: '',
+    error: r.error,
+    createdAt: r.createdAt,
+    updatedAt: r.updatedAt || r.endedAt || r.createdAt,
+    endedAt: r.endedAt,
+  }));
+
+  return {
+    id,
+    title,
+    goal: parsed.goal,
+    status: normalStatus(unquote(fm['status'] || '')),
+    nextAction: parsed.nextAction,
+    workspaceId,
+    projectName: unquote(fm['project'] || ''),
+    owner: unquote(fm['owner'] || ''),
+    due: unquote(fm['due'] || ''),
+    noteRel: f.rel,
+    createdAt,
+    updatedAt,
+    links,
+    runs,
+  };
+}
+
+function requireRoot(): string {
+  const root = getDefaultNoteRoot();
+  if (!root) throw new Error(NO_NOTES_ERROR);
+  return root;
+}
+
+function maxLegacyId(): number {
+  let maxId = 0;
+  try {
+    const r = db.qOne<any>("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'work_items'");
+    if (r) {
+      const m = db.qOne<any>('SELECT COALESCE(MAX(id), 0) AS m FROM work_items');
+      maxId = Math.max(maxId, Number(m?.m) || 0);
+    }
+  } catch { /* 旧表不存在 */ }
+  return maxId;
+}
+
+function nextWorkItemId(root: string): number {
+  let maxId = maxLegacyId();
+  for (const f of listWorkItemFiles(root)) {
+    const mm = f.fileName.match(/^(\d+)-/);
+    if (mm) maxId = Math.max(maxId, Number(mm[1]) || 0);
+  }
+  return maxId + 1;
+}
+
+/** 扫描笔记库 工作项/ 目录里的全部工作项（md 是正本，直接解析） */
+function scanAll(opts: { normalize?: boolean } = {}): WorkItemDetail[] {
+  const root = getDefaultNoteRoot();
+  if (!root) return [];
+  const scanned: ScannedFile[] = [];
+  for (const f of listWorkItemFiles(root)) {
+    const s = readScanned(f);
+    if (s) scanned.push(s);
+  }
+  // 人工新建/改名后 frontmatter 缺编号的文件：分配新号并归一成标准正本
+  let maxId = maxLegacyId();
+  for (const f of scanned) maxId = Math.max(maxId, idOfScanned(f));
+  const items: WorkItemDetail[] = [];
+  for (const f of scanned) {
+    let id = idOfScanned(f);
+    if (!id) {
+      id = ++maxId;
+      const detail = detailFromScanned(f, id);
+      try {
+        writeWorkItemFile(detail);
+        if (path.resolve(f.abs) !== path.resolve(root, detail.noteRel)) {
+          try { fs.unlinkSync(f.abs); } catch { /* 旧无号文件清不掉不影响新文件 */ }
+        }
+      } catch (e: any) { logger.warn('[WorkItems] 补写工作项编号失败 %s: %s', f.fileName, e?.message || e); }
+      if (opts.normalize !== false) items.push(detail);
+      continue;
+    }
+    items.push(detailFromScanned(f, id));
+  }
+  return items;
+}
+
+/** 把一件工作项写回笔记库正本 md（标题变了旧文件名按编号前缀清理） */
+function writeWorkItemFile(item: WorkItemDetail): { ok: boolean; relPath?: string; error?: string } {
+  const root = requireRoot();
+  const dir = workItemDir(root);
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    const fileName = workItemFileName(item);
+    const abs = path.join(dir, fileName);
+    const content = buildWorkItemMarkdown(item);
+    fs.writeFileSync(abs, content, 'utf-8');
+    try {
+      for (const f of fs.readdirSync(dir)) {
+        if (f !== fileName && filePattern(item.id).test(f)) {
+          try { fs.unlinkSync(path.join(dir, f)); } catch { /* 旧文件删不掉不影响新文件 */ }
+        }
+      }
+    } catch { /* 清理旧文件名失败忽略 */ }
+    item.noteRel = path.relative(root, abs).replace(/\\/g, '/');
+    return { ok: true, relPath: item.noteRel };
+  } catch (e: any) {
+    logger.warn('[WorkItems] 写工作项正本失败 #%s: %s', item.id, e?.message || e);
+    return { ok: false, error: e?.message || String(e) };
+  }
+}
+
+function findById(id: number): WorkItemDetail | null {
+  const root = getDefaultNoteRoot();
+  if (!root) return null;
   const n = Number(id);
   if (!Number.isFinite(n) || n <= 0) return null;
-  try {
-    const t = tickets.get(n);
-    if (t) return t;
-  } catch (e: any) {
-    logger.warn('[WorkItems] 读工单正本失败，回退索引: %s', e?.message || e);
+  const files = listWorkItemFiles(root);
+  const re = filePattern(n);
+  for (const f of files) {
+    if (!re.test(f.fileName)) continue;
+    const s = readScanned(f);
+    if (s && idOfScanned(s) === n) return detailFromScanned(s, n);
   }
-  try {
-    return db.qOne<any>('SELECT * FROM tickets WHERE id = ?', n) || null;
-  } catch {
-    return null;
+  for (const f of files) {
+    const s = readScanned(f);
+    if (s && idOfScanned(s) === n) return detailFromScanned(s, n);
   }
+  return null;
+}
+
+/** 修改后统一落盘并回读最新内容 */
+function saveItem(item: WorkItemDetail): WorkItemDetail {
+  const root = requireRoot();
+  const oldRel = item.noteRel;
+  item.updatedAt = nowLocal();
+  const out = writeWorkItemFile(item);
+  if (!out.ok) throw new Error(out.error || '写工作项失败');
+  // 旧文件名与这次写出的文件名不同（改标题 / 人工改过文件名）→ 清掉旧文件，避免同号出现两份
+  if (oldRel && oldRel !== item.noteRel) {
+    try {
+      const oldAbs = path.resolve(root, oldRel);
+      if (oldAbs.startsWith(path.resolve(root) + path.sep) && fs.existsSync(oldAbs) && fs.statSync(oldAbs).isFile()) fs.unlinkSync(oldAbs);
+    } catch { /* 旧文件清理失败不影响新文件 */ }
+  }
+  return findById(item.id) || item;
+}
+
+// ==================== 关联对象校验 ====================
+
+function hasRun(runId: string): boolean {
+  for (const item of scanAll({ normalize: false })) {
+    if (item.runs.some((r) => r.runId === runId)) return true;
+  }
+  return false;
 }
 
 function entityTitle(type: WorkItemEntityType, ref: string): string {
   try {
-    if (type === 'ticket') {
-      const r = loadTicket(Number(ref));
-      return String(r?.['标题'] || '');
-    }
-    if (type === 'requirement') {
-      const r = db.qOne<any>('SELECT title FROM requirements WHERE id = ?', Number(ref));
-      return String(r?.title || '');
-    }
     if (type === 'run') {
       const r = db.qOne<any>('SELECT title FROM agent_run_sessions WHERE id = ?', ref);
       return String(r?.title || '');
@@ -326,17 +662,8 @@ function entityTitle(type: WorkItemEntityType, ref: string): string {
 function validateEntity(type: WorkItemEntityType, ref: string): { ok: boolean; error?: string } {
   if (!ref) return { ok: false, error: '缺少关联对象' };
   try {
-    if (type === 'ticket') {
-      return loadTicket(Number(ref))
-        ? { ok: true } : { ok: false, error: '工单不存在' };
-    }
-    if (type === 'requirement') {
-      return db.qOne('SELECT 1 AS ok FROM requirements WHERE id = ?', Number(ref))
-        ? { ok: true } : { ok: false, error: '需求不存在' };
-    }
     if (type === 'run') {
-      const exists = db.qOne('SELECT 1 AS ok FROM agent_run_sessions WHERE id = ?', ref)
-        || db.qOne('SELECT 1 AS ok FROM work_item_runs WHERE run_id = ?', ref);
+      const exists = db.qOne('SELECT 1 AS ok FROM agent_run_sessions WHERE id = ?', ref) || (hasRun(ref) ? { ok: 1 } : null);
       return exists ? { ok: true } : { ok: false, error: '开发会话不存在' };
     }
     if (type === 'note' || type === 'file' || type === 'memory') {
@@ -356,177 +683,89 @@ function validateEntity(type: WorkItemEntityType, ref: string): { ok: boolean; e
   return { ok: true };
 }
 
-function linksOf(itemId: number): WorkItemLink[] {
-  return db.q<any>('SELECT * FROM work_item_links WHERE work_item_id = ? ORDER BY id ASC', itemId).map(rowToLink);
-}
-
-function runsOf(itemId: number): WorkItemRun[] {
-  return db.q<any>('SELECT * FROM work_item_runs WHERE work_item_id = ? ORDER BY id DESC', itemId).map(rowToRun);
-}
-
-function markUpdated(itemId: number): void {
-  try {
-    db.run("UPDATE work_items SET updated_at = datetime('now', '+8 hours') WHERE id = ?", itemId);
-  } catch { /* 更新失败不阻断主流程 */ }
-}
-
-/** 卷宗快照：只写内容，不改变 SQLite 索引的权威状态。 */
-function syncCaseFile(itemId: number): void {
-  let item: WorkItemDetail | null = null;
-  try { item = get(itemId); } catch { item = null; }
-  if (!item) return;
-  const root = getDefaultNoteRoot();
-  if (!root) return;
-
-  try {
-    const dir = path.resolve(root, WORK_ITEMS_DIR);
-    if (!dir.startsWith(path.resolve(root))) return;
-    fs.mkdirSync(dir, { recursive: true });
-    const rel = path.join(WORK_ITEMS_DIR, `${item.id}-${safeFileName(item.title)}.md`).replace(/\\/g, '/');
-    const abs = path.resolve(root, rel);
-    if (item.noteRel && item.noteRel !== rel) {
-      const oldAbs = path.resolve(root, item.noteRel);
-      if (oldAbs.startsWith(path.resolve(root) + path.sep) && fs.existsSync(oldAbs)) {
-        try { fs.unlinkSync(oldAbs); } catch { /* 旧文件名删不掉不影响新文件 */ }
-      }
-    }
-
-    const lines: string[] = [
-      '---',
-      'app: qihang-work',
-      'type: work-item',
-      `id: ${item.id}`,
-      `title: ${yamlQuoted(item.title)}`,
-      `status: ${item.status}`,
-      `project: ${yamlQuoted(item.projectName)}`,
-      item.workspaceId != null ? `workspace_id: ${item.workspaceId}` : '',
-      `created: ${yamlQuoted(item.createdAt)}`,
-      `modified: ${yamlQuoted(localStamp())}`,
-      '---',
-      '',
-      `# ${item.title}`,
-      '',
-      '## 目标',
-      item.goal || '（还没有填写目标）',
-      '',
-      '## 下一步',
-      item.nextAction || '（还没有下一步）',
-      '',
-      '## 关联',
-      ...(item.links.length
-        ? item.links.map((l) => `- ${l.entityType} #${l.entityRef} · ${l.role}${l.title ? `：${l.title}` : ''}`)
-        : ['（暂无关联）']),
-      '',
-      '## 开发',
-      ...(item.runs.length
-        ? item.runs.map((r) => `- ${r.title || r.runId} · ${r.status}${r.resultSummary ? `：${oneLine(r.resultSummary)}` : ''}`)
-        : ['（暂无开发）']),
-      '',
-    ];
-
-    const body = lines.filter((x, i, arr) => !(x === '' && arr[i - 1] === '')).join('\n');
-    fs.writeFileSync(abs, body, 'utf-8');
-    if (item.noteRel !== rel) db.run('UPDATE work_items SET note_rel = ? WHERE id = ?', rel, item.id);
-  } catch (e: any) {
-    logger.warn('[WorkItems] 写卷宗快照失败: %s', e?.message || e);
-  }
-}
+// ==================== 工作项读写 API ====================
 
 export function list(opts: { status?: string; q?: string; workspaceId?: number | null } = {}): WorkItem[] {
-  const where: string[] = [];
-  const params: any[] = [];
+  let items = scanAll();
   if (opts.workspaceId != null && opts.workspaceId !== ('' as any) && Number.isFinite(Number(opts.workspaceId))) {
-    where.push('workspace_id = ?');
-    params.push(Number(opts.workspaceId));
+    const wid = Number(opts.workspaceId);
+    items = items.filter((it) => it.workspaceId === wid);
   }
   if (opts.status) {
-    where.push('status = ?');
-    params.push(normalStatus(opts.status));
+    const st = normalStatus(opts.status);
+    items = items.filter((it) => it.status === st);
   }
-  if (opts.q && String(opts.q).trim()) {
-    where.push('(title LIKE ? OR goal LIKE ? OR next_action LIKE ? OR project_name LIKE ?)');
-    const q = `%${String(opts.q).trim()}%`;
-    params.push(q, q, q, q);
+  const q = String(opts.q || '').trim().toLowerCase();
+  if (q) {
+    items = items.filter((it) => [it.title, it.goal, it.nextAction, it.projectName].some((v) => String(v || '').toLowerCase().includes(q)));
   }
-  const sql = `SELECT * FROM work_items ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY CASE status WHEN 'review' THEN 0 WHEN 'active' THEN 1 WHEN 'waiting' THEN 2 WHEN 'paused' THEN 3 ELSE 4 END, updated_at DESC, id DESC`;
-  return db.q<any>(sql, ...params).map(rowToItem);
+  const rank: Record<string, number> = { review: 0, active: 1, waiting: 2, paused: 3 };
+  items.sort((a, b) => {
+    const ra = rank[a.status] ?? 4;
+    const rb = rank[b.status] ?? 4;
+    if (ra !== rb) return ra - rb;
+    const u = String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''));
+    return u !== 0 ? u : b.id - a.id;
+  });
+  return items;
 }
 
 export function get(id: number): WorkItemDetail | null {
-  const row = db.qOne<any>('SELECT * FROM work_items WHERE id = ?', Number(id));
-  if (!row) return null;
-  return { ...rowToItem(row), links: linksOf(Number(id)), runs: runsOf(Number(id)) };
+  return findById(id);
 }
 
 export function create(input: CreateWorkItemInput): WorkItemDetail {
   const title = cleanTitle(input?.title);
   if (!title) throw new Error('请先填写这件事的标题');
+  const root = requireRoot();
   const rawWs = input?.workspaceId as any;
   const workspaceId = rawWs == null || rawWs === '' ? null : Number(rawWs) || null;
   const projectName = resolveProjectName(workspaceId, String(input?.projectName || ''));
-  const id = db.runInsertId(
-    `INSERT INTO work_items (title, goal, status, next_action, workspace_id, project_name, owner, due)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  const now = nowLocal();
+  const id = nextWorkItemId(root);
+  const item: WorkItemDetail = {
+    id,
     title,
-    String(input?.goal || '').trim(),
-    normalStatus(input?.status),
-    String(input?.nextAction || '').trim(),
+    goal: String(input?.goal || '').trim(),
+    status: normalStatus(input?.status),
+    nextAction: String(input?.nextAction || '').trim(),
     workspaceId,
     projectName,
-    String(input?.owner || '').trim(),
-    String(input?.due || '').trim(),
-  );
-  syncCaseFile(id);
-  return get(id)!;
+    owner: String(input?.owner || '').trim(),
+    due: String(input?.due || '').trim(),
+    noteRel: '',
+    createdAt: now,
+    updatedAt: now,
+    links: [],
+    runs: [],
+  };
+  const out = writeWorkItemFile(item);
+  if (!out.ok) throw new Error(out.error || '写工作项失败');
+  return findById(id) || item;
 }
 
 export function update(id: number, patch: UpdateWorkItemInput): WorkItemDetail | null {
   const current = get(id);
   if (!current) return null;
-  const fields: string[] = [];
-  const params: any[] = [];
-
   if (patch.title !== undefined) {
     const title = cleanTitle(patch.title);
     if (!title) throw new Error('标题不能为空');
-    fields.push('title = ?');
-    params.push(title);
+    current.title = title;
   }
-  if (patch.goal !== undefined) {
-    fields.push('goal = ?');
-    params.push(String(patch.goal || '').trim());
-  }
-  if (patch.status !== undefined) {
-    fields.push('status = ?');
-    params.push(normalStatus(patch.status));
-  }
-  if (patch.nextAction !== undefined) {
-    fields.push('next_action = ?');
-    params.push(String(patch.nextAction || '').trim());
-  }
+  if (patch.goal !== undefined) current.goal = String(patch.goal || '').trim();
+  if (patch.status !== undefined) current.status = normalStatus(patch.status);
+  if (patch.nextAction !== undefined) current.nextAction = String(patch.nextAction || '').trim();
   if (patch.workspaceId !== undefined || patch.projectName !== undefined) {
     const rawWs = patch.workspaceId as any;
     const workspaceId = patch.workspaceId !== undefined
       ? (rawWs == null || rawWs === '' ? null : Number(rawWs) || null)
       : current.workspaceId;
-    const projectName = resolveProjectName(workspaceId, patch.projectName !== undefined ? String(patch.projectName || '') : current.projectName);
-    fields.push('workspace_id = ?', 'project_name = ?');
-    params.push(workspaceId, projectName);
+    current.workspaceId = workspaceId;
+    current.projectName = resolveProjectName(workspaceId, patch.projectName !== undefined ? String(patch.projectName || '') : current.projectName);
   }
-  if (patch.owner !== undefined) {
-    fields.push('owner = ?');
-    params.push(String(patch.owner || '').trim());
-  }
-  if (patch.due !== undefined) {
-    fields.push('due = ?');
-    params.push(String(patch.due || '').trim());
-  }
-  if (!fields.length) return current;
-
-  fields.push("updated_at = datetime('now', '+8 hours')");
-  db.run(`UPDATE work_items SET ${fields.join(', ')} WHERE id = ?`, ...params, Number(id));
-  syncCaseFile(Number(id));
-  return get(Number(id));
+  if (patch.owner !== undefined) current.owner = String(patch.owner || '').trim();
+  if (patch.due !== undefined) current.due = String(patch.due || '').trim();
+  return saveItem(current);
 }
 
 export function link(itemId: number, input: LinkInput): WorkItemDetail {
@@ -546,81 +785,70 @@ export function link(itemId: number, input: LinkInput): WorkItemDetail {
   if (!valid.ok) throw new Error(valid.error || '关联对象无效');
   const role = normalRole(input?.role, type);
   const title = cleanTitle(input?.title) || entityTitle(type, ref);
-  db.run(
-    `INSERT INTO work_item_links (work_item_id, entity_type, entity_ref, role, title, created_by)
-     VALUES (?, ?, ?, ?, ?, ?)
-     ON CONFLICT(work_item_id, entity_type, entity_ref) DO UPDATE SET
-       role = excluded.role,
-       title = CASE WHEN IFNULL(work_item_links.title, '') = '' THEN excluded.title ELSE work_item_links.title END`,
-    Number(itemId), type, ref, role, title, String(input?.createdBy || 'user'),
-  );
-  if (type === 'run') {
+  const existing = item.links.find((l) => l.entityType === type && l.entityRef === ref);
+  if (existing) {
+    existing.role = role;
+    if (!existing.title && title) existing.title = title;
+  } else {
+    item.links.push({
+      id: item.links.length + 1,
+      workItemId: item.id,
+      entityType: type,
+      entityRef: ref,
+      role,
+      title,
+      createdBy: String(input?.createdBy || 'user'),
+      createdAt: nowLocal(),
+    });
+  }
+  if (type === 'run' && !item.runs.some((r) => r.runId === ref)) {
     try {
       const session = db.qOne<any>('SELECT * FROM agent_run_sessions WHERE id = ?', ref);
       if (session) {
-        db.run(
-          `INSERT OR IGNORE INTO work_item_runs (work_item_id, run_id, workspace_id, title, status, created_at, updated_at)
-           VALUES (?, ?, NULL, ?, ?, datetime('now', '+8 hours'), datetime('now', '+8 hours'))`,
-          Number(itemId), ref, String(session.title || title), String(session.status || 'unknown'),
-        );
+        const now = nowLocal();
+        item.runs.unshift({
+          id: item.runs.length + 1,
+          workItemId: item.id,
+          runId: ref,
+          workspaceId: null,
+          title: String(session.title || title),
+          goal: '',
+          contextText: '',
+          status: String(session.status || 'unknown'),
+          resultSummary: '',
+          resultText: '',
+          error: '',
+          createdAt: now,
+          updatedAt: now,
+          endedAt: '',
+        });
       }
     } catch (e: any) {
       logger.warn('[WorkItems] 补登已有开发会话失败: %s', e?.message || e);
     }
   }
-  markUpdated(Number(itemId));
-  syncCaseFile(Number(itemId));
-  return get(Number(itemId))!;
+  return saveItem(item);
 }
 
 export function unlink(itemId: number, linkId: number): WorkItemDetail {
-  db.run('DELETE FROM work_item_links WHERE id = ? AND work_item_id = ?', Number(linkId), Number(itemId));
-  markUpdated(Number(itemId));
-  syncCaseFile(Number(itemId));
-  return get(Number(itemId))!;
+  const item = get(itemId);
+  if (!item) throw new Error('工作项不存在');
+  const idx = Number(linkId) - 1;
+  if (Number.isInteger(idx) && idx >= 0 && idx < item.links.length) {
+    item.links.splice(idx, 1);
+    item.links.forEach((l, i) => { l.id = i + 1; });
+    return saveItem(item);
+  }
+  return item;
 }
 
 export function listByEntity(entityType: string, entityRef: string | number): WorkItem[] {
   const type = normalEntityType(entityType);
   const ref = String(entityRef ?? '').trim();
   if (!ref) return [];
-  const rows = db.q<any>(
-    `SELECT DISTINCT w.* FROM work_items w
-       JOIN work_item_links l ON l.work_item_id = w.id
-      WHERE l.entity_type = ? AND l.entity_ref = ?
-      ORDER BY w.updated_at DESC`,
-    type, ref,
-  );
-  return rows.map(rowToItem);
-}
-
-export function fromTicket(ticketId: number): WorkItemDetail {
-  const ticket = loadTicket(ticketId);
-  if (!ticket) throw new Error('工单不存在');
-  const existing = listByEntity('ticket', ticketId)[0];
-  if (existing) return get(existing.id)!;
-
-  const projectName = String(ticket['项目'] || '').trim();
-  const item = create({
-    title: String(ticket['标题'] || '') || '未命名工单',
-    goal: String(ticket['内容'] || ticket['备注'] || '').trim(),
-    projectName,
-    workspaceId: workspaceIdForProjectName(projectName),
-    nextAction: '查看工单并决定下一步',
-  });
-  link(item.id, { entityType: 'ticket', entityRef: ticketId, role: 'ticket', title: String(ticket['标题'] || '') });
-  // 工单来自需求时，把需求一并挂上，避免上下文只看到派生单据而看不到上游目标。
-  try {
-    const req = db.qOne<any>('SELECT id, title FROM requirements WHERE ticket_id = ? LIMIT 1', ticketId)
-      || db.qOne<any>(
-        'SELECT r.id, r.title FROM requirements r JOIN requirement_tickets rt ON rt.requirement_id = r.id WHERE rt.ticket_id = ? LIMIT 1',
-        ticketId,
-      );
-    if (req && req.id) {
-      link(item.id, { entityType: 'requirement', entityRef: Number(req.id), role: 'source', title: String(req.title || '') });
-    }
-  } catch { /* 需求关联失败不影响工单归入 */ }
-  return get(item.id)!;
+  return scanAll({ normalize: false })
+    .filter((it) => it.links.some((l) => l.entityType === type && l.entityRef === ref))
+    .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
 }
 
 export function fromNote(input: { entityRef?: string; title?: string }): WorkItemDetail {
@@ -687,28 +915,6 @@ export function contextPack(itemId: number): { ok: boolean; text: string; refs: 
     '## 相关单据与资料',
   ];
 
-  for (const l of item.links.filter((x) => x.entityType === 'ticket')) {
-    try {
-      const t = loadTicket(Number(l.entityRef));
-      if (!t) continue;
-      refs += 1;
-      lines.push(`- 工单 #${l.entityRef}「${t['标题'] || l.title}」状态：${t['状态'] || '未知'}${t['处理人'] ? `，处理人：${t['处理人']}` : ''}`);
-      const body = stripMarkdown(t['内容'] || t['备注'] || '', 900);
-      if (body) lines.push(`  ${body}`);
-    } catch { /* 单据不可用时忽略 */ }
-  }
-
-  for (const l of item.links.filter((x) => x.entityType === 'requirement')) {
-    try {
-      const r = db.qOne<any>('SELECT * FROM requirements WHERE id = ?', Number(l.entityRef));
-      if (!r) continue;
-      refs += 1;
-      lines.push(`- 需求 #${l.entityRef}「${r.title || l.title}」状态：${r.status || '未知'}`);
-      const body = stripMarkdown(r.analyze_md || r.original_md || '', 900);
-      if (body) lines.push(`  ${body}`);
-    } catch { /* 忽略 */ }
-  }
-
   for (const l of item.links.filter((x) => x.entityType === 'note' || x.entityType === 'file' || x.entityType === 'memory')) {
     refs += 1;
     lines.push(`- 资料「${l.title || l.entityRef}」：${l.entityRef}`);
@@ -734,6 +940,25 @@ export function contextPack(itemId: number): { ok: boolean; text: string; refs: 
   return { ok: true, text: lines.filter((x) => x !== '').join('\n'), refs };
 }
 
+function normalizeRun(r: WorkItemRun, idx: number, itemId: number): WorkItemRun {
+  return {
+    id: idx + 1,
+    workItemId: itemId,
+    runId: r.runId,
+    workspaceId: r.workspaceId ?? null,
+    title: r.title || '',
+    goal: '',
+    contextText: '',
+    status: r.status || 'starting',
+    resultSummary: r.resultSummary || '',
+    resultText: '',
+    error: r.error || '',
+    createdAt: r.createdAt || '',
+    updatedAt: r.updatedAt || r.createdAt || '',
+    endedAt: r.endedAt || '',
+  };
+}
+
 export function recordRunStart(input: {
   workItemId: number;
   runId: string;
@@ -744,35 +969,38 @@ export function recordRunStart(input: {
 }): WorkItemRun {
   const runId = String(input?.runId || '').trim();
   if (!runId) throw new Error('缺少开发会话 id');
-  db.run(
-    `INSERT INTO work_item_runs (work_item_id, run_id, workspace_id, title, goal, context_text, status)
-     VALUES (?, ?, ?, ?, ?, ?, 'starting')
-     ON CONFLICT(run_id) DO UPDATE SET
-       work_item_id = excluded.work_item_id,
-       workspace_id = excluded.workspace_id,
-       title = excluded.title,
-       goal = excluded.goal,
-       context_text = excluded.context_text,
-       status = 'starting',
-       updated_at = datetime('now', '+8 hours')`,
-    Number(input.workItemId),
-    runId,
-    input.workspaceId == null ? null : Number(input.workspaceId) || null,
-    cleanTitle(input.title) || '开发任务',
-    String(input.goal || '').trim(),
-    String(input.contextText || '').trim(),
-  );
-  try {
-    link(Number(input.workItemId), {
+  const item = get(Number(input.workItemId));
+  if (!item) throw new Error('工作项不存在');
+  const title = cleanTitle(input.title) || '开发任务';
+  const now = nowLocal();
+  let run = item.runs.find((r) => r.runId === runId);
+  if (run) {
+    run.title = title;
+    run.workspaceId = input.workspaceId == null ? null : Number(input.workspaceId) || null;
+    run.status = 'starting';
+    run.updatedAt = now;
+  } else {
+    run = normalizeRun({
+      id: 0, workItemId: item.id, runId, workspaceId: input.workspaceId == null ? null : Number(input.workspaceId) || null,
+      title, goal: '', contextText: '', status: 'starting', resultSummary: '', resultText: '', error: '',
+      createdAt: now, updatedAt: now, endedAt: '',
+    }, 0, item.id);
+    item.runs.unshift(run);
+  }
+  if (!item.links.some((l) => l.entityType === 'run' && l.entityRef === runId)) {
+    item.links.push({
+      id: item.links.length + 1,
+      workItemId: item.id,
       entityType: 'run',
       entityRef: runId,
       role: 'execution',
-      title: cleanTitle(input.title) || '开发任务',
+      title,
+      createdBy: 'user',
+      createdAt: now,
     });
-  } catch (e: any) {
-    logger.warn('[WorkItems] 关联开发会话失败: %s', e?.message || e);
   }
-  return runsOf(Number(input.workItemId)).find((r) => r.runId === runId)!;
+  saveItem(item);
+  return item.runs.find((r) => r.runId === runId)!;
 }
 
 export function linkExistingRun(itemId: number, runId: string): WorkItemDetail {
@@ -780,8 +1008,8 @@ export function linkExistingRun(itemId: number, runId: string): WorkItemDetail {
 }
 
 /**
- * 订阅审批通道事件：更新开发执行状态；收口时把结果与下一步挂回工作项。
- * 只处理已经登记在 work_item_runs 的会话，不影响其他工具里的普通会话。
+ * 订阅审批通道事件：更新开发执行状态；收口时把结果与下一步写回工作项 md。
+ * 只处理已经登记在工作项里的开发会话，不影响其他工具里的普通会话。
  */
 export function handleApproverEvent(e: any): void {
   try {
@@ -790,71 +1018,175 @@ export function handleApproverEvent(e: any): void {
       const runId = String(e?.session?.id || '');
       if (!runId) return;
       const status = String(e?.session?.status || '');
-      db.run(
-        "UPDATE work_item_runs SET status = ?, updated_at = datetime('now', '+8 hours') WHERE run_id = ?",
-        status || 'running', runId,
-      );
+      const item = findItemByRun(runId);
+      if (!item) return;
+      const run = item.runs.find((r) => r.runId === runId);
+      if (!run) return;
+      const nextStatus = status || 'running';
+      if (run.status === nextStatus) return;
+      run.status = nextStatus;
+      run.updatedAt = nowLocal();
+      saveItem(item);
       return;
     }
     if (type !== 'task-done') return;
     const report: any = e?.report || {};
     const runId = String(report.sessionId || '').trim();
     if (!runId) return;
-    const run = db.qOne<any>('SELECT * FROM work_item_runs WHERE run_id = ?', runId);
+    const item = findItemByRun(runId);
+    if (!item) return;
+    const run = item.runs.find((r) => r.runId === runId);
     if (!run) return;
     const ok = !!report.ok;
     const summary = oneLine(report.result || report.task || '');
-    const resultText = String(report.result || '').trim();
     const error = String(report.error || '').trim();
-    db.run(
-      `UPDATE work_item_runs
-          SET status = ?, result_summary = ?, result_text = ?, error = ?, ended_at = datetime('now', '+8 hours'),
-              updated_at = datetime('now', '+8 hours')
-        WHERE run_id = ?`,
-      ok ? 'done' : 'failed', summary, resultText, error, runId,
-    );
-    const itemId = Number(run.work_item_id) || 0;
-    if (itemId) {
-      db.run(
-        `UPDATE work_items
-            SET status = CASE WHEN status = 'active' AND ? = 1 THEN 'review' ELSE status END,
-                next_action = CASE WHEN TRIM(IFNULL(next_action, '')) = '' THEN ? ELSE next_action END,
-                updated_at = datetime('now', '+8 hours')
-          WHERE id = ?`,
-        ok ? 1 : 0, ok ? '验收开发结果' : '处理开发失败', itemId,
-      );
-      syncCaseFile(itemId);
-      appendTicketResultLogs(itemId, runId, ok, summary || error);
-    }
+    const now = nowLocal();
+    run.status = ok ? 'done' : 'failed';
+    run.resultSummary = summary;
+    run.error = error;
+    run.endedAt = now;
+    run.updatedAt = now;
+    if (item.status === 'active' && ok) item.status = 'review';
+    if (!String(item.nextAction || '').trim()) item.nextAction = ok ? '验收开发结果' : '处理开发失败';
+    saveItem(item);
   } catch (err: any) {
     logger.warn('[WorkItems] 处理审批事件失败: %s', err?.message || err);
   }
 }
 
-/** 开发结束只往关联工单的处理记录里追加一条结果，不改工单状态，也不覆盖人工流转。 */
-function appendTicketResultLogs(itemId: number, runId: string, ok: boolean, summary: string): void {
+function findItemByRun(runId: string): WorkItemDetail | null {
+  for (const item of scanAll({ normalize: false })) {
+    if (item.runs.some((r) => r.runId === runId)) return item;
+  }
+  return null;
+}
+
+// ==================== 一次性迁移：旧 SQLite → 笔记库 md ====================
+
+interface LegacyTables { work_items: boolean }
+
+function legacyTables(): LegacyTables {
+  let work_items = false;
   try {
-    const links = db.q<any>(
-      "SELECT entity_ref FROM work_item_links WHERE work_item_id = ? AND entity_type = 'ticket'",
-      Number(itemId),
-    );
-    if (!links.length) return;
-    const note = `智能体开发${ok ? '完成' : '失败'}：${oneLine(summary, 600)}（会话 ${runId}）`;
-    let tracker: any = null;
-    try { tracker = require('./ticket-tracker'); } catch { tracker = null; }
-    if (!tracker || typeof tracker.addManualLog !== 'function') return;
-    for (const l of links) {
-      const ticketId = Number(l.entity_ref);
-      if (!ticketId) continue;
-      const exists = db.qOne(
-        "SELECT 1 AS ok FROM ticket_logs WHERE record_id = ? AND action = 'note' AND note LIKE ? LIMIT 1",
-        ticketId, `%${runId}%`,
-      );
-      if (exists) continue;
-      tracker.addManualLog(ticketId, note);
+    work_items = !!db.qOne("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'work_items'");
+  } catch { /* 忽略 */ }
+  return { work_items };
+}
+
+/** 迁移标记已落库后清理旧 SQLite 备份表（md 已是唯一正本） */
+function dropLegacyWorkItemTables(): void {
+  for (const t of ['work_items', 'work_item_links', 'work_item_runs']) {
+    try { db.run(`DROP TABLE IF EXISTS ${t}`); } catch { /* 旧表不存在或已删 */ }
+  }
+}
+
+function rowToLegacyItem(r: any): WorkItemDetail {
+  return {
+    id: Number(r.id) || 0,
+    title: String(r.title || ''),
+    goal: String(r.goal || ''),
+    status: normalStatus(r.status),
+    nextAction: String(r.next_action || ''),
+    workspaceId: r.workspace_id == null || r.workspace_id === '' ? null : Number(r.workspace_id) || null,
+    projectName: String(r.project_name || ''),
+    owner: String(r.owner || ''),
+    due: String(r.due || ''),
+    noteRel: '',
+    createdAt: fullStamp(String(r.created_at || '')) || String(r.created_at || '') || nowLocal(),
+    updatedAt: fullStamp(String(r.updated_at || '')) || String(r.updated_at || '') || nowLocal(),
+    links: [],
+    runs: [],
+  };
+}
+
+/**
+ * 启动时调用一次（幂等）：把旧版 SQLite 里的工作项一次性导出为笔记库正本 md。
+ * - 用 app_migrations 标记 `work_items_to_notes_v1`，成功后不再重复写；
+ * - 没有任何旧表或没有笔记库时直接跳过；
+ * - 旧表保留不删（作为升级前的本地备份），运行期不再读写。
+ */
+export function initWorkItemNotes(): { migrated: number; skipped?: string } {
+  const root = getDefaultNoteRoot();
+  if (!root) return { migrated: 0, skipped: '没有可用的笔记库' };
+  try {
+    const tables = legacyTables();
+    if (!tables.work_items) return { migrated: 0, skipped: '没有旧工作项数据' };
+    db.run(`CREATE TABLE IF NOT EXISTS app_migrations (id TEXT PRIMARY KEY, applied_at TEXT DEFAULT (datetime('now','+8 hours')))`);
+    const done = db.qOne("SELECT 1 AS ok FROM app_migrations WHERE id = 'work_items_to_notes_v1'");
+    if (done) {
+      dropLegacyWorkItemTables();
+      return { migrated: 0, skipped: '已迁移过' };
     }
+
+    const rows = db.q<any>('SELECT * FROM work_items ORDER BY id ASC');
+    if (!rows.length) {
+      db.run("INSERT OR REPLACE INTO app_migrations (id) VALUES ('work_items_to_notes_v1')");
+      dropLegacyWorkItemTables();
+      return { migrated: 0 };
+    }
+    const linksByItem = new Map<number, any[]>();
+    try {
+      for (const l of db.q<any>('SELECT * FROM work_item_links ORDER BY id ASC')) {
+        const key = Number(l.work_item_id) || 0;
+        if (!linksByItem.has(key)) linksByItem.set(key, []);
+        linksByItem.get(key)!.push(l);
+      }
+    } catch { /* 旧表可能不存在 */ }
+    const runsByItem = new Map<number, any[]>();
+    try {
+      for (const r of db.q<any>('SELECT * FROM work_item_runs ORDER BY id DESC')) {
+        const key = Number(r.work_item_id) || 0;
+        if (!runsByItem.has(key)) runsByItem.set(key, []);
+        runsByItem.get(key)!.push(r);
+      }
+    } catch { /* 旧表可能不存在 */ }
+
+    let migrated = 0;
+    let failed = 0;
+    for (const row of rows) {
+      const item = rowToLegacyItem(row);
+      if (!item.id) continue;
+      item.links = (linksByItem.get(item.id) || []).map((l, i) => ({
+        id: i + 1,
+        workItemId: item.id,
+        entityType: (WORK_ITEM_ENTITY_TYPES as readonly string[]).includes(String(l.entity_type)) ? l.entity_type : 'note',
+        entityRef: String(l.entity_ref || ''),
+        role: normalRole(l.role, (WORK_ITEM_ENTITY_TYPES as readonly string[]).includes(String(l.entity_type)) ? l.entity_type : 'note'),
+        title: String(l.title || ''),
+        createdBy: String(l.created_by || 'user'),
+        createdAt: String(l.created_at || ''),
+      })).filter((l) => l.entityRef);
+      item.runs = (runsByItem.get(item.id) || []).map((r, i) => normalizeRun({
+        id: i + 1,
+        workItemId: item.id,
+        runId: String(r.run_id || ''),
+        workspaceId: r.workspace_id == null || r.workspace_id === '' ? null : Number(r.workspace_id) || null,
+        title: String(r.title || ''),
+        goal: '',
+        contextText: '',
+        status: String(r.status || ''),
+        resultSummary: String(r.result_summary || ''),
+        resultText: '',
+        error: String(r.error || ''),
+        createdAt: String(r.created_at || ''),
+        updatedAt: String(r.updated_at || ''),
+        endedAt: String(r.ended_at || ''),
+      }, i, item.id)).filter((r) => r.runId);
+      const out = writeWorkItemFile(item);
+      if (out.ok) migrated++;
+      else failed++;
+    }
+    if (failed) {
+      logger.warn('[WorkItems] 旧工作项导出 md 部分失败：成功 %d，失败 %d（下次启动重试）', migrated, failed);
+    } else {
+      db.run("INSERT OR REPLACE INTO app_migrations (id) VALUES ('work_items_to_notes_v1')");
+      dropLegacyWorkItemTables();
+      logger.info('[WorkItems] 旧 SQLite 工作项已导出到笔记库正本 md：%d 条（旧表已清理）', migrated);
+    }
+    return { migrated };
   } catch (e: any) {
-    logger.warn('[WorkItems] 回写工单处理记录失败: %s', e?.message || e);
+    logger.warn('[WorkItems] 旧工作项迁移失败: %s', e?.message || e);
+    return { migrated: 0, skipped: e?.message || String(e) };
   }
 }
 

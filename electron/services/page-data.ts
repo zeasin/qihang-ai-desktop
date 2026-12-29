@@ -8,7 +8,7 @@ import * as db from './database';
 import * as appConfig from './app-config';
 import { buildTodayView, DEFAULT_WINDOW_DAYS } from './note-todo';
 import { buildRecurringView } from './recurring-todo';
-import * as ticketLink from './ticket-link';
+import * as noteReminder from './note-reminder';
 import { getNoteLibrary } from '../radar/note-layout';
 
 const WORKER_PATH = path.join(__dirname, 'page-data-worker.js');
@@ -147,9 +147,9 @@ function decorateDigest(raw: any): any {
   if (!raw) return raw;
   try {
     const view = buildTodayView(raw, { windowDays: todoWindowDays() });
-    // 笔记待办行内 @提醒 同步进调度投影（plan_reminders，dataset=note_todos）；
+    // 笔记待办行内 @提醒 同步到内存调度列表（不落 SQLite）；
     // 只看当前可见、未忽略/未稍后的待办，避免已删/已勾/过旧的行残留提醒
-    try { ticketLink.syncNoteTodoReminders(view.todayTodos); } catch { /* 投影同步失败不影响页面 */ }
+    try { noteReminder.syncNoteTodoReminders(view.todayTodos); } catch { /* 提醒同步失败不影响页面 */ }
     // 循环待办（笔记库根目录 循环待办.md）与普通笔记待办合并展示：循环待办排在前面
     let recurring: { todayTodos: any[]; hiddenTodos: any[] } = { todayTodos: [], hiddenTodos: [] };
     try { recurring = buildRecurringView(); } catch { /* 循环待办读取失败不影响普通待办 */ }

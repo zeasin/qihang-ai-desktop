@@ -16,9 +16,10 @@ import * as path from 'node:path';
 import * as appConfig from '../services/app-config';
 import * as db from '../services/database';
 import { agentRadar } from '../services/agent-radar';
-import { generateWithPi } from '../services/ai-tools';
+import { generateWithPi } from '../services/ai-generate';
 import { sanitizeName } from './radar-note-save';
 import { PROJECTS_DIR, SESSIONS_DIR, getDefaultNoteRoot } from './note-layout';
+import { listChatDigestNotes } from '../services/chat-digest';
 import logger from '../services/logger';
 
 /** 项目档案落盘目录（知识库「项目记忆」页枚举同一目录） */
@@ -38,6 +39,10 @@ export function parseResume(summary: string): string {
 /** 项目名：目录 basename（与文件名一致化交给 sanitizeName） */
 function projectName(dir: string): string {
   return String(dir || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() || dir || '';
+}
+/** 项目目录归一化键：统一斜杠与大小写，用于把工作台对话并入雷达的同一项目分组（不改雷达原有游标键） */
+function normDirKey(dir: string): string {
+  return String(dir || '').trim().replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
 }
 function dateLabel(ts: number): string {
   if (!ts) return '';
@@ -79,14 +84,49 @@ function projectArchiveExists(name: string): boolean {
  * 返回本次实际蒸馏的项目数。
  */
 export async function distillProjectMemories(force = false): Promise<number> {
-  if (!agentRadar.isEnabled()) return 0;
   let groups: Map<string, { projectDir: string; rounds: any[] }>;
   try {
     // 单写者规则：项目档案蒸馏只取本机会话的轮次（影子轮次只参与检索/问雷达）
-    groups = agentRadar.projectRounds(MIN_SCORE, { localOnly: true });
+    groups = agentRadar.isEnabled() ? agentRadar.projectRounds(MIN_SCORE, { localOnly: true }) : new Map();
   } catch (e: any) {
     logger.warn('[RadarProjectMemory] 项目轮次查询失败: %s', e?.message || e);
-    return 0;
+    groups = new Map();
+  }
+  // 合并工作台 AI 对话沉淀（笔记库 qihang-work/AI对话/*.md，按 project_dir 归属到对应项目）：
+  // 与雷达轮次定稿同权参与项目档案蒸馏，让工作台问答的结论也进入项目记忆。
+  try {
+    const keyByNorm = new Map<string, string>();
+    for (const [k, g] of groups) keyByNorm.set(normDirKey(g.projectDir), k);
+    let added = 0;
+    for (const note of listChatDigestNotes()) {
+      const dirRaw = String(note.projectDir || '').trim();
+      if (!dirRaw) continue; // 未绑定代码工作区的对话不归属到项目档案
+      const norm = normDirKey(dirRaw);
+      if (!norm) continue;
+      let key = keyByNorm.get(norm);
+      if (!key) {
+        key = norm;
+        keyByNorm.set(norm, key);
+        groups.set(key, { projectDir: dirRaw, rounds: [] });
+      }
+      const g = groups.get(key)!;
+      for (const r of note.rounds) {
+        if (!r.summary) continue;
+        g.rounds.push({
+          tool: '工作台对话', sessionId: note.sessionId, title: note.title, roundNo: r.no,
+          summary: r.summary, closedAt: r.tsMs || Date.now(), closeReason: 'chat_digest',
+        });
+        added++;
+      }
+    }
+    if (added) {
+      for (const g of groups.values()) {
+        g.rounds.sort((a, b) => (Number(a.closedAt) || 0) - (Number(b.closedAt) || 0));
+      }
+      logger.info('[RadarProjectMemory] 工作台 AI 对话轮次并入 %d 条', added);
+    }
+  } catch (e: any) {
+    logger.warn('[RadarProjectMemory] 读取工作台 AI 对话沉淀失败（忽略）: %s', e?.message || e);
   }
   if (!groups.size) return 0;
 
@@ -119,7 +159,7 @@ export async function distillProjectMemories(force = false): Promise<number> {
       const memory = (
         await generateWithPi({
           prompt: [
-            `你是「项目档案」蒸馏助手。下面是项目「${name}」在本机多个 AI 编码工具中的全部会话定稿（每轮一行，方括号是工具名，按时间升序）。请把它们蒸馏成一份可长期维护的项目档案，严格按以下格式输出（markdown，不超过 20 行）：`,
+            `你是「项目档案」蒸馏助手。下面是项目「${name}」在本机多个 AI 工具与工作台 AI 对话中的全部会话定稿（每轮一行，方括号是工具名，工作台对话标为 [工作台对话]，按时间升序）。请把它们蒸馏成一份可长期维护的项目档案，严格按以下格式输出（markdown，不超过 20 行）：`,
             '',
             '**项目现状**：2-3 句概括项目当前进展到哪一步',
             '**已完成**：已落定的工作，按主题归并（不逐轮罗列），每条一行',
@@ -142,7 +182,7 @@ export async function distillProjectMemories(force = false): Promise<number> {
       const content = [
         `# 项目档案 · ${name}`,
         '',
-        `> 智能体雷达自动蒸馏 · 项目：${g.projectDir}`,
+        `> 自动蒸馏（智能体雷达 + 工作台 AI 对话） · 项目：${g.projectDir}`,
         `> 更新：${dateLabel(Date.now())} · 覆盖最近 ${roundCount} 轮会话定稿（有新定稿时自动重新蒸馏并覆盖本文件）`,
         '',
         memory,
