@@ -1,12 +1,12 @@
 /**
  * 昨日简报：雷达 AI 简报（替代今天页原规则「引擎简报」）。
  * 内容四块：昨日 AI 工具动态（只取昨日时间窗内的消息，不用会话累计摘要）+ 昨日笔记库动态（日期命名的当日文档摘录，
- * 长期维护文档只记「有改动」不喂正文）+ 昨日工单动态（新建/流转/完结）+ 今日待办（实时）。
+ * 长期维护文档只记「有改动」不喂正文）+ 今日待办（实时）。
  * 笔记库内容由笔记库子助手读原文摘录提炼，不进会话分片；子助手失败时原文摘录直接降级给主汇总。
  * 策略：按「昨日日期」缓存（内存 + 重启后从落盘文件恢复）；当天首次生成后落盘笔记库
  * 「qihang-work/简报/<昨日日期>-<设备名>.md」并推送飞书一次（按设备分文件：两台设备各自生成的同日
  * 简报内容天然不同，分文件落盘互不覆盖，跨设备同步时不冲突）；
- * 手动刷新重新生成并覆盖落盘文件（不重推，防刷屏）。昨日无任何 AI 会话、文档更新与工单动态时不调 AI。
+ * 手动刷新重新生成并覆盖落盘文件（不重推，防刷屏）。昨日无任何 AI 会话与文档更新时不调 AI。
  * 所有时间取本机本地时间（禁止 UTC 转换）。
  */
 import * as fs from 'node:fs';
@@ -14,14 +14,13 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import * as appConfig from '../services/app-config';
 import * as db from '../services/database';
-import * as ticketStore from '../services/tickets';
 import * as feishu from '../services/feishu';
 import * as pageData from '../services/page-data';
 import { q } from '../services/database';
 import { agentRadar } from '../services/agent-radar';
 import { flushRoundClosures } from './radar-digest';
 import { distillProjectMemories, radarFollowups } from './radar-project-memory';
-import { generateWithPi } from '../services/ai-tools';
+import { generateWithPi } from '../services/ai-generate';
 import { pickTodayTodos, renderTodoCandidates, type PickedTodo, type TodoContextDoc } from './todo-picker';
 import { BRIEFS_DIR, getDefaultNoteRoot } from './note-layout';
 import { collectSiteSide, type SiteSide } from './qihang-site-digest';
@@ -200,6 +199,114 @@ function collectAiSide(range: { start: number; end: number }): AiSide {
   const sorted = Array.from(groups.values()).sort((a, b) =>
     (b.count - a.count) || (b.latest - a.latest) || a.project.localeCompare(b.project));
   return { groups: sorted, count: active, docs: sorted.flatMap((g) => g.docs), touched: result.total };
+}
+
+/**
+ * 昨日工作台 AI 对话（prj_sessions / prj_messages，source='ui'）：与雷达外部会话同口径，
+ * 只取「昨天时间窗内的消息」，按项目分组并入「昨日 AI 工具动态」。
+ * 绑定了代码工作区（project_id → prj_projects.type='code'）的对话按工作目录并入对应项目分组；
+ * 其余归入「未归属项目」。
+ */
+function collectWorkbenchSide(range: { start: number; end: number }): AiSide {
+  const startStr = dateKey(new Date(range.start)) + ' 00:00:00';
+  const endStr = dateKey(new Date(range.end)) + ' 00:00:00';
+  let rows: any[] = [];
+  try {
+    rows = q<any>(`SELECT s.session_id AS sid, s.title AS title, p.name AS pname, p.dir AS pdir, p.type AS ptype,
+        m.role AS role, m.content AS content, m.created_at AS createdAt
+      FROM prj_messages m
+      JOIN prj_sessions s ON s.session_id = m.session_id
+      LEFT JOIN prj_projects p ON p.id = s.project_id
+      WHERE IFNULL(s.source, 'ui') = 'ui' AND s.session_id NOT LIKE 'mcpchat_%'
+        AND m.role IN ('user', 'assistant') AND TRIM(m.content) <> ''
+        AND m.created_at >= ? AND m.created_at < ?
+      ORDER BY m.created_at ASC LIMIT 800`, startStr, endStr) || [];
+  } catch { rows = []; }
+  const sessions = new Map<string, { title: string; pname: string; pdir: string; ptype: string; msgs: Array<{ role: string; content: string; ts: number }> }>();
+  for (const r of rows) {
+    const ts = new Date(String(r.createdAt || '').replace(' ', 'T')).getTime();
+    if (!(ts >= range.start && ts < range.end)) continue;
+    const sid = String(r.sid || '');
+    if (!sid) continue;
+    let item = sessions.get(sid);
+    if (!item) {
+      item = { title: String(r.title || '未命名对话'), pname: String(r.pname || ''), pdir: String(r.pdir || ''), ptype: String(r.ptype || ''), msgs: [] };
+      sessions.set(sid, item);
+    }
+    item.msgs.push({ role: String(r.role || ''), content: String(r.content || ''), ts });
+  }
+  const groups = new Map<string, AiProjectGroup>();
+  let active = 0;
+  for (const [sid, sitem] of sessions) {
+    const msgs = sitem.msgs;
+    if (!msgs.length) continue;
+    const asks: string[] = [];
+    for (const m of msgs) {
+      if (m.role !== 'user') continue;
+      const t = cleanMsg(m.content);
+      if (isNoiseMsg(t) || asks.includes(t)) continue;
+      asks.push(t.slice(0, PER_MSG_CHARS));
+      if (asks.length >= 4) break;
+    }
+    let conclusion = '';
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      if (msgs[i].role !== 'assistant') continue;
+      const t = cleanMsg(msgs[i].content);
+      if (isNoiseMsg(t)) continue;
+      conclusion = t.slice(0, PER_MSG_CHARS * 2);
+      break;
+    }
+    if (!asks.length && !conclusion) continue;
+    const isCodeWs = sitem.ptype === 'code' && !!sitem.pdir;
+    const dir = isCodeWs ? sitem.pdir : '';
+    const project = dir ? projectNameOf(dir) : '未归属项目';
+    const key = dir ? projectKeyOf(dir) : '(none)';
+    let g = groups.get(key);
+    if (!g) {
+      g = { project, projectDir: dir, count: 0, latest: 0, lines: [], docs: [] };
+      groups.set(key, g);
+    }
+    active++;
+    g.count++;
+    const lastTs = Number(msgs[msgs.length - 1].ts) || 0;
+    if (lastTs > g.latest) g.latest = lastTs;
+    const seg = [`- [工作台对话] ${sitem.title}（昨日 ${msgs.length} 条消息，最后活动 ${fmtTs(lastTs)}）`];
+    if (asks.length) seg.push(`  昨日请求：${asks.join(' / ')}`);
+    if (conclusion) seg.push(`  昨日结果：${conclusion}`);
+    g.lines.push(seg.join('\n'));
+    g.docs.push({ title: `${g.project} · ${sitem.title}`, text: [asks.join(' '), conclusion].filter(Boolean).join(' ') });
+  }
+  const sorted = Array.from(groups.values()).sort((a, b) =>
+    (b.count - a.count) || (b.latest - a.latest) || a.project.localeCompare(b.project));
+  return { groups: sorted, count: active, docs: sorted.flatMap((g) => g.docs), touched: sessions.size };
+}
+
+/** 合并雷达外部会话与工作台 AI 对话（同项目分组合并，会话数相加） */
+function mergeAiSides(...sides: AiSide[]): AiSide {
+  const groups = new Map<string, AiProjectGroup>();
+  for (const side of sides) {
+    for (const g of side.groups) {
+      const key = g.projectDir ? projectKeyOf(g.projectDir) : '(none)';
+      const cur = groups.get(key);
+      if (!cur) {
+        groups.set(key, { ...g, lines: [...g.lines], docs: [...g.docs] });
+      } else {
+        cur.count += g.count;
+        cur.latest = Math.max(cur.latest, g.latest);
+        cur.lines.push(...g.lines);
+        cur.docs.push(...g.docs);
+        if (cur.project === '未归属项目' && g.project !== '未归属项目') cur.project = g.project;
+      }
+    }
+  }
+  const sorted = Array.from(groups.values()).sort((a, b) =>
+    (b.count - a.count) || (b.latest - a.latest) || a.project.localeCompare(b.project));
+  return {
+    groups: sorted,
+    count: sides.reduce((n, x) => n + x.count, 0),
+    docs: sorted.flatMap((g) => g.docs),
+    touched: sides.reduce((n, x) => n + x.touched, 0),
+  };
 }
 
 /** 按项目分组渲染 AI 动态素材块（主汇总据此输出按项目小节的简报） */
@@ -416,78 +523,6 @@ async function collectExternalSide(range: { start: number; end: number }, dk: st
 }
 
 /**
- * 昨日工单动态：昨天新建 / 流转 / 完结的工单 + 当前未完结工单（实时）。
- * 排除「待办」类型（属今日待办口径），只汇总真正的工单。
- */
-function collectTicketSide(range: { start: number; end: number }, dk: string): {
-  lines: string[]; created: number; flowed: number; closed: number; open: number;
-} {
-  const lines: string[] = [];
-  const startStr = dk + ' 00:00:00';
-  const endStr = dateKey(new Date(range.end)) + ' 00:00:00';
-  let created = 0;
-  let flowed = 0;
-  let closed = 0;
-  let open = 0;
-
-  try {
-    // 工单内容直接读笔记库正本 md（不再读 SQLite tickets 表）
-    const all = ticketStore.list().filter((t: any) => String(t['类型'] || '') !== '待办');
-    const rows = all.filter((t: any) => {
-      const c = String(t.created_at || '');
-      return c >= startStr && c < endStr;
-    }).sort((a: any, b: any) => String(a.created_at || '').localeCompare(String(b.created_at || '')));
-    created = rows.length;
-    for (const t of rows.slice(0, 8)) {
-      const bits = [t['类型'], t['项目'], t['处理人'] ? '处理人 ' + t['处理人'] : '', t['状态']].filter(Boolean).join(' / ');
-      lines.push(`- 新建工单《${t['标题'] || '（无标题）'}》${bits ? '（' + bits + '）' : ''}`);
-    }
-    if (rows.length > 8) lines.push(`- 其余新建工单 ${rows.length - 8} 条`);
-  } catch { /* 正本目录不可用时跳过 */ }
-
-  try {
-    const all = ticketStore.list().filter((t: any) => String(t['类型'] || '') !== '待办');
-    const done = all.filter((t: any) => {
-      const c = String(t['完结时间'] || '');
-      return c >= startStr && c < endStr;
-    }).sort((a: any, b: any) => String(a['完结时间'] || '').localeCompare(String(b['完结时间'] || '')));
-    closed = done.length;
-    for (const t of done.slice(0, 8)) {
-      const bits = [t['项目'], t['处理人'] ? '处理人 ' + t['处理人'] : ''].filter(Boolean).join(' / ');
-      lines.push(`- 完结工单《${t['标题'] || '（无标题）'}》${bits ? '（' + bits + '）' : ''}`);
-    }
-    if (done.length > 8) lines.push(`- 其余完结工单 ${done.length - 8} 条`);
-  } catch { /* 同上 */ }
-
-  try {
-    const nodes = q<any>(`SELECT record_id, status, handler_name, entered_at
-      FROM ticket_flow_nodes
-      WHERE entered_at >= ? AND entered_at < ?
-      ORDER BY entered_at`, startStr, endStr);
-    const visible = nodes.filter((n: any) => String(ticketStore.get(Number(n.record_id))?.['类型'] || '') !== '待办');
-    flowed = visible.length;
-    for (const n of visible.slice(0, 10)) {
-      const title = String(ticketStore.get(Number(n.record_id))?.['标题'] || '');
-      lines.push(`- 工单流转《${title || '（无标题）'}》→ ${n.status || ''}${n.handler_name ? '（' + n.handler_name + '）' : ''}`);
-    }
-    if (visible.length > 10) lines.push(`- 其余流转 ${visible.length - 10} 次`);
-  } catch { /* 同上 */ }
-
-  try {
-    const opens = ticketStore.list({ openOnly: true }).filter((t: any) => String(t['类型'] || '') !== '待办');
-    open = opens.length;
-    const withPromise = opens.filter((t: any) => String(t['承诺时间'] || '').trim());
-    for (const t of (withPromise.length ? withPromise : opens).slice(0, 8)) {
-      const bits = [t['状态'], t['处理人'] ? '处理人 ' + t['处理人'] : '', t['承诺时间'] ? '承诺 ' + t['承诺时间'] : ''].filter(Boolean).join(' / ');
-      lines.push(`- 未完结工单《${t['标题'] || '（无标题）'}》${bits ? '（' + bits + '）' : ''}`);
-    }
-    if (opens.length > 8) lines.push(`- 其余未完结工单 ${opens.length - 8} 条`);
-  } catch { /* 同上 */ }
-
-  return { lines, created, flowed, closed, open };
-}
-
-/**
  * 今日待办（实时）：笔记库待办/跟进 + 应用手动待办，过四道闸（已完结、已过时、归档、重复），
  * 再按「与昨日动态的相关度」排序，只把候选交给 AI，避免整条待办都是陈年旧账。
  */
@@ -515,6 +550,24 @@ function collectTodayTodos(digest: any, contextDocs: TodoContextDoc[], activeSin
     s.total, s.kept, s.droppedDone, s.droppedApp, s.droppedStale, s.droppedArchive, s.droppedDup, picked.items.length,
   );
   return { items: picked.items, dropped };
+}
+
+/**
+ * 只保留最终简报正文：部分模型会把整理过程 / 草稿连同「最终简报如下：」一起输出，
+ * 这里截到最后一个「最终简报如下：」标记之后，并去掉紧贴的分隔线。
+ */
+export function extractFinalBrief(raw: string): string {
+  let text = String(raw || '').replace(/\r\n/g, '\n').trim();
+  if (!text) return '';
+  const marker = /(?:^|\n)(?:#{1,6}\s*[^\n]{0,20}最终(?:版)?(?:昨日)?简报[^\n]*|[^\n#]{0,30}最终(?:版)?(?:昨日)?简报(?:如下)?\s*[：:]?\s*[*_]{0,2}[ \t]*)(?:\n|$)/g;
+  let cut = -1;
+  let m: RegExpExecArray | null;
+  while ((m = marker.exec(text))) cut = m.index + m[0].length;
+  if (cut >= 0) {
+    text = text.slice(cut).trim();
+    text = text.replace(/^(?:-{3,}|\*{3,}|_{3,})\s*\n+/, '').trim();
+  }
+  return text;
 }
 
 /** 落盘：默认笔记库「qihang-work/简报/YYYY-MM-DD-<设备名>.md」，路径收敛在项目目录内 */
@@ -637,7 +690,6 @@ async function generateBrief(
   dk: string,
   ai: AiSide,
   note: NoteSide,
-  ticket: { lines: string[]; created: number; flowed: number; closed: number; open: number },
   site: SiteSide,
   external: ExternalSide,
   todoItems: PickedTodo[],
@@ -647,35 +699,29 @@ async function generateBrief(
   const runId = Date.now();
   const noteList = [...note.lines, ...note.userFiles.map((file) => `- ${file}`)];
   const noteHeading = '## 昨日笔记动态（用户真实笔记：昨日更新 ' + note.userFiles.length + ' 篇，其中 ' + note.excerpts.length + ' 篇有正文摘录；已排除 AI 生成摘要/档案/简报 ' + note.aiGeneratedCount + ' 篇；今日待办候选 ' + todoItems.length + ' 项，已剔除过时或已完成 ' + todoDropped + ' 项）';
-  const ticketHeading = '## 昨日工单动态（新建 ' + ticket.created + ' / 流转 ' + ticket.flowed + ' / 完结 ' + ticket.closed + '；当前未完结 ' + ticket.open + '）';
-  const aiHeading = '## 昨日 AI 工具动态（按项目分别汇总：' + ai.groups.length + ' 个项目 / ' + ai.count + ' 个会话）';
+  const aiHeading = '## 昨日 AI 工具动态（含工作台 AI 对话，按项目分别汇总：' + ai.groups.length + ' 个项目 / ' + ai.count + ' 个会话）';
   const siteHeading = '## 昨日官网数据动态（qihang-site）';
   const siteBlock = site.available ? [siteHeading, site.lines.join('\n') || '（昨日官网无数据）'].join('\n') : '';
   const externalSummary = Object.entries(external.bySource).map(([s, n]) => `${sourceLabel(s)} ${n}`).join(' / ');
   const externalBlock = external.count ? ['## 昨日外部消息动态（' + externalSummary + '）', external.lines.join('\n')].join('\n') : '';
   const requirements = [
     '## 要求',
-    '1. 只依据提供的内容，不要编造；某方面没有信息就不要写；所有会话、文档、官网数据、外部消息与工单时间均为昨天（' + dk + '），标题和正文不得出现其他日期。',
-    '2. 「昨日动态」只写昨天实际发生或完成的动作。会话片段、文档摘录、官网记录或工单里提到更早的工作（历史方案、旧决策、旧故障处理）时，一律不得当成昨日成果；无法确认属于昨天的事项不要写。非日期命名的长期维护文档仅代表昨日有更新，其历史内容不可全部当作昨日成果。',
+    '1. 只依据提供的内容，不要编造；某方面没有信息就不要写；所有会话、文档、官网数据与外部消息时间均为昨天（' + dk + '），标题和正文不得出现其他日期。',
+    '2. 「昨日动态」只写昨天实际发生或完成的动作。会话片段、文档摘录或官网记录里提到更早的工作（历史方案、旧决策、旧故障处理）时，一律不得当成昨日成果；无法确认属于昨天的事项不要写。非日期命名的长期维护文档仅代表昨日有更新，其历史内容不可全部当作昨日成果。',
     '3. 结构：先一段 2-3 句的总体概述，再按以下小节分点陈述（没有素材的小节省略）：',
-    '   - 「### 昨日 AI 工作动态（按项目分别汇总）」：必须按项目分别汇总，每个项目单独一行小标题「#### 项目名」，只写该项目昨日的工作；不同项目不得合并或混写；无明确项目的归入「#### 未归属项目」。',
+    '   - 「### 昨日 AI 工作动态（按项目分别汇总）」：素材包含外部 AI 工具会话与工作台 AI 对话（标记为 [工作台对话]），必须按项目分别汇总，每个项目单独一行小标题「#### 项目名」，只写该项目昨日的工作；不同项目不得合并或混写；无明确项目的归入「#### 未归属项目」；工作台对话与外部工具会话讲同一件事时合并成一条。',
     '   - 「### 昨日笔记动态」：汇总用户自己维护的真实笔记（已排除 AI 生成的会话摘要/档案/简报），保留文档名与要点；长期维护文档只说明昨日更新，不要把历史积累写成昨日全部成果。',
-    '   - 「### 官网数据动态」：汇总 qihang-site 的昨日新增与存量更新（线索、官网留言、跟进、工单、工作项、服务订单、收款、对话等），保留关键数字、名称与状态；只依据提供的官网数据。',
+    '   - 「### 官网数据动态」：汇总 qihang-site 的昨日新增与存量更新（线索、官网留言、跟进、工作项、服务订单、收款、对话等），保留关键数字、名称与状态；只依据提供的官网数据。',
     '   - 「### 外部消息动态」：提炼昨日飞书/微信/邮件等工作沟通中与工作相关的事项，忽略寒暄、通知与机器人指令；仅在提供了外部消息素材时输出。',
-    '   - 「### 工单进展」：写昨日工单的新建、流转与完结，以及当前仍未完结的工单（带处理人与承诺时间）；没有工单信息时不要编造。',
     '   - 「### 今日待办」：只能取自下面的候选清单，最多 5 条，按「现在就需要处理」的程度排序；每条一行，写成 `- 事项 —— 为什么现在做：<一句话，25 字以内>`。',
     '4. 「为什么现在做」只能依据候选清单给出的来源、时效、昨日关联，或事项原文里已有的表述；没有依据就只写事项本身，不要编造理由。候选清单为空时写「（暂无需要立即处理的待办）」。',
     '5. 语言精炼（全文 1000 字以内），按项目和小节分别陈述，突出做了什么、有什么值得注意的，不复述原始细节。',
+    '6. 只输出最终简报正文：不要输出整理过程、草稿、素材复述、核对说明或「最终简报如下：」之类的引导语，不要用「」包裹小节标题。直接从总体概述开始写。',
   ].join('\n');
   const todoBlock = [
     '## 今日待办（候选清单，已剔除过时/已完成）',
     renderTodoCandidates(todoItems),
   ].join('\n');
-  const ticketBlock = [
-    ticketHeading,
-    ticket.lines.join('\n') || '（昨日无工单动态）',
-  ].join('\n');
-
   if (ai.count <= SHARD_THRESHOLD) {
     const noteSummary = note.excerpts.length ? await runNoteSubAgent(dk, note.excerpts, runId, modelPattern) : '';
     const ctx = [
@@ -687,15 +733,14 @@ async function generateBrief(
       '',
       ...(siteBlock ? [siteBlock, ''] : []),
       ...(externalBlock ? [externalBlock, ''] : []),
-      ticketBlock,
-      '',
       todoBlock,
     ].join('\n');
     const prompt = [
-      '你是「昨日简报」助手。今天是 ' + dateKey() + '，昨天是 ' + dk + '。以下是从本机采集的 AI 工具会话（按项目分组）、用户真实笔记提炼、qihang-site 官网数据、外部工作消息、工单动态，以及今日待办候选清单，请汇总成一份简洁的中文 markdown 简报。',
+      '你是「昨日简报」助手。今天是 ' + dateKey() + '，昨天是 ' + dk + '。以下是从本机采集的 AI 工具会话与工作台 AI 对话（按项目分组）、用户真实笔记提炼、qihang-site 官网数据、外部工作消息，以及今日待办候选清单，请汇总成一份简洁的中文 markdown 简报。',
       '', ctx, '', requirements,
     ].join('\n');
-    return generateWithPi({ prompt, sessionId: 'brief_' + dk, modelPattern, timeoutMs: BRIEF_TIMEOUT_MS, releaseAfterRun: true });
+    const raw = await generateWithPi({ prompt, sessionId: 'brief_' + dk, modelPattern, timeoutMs: BRIEF_TIMEOUT_MS, releaseAfterRun: true });
+    return extractFinalBrief(raw);
   }
 
   // 会话分片（保留项目归属标记）+ 笔记库子助手同池竞争，并发上限 MAX_PARALLEL
@@ -733,7 +778,7 @@ async function generateBrief(
   const degraded = shardResults.filter((r) => r.startsWith('【本分片提炼失败')).length;
 
   const prompt = [
-    '你是「昨日简报」主汇总助手。今天是 ' + dateKey() + '，昨天是 ' + dk + '。下面是覆盖昨日全部 ' + ai.count + ' 个会话（' + ai.groups.length + ' 个项目）的 ' + shards.length + ' 份分片结果，以及用户真实笔记提炼、官网数据、外部工作消息和昨日工单动态。',
+    '你是「昨日简报」主汇总助手。今天是 ' + dateKey() + '，昨天是 ' + dk + '。下面是覆盖昨日全部 ' + ai.count + ' 个会话（' + ai.groups.length + ' 个项目）的 ' + shards.length + ' 份分片结果，以及用户真实笔记提炼、官网数据、外部工作消息。',
     '综合全部分片：优先按项目分别归组（每个项目独立小节），同一项目内重复事项去重，不同项目、工具或文档的独立事项不得错误合并；失败分片附带的原文也必须纳入。不要只关注前几个分片。',
     '输出中不要提及分片、并行、数据来源或统计口径等过程性说明。',
     '',
@@ -748,13 +793,12 @@ async function generateBrief(
     '',
     ...(siteBlock ? [siteBlock, ''] : []),
     ...(externalBlock ? [externalBlock, ''] : []),
-    ticketBlock,
-    '',
     todoBlock,
     '', requirements,
   ].join('\n');
   logger.info('[RadarBrief] 自适应分片: %s 个项目 / %s 个会话 → %s 片 + 笔记库子助手 %s 篇摘录，最多 %s 路并行，失败降级 %s 片', ai.groups.length, ai.count, shards.length, note.excerpts.length, MAX_PARALLEL, degraded);
-  return generateWithPi({ prompt, sessionId: `brief_${dk}_${runId}`, modelPattern, timeoutMs: BRIEF_TIMEOUT_MS, releaseAfterRun: true });
+  const raw = await generateWithPi({ prompt, sessionId: `brief_${dk}_${runId}`, modelPattern, timeoutMs: BRIEF_TIMEOUT_MS, releaseAfterRun: true });
+  return extractFinalBrief(raw);
 }
 
 /**
@@ -800,7 +844,7 @@ let countsInflight: Promise<any> | null = null;
 
 /**
  * 轻量统计昨日动态数量（不调用 AI、不生成简报）：首页图标角标用。
- * total = 昨日 AI 会话 + 昨日更新笔记 + 昨日工单动态（新建/流转/完结）+ 昨日外部消息。
+ * total = 昨日 AI 会话 + 昨日更新笔记 + 昨日外部消息。
  */
 export async function getBriefCounts(force = false): Promise<any> {
   const range = yesterdayRange();
@@ -809,17 +853,16 @@ export async function getBriefCounts(force = false): Promise<any> {
   if (!force && countsInflight) return countsInflight;
   const task = (async () => {
     try {
-      const ai = collectAiSide(range);
+      const ai = mergeAiSides(collectAiSide(range), collectWorkbenchSide(range));
       let digest: any = null;
       try { digest = await pageData.getDigest(); } catch { digest = null; }
       const [note, external] = await Promise.all([
         collectNoteSide(range, digest, dk).catch(() => ({ userFiles: [] } as any)),
         collectExternalSide(range, dk).catch(() => ({ count: 0 } as any)),
       ]);
-      const tickets = collectTicketSide(range, dk);
       const sessions = Number(ai?.count) || 0;
       const notes = Array.isArray((note as any)?.userFiles) ? (note as any).userFiles.length : 0;
-      const ticketEvents = (Number(tickets.created) || 0) + (Number(tickets.flowed) || 0) + (Number(tickets.closed) || 0);
+      const ticketEvents = 0;
       const externalCount = Number((external as any)?.count) || 0;
       const out = {
         ok: true,
@@ -933,24 +976,25 @@ export async function getBrief(force = false, model?: string): Promise<any> {
     try {
       // 前置闭合 / 项目记忆蒸馏挪到后台独立跑，不让简报等它们（它们仍会照常落盘补齐）
       kickBriefPreamble(dk);
-      const ai = collectAiSide(range);
-      logger.info('[RadarBrief] 昨日会话：mtime 命中 %s 个，实际昨日有消息 %s 个（%s 个项目）', ai.touched, ai.count, ai.groups.length);
+      const radarAi = collectAiSide(range);
+      const wbAi = collectWorkbenchSide(range);
+      const ai = mergeAiSides(radarAi, wbAi);
+      logger.info('[RadarBrief] 昨日会话：mtime 命中 %s 个，实际昨日有消息 %s 个（外部 %s + 工作台对话 %s，%s 个项目）', ai.touched, ai.count, radarAi.count, wbAi.count, ai.groups.length);
       // digest 只采集一次：待办筛选与笔记动态共用同一份口径
       let digest: any = null;
       try { digest = await pageData.getDigest(); } catch { digest = null; }
       const note = await collectNoteSide(range, digest, dk);
-      const tickets = collectTicketSide(range, dk);
       const site = await collectSiteSide(dk);
       if (!site.available) logger.warn('[RadarBrief] qihang-site 官网数据未纳入: %s', site.error || '未配置');
       const external = await collectExternalSide(range, dk);
       if (external.count) logger.info('[RadarBrief] 昨日外部消息 %s 条: %s', external.count, JSON.stringify(external.bySource));
       logger.info('[RadarBrief] 昨日笔记：用户真实笔记 %s 篇（摘录 %s 篇），排除 AI 生成 %s 篇', note.userFiles.length, note.excerpts.length, note.aiGeneratedCount);
       const todos = collectTodayTodos(digest, [...ai.docs, ...note.dayDocs], range.start);
-      if (!ai.count && !note.userFiles.length && !tickets.lines.length
+      if (!ai.count && !note.userFiles.length
         && !(site.available && (site.totalCreated || site.totalUpdated)) && !external.count) {
         res = { ok: true, empty: true, brief: '' };
       } else {
-        const brief = await generateBrief(dk, ai, note, tickets, site, external, todos.items, todos.dropped, modelPattern);
+        const brief = await generateBrief(dk, ai, note, site, external, todos.items, todos.dropped, modelPattern);
         const generatedAt = dateKey() + ' ' + timeLabel();
         // 先回填内存缓存，渲染层可立刻看到结果；落盘与飞书推送随后完成
         cacheDate = dk;
