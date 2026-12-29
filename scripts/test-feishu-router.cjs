@@ -354,7 +354,7 @@ console.log('\n[17] 接单致意（称呼 + 时段问候 + 日期星期）');
   const at = (h) => new Date(2026, 11, 20, h, 0, 0);
   const wd = ['日', '一', '二', '三', '四', '五', '六'][new Date(2026, 11, 20).getDay()];
   check('早上带上称呼与日期星期', router.buildFeishuAckText({ name: '张三', now: at(8) }),
-    `张三，早上好，今天是2026年12月20日（星期${wd}），启航AI正在为您执行，请稍后…`);
+    `张三，早上好，今天是2026年12月20日（星期${wd}），MengTide 正在为您执行，请稍后…`);
   check('中午好', router.buildFeishuAckText({ name: '张三', now: at(12) }).includes('中午好'), true);
   check('下午好', router.buildFeishuAckText({ name: '张三', now: at(15) }).includes('下午好'), true);
   check('晚上好', router.buildFeishuAckText({ name: '张三', now: at(21) }).includes('晚上好'), true);

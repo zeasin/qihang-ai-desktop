@@ -145,9 +145,9 @@ export function resolveNoteDir(rel: string): string | null {
   return abs;
 }
 
-const README_TEMPLATE = `# qihang-work · 启航 AI 工作区
+const README_TEMPLATE = `# qihang-work · MengTide 梦涛工作区
 
-本目录由「启航 AI 工作台」创建和管理，存放全部 AI 生成内容：
+本目录由「MengTide 梦涛」创建和管理，存放全部 AI 生成内容：
 
 | 子目录 | 内容 | 唯一锚点 |
 | --- | --- | --- |
@@ -172,7 +172,7 @@ const README_TEMPLATE = `# qihang-work · 启航 AI 工作区
 
 const AGENTS_TEMPLATE = `# qihang-work 使用规则（供 AI 工具阅读）
 
-本目录是「启航 AI 工作台」管理的知识库，AI 助手（Claude Code / Trae / Codex 等）可按以下方式利用其中的沉淀：
+本目录是「MengTide 梦涛」管理的知识库，AI 助手（Claude Code / Trae / Codex 等）可按以下方式利用其中的沉淀：
 
 ## 目录结构
 

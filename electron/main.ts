@@ -103,7 +103,7 @@ let resolveWindowReady: (() => void) | null = null;
 
 // ========== 单实例 ==========
 // 同一时刻只允许一个实例运行：重复启动时第二个实例直接退出，由已有实例唤起窗口。
-// dev 与打包版 userData 路径不同（qihang-ai-desktop / 启航AI工作台），二者互不抢锁，可并行。
+// dev 与打包版 userData 路径不同（mengtide-desktop / MengTide），二者互不抢锁，可并行。
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
   logger.info('[Startup] 已有实例在运行，第二个实例退出');
@@ -181,7 +181,7 @@ function convertMarkdownForFeishu(md: string): string {
 function createTray() {
   const icon = createTrayIcon();
   tray = new Tray(icon);
-  tray.setToolTip('启航AI工作台 - 运行中');
+  tray.setToolTip('MengTide - 运行中');
   updateTrayMenu();
   tray.on('double-click', () => showWindow());
 }
@@ -221,7 +221,7 @@ function createWindow() {
     height: 900,
     minWidth: 1000,
     minHeight: 700,
-    title: '启航AI工作台',
+    title: 'MengTide 梦涛 · 个人 AI 工作台',
     icon: getWindowIcon(),
     webPreferences: {
       nodeIntegration: false,
@@ -482,7 +482,7 @@ const feishuRunningSessions = new Set<string>();
 /** 发送飞书结果卡片：底部标注归属项目 + 「💬 接着问」按钮（点后直接回复即可续聊这条对话） */
 function sendFeishuResultCard(msg: any, text: string, opts: { incomplete?: boolean; sid?: string; projectName?: string } = {}) {
   const prefix = opts.incomplete ? '⚠️ 任务被中止，以下为中断前的部分输出\n\n' : '';
-  feishu.replyCard(msg, prefix + convertMarkdownForFeishu(text || '（无输出）'), opts.incomplete ? '⏱ 已中止（部分输出）' : '🤖 启航AI', {
+  feishu.replyCard(msg, prefix + convertMarkdownForFeishu(text || '（无输出）'), opts.incomplete ? '⏱ 已中止（部分输出）' : '🤖 MengTide', {
     note: opts.projectName ? `本条已发到「${opts.projectName}」；点「接着问」后直接回复，可继续这条对话` : '',
     buttons: opts.sid
       ? [{ text: '💬 接着问', type: 'primary', value: { act: 'continue_task', sid: opts.sid } }]
@@ -816,7 +816,7 @@ const feishuMessageHandler = async (msg) => {
         },
       });
       if (ok) {
-        feishu.replyCard(msg, buildFeishuAckText({ name: ackName }), '🤖 启航AI');
+        feishu.replyCard(msg, buildFeishuAckText({ name: ackName }), '🤖 MengTide');
       } else {
         feishuRunningSessions.delete(sid);
         feishu.replyCard(msg, '找不到可继续的对话，请重新发一条消息。', '⚠️ 无对话');
@@ -902,7 +902,7 @@ const feishuMessageHandler = async (msg) => {
         }
         // 续聊成功 → 刷新滑动的 30 分钟窗口，接下来这条会话里可以继续直接追问
         stashPendingFollowup(msg.chatId, followupSid);
-        feishu.replyCard(msg, buildFeishuAckText({ name: ackName }), '🤖 启航AI');
+        feishu.replyCard(msg, buildFeishuAckText({ name: ackName }), '🤖 MengTide');
         return;
       }
     }
@@ -2728,7 +2728,7 @@ ipcMain.handle('feishu:webhook:set', (_, { url }) => {
   return { ok: true };
 });
 ipcMain.handle('feishu:webhook:test', async (_, { url }) => {
-  const result = await feishu.sendViaWebhook(url, '🔔 启航AI工作台 桌面端连接测试成功！');
+  const result = await feishu.sendViaWebhook(url, '🔔 MengTide 梦涛 桌面端连接测试成功！');
   return result;
 });
 ipcMain.handle('feishu:bot:save', (_, { app_id, app_secret, model, owner_open_id }) => {
@@ -2845,13 +2845,13 @@ app.whenReady().then(async () => {
       details.type, details.reason, details.exitCode, (details as any).serviceName || '');
   });
   if (process.platform === 'darwin') {
-    app.setName('启航AI工作台');
+    app.setName('MengTide');
     try { app.dock?.setIcon(getWindowIcon()); } catch {}
   } else {
     Menu.setApplicationMenu(null);
   }
   // Windows 的系统通知按 AppUserModelID 归属，不设时 toast 可能整条不弹（dev 模式尤其明显）
-  if (process.platform === 'win32') app.setAppUserModelId('com.qihang.qihang-ai-desktop');
+  if (process.platform === 'win32') app.setAppUserModelId('com.mengtide.app');
   try {
     await db.getDb();
     logger.info('Database mode: local (SQLite)');

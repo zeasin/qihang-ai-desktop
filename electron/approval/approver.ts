@@ -1014,7 +1014,7 @@ class ApproverService {
         ]);
         if (decision === null) return {};
         if (decision === 'deny') {
-          return { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'deny', message: '已在启航AI工作台（飞书）拒绝', interrupt: false } } };
+          return { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'deny', message: '已在 MengTide 梦涛（飞书）拒绝', interrupt: false } } };
         }
         const out: any = { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow', updatedInput: body.tool_input ?? {} } } };
         if (decision === 'allow_session' && Array.isArray(body.permission_suggestions) && body.permission_suggestions.length) {

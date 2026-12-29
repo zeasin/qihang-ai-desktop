@@ -200,7 +200,7 @@ function replaceReminders(list) {
 function reminderMessage(r: any): { title: string; body: string; msg: string } {
   const isTodo = r.ticket_dataset_id === 'note_todos';
   const label = isTodo ? '⏰ 待办提醒：' + r.name : '⏰ ' + r.name;
-  const msg = label + (r.message ? '\n' + r.message : '') + (isTodo ? '\n—— 来自 启航AI工作台' : '');
+  const msg = label + (r.message ? '\n' + r.message : '') + (isTodo ? '\n—— 来自 MengTide 梦涛' : '');
   return { title: label, body: r.message || '', msg };
 }
 

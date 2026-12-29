@@ -608,7 +608,7 @@ export function buildAskerNote(asker: FeishuAsker): string {
 
 /**
  * 飞书接单致意：回复用户「已收到，正在执行」时的固定开场。
- * 例：张三，早上好，今天是2026年12月20日（星期日），启航AI正在为您执行，请稍后…
+ * 例：张三，早上好，今天是2026年12月20日（星期日），MengTide 正在为您执行，请稍后…
  * 称呼取自设置页的「我的称呼」或飞书昵称，都没配置时回落为「用户」。
  */
 export function buildFeishuAckText(opts: { name?: string; now?: Date } = {}): string {
@@ -621,7 +621,7 @@ export function buildFeishuAckText(opts: { name?: string; now?: Date } = {}): st
     : '晚上好';
   const weekdays = ['日', '一', '二', '三', '四', '五', '六'];
   const date = `${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日（星期${weekdays[now.getDay()]}）`;
-  return `${name}，${greeting}，今天是${date}，启航AI正在为您执行，请稍后…`;
+  return `${name}，${greeting}，今天是${date}，MengTide 正在为您执行，请稍后…`;
 }
 
 /**

@@ -851,7 +851,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
   if (req.method === 'GET' && pathname === '/api/health') {
     return sendJson(res, 200, {
       ok: true,
-      app: '启航AI工作台',
+      app: 'MengTide',
       version: app.getVersion(),
       time: new Date().toISOString(),
     });

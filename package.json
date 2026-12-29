@@ -1,7 +1,7 @@
 {
-  "name": "qihang-ai-desktop",
+  "name": "mengtide-desktop",
   "version": "0.30.0",
-  "description": "启航AI工作台",
+  "description": "MengTide 梦涛 · 个人 AI 工作台",
   "main": "dist-electron/electron/main.js",
   "scripts": {
     "dev": "npm run compile:electron && concurrently \"vite\" \"electron . --dev\"",
@@ -49,8 +49,8 @@
     "vue-tsc": "^2.2.0"
   },
   "build": {
-    "appId": "com.qihang.qihang-ai-desktop",
-    "productName": "启航AI工作台",
+    "appId": "com.mengtide.app",
+    "productName": "MengTide",
     "icon": "build/icon",
     "directories": {
       "output": "release"
@@ -163,8 +163,8 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "启航AI工作台",
-      "artifactName": "qihang-ai-desktop-${version}-setup.${ext}"
+      "shortcutName": "MengTide",
+      "artifactName": "mengtide-${version}-setup.${ext}"
     },
     "mac": {
       "target": "dmg"

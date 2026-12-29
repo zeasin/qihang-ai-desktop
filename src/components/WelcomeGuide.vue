@@ -2,8 +2,8 @@
   <div class="welcome-overlay">
     <div class="welcome-modal">
       <div class="welcome-header">
-        <img class="welcome-logo" src="../assets/app-icon.png" alt="启航 AI 工作台" />
-        <h1 class="welcome-title">欢迎使用启航 AI 工作台</h1>
+        <img class="welcome-logo" src="../assets/app-icon.png" alt="MengTide 梦涛" />
+        <h1 class="welcome-title">欢迎使用 MengTide 梦涛</h1>
         <p class="welcome-subtitle">首次使用？跟着以下步骤，3 分钟快速上手</p>
       </div>
 

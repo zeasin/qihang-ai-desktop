@@ -840,7 +840,7 @@ export function buildDispatchSummary(
     const lines: string[] = [
       `# 任务上下文摘要 · ${ws.name}`,
       '',
-      '> 由启航AI工作台「项目对话」根据项目历史与沉淀整理；请先核对项目当前代码与状态，再开始执行。',
+      '> 由 MengTide 梦涛「项目对话」根据项目历史与沉淀整理；请先核对项目当前代码与状态，再开始执行。',
       '',
       '## 项目与工作目录',
       `- 项目：${ws.name}${ws.aliases.length ? '（别名：' + ws.aliases.join('、') + '）' : ''}`,

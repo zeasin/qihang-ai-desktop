@@ -9,7 +9,7 @@
       <template v-if="!isMac">
         <div class="tb-brand">
           <span class="tb-mark">⛵</span>
-          <span class="tb-text"><b>启航</b><small>AI 工作台</small></span>
+          <span class="tb-text"><b>MengTide</b><small>梦涛 · 个人 AI 工作台</small></span>
         </div>
         <div class="tb-spacer"></div>
         <router-link to="/help" class="tb-link" title="帮助">

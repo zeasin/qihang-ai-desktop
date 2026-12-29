@@ -14,7 +14,7 @@ import logger from './logger';
 export const DEFAULT_TODO_REL = 'qihang-work/待办.md';
 export const TODO_FILE_TEMPLATE = `# 待办
 
-> 启航AI工作台把本文件里未勾选的 \`- [ ]\` 当待办；勾选回写 \`[x]\` 即完成。
+> MengTide 梦涛把本文件里未勾选的 \`- [ ]\` 当待办；勾选回写 \`[x]\` 即完成。
 > 可选行内标记（写任意位置均可）：
 > - \`@2026-12-31\` 或 \`@2026-12-31 09:00\`：到期日期 / 时间
 > - \`@提醒 2026-12-31 09:00\`：一次性提醒

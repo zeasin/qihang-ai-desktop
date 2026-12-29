@@ -23,7 +23,7 @@ import { buildLoadedMcpConfig } from './mcp-manager';
 // 飞书与桌面对话都是无人值守场景，没有人能点批准，每次命令调用都会白等近 5 分钟，
 // 结果就是 agent 既搜不了库也写不了文件（实测每次 bash 精确阻塞 280 秒）。
 // 这里把网关要拦截的工具集合换成一个永不匹配的名字，等效于本进程内直接放行。
-// 影响范围仅限启航工作台自己的进程：用户单独开的 pi CLI 仍按原策略走人工审批。
+// 影响范围仅限 MengTide 梦涛工作台自己的进程：用户单独开的 pi CLI 仍按原策略走人工审批。
 // 需要恢复审批时，用环境变量 QIHANG_AGENTHUB_GATE=1 启动工作台。
 if (process.env.QIHANG_AGENTHUB_GATE !== '1') {
   process.env.AGENTHUB_PI_TOOLS = '__qihang_disabled__';
@@ -100,7 +100,7 @@ interface SessionHandle {
 const sessions = new Map<string, SessionHandle>();
 
 /** 固定系统提示词（硬编码，不允许用户修改；不依赖 ~/.pi/agent/SYSTEM.md） */
-export const QIHANG_SYSTEM_PROMPT = `你是「启航 AI 助手」，一个运行在本地的智能办公助手，集成在启航 AI 工作台中。
+export const QIHANG_SYSTEM_PROMPT = `你是「MengTide 梦涛 AI 助手」，一个运行在本地的智能办公助手，集成在 MengTide 梦涛工作台中。
 
 你的特点：
 - 使用中文交流，回复简洁、专业、可执行

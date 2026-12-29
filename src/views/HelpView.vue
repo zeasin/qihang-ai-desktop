@@ -7,7 +7,7 @@
     <div class="content-body">
       <div style="margin-bottom:24px;">
         <h2 style="font-size:22px;font-weight:600;margin-bottom:4px;">帮助中心</h2>
-        <p class="text-muted">启航AI工作台 — 功能指南与常见问题</p>
+        <p class="text-muted">MengTide 梦涛 — 功能指南与常见问题</p>
         <span class="version-badge" v-if="appVersion">v{{ appVersion }}</span>
       </div>
 
@@ -395,7 +395,7 @@ http_headers = { "Authorization" = "Bearer YOUR_TOKEN" }</pre>
           <li><strong>会话绑定</strong>：在某个群 / 私聊里明确选过项目后，后续消息自动沿用它，不用每次再写；想换项目再发一次显式指令或点卡片即可</li>
         </ul>
         <p class="text-muted" style="font-size:12px;margin-top:4px;">示例：<code>/项目 qihang-erp-pro 检查一下接下来做什么</code>（注意项目名后的空格）。如果 <code>qihang-erp-pro</code> 不在可选列表里，先到「Coding 工作区」页确认该工作区已登记且本机目录存在。</p>
-        <p class="text-muted" style="font-size:12px;margin-top:4px;">接单回复会按设置页的称呼与当前时段问候，例如「张三，早上好，今天是2026年12月20日（星期日），启航AI正在为您执行，请稍后…」，执行完成后另发结果卡片。</p>
+        <p class="text-muted" style="font-size:12px;margin-top:4px;">接单回复会按设置页的称呼与当前时段问候，例如「张三，早上好，今天是2026年12月20日（星期日），MengTide 正在为您执行，请稍后…」，执行完成后另发结果卡片。</p>
 
         <p style="font-weight:600;margin:10px 0 6px;font-size:13px;">三种卡片</p>
         <table class="help-table">

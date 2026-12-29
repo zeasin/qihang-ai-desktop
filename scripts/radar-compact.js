@@ -75,7 +75,7 @@ try {
   db.exec('ROLLBACK');
   console.log('✓ 已获得独占写锁（应用未运行）');
 } catch (e) {
-  console.error(`\n✗ 拿不到写锁：${e.message}\n  请先完全退出「启航AI工作台」（含托盘进程）再运行本脚本。`);
+  console.error(`\n✗ 拿不到写锁：${e.message}\n  请先完全退出「MengTide」（含托盘进程）再运行本脚本。`);
   process.exit(1);
 }
 

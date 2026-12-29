@@ -552,7 +552,7 @@ async function replyCard(msg, content, headerText?, extra?: { note?: string; but
           elements: buildCardElements(content, extra),
           header: headerText
             ? { template: 'blue', title: { tag: 'plain_text', content: headerText } }
-            : { template: 'blue', title: { tag: 'plain_text', content: '启航AI' } },
+            : { template: 'blue', title: { tag: 'plain_text', content: 'MengTide' } },
         }),
       },
     });

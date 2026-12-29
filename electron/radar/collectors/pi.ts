@@ -16,7 +16,7 @@ interface PiMeta {
  * pi 采集：直接扫 ~/.pi/agent/sessions/<encoded-cwd>/*.jsonl。
  * 会话元数据在文件首行 {"type":"session",...}，mtime 作 updated_at，标题取首个用户消息。
  * 消息解析自包含（不依赖 pi SDK）。
- * assistant-v2- 前缀是启航工作台自己的会话文件，雷达里已有原生对话页，不重复采集。
+ * assistant-v2- 前缀是 MengTide 梦涛工作台自己的会话文件，雷达里已有原生对话页，不重复采集。
  */
 export class PiCollector implements HubCollector {
   readonly tool = 'pi';

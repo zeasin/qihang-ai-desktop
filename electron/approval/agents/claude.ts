@@ -753,7 +753,7 @@ export class ClaudeAdapter implements AgentAdapter {
         if (decision === "deny") {
           resolve({
             behavior: "deny",
-            message: "已在启航AI工作台（飞书）拒绝",
+            message: "已在 MengTide 梦涛（飞书）拒绝",
             interrupt: false,
             toolUseID,
           });
