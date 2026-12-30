@@ -54,7 +54,7 @@
             </div>
 
             <section v-if="projectHits.length" class="cp-sec">
-              <div class="cp-sec-title"><AppIcon name="folder" :size="12" />Coding 工作区</div>
+              <div class="cp-sec-title"><AppIcon name="folder" :size="12" />工作区</div>
               <button
                 v-for="e in projectHits"
                 :key="e.key"
@@ -201,13 +201,13 @@ let searchSeq = 0;
 const NAV: Entry[] = [
   { key: 'nav:today', kind: 'nav', label: '首页', sub: '快速入口 · 昨日简报 · 统一输入', icon: 'calendar', path: '/overview' },
   { key: 'nav:brief', kind: 'nav', label: '昨日简报', sub: '首页弹层 · 昨天干了什么', icon: 'history', path: '/overview', query: { open: 'brief' } },
-  { key: 'action:quick-note', kind: 'action', label: '快速记笔记', sub: '追加到今日收件箱，不打断当前工作', icon: 'square-pen', hint: 'Ctrl Shift N', run: () => openQuickNote() },
-  { key: 'nav:chat', kind: 'nav', label: '对话', sub: '工作区问答 / 笔记库对话', icon: 'workflow', path: '/chat' },
-  { key: 'nav:new', kind: 'nav', label: '新建对话', sub: '开一个新会话', icon: 'plus', path: '/new', hint: 'Ctrl N' },
+  { key: 'action:quick-note', kind: 'action', label: '快速记笔记 / 快速记录', sub: '一个输入框直接写：一行记待办、多行记笔记，也可改记工作项', icon: 'square-pen', hint: 'Ctrl Shift N', run: () => openQuickNote() },
+  { key: 'nav:project', kind: 'nav', label: '工作区', sub: '笔记库 · 代码工作区 · 对话与工作项', icon: 'folder', path: '/project' },
+  { key: 'nav:new', kind: 'nav', label: '新建对话', sub: '在笔记库工作区开一个新会话', icon: 'plus', path: '/project', query: { id: 'notes' }, hint: 'Ctrl N' },
+  { key: 'nav:tasks', kind: 'nav', label: '自动任务', sub: '按周期运行的 AI 任务（每天 / 每周 / Cron）', icon: 'clock', path: '/tasks' },
   { key: 'nav:items', kind: 'nav', label: '审批', sub: '智能体权限审批：待审批与最近已处理', icon: 'list-checks', path: '/items', query: { section: 'approvals' } },
   { key: 'nav:todos', kind: 'nav', label: '待办清单', sub: '笔记库待办 / 循环待办（Markdown 复选框）', icon: 'check-square', path: '/todos' },
   { key: 'nav:work', kind: 'nav', label: '工作项', sub: '一件事的卷宗：资料与开发', icon: 'link', path: '/work' },
-  { key: 'nav:project', kind: 'nav', label: 'Coding 工作区', sub: '本地代码目录 · 直接开发', icon: 'folder', path: '/project' },
   { key: 'nav:notes', kind: 'nav', label: '笔记', sub: '浏览、编辑与管理笔记 · 快速记笔记', icon: 'book-open', path: '/notes' },
   { key: 'nav:archive', kind: 'nav', label: '档案', sub: 'AI 会话 + 项目记录', icon: 'archive', path: '/knowledge/sessions' },
   { key: 'nav:radar', kind: 'nav', label: '雷达', sub: '本机 AI 工具动态与用量', icon: 'radar', path: '/radar' },
@@ -231,7 +231,7 @@ const q = computed(() => query.value.trim());
 const qLower = computed(() => q.value.toLowerCase());
 
 const toolLabel = (t: string) => ({
-  'claude-code': 'Claude Code', codex: 'Codex', zcode: 'ZCode', qoder: 'Qoder', trae: 'Trae',
+  qihang: 'MengTide', 'claude-code': 'Claude Code', codex: 'Codex', zcode: 'ZCode', qoder: 'Qoder', trae: 'Trae',
   opencode: 'OpenCode', dsh: 'DSH', pi: 'Pi', mcode: 'MiniMax Code', autoclaw: 'AutoClaw', stepcode: 'StepCode',
 } as Record<string, string>)[String(t || '').toLowerCase()] || String(t || '');
 

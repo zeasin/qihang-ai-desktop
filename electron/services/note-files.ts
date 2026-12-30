@@ -70,8 +70,8 @@ export function quickCaptureNote(rootDir: string, opts: QuickCaptureOptions): Qu
   const root = safeNoteAbs(rootDir, '');
   if (!root) return { ok: false, error: '笔记库目录不存在' };
   const body = String(opts?.content ?? '').trim();
-  if (!body) return { ok: false, error: '笔记内容为空' };
   const title = String(opts?.title ?? '').trim();
+  if (!body && !title) return { ok: false, error: '笔记内容为空' };
   const mode: 'inbox' | 'note' = opts?.mode === 'note' ? 'note' : 'inbox';
   const { date, time, compact } = localParts();
   try {
@@ -83,7 +83,7 @@ export function quickCaptureNote(rootDir: string, opts: QuickCaptureOptions): Qu
       if (content && !content.endsWith('\n')) content += '\n';
       if (content && !content.endsWith('\n\n')) content += '\n';
       const heading = `## ${time}${title ? ` ${title}` : ''}`;
-      content += `${heading}\n\n${body}\n`;
+      content += body ? `${heading}\n\n${body}\n` : `${heading}\n`;
       fs.mkdirSync(path.dirname(abs), { recursive: true });
       fs.writeFileSync(abs, content, 'utf-8');
       return { ok: true, relPath, mode };
@@ -107,7 +107,7 @@ export function quickCaptureNote(rootDir: string, opts: QuickCaptureOptions): Qu
     if (!abs) return { ok: false, error: '路径越权' };
     const heading = title || baseName;
     fs.mkdirSync(path.dirname(abs), { recursive: true });
-    fs.writeFileSync(abs, `# ${heading}\n\n${body}\n`, 'utf-8');
+    fs.writeFileSync(abs, body ? `# ${heading}\n\n${body}\n` : `# ${heading}\n`, 'utf-8');
     return { ok: true, relPath, mode };
   } catch (e: any) {
     return { ok: false, error: e?.message || String(e) };
