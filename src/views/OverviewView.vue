@@ -528,6 +528,8 @@ const briefLines = computed<string[]>(() => []);
 // ========== 昨日简报（AI 生成；失败时展示错误并可换模型重试） ==========
 const briefMd = ref('');
 const briefGeneratedAt = ref('');
+const briefDevice = ref('');
+const briefFromOtherDevice = ref(false);
 const briefLoading = ref(false);
 const briefEmpty = ref(false);
 const briefError = ref('');
@@ -558,7 +560,10 @@ const briefHtml = computed(() => {
 });
 const briefMetaText = computed(() => {
   if (briefLoading.value) return '生成中…';
-  if (briefGeneratedAt.value) return `AI 生成的昨日回顾 · ${briefGeneratedAt.value}`;
+  if (briefGeneratedAt.value) {
+    const who = briefFromOtherDevice.value && briefDevice.value ? ` · 来自设备 ${briefDevice.value}（笔记库同步）` : '';
+    return `AI 生成的昨日回顾 · ${briefGeneratedAt.value}${who}`;
+  }
   return 'AI 汇总昨日动态与待办，帮你快速回顾';
 });
 
@@ -629,12 +634,16 @@ function applyBriefResult(r: any) {
   if (r?.ok && r.brief) {
     briefMd.value = r.brief;
     briefGeneratedAt.value = r.generatedAt || '';
+    briefDevice.value = String(r.device || '');
+    briefFromOtherDevice.value = !!r.fromOtherDevice;
     briefEmpty.value = false;
     briefError.value = '';
     if (!r.fromCache) { if (briefModel.value) localStorage.setItem(BRIEF_MODEL_KEY, briefModel.value); else localStorage.removeItem(BRIEF_MODEL_KEY); }
   } else if (r?.ok && r.empty) {
     briefMd.value = '';
     briefGeneratedAt.value = '';
+    briefDevice.value = '';
+    briefFromOtherDevice.value = false;
     briefEmpty.value = true;
     briefError.value = '';
   } else {

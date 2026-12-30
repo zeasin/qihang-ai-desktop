@@ -514,6 +514,18 @@ class AgentRadarService {
     return db ? db.sessionsByRange(start, end, limit, opts) : { total: 0, rows: [] };
   }
 
+  /** 他机同步影子会话在时间窗内定稿的轮次（跨设备昨日简报素材） */
+  syncedRoundsByRange(start: number, end: number): Array<{ projectDir: string; tool: string; sessionId: string; title: string; roundNo: number; summary: string; closedAt: number }> {
+    const db = this.queryDb();
+    return db ? db.syncedRoundsByRange(start, end) : [];
+  }
+
+  /** 摘要时间落在时间窗内的他机影子会话（跨设备昨日简报素材，顶部摘要兜底） */
+  syncedSessionsBySummaryRange(start: number, end: number): Array<{ projectDir: string; tool: string; sessionId: string; title: string; summary: string; summaryAt: number }> {
+    const db = this.queryDb();
+    return db ? db.syncedSessionsBySummaryRange(start, end) : [];
+  }
+
   findSessions(q: string): any[] {
     const db = this.queryDb();
     return db ? db.findSessions(q) : [];

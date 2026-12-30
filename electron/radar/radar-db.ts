@@ -1341,6 +1341,49 @@ export class RadarDb {
     return { total: Number(total) || 0, rows: rows.map(rowToSession) };
   }
 
+  /**
+   * 跨设备简报素材：他机同步的影子会话（origin='file'，由笔记库「会话/」回填）在时间窗内定稿的轮次。
+   * 本机采集行（origin='local'）由昨日简报走 localOnly 的会话/消息口径，这里只补他机数据，避免重复。
+   */
+  syncedRoundsByRange(start: number, end: number): Array<{ projectDir: string; tool: string; sessionId: string; title: string; roundNo: number; summary: string; closedAt: number }> {
+    const rows = this.db.prepare(`
+      SELECT s.project_dir, s.tool, s.session_id, s.title, r.round_no, r.summary, r.closed_at
+      FROM radar_session_round r
+      JOIN radar_session s ON s.tool = r.tool AND s.session_id = r.session_id
+      WHERE s.origin = 'file' AND IFNULL(s.muted, 0) = 0 AND r.summary <> ''
+        AND r.closed_at >= ? AND r.closed_at < ?
+      ORDER BY r.closed_at ASC
+    `).all(start, end) as any[];
+    return rows.map((r) => ({
+      projectDir: String(r.project_dir || ''),
+      tool: String(r.tool || ''),
+      sessionId: String(r.session_id || ''),
+      title: String(r.title || ''),
+      roundNo: Number(r.round_no) || 0,
+      summary: String(r.summary || ''),
+      closedAt: Number(r.closed_at) || 0,
+    }));
+  }
+
+  /** 跨设备简报素材：摘要时间落在时间窗内的他机影子会话（昨日没有定稿轮次时的顶部摘要兜底） */
+  syncedSessionsBySummaryRange(start: number, end: number): Array<{ projectDir: string; tool: string; sessionId: string; title: string; summary: string; summaryAt: number }> {
+    const rows = this.db.prepare(`
+      SELECT project_dir, tool, session_id, title, summary, summary_at
+      FROM radar_session
+      WHERE origin = 'file' AND IFNULL(muted, 0) = 0 AND summary <> ''
+        AND summary_at >= ? AND summary_at < ?
+      ORDER BY summary_at ASC
+    `).all(start, end) as any[];
+    return rows.map((r) => ({
+      projectDir: String(r.project_dir || ''),
+      tool: String(r.tool || ''),
+      sessionId: String(r.session_id || ''),
+      title: String(r.title || ''),
+      summary: String(r.summary || ''),
+      summaryAt: Number(r.summary_at) || 0,
+    }));
+  }
+
   /** 某会话的消息（时间升序） */
   getMessages(tool: string, sessionId: string, limit = 2000): any[] {
     return this.db.prepare(`

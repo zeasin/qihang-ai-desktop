@@ -6,6 +6,8 @@
  * 策略：按「昨日日期」缓存（内存 + 重启后从落盘文件恢复）；当天首次生成后落盘笔记库
  * 「qihang-work/简报/<昨日日期>-<设备名>.md」并推送飞书一次（按设备分文件：两台设备各自生成的同日
  * 简报内容天然不同，分文件落盘互不覆盖，跨设备同步时不冲突）；
+ * 本机还没生成过 + 笔记库同步来了其他设备同日简报时直接复用他机文件（不重复调 AI，界面标注来源设备）；
+ * AI 动态素材 = 本机会话 + 他机同步来的会话摘要（笔记库「会话/」影子轮次与「AI对话/」沉淀轮次）。
  * 手动刷新重新生成并覆盖落盘文件（不重推，防刷屏）。昨日无任何 AI 会话与文档更新时不调 AI。
  * 所有时间取本机本地时间（禁止 UTC 转换）。
  */
@@ -27,6 +29,7 @@ import { collectSiteSide, type SiteSide } from './qihang-site-digest';
 import { listInboxMessages, readInboxJsonl, type InboxMessage } from '../services/inbox-store';
 import { fetchEmailsInRange } from '../services/email-imap';
 import { redactSensitive, SENSITIVE_DOC_RE } from '../services/sensitive-text';
+import { listChatDigestNotes } from '../services/chat-digest';
 import logger from '../services/logger';
 
 const SHARD_THRESHOLD = 20;    // 昨日会话超过该数量后分片（文档走笔记库子助手，不计入分片）
@@ -52,6 +55,8 @@ function deviceTag(): string {
 let cacheDate = '';
 let cacheBrief = '';
 let cacheGeneratedAt = '';
+let cacheDevice = '';
+let cacheFromOtherDevice = false;
 let pushedDate = '';
 let inflight: Promise<any> | null = null;
 let inflightDate = '';
@@ -279,6 +284,90 @@ function collectWorkbenchSide(range: { start: number; end: number }): AiSide {
   const sorted = Array.from(groups.values()).sort((a, b) =>
     (b.count - a.count) || (b.latest - a.latest) || a.project.localeCompare(b.project));
   return { groups: sorted, count: active, docs: sorted.flatMap((g) => g.docs), touched: sessions.size };
+}
+
+/**
+ * 他机同步来的 AI 动态（笔记库是跨设备同步单元，摘要随笔记库同步）：
+ *  ① 笔记库「会话/」回填的影子会话（origin='file'）昨日定稿轮次；
+ *  ② 笔记库「AI对话/」工作台对话沉淀笔记中昨日轮次（排除本机 SQLite 已有会话，避免与工作台对话重复）。
+ * 本机雷达只采本机采集的会话（collectAiSide localOnly），这里把他机同步的摘要补进简报，
+ * 解决「A 电脑昨天干活、B 电脑打开首页昨日简报为空」的问题。
+ */
+function collectSyncedAiSide(range: { start: number; end: number }): AiSide {
+  const groups = new Map<string, AiProjectGroup>();
+  let active = 0;
+  const pushLine = (projectDir: string, segs: string[], docText: string, title: string, lastTs: number) => {
+    const key = projectDir ? projectKeyOf(projectDir) : '(none)';
+    let g = groups.get(key);
+    if (!g) {
+      g = { project: projectDir ? projectNameOf(projectDir) : '未归属项目', projectDir, count: 0, latest: 0, lines: [], docs: [] };
+      groups.set(key, g);
+    }
+    active++;
+    g.count++;
+    if (lastTs > g.latest) g.latest = lastTs;
+    g.lines.push(segs.join('\n'));
+    g.docs.push({ title: `${g.project} · ${title}`, text: docText });
+  };
+
+  // ① 影子会话（会话/ 笔记回填）：昨日定稿轮次；无轮次时用摘要时间落在昨日的顶部摘要兜底
+  try {
+    const bySess = new Map<string, { projectDir: string; tool: string; title: string; rounds: Array<{ summary: string; ts: number }> }>();
+    for (const r of agentRadar.syncedRoundsByRange(range.start, range.end) || []) {
+      const k = `${r.tool}/${r.sessionId}`;
+      let it = bySess.get(k);
+      if (!it) { it = { projectDir: r.projectDir, tool: r.tool, title: r.title || '（无标题）', rounds: [] }; bySess.set(k, it); }
+      it.rounds.push({ summary: r.summary, ts: r.closedAt });
+    }
+    for (const s of agentRadar.syncedSessionsBySummaryRange(range.start, range.end) || []) {
+      const k = `${s.tool}/${s.sessionId}`;
+      if (bySess.has(k)) continue;
+      const text = cleanMsg(s.summary);
+      if (!text) continue;
+      bySess.set(k, { projectDir: s.projectDir, tool: s.tool, title: s.title || '（无标题）', rounds: [{ summary: text, ts: s.summaryAt }] });
+    }
+    for (const it of bySess.values()) {
+      const rounds = it.rounds.map((r) => ({ ts: r.ts, text: cleanMsg(r.summary) })).filter((r) => r.text);
+      if (!rounds.length) continue;
+      const lastTs = Math.max(...rounds.map((r) => r.ts));
+      const briefText = rounds.map((r) => r.text).join(' / ').slice(0, PER_MSG_CHARS * 4);
+      pushLine(it.projectDir, [
+        `- [${it.tool}·同步] ${it.title}（同步自其他电脑 · 昨日 ${rounds.length} 轮定稿，最后 ${fmtTs(lastTs)}）`,
+        `  昨日内容：${briefText}`,
+      ], briefText.slice(0, 1200), it.title, lastTs);
+    }
+  } catch (e: any) {
+    logger.warn('[RadarBrief] 读取同步会话轮次失败: %s', e?.message || e);
+  }
+
+  // ② 工作台 AI 对话沉淀笔记（AI对话/）：排除本机 prj_sessions 里已有的会话
+  try {
+    const localIds = new Set<string>();
+    try {
+      for (const r of q<any>('SELECT session_id FROM prj_sessions') || []) localIds.add(String(r.session_id || ''));
+    } catch { /* 读取失败按无本机会话处理 */ }
+    for (const note of listChatDigestNotes()) {
+      if (note.sessionId && localIds.has(note.sessionId)) continue;
+      const rounds = (note.rounds || [])
+        .filter((r) => r.tsMs >= range.start && r.tsMs < range.end)
+        .map((r) => ({ ts: r.tsMs, text: cleanMsg(r.summary) }))
+        .filter((r) => r.text);
+      if (!rounds.length) continue;
+      const lastTs = Math.max(...rounds.map((r) => r.ts));
+      const title = note.title || '未命名对话';
+      const briefText = rounds.map((r) => r.text).join(' / ').slice(0, PER_MSG_CHARS * 4);
+      pushLine(note.projectDir, [
+        `- [工作台对话·同步] ${title}（同步自其他电脑 · 昨日 ${rounds.length} 轮，最后 ${fmtTs(lastTs)}）`,
+        `  昨日内容：${briefText}`,
+      ], briefText.slice(0, 1200), title, lastTs);
+    }
+  } catch (e: any) {
+    logger.warn('[RadarBrief] 读取同步 AI对话 笔记失败: %s', e?.message || e);
+  }
+
+  const sorted = Array.from(groups.values()).sort((a, b) =>
+    (b.count - a.count) || (b.latest - a.latest) || a.project.localeCompare(b.project));
+  return { groups: sorted, count: active, docs: sorted.flatMap((g) => g.docs), touched: active };
 }
 
 /** 合并雷达外部会话与工作台 AI 对话（同项目分组合并，会话数相加） */
@@ -606,22 +695,9 @@ async function pushFeishu(brief: string, dk: string): Promise<{ ok: boolean; err
   }
 }
 
-/**
- * 从落盘文件恢复缓存（App 重启后内存缓存清空，避免重复调 AI）。
- * 优先读本设备文件「<日期>-<设备名>.md」；迁移/旧格式文件「<日期>.md」兜底。
- * 文件格式：首行 `# 标题`，引用行 `> ...生成于 <时间>...`，其后为简报正文。
- */
-function loadBriefFromFile(dk: string): { brief: string; generatedAt: string } | null {
+/** 读一份简报落盘文件（首行 `# 标题`，引用行 `> ...生成于 <时间>...`，其后为简报正文） */
+function parseBriefFile(abs: string): { brief: string; generatedAt: string } | null {
   try {
-    const root = getDefaultNoteRoot();
-    if (!root) return null;
-    const dir = path.resolve(root, SAVE_DIR);
-    const candidates = [path.resolve(dir, `${dk}-${deviceTag()}.md`), path.resolve(dir, `${dk}.md`)];
-    let abs: string | null = null;
-    for (const c of candidates) {
-      if (c.startsWith(root) && fs.existsSync(c)) { abs = c; break; }
-    }
-    if (!abs || !fs.existsSync(abs)) return null;
     const lines = fs.readFileSync(abs, 'utf-8').split('\n');
     let genAt = '';
     let i = 0;
@@ -639,6 +715,49 @@ function loadBriefFromFile(dk: string): { brief: string; generatedAt: string } |
     const brief = lines.slice(i).join('\n').trim();
     if (!brief) return null;
     return { brief, generatedAt: genAt };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 从落盘文件恢复缓存（App 重启后内存缓存清空，避免重复调 AI）。
+ * 优先读本设备文件「<日期>-<设备名>.md」；本机没生成过时，回退读笔记库同步来的
+ * 其他设备同日简报「<日期>-<其他设备名>.md」（取最近修改的一份，标记来自其他设备）；
+ * 迁移/旧格式文件「<日期>.md」最后兜底。
+ */
+function loadBriefFromFile(dk: string): { brief: string; generatedAt: string; device: string; fromOtherDevice: boolean } | null {
+  try {
+    const root = getDefaultNoteRoot();
+    if (!root) return null;
+    const dir = path.resolve(root, SAVE_DIR);
+    const own = path.resolve(dir, `${dk}-${deviceTag()}.md`);
+    let abs = own.startsWith(root) && fs.existsSync(own) ? own : '';
+    let device = abs ? deviceTag() : '';
+    if (!abs && fs.existsSync(dir)) {
+      let best: { abs: string; mtime: number; device: string } | null = null;
+      let names: string[] = [];
+      try { names = fs.readdirSync(dir); } catch { names = []; }
+      for (const name of names) {
+        const m = name.match(/^(\d{4}-\d{2}-\d{2})-(.+)\.md$/i);
+        if (!m || m[1] !== dk) continue;
+        const cand = path.resolve(dir, name);
+        if (!cand.startsWith(root)) continue;
+        let mt = 0;
+        try { mt = fs.statSync(cand).mtimeMs; } catch { continue; }
+        if (!best || mt > best.mtime) best = { abs: cand, mtime: mt, device: m[2] };
+      }
+      if (best) { abs = best.abs; device = best.device; }
+    }
+    if (!abs) {
+      const legacy = path.resolve(dir, `${dk}.md`);
+      if (legacy.startsWith(root) && fs.existsSync(legacy)) abs = legacy;
+    }
+    if (!abs || !fs.existsSync(abs)) return null;
+    const parsed = parseBriefFile(abs);
+    if (!parsed) return null;
+    const fromOtherDevice = !!device && device !== deviceTag();
+    return { ...parsed, device, fromOtherDevice };
   } catch {
     return null;
   }
@@ -853,7 +972,7 @@ export async function getBriefCounts(force = false): Promise<any> {
   if (!force && countsInflight) return countsInflight;
   const task = (async () => {
     try {
-      const ai = mergeAiSides(collectAiSide(range), collectWorkbenchSide(range));
+      const ai = mergeAiSides(collectAiSide(range), collectWorkbenchSide(range), collectSyncedAiSide(range));
       let digest: any = null;
       try { digest = await pageData.getDigest(); } catch { digest = null; }
       const [note, external] = await Promise.all([
@@ -888,7 +1007,10 @@ export async function getBriefCounts(force = false): Promise<any> {
 function cachedBriefStatus(): any {
   const running = !!(inflight && inflightDate === yesterdayRange().key);
   if (cacheBrief) {
-    return { ok: true, brief: cacheBrief, generatedAt: cacheGeneratedAt, fromCache: true, pending: false, running };
+    return {
+      ok: true, brief: cacheBrief, generatedAt: cacheGeneratedAt, fromCache: true, pending: false, running,
+      device: cacheDevice, fromOtherDevice: cacheFromOtherDevice,
+    };
   }
   return { ok: true, empty: true, brief: '', fromCache: true, pending: false, running };
 }
@@ -912,6 +1034,8 @@ export function getBriefStatus(): any {
     cacheBrief = fromFile.brief;
     cacheGeneratedAt = fromFile.generatedAt;
     cacheEmpty = false;
+    cacheDevice = fromFile.device;
+    cacheFromOtherDevice = fromFile.fromOtherDevice;
     logger.info('[RadarBrief] 从落盘文件恢复缓存: %s', dk);
     return cachedBriefStatus();
   }
@@ -937,6 +1061,8 @@ export function requestBrief(force = false, model?: string): any {
       cacheBrief = fromFile.brief;
       cacheGeneratedAt = fromFile.generatedAt;
       cacheEmpty = false;
+      cacheDevice = fromFile.device;
+      cacheFromOtherDevice = fromFile.fromOtherDevice;
       logger.info('[RadarBrief] 从落盘文件恢复缓存: %s', dk);
       return cachedBriefStatus();
     }
@@ -966,6 +1092,8 @@ export async function getBrief(force = false, model?: string): Promise<any> {
       cacheBrief = fromFile.brief;
       cacheGeneratedAt = fromFile.generatedAt;
       cacheEmpty = false;
+      cacheDevice = fromFile.device;
+      cacheFromOtherDevice = fromFile.fromOtherDevice;
       logger.info('[RadarBrief] 从落盘文件恢复缓存: %s', dk);
       return cachedBriefStatus();
     }
@@ -978,8 +1106,9 @@ export async function getBrief(force = false, model?: string): Promise<any> {
       kickBriefPreamble(dk);
       const radarAi = collectAiSide(range);
       const wbAi = collectWorkbenchSide(range);
-      const ai = mergeAiSides(radarAi, wbAi);
-      logger.info('[RadarBrief] 昨日会话：mtime 命中 %s 个，实际昨日有消息 %s 个（外部 %s + 工作台对话 %s，%s 个项目）', ai.touched, ai.count, radarAi.count, wbAi.count, ai.groups.length);
+      const syncedAi = collectSyncedAiSide(range);
+      const ai = mergeAiSides(radarAi, wbAi, syncedAi);
+      logger.info('[RadarBrief] 昨日会话：mtime 命中 %s 个，实际昨日有消息 %s 个（外部 %s + 工作台对话 %s + 他机同步 %s，%s 个项目）', ai.touched, ai.count, radarAi.count, wbAi.count, syncedAi.count, ai.groups.length);
       // digest 只采集一次：待办筛选与笔记动态共用同一份口径
       let digest: any = null;
       try { digest = await pageData.getDigest(); } catch { digest = null; }
@@ -1001,11 +1130,13 @@ export async function getBrief(force = false, model?: string): Promise<any> {
         cacheBrief = brief;
         cacheGeneratedAt = generatedAt;
         cacheEmpty = false;
+        cacheDevice = deviceTag();
+        cacheFromOtherDevice = false;
         const saved = saveToNote(brief, dk);
         const pushed = await pushFeishu(brief, dk);
         if (saved.ok) logger.info('[RadarBrief] 落盘成功: %s（推送: %s）', saved.rel, pushed.ok ? '是' : '否(' + (pushed.error || '') + ')');
         else logger.warn('[RadarBrief] 落盘失败: ' + saved.error);
-        res = { ok: true, brief, generatedAt, fromCache: false, savedRel: saved.rel || '', savedError: saved.error || '', pushed: !!pushed.ok, model: modelPattern || '' };
+        res = { ok: true, brief, generatedAt, fromCache: false, savedRel: saved.rel || '', savedError: saved.error || '', pushed: !!pushed.ok, model: modelPattern || '', device: deviceTag(), fromOtherDevice: false };
       }
     } catch (e: any) {
       logger.warn('[RadarBrief] 生成失败（模型 %s）: %s', modelPattern || '默认', e?.message || e);
@@ -1018,6 +1149,8 @@ export async function getBrief(force = false, model?: string): Promise<any> {
         cacheGeneratedAt = '';
         cacheEmpty = true;
         cacheDate = dk;
+        cacheDevice = '';
+        cacheFromOtherDevice = false;
       }
     }
     lastJobDate = dk;
