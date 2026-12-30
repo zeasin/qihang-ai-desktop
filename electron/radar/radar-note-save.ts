@@ -224,9 +224,12 @@ export interface SummaryNoteInfo {
   sourceUpdatedAt: number;
 }
 
-/** frontmatter 里原样问题：压成单行、截断（frontmatter 一行一个字段，值内不能带换行） */
+/** frontmatter 里原样问题：剥掉注入的 system-reminder 块、压成单行、截断
+ *  （frontmatter 一行一个字段，值内不能带换行） */
 export function sanitizeQuestionForFm(s: string): string {
-  return String(s || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+  return String(s || '')
+    .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '')
+    .replace(/\s+/g, ' ').trim().slice(0, 300);
 }
 
 /**
@@ -469,6 +472,57 @@ export function reportSummaryNote(
     logger.info('[RadarDigest] 摘要落盘跳过（%s），本原因不再重复提示', r.skipped);
   }
   return r;
+}
+
+/**
+ * 存量摘要正本元数据补写（2026-12-30）：给已有摘要 md 补上 originalTitle / originalQuestion /
+ * dialogueTotal / dialogueCovered / userTotal 与引用行「对话轮数」；摘要正文与轮次时间线原样保留，
+ * created / updated / chatTime 不动，hash 按新正文重算。
+ * 人工改过的文件（humanEdited=true 或 hash 对不上）不碰。返回是否写入了文件。
+ */
+export function refreshSummaryNoteMeta(absPath: string, info: SummaryNoteInfo): boolean {
+  try {
+    const raw = fs.readFileSync(absPath, 'utf-8');
+    const parsed = parseFrontmatter(raw);
+    if (!parsed) return false;
+    const fmOld = parsed.fm;
+    if (fmOld.humanEdited === 'true') return false;
+    const bodyOld = raw.slice(parsed.bodyStart);
+    if (fmOld.hash && fmOld.hash !== bodyHash(bodyOld)) return false;
+    const summary = extractTopSummary(bodyOld);
+    if (!summary) return false;
+    const entries = parseTimeline(bodyOld);
+    const now = Date.now();
+    const summaryTs = parseFmtTs(fmOld.chatTime || fmOld.summaryTime || '')
+      || parseFmtTs(fmOld.updated || '')
+      || Number(info.sourceUpdatedAt) || now;
+    const newBody = rebuildBody(bodyOld, info, summary, entries, true, summaryTs);
+    const createdTs = parseFmtTs(fmOld.created || '') || summaryTs;
+    const updatedTs = parseFmtTs(fmOld.updated || '') || createdTs;
+    const fm: NoteFrontmatter = {
+      ...fmOld,
+      title: String(info.title || fmOld.title || '').trim(),
+      created: fmtTs(createdTs),
+      updated: fmtTs(updatedTs),
+      chatTime: fmtTs(summaryTs),
+      humanEdited: 'false',
+      hash: bodyHash(newBody),
+    };
+    const origTitle = String(info.originalTitle || '').trim();
+    if (origTitle) fm.originalTitle = origTitle; else delete fm.originalTitle;
+    const origQ = sanitizeQuestionForFm(info.originalQuestion || '');
+    if (origQ) fm.originalQuestion = origQ; else delete fm.originalQuestion;
+    const dlgTotal = Number(info.dialogueTotal) || 0;
+    if (dlgTotal > 0) {
+      fm.dialogueTotal = String(dlgTotal);
+      fm.dialogueCovered = String(Math.min(Number(info.dialogueCovered) || 0, dlgTotal));
+      if (Number(info.userTotal) > 0) fm.userTotal = String(Number(info.userTotal)); else delete fm.userTotal;
+    }
+    const next = composeNoteFile(fm, newBody);
+    if (next === raw) return false;
+    fs.writeFileSync(absPath, next, 'utf-8');
+    return true;
+  } catch { return false; }
 }
 
 // ==================== 三时间字段迁移（创建时间 / 更新时间 / AI对话时间） ====================
