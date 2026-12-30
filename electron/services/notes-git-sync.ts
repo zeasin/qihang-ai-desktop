@@ -17,6 +17,7 @@
  */
 import { execFile } from 'node:child_process';
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import * as appConfig from './app-config';
 import logger from './logger';
@@ -399,8 +400,20 @@ function buildCommitMessage(repoRoot: string, relPathspec: string, changes: File
     core = picked.join('、') + (isAll ? `（${descs.length} 个文件）` : `等 ${Math.max(rest, 1)} 项`);
   }
   if (core.length > 72) core = core.slice(0, 70) + '…';
-  const body = descs.map((d) => `- ${d.item}：${d.path}`).join('\n');
+  // 正文逐条列出，但大批量（如存量摘要元数据补写几百个文件）只列前 80 条 + 省略计数，
+  // 避免提交说明过长（Windows 命令行长度上限也会导致 spawn ENAMETOOLONG）
+  const MAX_BODY_LINES = 80;
+  const shown = descs.slice(0, MAX_BODY_LINES).map((d) => `- ${d.item}：${d.path}`);
+  if (descs.length > MAX_BODY_LINES) shown.push(`- ……其余 ${descs.length - MAX_BODY_LINES} 个文件省略`);
+  const body = shown.join('\n');
   return `sync(ai): ${core}\n\n${body}\n同步时间：${fmtLocal(new Date())}`;
+}
+
+/** 提交说明写临时文件，用 `git commit -F <file>` 传入（命令行 -m 在 Windows 有 32K 长度上限） */
+function writeCommitMessageFile(msg: string): string {
+  const p = path.join(os.tmpdir(), `qihang-git-sync-msg-${process.pid}-${Date.now()}.txt`);
+  fs.writeFileSync(p, msg, 'utf-8');
+  return p;
 }
 
 function isNonFastForward(text: string): boolean {
@@ -516,11 +529,17 @@ async function performSync(reason: string): Promise<GitSyncStatus> {
         const msg = changes.length
           ? buildCommitMessage(repoRoot, relPathspec, changes)
           : `sync(ai): 更新 ${relPathspec}（${changedLines.length} 个文件）\n\n同步时间：${fmtLocal(new Date())}`;
-        const commit = await runGit(
-          repoRoot,
-          [...idArgs, '-c', 'commit.gpgsign=false', 'commit', '--no-verify', '-m', msg, '--', relPathspec],
-          LOCAL_TIMEOUT_MS,
-        );
+        const msgFile = writeCommitMessageFile(msg);
+        let commit: GitResult;
+        try {
+          commit = await runGit(
+            repoRoot,
+            [...idArgs, '-c', 'commit.gpgsign=false', 'commit', '--no-verify', '-F', msgFile, '--', relPathspec],
+            LOCAL_TIMEOUT_MS,
+          );
+        } finally {
+          try { fs.unlinkSync(msgFile); } catch { /* 临时文件清理失败无所谓 */ }
+        }
         if (!commit.ok) throw new Error(`git commit 失败：${commit.error}`);
         committedFiles = changedLines.length;
         commitHint = (await shortHead(repoRoot)) || '';
