@@ -351,7 +351,9 @@ function actionLabel(code: string): string {
 }
 
 interface ChangeDesc {
-  item: string;      // 例：新增会话摘要「AI摘要自动同步到git方案」
+  item: string;      // 例：新增会话摘要「AI摘要自动同步到git方案」（只写动作+分类+标题，不带路径）
+  action: string;
+  category: string;
   path: string;
   noisy: boolean;    // .gitattributes 等配置类改动：有别的改动时不放进提交标题
 }
@@ -371,42 +373,47 @@ function describeChange(repoRoot: string, relPathspec: string, ch: FileChange): 
   if (title && title === category) title = '';
   const action = actionLabel(ch.code);
   const item = title ? `${action}${category}「${title}」` : `${action}${category}`;
-  return { item, path: posixPath, noisy: sub === '.gitattributes' };
+  return { item, action, category, path: posixPath, noisy: sub === '.gitattributes' };
 }
 
-/** 生成提交说明：标题概括具体改了什么，正文逐条列出动作 + 标题 + 文件路径 */
+const SUBJECT_PREFIX = 'sync(ai): ';
+const SUBJECT_MAX = 50;
+
+function clip(s: string, max: number): string {
+  const t = String(s || '').trim();
+  return t.length <= max ? t : t.slice(0, Math.max(0, max - 1)) + '…';
+}
+
+/** 概括一组改动（不带文件路径）：单条 → 具体那一项；同类多文件 → 合并计数；其余按分类计数取前几项 */
+function draftSubject(list: ChangeDesc[]): string {
+  if (!list.length) return '更新笔记';
+  if (list.length === 1) return list[0].item;
+  const same = list.every((d) => d.action === list[0].action && d.category === list[0].category);
+  if (same) return `${list[0].action} ${list.length} 个${list[0].category}`;
+  if (list.length <= 3) return list.map((d) => d.item).join('、');
+  const byCat = new Map<string, number>();
+  for (const d of list) byCat.set(d.category, (byCat.get(d.category) || 0) + 1);
+  const parts = Array.from(byCat.entries()).sort((a, b) => b[1] - a[1]).map(([c, n]) => `${c} ${n} 个`);
+  return parts.length <= 2 ? `更新 ${parts.join('、')}` : `更新${parts[0]}等 ${list.length} 项`;
+}
+
+/** 生成提交说明（2026-12-30 简化）：只说「这次 commit 干了什么」——一句话标题（整体 ≤ 50 字），
+ *  不逐条列出文件/路径；正文只放分类计数与同步时间。 */
 function buildCommitMessage(repoRoot: string, relPathspec: string, changes: FileChange[]): string {
   const descs = changes.map((ch) => describeChange(repoRoot, relPathspec, ch));
   const notable = descs.filter((d) => !d.noisy);
-  const subjectDescs = (notable.length ? notable : descs).map((d) => d.item);
-  const uniq = Array.from(new Set(subjectDescs));
-
-  let core = '';
-  if (descs.length === 1) {
-    core = subjectDescs[0] || '更新笔记';
-  } else if (uniq.length === 1) {
-    core = `${uniq[0]}（${descs.length} 个文件）`;
-  } else {
-    const picked: string[] = [];
-    let len = 0;
-    for (const it of uniq) {
-      if (picked.length && len + it.length + 1 > 60) break;
-      picked.push(it);
-      len += it.length + 1;
-    }
-    const isAll = picked.length === uniq.length;
-    const total = notable.length ? notable.length : descs.length;
-    const rest = total - picked.length;
-    core = picked.join('、') + (isAll ? `（${descs.length} 个文件）` : `等 ${Math.max(rest, 1)} 项`);
+  const list = notable.length ? notable : descs;
+  const coreMax = Math.max(8, SUBJECT_MAX - SUBJECT_PREFIX.length);
+  const subject = SUBJECT_PREFIX + clip(draftSubject(list), coreMax);
+  let catLine = '';
+  if (list.length > 1) {
+    const byCat = new Map<string, number>();
+    for (const d of list) byCat.set(d.category, (byCat.get(d.category) || 0) + 1);
+    catLine = Array.from(byCat.entries()).sort((a, b) => b[1] - a[1]).slice(0, 5)
+      .map(([c, n]) => `${c} ${n} 个`).join('、');
   }
-  if (core.length > 72) core = core.slice(0, 70) + '…';
-  // 正文逐条列出，但大批量（如存量摘要元数据补写几百个文件）只列前 80 条 + 省略计数，
-  // 避免提交说明过长（Windows 命令行长度上限也会导致 spawn ENAMETOOLONG）
-  const MAX_BODY_LINES = 80;
-  const shown = descs.slice(0, MAX_BODY_LINES).map((d) => `- ${d.item}：${d.path}`);
-  if (descs.length > MAX_BODY_LINES) shown.push(`- ……其余 ${descs.length - MAX_BODY_LINES} 个文件省略`);
-  const body = shown.join('\n');
-  return `sync(ai): ${core}\n\n${body}\n同步时间：${fmtLocal(new Date())}`;
+  const body = [catLine, `同步时间：${fmtLocal(new Date())}`].filter(Boolean).join('\n');
+  return `${subject}\n\n${body}`;
 }
 
 /** 提交说明写临时文件，用 `git commit -F <file>` 传入（命令行 -m 在 Windows 有 32K 长度上限） */

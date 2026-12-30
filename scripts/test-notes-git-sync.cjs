@@ -96,8 +96,9 @@ function check(name, cond, extra) {
     check('结果含提交文件数', /提交 2 个文件/.test(st.lastResult), st.lastResult);
     const subject = git(notes, ['show', '-s', '--format=%s', 'HEAD']);
     const body = git(notes, ['show', '-s', '--format=%b', 'HEAD']);
-    check('提交标题写具体内容（不是笼统自动同步）', subject === 'sync(ai): 新增会话摘要「新摘要」（2 个文件）', subject);
-    check('提交正文逐条列出动作与路径', body.includes('- 新增会话摘要「新摘要」：qihang-work/会话/2026-12-30-新摘要-s1.md') && body.includes('- 新增同步配置：qihang-work/.gitattributes'), body);
+    check('提交标题只说明做了什么（一句话，不带文件数）', subject === 'sync(ai): 新增会话摘要「新摘要」', subject);
+    check('提交标题不超过 50 字', [...subject].length <= 50, String([...subject].length));
+    check('提交正文不逐条列文件路径', !body.includes('qihang-work/') && !body.includes('2026-12-30-新摘要-s1.md') && body.includes('同步时间：'), body);
     const remoteFiles = git(remote, ['ls-tree', '-r', '--name-only', 'master']).split(/\r?\n/);
     check('远端有 AI 摘要文件', remoteFiles.includes('qihang-work/会话/2026-12-30-新摘要-s1.md'));
     check('远端自动带 .gitattributes', remoteFiles.includes('qihang-work/.gitattributes'));
