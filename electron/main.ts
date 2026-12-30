@@ -1935,10 +1935,17 @@ ipcMain.handle('radar:session-info', (_, { tool, sessionId }) => {
     const noteInfo = findSummaryNote(t, sid);
     const dbInfo = agentRadar.sessionInfo(t, sid);
     // 原始问题（首条用户消息）+ 对话口径统计：界面计数用「对话」（用户/AI 正文，不含思考/工具调用记录），
-    // 摘要覆盖范围也按对话口径算（summaryMsgCount 是原始记录游标，经 dialogueStats 折算成对话条数）
-    const firstUser = agentRadar.firstUserMessage(t, sid);
-    const userMsgCount = agentRadar.userMessageCount(t, sid);
-    const dialogueStats = agentRadar.dialogueStats(t, sid, Number((dbInfo && dbInfo.summaryMsgCount) || 0));
+    // 摘要覆盖范围也按对话口径算（summaryMsgCount 是原始记录游标，经 dialogueStats 折算成对话条数）。
+    // 其他设备（本机没有该会话的消息，只在笔记库里有同步来的正本 md）读不到 radar_message →
+    // 退回正本 frontmatter 里落盘时写入的 originalQuestion / dialogueTotal / dialogueCovered / userTotal。
+    const liveDialogue = agentRadar.dialogueStats(t, sid, Number((dbInfo && dbInfo.summaryMsgCount) || 0));
+    const dialogueStats = liveDialogue.total > 0 ? liveDialogue : {
+      total: Number(noteInfo?.dialogueTotal) || 0,
+      covered: Number(noteInfo?.dialogueCovered) || 0,
+      userTotal: Number(noteInfo?.userTotal) || 0,
+    };
+    const firstUser = agentRadar.firstUserMessage(t, sid) || String(noteInfo?.originalQuestion || '');
+    const userMsgCount = Number(liveDialogue.userTotal) || dialogueStats.userTotal;
     if (noteInfo) {
       const merged: any = {
         ...(dbInfo || {}),

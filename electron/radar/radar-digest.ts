@@ -523,15 +523,19 @@ export async function digestOne(tool: string, sessionId: string, mode: DigestMod
   // 原标题（首次采集的源标题/用户命名）单独保留：AI 升级标题不会把它冲掉，落盘写进 originalTitle
   const origTitle = String(info.originalTitle || (String(info.titleSource || '') === 'ai' ? '' : info.title || '')).trim();
   const title = upgradeTitle(tool, sessionId, summary, info.title || '', String(info.titleSource || ''));
+  // 原始问题 + 对话口径统计写进笔记正本 frontmatter：消息只存采集设备本机 SQLite，
+  // 其他设备（读同步来的笔记文件）靠 frontmatter 展示「原始问题」与对话条数
+  const dlg = agentRadar.dialogueStats(tool, sessionId, msgCount);
+  const noteBase = {
+    tool, sessionId, title, originalTitle: origTitle,
+    originalQuestion: agentRadar.firstUserMessage(tool, sessionId),
+    dialogueTotal: dlg.total, dialogueCovered: dlg.covered, userTotal: dlg.userTotal,
+    projectDir: info.projectDir || '', sourceUpdatedAt: info.sourceUpdatedAt || 0,
+  };
   if (mode === 'realtime') {
     // 实时模式：滚动暂存稿 + 暂存稿落盘（draft：只刷文件顶部摘要卡，不闭合轮次、不追加时间线；
     // 人工改过的文件自动跳过）。时间线里的 R 轮仍只有闭合定稿才产生。
-    reportSummaryNote(
-      { tool, sessionId, title, originalTitle: origTitle, projectDir: info.projectDir || '', sourceUpdatedAt: info.sourceUpdatedAt || 0 },
-      summary,
-      false,
-      true,
-    );
+    reportSummaryNote(noteBase, summary, false, true);
     logger.info('[RadarDigest] 暂存稿滚动更新: %s/%s %s字', tool, sessionId.slice(0, 24), summary.length);
     return;
   }
@@ -542,10 +546,7 @@ export async function digestOne(tool: string, sessionId: string, mode: DigestMod
     agentRadar.saveArchiveSnapshot(tool, sessionId, finalText, msgCount);
   }
   // 落盘导出正本（默认笔记库 qihang-work/会话/）：只有闭合定稿才落盘
-  reportSummaryNote(
-    { tool, sessionId, title, originalTitle: origTitle, projectDir: info.projectDir || '', sourceUpdatedAt: info.sourceUpdatedAt || 0 },
-    summary,
-  );
+  reportSummaryNote(noteBase, summary);
   logger.info('[RadarDigest] 轮次闭合（%s）: %s/%s %s字', closeReason, tool, sessionId.slice(0, 24), summary.length);
 }
 

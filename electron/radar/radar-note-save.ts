@@ -213,8 +213,20 @@ export interface SummaryNoteInfo {
   title: string;
   /** 原标题（首次采集的源标题/用户自命名；与 title 不同时落 frontmatter.originalTitle 与引用行） */
   originalTitle?: string;
+  /** 原始问题（首条用户消息）：写进 frontmatter.originalQuestion，跨设备读笔记文件的设备也能展示 */
+  originalQuestion?: string;
+  /** 对话口径统计（用户/AI 正文条数、已并入摘要的条数、用户提问数）：落 frontmatter 供他机展示；
+   *  原始消息只留在采集设备本机 SQLite，他机读不到消息时用它兜底 */
+  dialogueTotal?: number;
+  dialogueCovered?: number;
+  userTotal?: number;
   projectDir: string;
   sourceUpdatedAt: number;
+}
+
+/** frontmatter 里原样问题：压成单行、截断（frontmatter 一行一个字段，值内不能带换行） */
+export function sanitizeQuestionForFm(s: string): string {
+  return String(s || '').replace(/\s+/g, ' ').trim().slice(0, 300);
 }
 
 /**
@@ -339,6 +351,14 @@ export function saveSummaryNote(
   // 原标题保留：与当前标题不同时写进 frontmatter（AI 升级标题后仍可追溯用户的原始命名）
   const origTitle = String(info.originalTitle || '').trim();
   if (origTitle && origTitle !== String(info.title || '').trim()) fm.originalTitle = origTitle;
+  // 原始问题 + 对话口径统计：消息只存在采集设备的本地 SQLite，写进正本 frontmatter 供其他设备展示
+  const origQuestion = sanitizeQuestionForFm(info.originalQuestion || '');
+  if (origQuestion) fm.originalQuestion = origQuestion;
+  if (Number(info.dialogueTotal) > 0) {
+    fm.dialogueTotal = String(Number(info.dialogueTotal));
+    fm.dialogueCovered = String(Math.min(Number(info.dialogueCovered) || 0, Number(info.dialogueTotal)));
+    if (Number(info.userTotal) > 0) fm.userTotal = String(Number(info.userTotal));
+  }
 
   try {
     fs.mkdirSync(dir, { recursive: true });
@@ -579,11 +599,16 @@ export function backfillSummaryNotes(): StockBackfillResult {
           ? String(r.archiveSummary).trim()
           : String(r.summary || '').trim();
         if (!text) continue;
+        const dlg = agentRadar.dialogueStats(r.tool, r.sessionId, Number(r.summaryMsgCount) || 0);
         const info: SummaryNoteInfo = {
           tool: r.tool,
           sessionId: r.sessionId,
           title: String(r.title || '').trim(),
           originalTitle: String((r as any).originalTitle || '').trim(),
+          originalQuestion: agentRadar.firstUserMessage(r.tool, r.sessionId),
+          dialogueTotal: dlg.total,
+          dialogueCovered: dlg.covered,
+          userTotal: dlg.userTotal,
           projectDir: r.projectDir || '',
           sourceUpdatedAt: r.sourceUpdatedAt || 0,
         };

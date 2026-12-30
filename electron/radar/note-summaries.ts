@@ -43,6 +43,12 @@ export interface SummaryNoteRow {
   title: string;
   /** 原标题（frontmatter.originalTitle；AI 升级标题后仍保留用户原始命名） */
   originalTitle: string;
+  /** 原始问题（frontmatter.originalQuestion；无本地消息的设备靠它展示） */
+  originalQuestion: string;
+  /** 对话口径统计（frontmatter.dialogueTotal/Covered/userTotal；落盘时采集设备的数值） */
+  dialogueTotal: number;
+  dialogueCovered: number;
+  userTotal: number;
   projectDir: string;
   summary: string;
   category: string;
@@ -106,6 +112,10 @@ export function parseSummaryNoteFile(abs: string): SummaryNoteRow | null {
     sessionId,
     title: String(fm.title || '').trim(),
     originalTitle: String(fm.originalTitle || '').trim(),
+    originalQuestion: String(fm.originalQuestion || '').trim(),
+    dialogueTotal: Number(fm.dialogueTotal) || 0,
+    dialogueCovered: Number(fm.dialogueCovered) || 0,
+    userTotal: Number(fm.userTotal) || 0,
     projectDir: String(fm.project || '').trim(),
     summary,
     category: categoryOf(summary),
