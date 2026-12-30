@@ -211,7 +211,7 @@ export interface SummaryNoteInfo {
   tool: string;
   sessionId: string;
   title: string;
-  /** 原标题（首次采集的源标题/用户自命名；与 title 不同时落 frontmatter.originalTitle 与引用行） */
+  /** 原标题（首次采集的源标题/用户自命名）：总是写进 frontmatter.originalTitle，与 title 不同时正文引用行也显示 */
   originalTitle?: string;
   /** 原始问题（首条用户消息）：写进 frontmatter.originalQuestion，跨设备读笔记文件的设备也能展示 */
   originalQuestion?: string;
@@ -348,9 +348,9 @@ export function saveSummaryNote(
     humanEdited: humanEdited ? 'true' : 'false',
     hash: bodyHash(body),
   };
-  // 原标题保留：与当前标题不同时写进 frontmatter（AI 升级标题后仍可追溯用户的原始命名）
+  // 原标题保留：总是写进 frontmatter（AI 升级标题后仍可追溯用户的原始命名；与当前标题相同时值一致）
   const origTitle = String(info.originalTitle || '').trim();
-  if (origTitle && origTitle !== String(info.title || '').trim()) fm.originalTitle = origTitle;
+  if (origTitle) fm.originalTitle = origTitle;
   // 原始问题 + 对话口径统计：消息只存在采集设备的本地 SQLite，写进正本 frontmatter 供其他设备展示
   const origQuestion = sanitizeQuestionForFm(info.originalQuestion || '');
   if (origQuestion) fm.originalQuestion = origQuestion;
@@ -390,12 +390,20 @@ function rebuildBody(
 ): string {
   const headline = String(info.title || '（无标题）').trim();
   const origTitle = String(info.originalTitle || '').trim();
+  // 对话轮数：总共多少轮提问 / 多少条对话 / 摘要已并入多少条（写入引用行，方便直接阅读 md）
+  const dlgTotal = Number(info.dialogueTotal) || 0;
+  const dlgCovered = Math.min(Number(info.dialogueCovered) || 0, dlgTotal);
+  const userTotal = Number(info.userTotal) || 0;
+  const dialogueLine = dlgTotal > 0
+    ? `> 对话轮数：${userTotal > 0 ? `共 ${userTotal} 轮提问 · ` : ''}${dlgTotal} 条对话（摘要已并入 ${dlgCovered} 条）`
+    : '';
   const head = [
     `# ${headline}`,
     '',
     `> 智能体雷达自动归档 · 工具：${info.tool} · 项目：${info.projectDir || '未知'}`,
     ...(origTitle && origTitle !== headline ? [`> 原标题：${origTitle}`] : []),
     `> AI对话时间：${fmtTs(summaryTs)}`,
+    ...(dialogueLine ? [dialogueLine] : []),
     `> 人工修改会被保留：会话有新内容时只追加轮次，不重写已修改的摘要；显式「重建摘要」才会整体刷新`,
     '',
     summary,
