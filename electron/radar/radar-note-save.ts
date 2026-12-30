@@ -29,6 +29,7 @@ import * as crypto from 'node:crypto';
 import * as db from '../services/database';
 import { SESSIONS_DIR, getDefaultNoteRoot } from './note-layout';
 import { agentRadar } from '../services/agent-radar';
+import * as notesGitSync from '../services/notes-git-sync';
 import logger from '../services/logger';
 
 const SAVE_DIR = SESSIONS_DIR;
@@ -414,6 +415,10 @@ export function reportSummaryNote(
   }
   const r = saveSummaryNote(info, summary, { forceRewrite, draft });
   if (r.ok) agentRadar.saveNoteSyncMark(info.tool, info.sessionId, mark);
+  if (r.ok && !r.skipped) {
+    // 摘要落盘后尽快进 Git 自动同步队列（防抖合并连续写入；服务未启动时 schedule 内部自动忽略）
+    try { notesGitSync.schedule(); } catch { /* 同步调度失败不影响摘要落盘 */ }
+  }
   if (r.ok) {
     logger.info('[RadarDigest] 摘要已落盘笔记库: %s%s', r.rel, r.humanEdited ? '（人工修改保护：仅追加轮次）' : '');
   } else if (r.error) {

@@ -60,6 +60,7 @@ import * as todoFile from './services/todo-file';
 import * as noteReminder from './services/note-reminder';
 import { nowLocal } from './services/time-util';
 import * as recurringTodo from './services/recurring-todo';
+import * as notesGitSync from './services/notes-git-sync';
 import { agentRadar } from './services/agent-radar';
 import { askRadar } from './radar/radar-ask';
 import { requestBrief, getBriefStatus, getBriefCounts, onBriefEvent } from './radar/radar-brief';
@@ -1103,6 +1104,7 @@ function applyNotesDir(dir: string): any {
   appConfig.setNotesDir(abs);
   ensureNoteLayout();
   ensureSessionWatch();
+  try { notesGitSync.restart(); } catch { /* 同步服务重启失败不影响换库 */ }
   try { upgradeLegacySummaryNotes('换库'); } catch { /* 升级失败不阻断换库 */ }
   runNoteImport('换库');
   pageData.invalidateDigest();
@@ -1139,6 +1141,11 @@ ipcMain.handle('kb:setDefault', () => ({ ok: true }));
 ipcMain.handle('kb:getDefault', () => getNoteLibrary());
 // 手动触发笔记库布局初始化（设置页入口）：建 qihang-work/ 目录树 + README/AGENTS + 旧位置迁移，幂等
 ipcMain.handle('kb:ensureLayout', () => ensureNoteLayout());
+
+// ========== 笔记库 Git 自动同步（AI 摘要等 qihang-work/ 自动提交 / 拉取 / 推送） ==========
+ipcMain.handle('git-sync:status', () => notesGitSync.getStatusAsync());
+ipcMain.handle('git-sync:runNow', () => notesGitSync.syncNow('manual', true));
+ipcMain.handle('git-sync:setEnabled', (_, { enabled }: any) => notesGitSync.setEnabled(Boolean(enabled)));
 
 // ========== 笔记库 → SQLite 记录补齐（2026-12-18）============
 // 背景：笔记库里的 .md 文件与 SQLite 的索引/会话表可能对不上（文件在、记录没有）。
@@ -2968,6 +2975,8 @@ app.whenReady().then(async () => {
     } catch (e: any) { logger.warn('[MemoryStore] 过程记忆迁移失败: %s', e?.message || e); }
     // 索引回填管道：会话正本文件 → radar.db 影子索引（延迟后台跑首轮 + fs.watch 增量）
     try { startNoteImport(); } catch (e: any) { logger.warn('[NoteImport] 启动失败: %s', e?.message || e); }
+    // 笔记库 Git 自动同步：监听 qihang-work/ 变更 + 定时轮询，自动提交/拉取/推送（AI 摘要跨设备无需手动）
+    try { notesGitSync.start(); } catch (e: any) { logger.warn('[GitSync] 启动失败: %s', e?.message || e); }
     // 知识库 MCP + 笔记索引：MCP SDK 冷加载（实测 0.9~7.2s）与索引同步（曾达 3.5s）都是主线程重活，
     // 放在窗口显示之后做，绝不占启动关键路径——否则窗口迟迟不显示、渲染层 IPC 排队，
     // 用户看到的就是「打开就卡住」（2026-12-18 实测启动耗时 1.7s~13s）。

@@ -33,6 +33,32 @@
           <button class="btn btn-sm btn-secondary" @click="saveTodoFilePath">保存待办文件路径</button>
           <span v-if="todoFilePathStatus" class="text-muted" :style="{ color: todoFilePathStatus.startsWith('✅') ? 'var(--success)' : 'var(--danger)' }">{{ todoFilePathStatus }}</span>
         </div>
+        <div class="kb-git-sync">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <span style="font-weight:600;">Git 自动同步</span>
+            <label style="display:inline-flex;align-items:center;gap:4px;font-size:13px;cursor:pointer;">
+              <input type="checkbox" :checked="gitSync.enabled" :disabled="gitSyncBusy" @change="onToggleGitSync" />
+              自动提交并推送到远端
+            </label>
+            <button class="btn btn-sm btn-secondary" :disabled="gitSync.running || gitSyncBusy" @click="runGitSyncNow">{{ gitSync.running ? '同步中…' : '立即同步' }}</button>
+            <span v-if="gitSyncBusy" class="text-muted" style="font-size:12px;">处理中…</span>
+          </div>
+          <div class="text-muted" style="font-size:12px;margin-top:3px;">AI 摘要等 qihang-work/ 内容变更后自动提交、拉取、推送到 git 远端，无需手动操作；定时轮询同时拉取其他设备的新内容。</div>
+          <div style="font-size:13px;margin-top:6px;line-height:1.7;">
+            <template v-if="!gitSync.repo">
+              <span class="text-muted">笔记库目录不是 git 仓库（需在该目录 git init / git clone 并配置远端），自动同步不生效。</span>
+            </template>
+            <template v-else>
+              <div>
+                状态：<span :style="{ color: gitSyncStateColor }">{{ gitSyncStateText }}</span>
+                <span v-if="gitSync.pendingFiles" class="text-muted">（待提交 {{ gitSync.pendingFiles }} 个文件）</span>
+              </div>
+              <div class="text-muted">远端：{{ gitSync.remotes && gitSync.remotes.length ? gitSync.remotes.join('、') : '（未配置）' }} · 分支：{{ gitSync.branch || '—' }} · 管理路径：{{ gitSync.pathspec }} · 轮询间隔：{{ gitSync.intervalMin }} 分钟{{ gitSync.autoWatch ? '' : '（文件监听不可用）' }}</div>
+              <div v-if="gitSync.lastOkAt" class="text-muted">上次成功：{{ formatTs(gitSync.lastOkAt) }}{{ gitSync.lastResult ? ' · ' + gitSync.lastResult : '' }}</div>
+              <div v-if="gitSync.lastError" style="color: var(--danger);word-break:break-all;">{{ gitSyncErrorPrefix }}{{ gitSync.lastError }}</div>
+            </template>
+          </div>
+        </div>
         <div v-if="kbLayoutResult" class="kb-layout-result">
           <div class="kb-layout-summary">
             {{ kbLayoutResult.ok
@@ -1691,6 +1717,73 @@ async function ensureLayout() {
     kbLayoutBusy.value = false;
   }
 }
+// ===== 笔记库 Git 自动同步（AI 摘要等 qihang-work/ 自动提交 / 拉取 / 推送） =====
+const gitSync = ref<any>({ enabled: true, repo: false, state: 'idle', remotes: [], pendingFiles: 0, pathspec: 'qihang-work', intervalMin: 5 });
+const gitSyncBusy = ref(false);
+let gitSyncTimer: number | null = null;
+
+function formatTs(ts: number): string {
+  if (!ts) return '';
+  try { return new Date(ts).toLocaleString('zh-CN', { hour12: false }); } catch { return String(ts); }
+}
+
+const gitSyncStateText = computed(() => {
+  const s = gitSync.value.state;
+  if (!gitSync.value.enabled && s !== 'syncing') return '已关闭';
+  switch (s) {
+    case 'syncing': return '同步中…';
+    case 'ok': return '正常（已同步）';
+    case 'disabled': return '已关闭';
+    case 'no-repo': return '非 git 仓库';
+    case 'skipped': return '已跳过（稍后重试）';
+    case 'conflict': return '合并冲突（保留本地提交，稍后重试）';
+    case 'error': return '同步失败（稍后重试）';
+    default: return '等待同步';
+  }
+});
+const gitSyncStateColor = computed(() => {
+  const s = gitSync.value.state;
+  if (s === 'ok') return 'var(--success)';
+  if (s === 'error' || s === 'conflict') return 'var(--danger)';
+  if (s === 'disabled' || s === 'no-repo') return 'var(--text-secondary, var(--text-primary))';
+  return 'var(--text-primary)';
+});
+const gitSyncErrorPrefix = computed(() => {
+  const s = gitSync.value.state;
+  if (s === 'conflict') return '合并冲突：';
+  if (s === 'skipped') return '已跳过：';
+  return '最近错误：';
+});
+
+async function loadGitSyncStatus(): Promise<void> {
+  try {
+    if (API?.gitSync?.status) gitSync.value = await API.gitSync.status();
+  } catch { /* 忽略状态查询失败 */ }
+}
+
+async function onToggleGitSync(e: Event): Promise<void> {
+  const enabled = !!(e.target as HTMLInputElement)?.checked;
+  gitSyncBusy.value = true;
+  try {
+    gitSync.value = await API.gitSync.setEnabled(enabled);
+  } catch (err: any) {
+    notesDirStatus.value = '❌ ' + (err?.message || '设置失败');
+  } finally {
+    gitSyncBusy.value = false;
+  }
+}
+
+async function runGitSyncNow(): Promise<void> {
+  gitSyncBusy.value = true;
+  try {
+    gitSync.value = await API.gitSync.runNow();
+  } catch (err: any) {
+    notesDirStatus.value = '❌ ' + (err?.message || '同步失败');
+  } finally {
+    gitSyncBusy.value = false;
+  }
+}
+
 async function loadSchedulerStatus() {
   try { const s = await API.service.status(); schedulerRunning.value = s.scheduler; } catch {}
 }
@@ -2208,6 +2301,8 @@ onMounted(async () => {
   await loadAgentVersions();
   await loadProjects();
   await loadKbLibraries();
+  await loadGitSyncStatus();
+  gitSyncTimer = window.setInterval(loadGitSyncStatus, 5000);
   await loadSchedulerStatus();
   await loadBackups();
   await loadAutoBackup();
@@ -2224,7 +2319,10 @@ onMounted(async () => {
   connTimer = window.setInterval(loadFeishuConn, 10000);
 });
 
-onUnmounted(() => { if (connTimer) window.clearInterval(connTimer); });
+onUnmounted(() => {
+  if (connTimer) window.clearInterval(connTimer);
+  if (gitSyncTimer) window.clearInterval(gitSyncTimer);
+});
 </script>
 
 <style scoped>

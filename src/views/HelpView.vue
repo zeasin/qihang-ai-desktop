@@ -208,6 +208,7 @@
           <li><strong>待办</strong>：直接写在笔记库的 Markdown 复选框（<code>- [ ] …</code>）里，默认 <code>qihang-work/待办.md</code>（可在「设置 → 📚 笔记库」改相对路径），行内可带 <code>@YYYY-MM-DD [HH:MM]</code> 到期、<code>@提醒 YYYY-MM-DD HH:MM</code> 一次性提醒、<code>@每天HH:MM</code> / <code>@每周一HH:MM</code> / <code>@每月20日HH:MM</code> / <code>@每3个月自12月起6日HH:MM</code>（自定义间隔：每 N 个月几号，N 取 1/2/3/4/6/12）/ <code>@每年7月31日HH:MM</code> 周期提醒（默认推飞书）；应用不保存本地待办表或待办工单。</li>
           <li><strong>记忆只存文件</strong>：项目记忆、过程记忆、用户记忆都以 md 为权威；SQLite 里只留一条全局活动时间线。</li>
           <li>你自己写的笔记、工作日志放在库根目录，不进 <code>qihang-work/</code>。</li>
+          <li><strong>Git 自动同步</strong>：笔记库本身就是 git 仓库时，「设置 → 📚 笔记库」里的「Git 自动同步」（默认开启）会在 AI 摘要等 <code>qihang-work/</code> 内容变化后自动提交并推送到已配置的远端，同时定时拉取其他设备推上去的新内容——只管理 <code>qihang-work/</code>，不会提交你自己写的其他笔记；冲突时保留本地提交并标记冲突，下一轮自动重试。远端、轮询间隔、管理路径可用配置键 <code>notesGitSyncEnabled</code> / <code>notesGitSyncRemotes</code> / <code>notesGitSyncIntervalMin</code> / <code>notesGitSyncPathspec</code> 调整。</li>
         </ul>
       </div>
 

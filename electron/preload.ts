@@ -92,6 +92,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
     getDefault: () => ipcRenderer.invoke('kb:getDefault'),
     ensureLayout: () => ipcRenderer.invoke('kb:ensureLayout'),
   },
+  gitSync: {
+    status: () => ipcRenderer.invoke('git-sync:status'),
+    runNow: () => ipcRenderer.invoke('git-sync:runNow'),
+    setEnabled: (enabled: boolean) => ipcRenderer.invoke('git-sync:setEnabled', { enabled }),
+  },
 
   // （2026-11-21：dm / ds / suites 已随 data_center 通用层退役）
 

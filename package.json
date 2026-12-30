@@ -15,7 +15,8 @@
     "test:notelayout": "node scripts/test-note-layout.cjs",
     "test:workitems": "node scripts/test-work-items.cjs",
     "test:notetodo": "node scripts/test-note-todo-state.cjs",
-    "test:chatdigest": "node scripts/test-chat-digest.cjs"
+    "test:chatdigest": "node scripts/test-chat-digest.cjs",
+    "test:gitsync": "node scripts/test-notes-git-sync.cjs"
   },
   "dependencies": {
     "@earendil-works/pi-coding-agent": "1.4.0",
