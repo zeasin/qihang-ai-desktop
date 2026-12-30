@@ -19,7 +19,7 @@ import * as scheduler from './scheduler';
 
 /** 笔记库待办提醒（行内 @提醒 标记）的调度投影口径 */
 export const NOTE_TODO_REF = 'note_todos';
-export const REMINDER_TYPES = ['once', 'daily', 'weekly', 'monthly', 'quarterly', 'yearly'];
+export const REMINDER_TYPES = ['once', 'daily', 'weekly', 'monthly', 'every_months', 'quarterly', 'yearly'];
 const DEFAULT_ONCE_TIME = '09:00';
 
 function isTruthy(v: any): boolean {
@@ -140,6 +140,8 @@ export interface ActiveReminder {
   day_of_week: number;
   day_of_month: number;
   month_day: string;
+  interval_months: number;
+  start_month: number;
   enabled: number;
   created_at: string;
   last_triggered: string;
@@ -200,6 +202,8 @@ export function syncNoteTodoReminders(items: any[]): { active: number; removed: 
         day_of_week: r.day_of_week || 1,
         day_of_month: r.day_of_month || 1,
         month_day: r.month_day || '1-1',
+        interval_months: r.interval_months || 0,
+        start_month: r.start_month || 1,
         enabled: typeof prev?.enabled === 'number' ? prev.enabled : 1,
         created_at: prev?.created_at || nowLocal(),
         last_triggered: prev?.last_triggered || '',

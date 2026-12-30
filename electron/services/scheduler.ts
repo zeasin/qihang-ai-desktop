@@ -6,6 +6,7 @@ import { getDefaultNoteRoot, getNoteLibrary } from '../radar/note-layout';
 import { saveResultToNote } from './note-output';
 import logger from './logger';
 import { Notification } from 'electron';
+import { everyMonthsList } from './todo-syntax';
 
 function convertMarkdownForFeishu(md: string): string {
   const lines = md.trim().split('\n');
@@ -133,6 +134,11 @@ function getCronFromReminder(r) {
     case 'daily': return `${r.time.split(':')[1] || '0'} ${r.time.split(':')[0] || '9'} * * *`;
     case 'weekly': return `${r.time.split(':')[1] || '0'} ${r.time.split(':')[0] || '9'} * * ${r.day_of_week || 1}`;
     case 'monthly': return `${r.time.split(':')[1] || '0'} ${r.time.split(':')[0] || '9'} ${r.day_of_month || 1} * *`;
+    // 自定义月间隔（每 N 个月，自起始月起）：换算成自然年内月份列表（如 每3个月自12月起 → 3,6,9,12）
+    case 'every_months': {
+      const months = everyMonthsList(r.interval_months, r.start_month).join(',');
+      return `${r.time.split(':')[1] || '0'} ${r.time.split(':')[0] || '9'} ${r.day_of_month || 1} ${months} *`;
+    }
     // 按季度：固定自然季度月份 1/4/7/10（本项目的 node-cron 月份为 1-12）
     case 'quarterly': return `${r.time.split(':')[1] || '0'} ${r.time.split(':')[0] || '9'} ${r.day_of_month || 1} 1,4,7,10 *`;
     case 'yearly': {
@@ -168,7 +174,8 @@ function start() {
 /** 用最新提醒列表替换调度（note-reminder 同步笔记待办后调用；配置没变的任务不重启） */
 function replaceReminders(list) {
   const fpOf = (r) => JSON.stringify([
-    r.name, r.message, r.type, r.time, r.date, r.day_of_week, r.day_of_month, r.month_day, r.notify_feishu,
+    r.name, r.message, r.type, r.time, r.date, r.day_of_week, r.day_of_month, r.month_day,
+    r.interval_months, r.start_month, r.notify_feishu,
   ]);
   const next = new Map();
   for (const r of list || []) {

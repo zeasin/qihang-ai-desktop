@@ -5,11 +5,12 @@
  *   - [ ] 标题 @每天09:00                      每天提醒
  *   - [ ] 标题 @每周一09:00                    每周提醒（一~日 / 1-7）
  *   - [ ] 标题 @每月20日09:00                  每月提醒
+ *   - [ ] 标题 @每3个月自12月起6日09:00         自定义间隔（每 N 个月，从起始月起，按自然年内月份循环）
  *   - [ ] 标题 @每年7月31日09:00               每年提醒
  * 行内提醒默认同时推送飞书（与工单提醒默认一致）。
  */
 
-export type NoteTodoReminderType = 'once' | 'daily' | 'weekly' | 'monthly' | 'yearly';
+export type NoteTodoReminderType = 'once' | 'daily' | 'weekly' | 'monthly' | 'every_months' | 'yearly';
 
 export interface NoteTodoReminder {
   type: NoteTodoReminderType;
@@ -18,6 +19,8 @@ export interface NoteTodoReminder {
   day_of_week: number; // 1=周一 … 7=周日
   day_of_month: number;
   month_day: string;   // M-D
+  interval_months?: number; // every_months：每几个月（仅支持 12 的约数 1/2/3/4/6/12）
+  start_month?: number;     // every_months：起始月 1-12
 }
 
 export interface ParsedTodoLine {
@@ -31,6 +34,8 @@ const ONCE_RE = /@提醒\s*(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[ T]+(\d{1,2}):(\
 const DAILY_RE = /@(?:每天|每日)(?:\s*(\d{1,2}):(\d{2}))?/g;
 const WEEKLY_RE = /@每周([一二三四五六日天1-7])(?:\s*(\d{1,2}):(\d{2}))?/g;
 const MONTHLY_RE = /@每月(\d{1,2})[日号]?(?:\s*(\d{1,2}):(\d{2}))?/g;
+// @每3个月6日09:00 / @每3个月自12月起6日09:00（未写起始月默认 1 月）
+const EVERY_MONTHS_RE = /@每(\d{1,2})个月(?:自(\d{1,2})月起)?(\d{1,2})[日号]?(?:\s*(\d{1,2}):(\d{2}))?/g;
 const YEARLY_RE = /@每年(\d{1,2})月(\d{1,2})[日号]?(?:\s*(\d{1,2}):(\d{2}))?/g;
 const DUE_RE = /@(?:到期[:：]?)?(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:\s+(\d{1,2}):(\d{2}))?/g;
 
@@ -59,6 +64,27 @@ function weekdayOf(ch: string): number {
   const n = Number(ch);
   if (n >= 1 && n <= 6) return n;
   return '一二三四五六'.indexOf(ch) + 1;
+}
+
+/** 自定义月间隔允许值：必须是 12 的约数，保证「每 N 个月」按自然年内月份均匀循环 */
+export const EVERY_MONTHS_INTERVALS = [1, 2, 3, 4, 6, 12];
+
+export function normalizeEveryMonthsInterval(v: any): number {
+  const n = Math.round(Number(v) || 0);
+  return EVERY_MONTHS_INTERVALS.includes(n) ? n : 3;
+}
+
+export function normalizeStartMonth(v: any): number {
+  return Math.min(12, Math.max(1, Math.round(Number(v) || 1)));
+}
+
+/** 起始月 + 间隔 → 触发月份列表（升序，1-12），如 (3, 12) → [3,6,9,12] */
+export function everyMonthsList(interval: any, startMonth: any): number[] {
+  const n = normalizeEveryMonthsInterval(interval);
+  const start = normalizeStartMonth(startMonth);
+  const months: number[] = [];
+  for (let i = 0; i < 12 / n; i++) months.push(((start - 1 + i * n) % 12) + 1);
+  return months.sort((a, b) => a - b);
 }
 
 /** 解析待办正文（已去掉 `- [ ]` 前缀），剥离行内标记得到干净标题 + 到期 / 提醒 */
@@ -98,6 +124,18 @@ export function parseTodoLine(rawBody: string): ParsedTodoLine {
     }
   }
   if (!reminder) {
+    m = take(EVERY_MONTHS_RE);
+    if (m) {
+      const interval = normalizeEveryMonthsInterval(m[1]);
+      const startMonth = m[2] !== undefined ? normalizeStartMonth(m[2]) : 1;
+      const day = Math.min(31, Math.max(1, Number(m[3]) || 1));
+      reminder = {
+        type: 'every_months', time: normTime(m[4], m[5]), date: '', day_of_week: 1, day_of_month: day, month_day: '1-1',
+        interval_months: interval, start_month: startMonth,
+      };
+    }
+  }
+  if (!reminder) {
     m = take(YEARLY_RE);
     if (m) {
       const mon = Math.min(12, Math.max(1, Number(m[1]) || 1));
@@ -125,6 +163,11 @@ export function formatReminderMarker(r: NoteTodoReminder | null | undefined): st
     case 'daily': return `@每天${hm}`;
     case 'weekly': return `@每周${NOTE_WEEKDAY_LABELS[r.day_of_week] || '一'}${hm}`;
     case 'monthly': return `@每月${r.day_of_month || 1}日${hm}`;
+    case 'every_months': {
+      const n = normalizeEveryMonthsInterval(r.interval_months);
+      const start = normalizeStartMonth(r.start_month);
+      return `@每${n}个月自${start}月起${r.day_of_month || 1}日${hm}`;
+    }
     case 'yearly': {
       const [mon, day] = String(r.month_day || '1-1').split('-');
       return `@每年${Number(mon) || 1}月${Number(day) || 1}日${hm}`;
@@ -152,6 +195,11 @@ export function noteReminderSummary(r: NoteTodoReminder | null | undefined): str
     case 'daily': return `每天 ${hm}`;
     case 'weekly': return `每周${NOTE_WEEKDAY_LABELS[r.day_of_week] || '一'} ${hm}`;
     case 'monthly': return `每月 ${r.day_of_month || 1} 日 ${hm}`;
+    case 'every_months': {
+      const n = normalizeEveryMonthsInterval(r.interval_months);
+      const months = everyMonthsList(n, r.start_month).join('/');
+      return `每 ${n} 个月（${months} 月）${r.day_of_month || 1} 日 ${hm}`;
+    }
     case 'yearly': {
       const [mon, day] = String(r.month_day || '1-1').split('-');
       return `每年 ${Number(mon) || 1} 月 ${Number(day) || 1} 日 ${hm}`;

@@ -43,9 +43,21 @@
                   <option v-for="(d, i) in ['一', '二', '三', '四', '五', '六', '日']" :key="i" :value="i + 1">周{{ d }}</option>
                 </select>
               </div>
-              <div class="form-group" v-if="remindType === 'monthly' || remindType === 'yearly'">
+              <div class="form-group" v-if="remindType === 'monthly' || remindType === 'yearly' || remindType === 'every_months'">
                 <label>几号</label>
                 <input v-model.number="remindDay" class="form-control" type="number" min="1" max="31">
+              </div>
+              <div class="form-group" v-if="remindType === 'every_months'">
+                <label>间隔</label>
+                <select v-model.number="remindInterval" class="form-control">
+                  <option v-for="n in EVERY_MONTHS_INTERVALS" :key="n" :value="n">每 {{ n }} 个月</option>
+                </select>
+              </div>
+              <div class="form-group" v-if="remindType === 'every_months'">
+                <label>起始月</label>
+                <select v-model.number="remindStartMonth" class="form-control">
+                  <option v-for="m in 12" :key="m" :value="m">{{ m }} 月</option>
+                </select>
               </div>
               <div class="form-group" v-if="remindType === 'yearly'">
                 <label>月份</label>
@@ -58,6 +70,7 @@
             <p class="reminder-hint" v-else-if="remindType === 'daily'">每天 {{ remindTime || '09:00' }} 提醒</p>
             <p class="reminder-hint" v-else-if="remindType === 'weekly'">每周{{ ['一','二','三','四','五','六','日'][(Number(remindWeekday) || 1) - 1] }} {{ remindTime || '09:00' }} 提醒</p>
             <p class="reminder-hint" v-else-if="remindType === 'monthly'">每月 {{ Number(remindDay) || 1 }} 日 {{ remindTime || '09:00' }} 提醒</p>
+            <p class="reminder-hint" v-else-if="remindType === 'every_months'">每 {{ remindInterval }} 个月（{{ everyMonthsText }} 月）的 {{ Number(remindDay) || 1 }} 日 {{ remindTime || '09:00' }} 提醒（该月没有这一天则跳过）</p>
             <p class="reminder-hint" v-else-if="remindType === 'yearly'">每年 {{ remindMonth }} 月 {{ Number(remindDay) || 1 }} 日 {{ remindTime || '09:00' }} 提醒（该月没有这一天则跳过）</p>
             <p class="reminder-hint" v-if="!feishuReady">尚未配置飞书机器人 Webhook：到点仍会发系统通知，但不会推送飞书；请先到「设置」里配置。</p>
           </template>
@@ -77,7 +90,7 @@
  * 笔记待办 / 提醒编辑弹窗：待办唯一事实源是笔记库 md 的 `- [ ]` 行，
  * 保存时由主进程 todo-file 改写成带行内 @到期 / @提醒 标记的一行。
  */
-import { ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import AppIcon from '@/components/AppIcon.vue';
 
 const API = window.electronAPI;
@@ -94,8 +107,12 @@ const NOTE_REMINDER_TYPES = [
   { value: 'daily', label: '每天' },
   { value: 'weekly', label: '每周' },
   { value: 'monthly', label: '每月' },
+  { value: 'every_months', label: '自定义间隔（每 N 个月）' },
   { value: 'yearly', label: '每年' },
 ];
+
+/** 自定义月间隔允许值：12 的约数，保证自然年内均匀循环 */
+const EVERY_MONTHS_INTERVALS = [1, 2, 3, 4, 6, 12];
 
 const title = ref('');
 const due = ref('');
@@ -106,9 +123,19 @@ const remindTime = ref('09:00');
 const remindWeekday = ref(1);
 const remindDay = ref(1);
 const remindMonth = ref(1);
+const remindInterval = ref(3);
+const remindStartMonth = ref(new Date().getMonth() + 1);
 const feishuReady = ref(false);
 const todoFile = ref('');
 const saving = ref(false);
+
+const everyMonthsText = computed(() => {
+  const n = EVERY_MONTHS_INTERVALS.includes(Number(remindInterval.value)) ? Number(remindInterval.value) : 3;
+  const start = Math.min(12, Math.max(1, Number(remindStartMonth.value) || 1));
+  const months: number[] = [];
+  for (let i = 0; i < 12 / n; i++) months.push(((start - 1 + i * n) % 12) + 1);
+  return months.sort((a, b) => a - b).join('/');
+});
 
 function pad2(n: number): string { return String(n).padStart(2, '0'); }
 
@@ -135,6 +162,8 @@ watch(() => props.show, (v) => {
     remindWeekday.value = Number(rem.day_of_week) || 1;
     remindDay.value = Number(rem.day_of_month) || Number(String(rem.month_day || '1-1').split('-')[1]) || 1;
     remindMonth.value = Number(String(rem.month_day || '1-1').split('-')[0]) || 1;
+    remindInterval.value = Number(rem.interval_months) || 3;
+    remindStartMonth.value = Number(rem.start_month) || 1;
     if (rem.type === 'once' && !due.value && rem.date) due.value = String(rem.date);
   } else if (pre?.reminder) {
     remindEnabled.value = true;
@@ -143,6 +172,8 @@ watch(() => props.show, (v) => {
     remindWeekday.value = 1;
     remindDay.value = 1;
     remindMonth.value = 1;
+    remindInterval.value = 3;
+    remindStartMonth.value = new Date().getMonth() + 1;
   } else {
     remindEnabled.value = false;
     remindType.value = 'once';
@@ -150,6 +181,8 @@ watch(() => props.show, (v) => {
     remindWeekday.value = 1;
     remindDay.value = 1;
     remindMonth.value = 1;
+    remindInterval.value = 3;
+    remindStartMonth.value = new Date().getMonth() + 1;
   }
   void loadMeta();
 });
@@ -174,6 +207,8 @@ async function save(): Promise<void> {
       day_of_week: Math.min(7, Math.max(1, Number(remindWeekday.value) || 1)),
       day_of_month: Math.min(31, Math.max(1, Number(remindDay.value) || 1)),
       month_day: `${Math.min(12, Math.max(1, Number(remindMonth.value) || 1))}-${pad2(Math.min(31, Math.max(1, Number(remindDay.value) || 1)))}`,
+      interval_months: Math.min(12, Math.max(1, Number(remindInterval.value) || 3)),
+      start_month: Math.min(12, Math.max(1, Number(remindStartMonth.value) || 1)),
     };
   }
   const dueV = due.value.trim();

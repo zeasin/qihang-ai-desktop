@@ -215,6 +215,13 @@ function noteReminderSummary(r: any): string {
     case 'daily': return `每天 ${hm}`;
     case 'weekly': return `每周${days[Number(r.day_of_week) || 1] || '一'} ${hm}`;
     case 'monthly': return `每月 ${Number(r.day_of_month) || 1} 日 ${hm}`;
+    case 'every_months': {
+      const n = Number(r.interval_months) || 3;
+      const start = Math.min(12, Math.max(1, Number(r.start_month) || 1));
+      const months: number[] = [];
+      for (let i = 0; i < 12 / n; i++) months.push(((start - 1 + i * n) % 12) + 1);
+      return `每 ${n} 个月（${months.sort((a, b) => a - b).join('/')} 月）${Number(r.day_of_month) || 1} 日 ${hm}`;
+    }
     case 'yearly': {
       const [m, d] = String(r.month_day || '1-1').split('-');
       return `每年 ${Number(m) || 1} 月 ${Number(d) || 1} 日 ${hm}`;

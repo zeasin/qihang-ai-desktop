@@ -23,6 +23,7 @@ import * as pageData from '../services/page-data';
 import { getNoteLibrary } from '../radar/note-layout';
 import * as noteReminder from '../services/note-reminder';
 import * as todoFile from '../services/todo-file';
+import { everyMonthsList } from '../services/todo-syntax';
 import { quickCaptureNote } from '../services/note-files';
 import * as scheduler from '../services/scheduler';
 import * as workspace from '../services/workspace';
@@ -305,6 +306,14 @@ function nextReminderTime(r: any, now: Date): number | null {
       const lastDay = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
       candidates.push(at(first.getFullYear(), first.getMonth(), Math.min(day, lastDay)));
     }
+  } else if (type === 'every_months') {
+    const day = Math.max(1, Number(r.day_of_month) || 1);
+    for (const y of [today.getFullYear(), today.getFullYear() + 1]) {
+      for (const m of everyMonthsList(r.interval_months, r.start_month)) {
+        const lastDay = new Date(y, m, 0).getDate();
+        if (day <= lastDay) candidates.push(at(y, m - 1, day));
+      }
+    }
   } else if (type === 'quarterly') {
     const day = Math.max(1, Number(r.day_of_month) || 1);
     for (const y of [today.getFullYear(), today.getFullYear() + 1]) {
@@ -360,6 +369,8 @@ function toReminder(r: any) {
     day_of_week: Number(r.day_of_week) || 0,
     day_of_month: Number(r.day_of_month) || 1,
     month_day: String(r.month_day || ''),
+    interval_months: Number(r.interval_months) || 0,
+    start_month: Number(r.start_month) || 1,
     enabled: reminderEnabled(r),
     notify_feishu: !!r.notify_feishu,
     last_triggered: String(r.last_triggered || ''),

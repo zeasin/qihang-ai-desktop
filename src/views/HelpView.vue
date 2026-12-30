@@ -205,7 +205,7 @@
     └── 输出/              对话或任务选择「回答存为笔记」时的结果</pre>
         <ul>
           <li><strong>唯一性锚点在内容里</strong>（frontmatter 里的 id 或确定性文件名），不在路径。挪动文件也能被找回。</li>
-          <li><strong>待办</strong>：直接写在笔记库的 Markdown 复选框（<code>- [ ] …</code>）里，默认 <code>qihang-work/待办.md</code>（可在「设置 → 📚 笔记库」改相对路径），行内可带 <code>@YYYY-MM-DD [HH:MM]</code> 到期、<code>@提醒 YYYY-MM-DD HH:MM</code> 一次性提醒、<code>@每天HH:MM</code> / <code>@每周一HH:MM</code> / <code>@每月20日HH:MM</code> / <code>@每年7月31日HH:MM</code> 周期提醒（默认推飞书）；应用不保存本地待办表或待办工单。</li>
+          <li><strong>待办</strong>：直接写在笔记库的 Markdown 复选框（<code>- [ ] …</code>）里，默认 <code>qihang-work/待办.md</code>（可在「设置 → 📚 笔记库」改相对路径），行内可带 <code>@YYYY-MM-DD [HH:MM]</code> 到期、<code>@提醒 YYYY-MM-DD HH:MM</code> 一次性提醒、<code>@每天HH:MM</code> / <code>@每周一HH:MM</code> / <code>@每月20日HH:MM</code> / <code>@每3个月自12月起6日HH:MM</code>（自定义间隔：每 N 个月几号，N 取 1/2/3/4/6/12）/ <code>@每年7月31日HH:MM</code> 周期提醒（默认推飞书）；应用不保存本地待办表或待办工单。</li>
           <li><strong>记忆只存文件</strong>：项目记忆、过程记忆、用户记忆都以 md 为权威；SQLite 里只留一条全局活动时间线。</li>
           <li>你自己写的笔记、工作日志放在库根目录，不进 <code>qihang-work/</code>。</li>
         </ul>
@@ -216,7 +216,7 @@
         <p class="text-muted mb-2">「审批」页（路由 <code>/items</code>，从首页快速入口「审批」或 <code>Ctrl+K</code> 进入）只包含<b>智能体审批</b>：Claude Code / DSH / OpenCode 执行敏感操作时，请求会出现在这里，可「允许一次 / 本会话放行 / 拒绝」；审批通道默认关闭，可按页面引导到设置开启。待办与提醒在独立「待办清单」页（<code>/todos</code>）。原工单 / 需求体系已下线，由「工作项」（<code>/work</code>）承接持续跟进的事项。</p>
         <p style="font-weight:600;margin:14px 0 6px;font-size:13px;">提醒（待办行内）</p>
         <ul>
-          <li>笔记待办（在独立「待办清单」页管理）：在待办编辑弹窗里开启提醒并选重复规则（一次性按到期日期 / 每天 / 每周 / 每月 / 每年），保存为行内标记——<code>@提醒 2026-12-31 09:00</code>、<code>@每天09:00</code>、<code>@每周一09:00</code>、<code>@每月20日09:00</code>、<code>@每年7月31日09:00</code>；也可以直接在笔记里手写这些标记。行内提醒默认推飞书（需先配置 Webhook），勾掉待办 / 删除该行 / 一次性提醒过点后自动不再调度</li>
+          <li>笔记待办（在独立「待办清单」页管理）：在待办编辑弹窗里开启提醒并选重复规则（一次性按到期日期 / 每天 / 每周 / 每月 / 自定义间隔（每 N 个月几号）/ 每年），保存为行内标记——<code>@提醒 2026-12-31 09:00</code>、<code>@每天09:00</code>、<code>@每周一09:00</code>、<code>@每月20日09:00</code>、<code>@每3个月自12月起6日09:00</code>、<code>@每年7月31日09:00</code>；也可以直接在笔记里手写这些标记。行内提醒默认推飞书（需先配置 Webhook），勾掉待办 / 删除该行 / 一次性提醒过点后自动不再调度</li>
           <li>触发时发系统通知；提醒只挂在待办上设置（待办编辑弹窗），不提供独立的「新建提醒」入口；旧版独立提醒启动时自动迁入待办文件</li>
         </ul>
       </div>

@@ -100,7 +100,7 @@ function noteReminderFromArgs(args: any): any | null {
   if (a.remind !== undefined && a.remind !== null && String(a.remind).trim() !== '' && !truthyFlag(a.remind)) return null;
   let type = String(a.repeat || (a.date ? 'once' : 'daily')).trim();
   if (type === 'quarterly') type = 'monthly';
-  if (!['once', 'daily', 'weekly', 'monthly', 'yearly'].includes(type)) type = 'once';
+  if (!['once', 'daily', 'weekly', 'monthly', 'every_months', 'yearly'].includes(type)) type = 'once';
   const rem: any = {
     type,
     time: String(a.remind_time || a.time || '09:00').trim(),
@@ -110,6 +110,10 @@ function noteReminderFromArgs(args: any): any | null {
     month_day: String(a.remind_month_day || a.month_day || '1-1').trim(),
   };
   if (type === 'once' && !/^\d{4}-\d{2}-\d{2}$/.test(rem.date)) return null;
+  if (type === 'every_months') {
+    rem.interval_months = Number(a.remind_interval_months || a.interval_months) || 3;
+    rem.start_month = Number(a.remind_start_month || a.start_month) || 1;
+  }
   return rem;
 }
 
