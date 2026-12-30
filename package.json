@@ -1,6 +1,6 @@
 {
   "name": "mengtide-desktop",
-  "version": "0.30.0",
+  "version": "0.31.0",
   "description": "MengTide 梦涛 · 个人 AI 工作台",
   "main": "dist-electron/electron/main.js",
   "scripts": {
