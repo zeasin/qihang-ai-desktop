@@ -36,7 +36,8 @@ export interface AgentDeps {
   }): Promise<Record<string, string> | null>;
 
   /**
-   * ExitPlanMode（计划模式请求批准）桥接（可选）：返回 allow_once（批准）/ deny（不批准，继续完善）。
+   * ExitPlanMode（计划模式请求批准）桥接（可选）：返回 allow_once（批准）/ deny（不批准，继续完善）/
+   * 'stop'（计划已收集：拒绝并中断本轮，不继续执行工具——MengTide 出计划用 Claude Code 计划模式时）。
    * 未提供时退回 requestApproval。
    */
   approvePlan?(input: {
@@ -45,7 +46,7 @@ export interface AgentDeps {
     cwd: string;
     plan: string;
     toolUseID: string;
-  }): Promise<Decision>;
+  }): Promise<Decision | 'stop'>;
 }
 
 export interface CreateSessionOpts {

@@ -196,6 +196,8 @@ class ApproverService {
     plan: string;
     resolve: (d: Decision) => void;
   }>();
+  /** 「出计划」对话会话（Claude Code 计划模式）：sessionId → 计划回调（每次 ExitPlanMode 提交/修改计划时调用） */
+  private readonly planOnlySessions = new Map<string, { onPlan?: (plan: string) => void }>();
   private powerBlockId: number | null = null;
   /** 桌面端在前台时暂缓的飞书卡片发送：窗口切到后台时补发（已处理的不再发） */
   private readonly deferredFeishu: Array<() => void> = [];
@@ -314,6 +316,41 @@ class ApproverService {
       return { ok: true, sessionId: session.id, session: { ...session } };
     } catch (e: any) {
       logger.error('[Approver] 派发任务失败: %s', e?.message || e);
+      return { ok: false, error: e?.message || String(e) };
+    }
+  }
+
+  /**
+   * 开一条「出计划」Claude Code 对话（计划模式，只读不改代码）：
+   * - 托管会话以 permissionMode=plan 启动；本会话期间不弹审批 / 提问卡，非只读工具请求直接拒绝；
+   * - Claude 每次调 ExitPlanMode 提交（或修改后重新提交）计划：计划文本回调给调用方（写入工作项），
+   *   并把计划转录进对话；本轮以「拒绝但不中断」收尾（正常结束，可继续追问修改计划）；
+   * - 不弹计划审批卡、不发任务完成通知；会话可在「开发对话」里继续追问 / 停止。
+   */
+  async startPlanConversation(input: {
+    cwd: string;
+    title?: string;
+    prompt: string;
+    onPlan?: (plan: string) => void;
+  }): Promise<{ ok: boolean; sessionId?: string; error?: string }> {
+    try {
+      const cwd = String(input?.cwd || '').trim();
+      const prompt = String(input?.prompt || '').trim();
+      if (!cwd) return { ok: false, error: '缺少项目工作目录' };
+      if (!fs.existsSync(cwd)) return { ok: false, error: `项目目录不存在: ${cwd}` };
+      if (!prompt) return { ok: false, error: '缺少出计划的任务内容' };
+      await this.ensureStarted();
+      if (!this.manager) return { ok: false, error: '智能体会话运行时未就绪' };
+      const title = `出计划 · ${String(input.title || '').trim() || '工作项'}`.slice(0, 80);
+      const session = await this.manager.createSession('claude', cwd, title, undefined, { permissionMode: 'plan' });
+      this.planOnlySessions.set(session.id, { onPlan: input.onPlan });
+      logger.info('[Approver] 出计划对话启动: session=%s cwd=%s', session.id, cwd);
+      void this.manager.prompt(session.id, prompt, '出计划').catch((e: any) => {
+        logger.error('[Approver] 出计划对话执行失败: %s', e?.message || e);
+      });
+      return { ok: true, sessionId: session.id };
+    } catch (e: any) {
+      logger.error('[Approver] 启动出计划对话失败: %s', e?.message || e);
       return { ok: false, error: e?.message || String(e) };
     }
   }
@@ -912,6 +949,8 @@ class ApproverService {
     };
     const deps: AgentDeps = {
       requestApproval: async (input) => {
+        // 只出计划对话：不弹审批卡，非只读工具请求直接拒绝（计划阶段不允许改代码 / 执行命令）
+        if (this.planOnlySessions.has(input.sessionId)) return 'deny';
         const devRec = devStore.getDevSession(input.sessionId);
         const isDev = !!devRec || this.devTurnStart.has(input.sessionId);
         if (isDev) this.setDevPhase(input.sessionId, 'waiting_approval');
@@ -940,6 +979,8 @@ class ApproverService {
       dshArgs: ['--profile', 'acp'],
     });
     manager = new SessionManager(bus, { claude: claudeAdapter, dsh: dshAdapter }, (session, task, ok, durationMs, result) => {
+      // 只出计划对话：不触发任务完成通知/飞书卡（会话保留，可继续追问修改计划）
+      if (this.planOnlySessions.has(session.id)) return;
       // 飞书远程开发会话：结果卡发到来源会话（带改动概览/续聊/回滚），不走通用 task-done 卡片
       const devRec = session.agent === 'claude' ? devStore.getDevSession(session.id) : null;
       if (devRec) {
@@ -1037,10 +1078,53 @@ class ApproverService {
         // 非法/不完整输入：返回空对象（2xx 无决策），Claude Code 回落正常权限提示
         const toolName = body?.tool_name;
         if (!body || typeof toolName !== 'string' || !toolName) return {};
+        const extSessionId = `ext-${String(body.session_id || 'unknown').slice(0, 40)}`;
+        const cwd = String(body.cwd || '');
+        // AskUserQuestion 不是权限审批：它是向用户提问的选择题，走统一提问交互
+        // （桌面/手机/飞书渲染选项，用户选完把 answers 回注 updatedInput）；超时或无有效问题返回空决策回落原生提问
+        if (toolName === 'AskUserQuestion') {
+          const questions = Array.isArray(body.tool_input?.questions) ? body.tool_input.questions : [];
+          const hasValid = questions.some((q: any) => q?.question && Array.isArray(q?.options) && q.options.length);
+          if (!hasValid) return {};
+          let timedOut = false;
+          const answers = await Promise.race([
+            this.requestDevUserQuestion({ sessionId: extSessionId, cwd, questions }),
+            new Promise<null>((r) => setTimeout(() => { timedOut = true; r(null); }, HOOK_WAIT_MS).unref?.()),
+          ]);
+          if (timedOut) {
+            // 超时：撤回挂起的提问卡，回落 Claude Code 原生提问
+            this.cancelDevInteractions(extSessionId);
+            return {};
+          }
+          if (!answers) {
+            return { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'deny', message: '用户取消了提问，请按你的最佳判断继续，或稍后再问', interrupt: false } } };
+          }
+          return { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow', updatedInput: { ...(body.tool_input ?? {}), answers } } } };
+        }
+        // ExitPlanMode 不是权限审批：计划确认走统一计划交互（桌面/手机/飞书渲染计划卡，用户批准后再执行）
+        if (toolName === 'ExitPlanMode') {
+          const plan = typeof body.tool_input?.plan === 'string' ? body.tool_input.plan.trim() : '';
+          if (!plan) return {};
+          let timedOut = false;
+          const decision = await Promise.race([
+            this.requestDevPlanApproval({ sessionId: extSessionId, cwd, plan, toolUseID: String(body.tool_use_id || '') }),
+            new Promise<null>((r) => setTimeout(() => { timedOut = true; r(null); }, HOOK_WAIT_MS).unref?.()),
+          ]);
+          if (timedOut) {
+            // 超时：撤回挂起的计划卡，回落 Claude Code 原生计划确认
+            this.cancelDevInteractions(extSessionId);
+            return {};
+          }
+          if (!decision) return {};
+          if (decision === 'deny' || decision === 'stop') {
+            return { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'deny', message: '用户未批准该计划，请继续完善计划或询问用户具体想调整的地方', interrupt: false } } };
+          }
+          return { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow', updatedInput: body.tool_input ?? {} } } };
+        }
         const decisionPromise = center.request({
           agent: 'claude',
-          sessionId: `ext-${String(body.session_id || 'unknown').slice(0, 40)}`,
-          cwd: String(body.cwd || ''),
+          sessionId: extSessionId,
+          cwd,
           tool: toolName,
           inputSummary: (() => { try { return (JSON.stringify(body.tool_input ?? {}) ?? '').slice(0, 200); } catch { return String(body.tool_input).slice(0, 200); } })(),
           detail: hookDetail(toolName, body.tool_input),
@@ -1219,6 +1303,7 @@ class ApproverService {
     this.devQuestions.clear();
     for (const st of this.devPlans.values()) { try { st.resolve('deny'); } catch { /* ignore */ } }
     this.devPlans.clear();
+    this.planOnlySessions.clear();
     this.devTurnStart.clear();
     this.devPhase.clear();
     this.releasePowerBlockerIfIdle();
@@ -1591,6 +1676,8 @@ class ApproverService {
   // ---- AskUserQuestion / ExitPlanMode 远程桥接 ----
 
   private async requestDevUserQuestion(input: { sessionId: string; cwd: string; questions: any[] }): Promise<Record<string, string> | null> {
+    // 只出计划的会话不向用户提问（直接按取消收口，Claude 自行判断继续）
+    if (this.planOnlySessions.has(input.sessionId)) return null;
     const rec = devStore.getDevSession(input.sessionId);
     const chatId = rec?.chatId || appConfig.getConfig('feishuChatId') || '';
     const questions: DevQuestionItem[] = (input.questions || []).slice(0, 4).map((q: any) => ({
@@ -1645,7 +1732,16 @@ class ApproverService {
     return promise;
   }
 
-  private async requestDevPlanApproval(input: { sessionId: string; cwd: string; plan: string; toolUseID: string }): Promise<Decision> {
+  private async requestDevPlanApproval(input: { sessionId: string; cwd: string; plan: string; toolUseID: string }): Promise<Decision | 'stop'> {
+    // 只出计划对话（Claude Code 出计划）：回调保存计划并让 adapter 拒绝本轮继续执行，不弹审批卡
+    const planOnly = this.planOnlySessions.get(input.sessionId);
+    if (planOnly) {
+      const plan = String(input.plan || '').trim();
+      if (plan) {
+        try { planOnly.onPlan?.(plan); } catch (e: any) { logger.warn('[Approver] 保存出计划结果失败: %s', e?.message || e); }
+      }
+      return 'stop';
+    }
     const rec = devStore.getDevSession(input.sessionId);
     const chatId = rec?.chatId || appConfig.getConfig('feishuChatId') || '';
     // 手机端 H5 / 桌面开发对话都能直接批准或拒绝；不在桌面端前台时同步推一张计划卡（mobile 渠道回落默认飞书会话）

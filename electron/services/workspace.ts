@@ -22,6 +22,11 @@ import type { SessionRow } from '../radar/radar-db';
 
 /** 时间线上应用内「项目对话」的 tool 标识（雷达采集的外部工具各有自己的 tool 名） */
 export const PROJECT_CHAT_TOOL = 'qihang';
+/** 在软件里派发运行的智能体（对话不入 MengTide 自有对话摘要/引用） */
+function isManagedAgentName(agent: unknown): boolean {
+  const a = String(agent || '').trim().toLowerCase();
+  return a === 'claude' || a === 'dsh' || a === 'opencode';
+}
 
 export interface Workspace {
   id: number;
@@ -299,6 +304,11 @@ function writeWorkspaceNote(note: WorkspaceNote): { ok: boolean; error?: string 
   }
 }
 
+/** 目录路径归一化（比较重复 / 解除登记用） */
+function normDirPath(p: string): string {
+  return String(p || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+}
+
 function removeWorkspaceNote(key: string): void {
   if (!key) return;
   for (const x of scanWorkspaceNotes()) {
@@ -344,6 +354,16 @@ export function syncWorkspacesFromNotes(force = false): WorkspaceSyncResult {
       let note = key ? noteByKey.get(key) : undefined;
       if (note) {
         usedKeys.add(note.key);
+        // 清理同一工作区的重复正本（历史上同一登记被写成多个不同 key 的 md，解除登记时会漏删导致复活）
+        const sameDirs = (a: string[], b: string[]) => a.length === b.length
+          && a.map((d) => normDirPath(d)).sort().join('|') === b.map((d) => normDirPath(d)).sort().join('|');
+        for (const x of notes) {
+          if (x.note.key === note.key) continue;
+          if (normName(x.note.name) === normName(note.name) && sameDirs(x.note.dirs, note.dirs)) {
+            try { fs.unlinkSync(x.abs); } catch { /* 删不掉不影响同步 */ }
+            logger.info('[Workspace] 清理重复的工作区正本: %s', path.basename(x.abs));
+          }
+        }
         // 内容有差异（他机改名/改别名/改目录/改说明）→ 更新本机行
         const same = note.name === current.name
           && JSON.stringify(note.aliases) === JSON.stringify(current.aliases)
@@ -492,6 +512,8 @@ function conversationsOf(ws: Workspace): SessionRow[] {
   return rows.map(r => ({
     tool: PROJECT_CHAT_TOOL,
     sessionId: String(r.session_id || ''),
+    // 统一对话表里的智能体：pi = MengTide 原生对话，claude / dsh = 受管智能体会话（前端据此打开开发对话面板）
+    agent: String(r.active_agent || 'pi'),
     projectDir: ws.localDirs[0] || ws.dirs[0] || '',
     title: String(r.title || ''),
     messageCount: Number(r.msg_count) || 0,
@@ -606,6 +628,25 @@ function activityOf(ws: Workspace, index: ReturnType<RadarModule['agentRadar']['
   const merged: SessionRow[] = [...radarRows, ...appRows].sort((a: any, b: any) =>
     rowTime(b) - rowTime(a) || Number(a.tool === PROJECT_CHAT_TOOL) - Number(b.tool === PROJECT_CHAT_TOOL));
   const appLast = appAll[0] ? rowTime(appAll[0]) : 0;
+  // 分区计数（工作区问答 / 其他智能体采集）在默认时间线请求里也要带回：
+  // 受管派发的会话已在左侧「开发对话」树里，雷达里的同一会话不计入「其他智能体采集」
+  let radarScoped = radarAll.totalAll;
+  const managedExtN = new Set(managedRunsOf(ws.dirs).map(m => m.externalId).filter(Boolean));
+  if (managedExtN.size && radarAll.totalAll > 0) {
+    const seen = new Set<string>();
+    for (let i = 0, guard = 0; i < radarAll.totalAll && guard < 20; guard++) {
+      const chunk = radar().projectSessions(dirs, { limit: 200, offset: i });
+      if (!chunk.rows.length) break;
+      for (const r of chunk.rows) {
+        const sid = String(r.sessionId || '');
+        if (managedExtN.has(sid)) seen.add(sid);
+      }
+      i += chunk.rows.length;
+      if (chunk.rows.length < 200) break;
+    }
+    radarScoped = Math.max(0, radarAll.totalAll - seen.size);
+  }
+  const scopesOut: WorkspaceScopes = { chat: appAll.length, radar: radarScoped };
   return {
     total: radarScopedTotal + appRows.length,
     totalAll: radarAll.totalAll + appAll.length,
@@ -613,7 +654,7 @@ function activityOf(ws: Workspace, index: ReturnType<RadarModule['agentRadar']['
     lastAt: Math.max(radarAll.lastAt, appLast),
     rows: merged.slice(offset, offset + limit),
     tools,
-    scopes: undefined as WorkspaceScopes | undefined,
+    scopes: scopesOut,
     first: (merged[0] || null) as any,
   };
 }
@@ -680,7 +721,7 @@ export interface ProjectPromptContext {
 const HISTORY_TOOL_LABELS: Record<string, string> = {
   zcode: 'ZCode', 'claude-code': 'Claude Code', codex: 'Codex', opencode: 'OpenCode',
   qoder: 'Qoder', trae: 'Trae', dsh: 'DSH', pi: 'Pi', mcode: 'MiniMax Code',
-  autoclaw: 'AutoClaw', stepcode: 'StepCode', qihang: '项目对话',
+  autoclaw: 'AutoClaw', stepcode: 'StepCode', qihang: 'MengTide',
 };
 function historyToolLabel(tool: string): string {
   return HISTORY_TOOL_LABELS[tool] || tool || '会话';
@@ -818,6 +859,9 @@ function searchAppHistory(ws: Workspace, keywords: string[], excludeSessionId?: 
     const out: ProjectHistoryRef[] = [];
     for (const [sid, item] of bySession) {
       const m = meta.get(sid) || item.row;
+      // 受管 Claude Code / DSH 对话（统一入库后也在 prj_messages 里）不作为 MengTide 对话的历史引用：
+      // 它们要在开发对话面板里继续，引用了也打不开成工作区问答
+      if (String(m.active_agent || 'pi').toLowerCase() !== 'pi') continue;
       const source = String(item.row.source || m.source || 'ui');
       const title = String(m.title || item.row.title || '').trim() || cleanHistoryText(m.first_user || '').slice(0, 60) || '项目对话';
       const timeMs = parseDbTime(m.updated_at || item.row.updated_at) || parseDbTime(item.row.created_at || m.created_at);
@@ -845,6 +889,110 @@ function radarScopeDirs(ws: Workspace): string[] {
     }
   } catch { /* 忽略，退回工作区自身目录 */ }
   return ws.dirs.slice();
+}
+
+// ========== 自有对话 AI 摘要（统一目录 qihang-work/会话/，type: chat-session；兼容旧目录 AI对话/）作为资料引用 ==========
+// 摘要正本在笔记库（随笔记库跨设备同步）；派发给 Claude Code / DSH / OpenCode 的任务对话不算自有对话。
+interface ChatDigestSummaryOnDisk { sessionId: string; title: string; projectDir: string; summary: string; agent: string; ts: number }
+function yamlStr(raw: string): string {
+  const s = String(raw || '').trim();
+  if (s.startsWith('"') && s.endsWith('"')) { try { return JSON.parse(s); } catch { return s.slice(1, -1); } }
+  return s;
+}
+function tsFromNoteTime(s: string): number {
+  const m = String(s || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/);
+  if (!m) return 0;
+  return Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]) - 8, Number(m[5]), 0);
+}
+/** 只读文件头几百字节，快速判断是否自有对话摘要（统一目录里混放大量外部工具会话摘要） */
+function fileHead(abs: string, bytes = 768): string {
+  try {
+    const fd = fs.openSync(abs, 'r');
+    try {
+      const buf = Buffer.alloc(bytes);
+      const n = fs.readSync(fd, buf, 0, bytes, 0);
+      return buf.subarray(0, n).toString('utf-8').replace(/^﻿/, '').replace(/\r\n/g, '\n');
+    } finally { fs.closeSync(fd); }
+  } catch { return ''; }
+}
+function readChatDigestSummaries(): ChatDigestSummaryOnDisk[] {
+  const root = noteRoot();
+  if (!root) return [];
+  const byId = new Map<string, ChatDigestSummaryOnDisk>();
+  // 统一目录 会话/ 优先，旧目录 AI对话/ 兼容读（同会话取较新的一份）
+  for (const rel of [path.join('qihang-work', '会话'), path.join('qihang-work', 'AI对话')]) {
+    const dir = path.join(root, rel);
+    if (!dirExists(dir)) continue;
+    let files: string[] = [];
+    try { files = fs.readdirSync(dir).filter((f) => f.toLowerCase().endsWith('.md')); } catch { continue; }
+    for (const f of files) {
+      const abs = path.join(dir, f);
+      const head = fileHead(abs);
+      if (!/^---\n[\s\S]*?\ntype:\s*"?chat-session"?\s*\n/.test(head)) continue;
+      let raw = '';
+      try { raw = fs.readFileSync(abs, 'utf-8'); } catch { continue; }
+      const s = raw.replace(/^﻿/, '').replace(/\r\n/g, '\n');
+      if (!s.startsWith('---\n')) continue;
+      const end = s.indexOf('\n---', 4);
+      if (end < 0) continue;
+      const fm: Record<string, string> = {};
+      for (const line of s.slice(4, end).split('\n')) {
+        const i = line.indexOf(':');
+        if (i > 0) fm[line.slice(0, i).trim()] = yamlStr(line.slice(i + 1));
+      }
+      if (fm.type !== 'chat-session' || !fm.id) continue;
+      if (isManagedAgentName(fm.agent)) continue;
+      const body = s.slice(end + 4).replace(/^\s+/, '');
+      const m = body.match(/## 摘要\s*\n([\s\S]*?)(?=\n## 轮次时间线|$)/);
+      const summary = (m ? m[1] : '').trim();
+      if (!summary) continue;
+      const item: ChatDigestSummaryOnDisk = {
+        sessionId: fm.id,
+        title: fm.title || '',
+        projectDir: fm.project_dir || '',
+        summary,
+        agent: fm.agent || '',
+        ts: tsFromNoteTime(fm.chat_time || '') || tsFromNoteTime(fm.updated || '') || tsFromNoteTime(fm.created || ''),
+      };
+      const old = byId.get(item.sessionId);
+      if (!old || item.ts > old.ts) byId.set(item.sessionId, item);
+    }
+  }
+  return Array.from(byId.values());
+}
+
+/** 自有对话 AI 摘要里检索：按项目目录（含子目录）归属 + 标题 / 摘要命中关键词 */
+function searchChatDigestHistory(ws: Workspace, keywords: string[], excludeSessionId?: string, limit = 4): ProjectHistoryRef[] {
+  try {
+    if (!keywords.length) return [];
+    const out: ProjectHistoryRef[] = [];
+    for (const n of readChatDigestSummaries()) {
+      if (!n.sessionId || (excludeSessionId && n.sessionId === excludeSessionId)) continue;
+      if (!n.projectDir || !ws.dirs.some((d) => isUnder(n.projectDir, d))) continue;
+      let local: any = null;
+      try { local = typeof (db as any)?.chat?.getSession === 'function' ? (db as any).chat.getSession(n.sessionId) : null; } catch { local = null; }
+      if (local && isManagedAgentName(local.active_agent)) continue;
+      const hits = countKeywordHits(`${n.title}\n${n.summary}`, keywords);
+      if (!hits) continue;
+      const source = local ? String(local.source || 'ui') : '';
+      const useApp = !!local;
+      out.push({
+        mode: useApp ? 'app' : 'radar',
+        sessionId: n.sessionId,
+        tool: PROJECT_CHAT_TOOL,
+        title: n.title || cleanHistoryText(n.summary).slice(0, 60) || 'MengTide 对话',
+        source: useApp ? (source || 'ui') : PROJECT_CHAT_TOOL,
+        sourceLabel: useApp ? (source === 'feishu' ? '飞书' : '应用内') : 'MengTide',
+        time: fmtHistoryTime(n.ts), timeMs: n.ts,
+        snippet: snippetAround(n.summary, keywords),
+        hits,
+      });
+    }
+    return out.sort((a, b) => (b.hits || 0) - (a.hits || 0) || b.timeMs - a.timeMs).slice(0, limit);
+  } catch (e: any) {
+    logger.warn('[Workspace] 检索自有对话摘要失败: %s', e?.message || e);
+    return [];
+  }
 }
 
 /** 雷达采集的其他智能体会话里检索（限定本项目目录） */
@@ -969,8 +1117,11 @@ export function findProjectHistory(
   let refs: ProjectHistoryRef[] = [];
   if (keywords.length) {
     const app = searchAppHistory(ws, keywords, opts.excludeSessionId, limit);
+    // 自有对话 AI 摘要（笔记库 AI对话/）：按摘要检索，与消息级命中按会话去重（app 模式可继续聊优先）
+    const appIds = new Set(app.map((r) => r.sessionId));
+    const dig = searchChatDigestHistory(ws, keywords, opts.excludeSessionId, limit).filter((r) => !appIds.has(r.sessionId));
     const rad = searchRadarHistory(ws, keywords, limit);
-    refs = [...app, ...rad].sort((a, b) => (b.hits || 0) - (a.hits || 0) || b.timeMs - a.timeMs);
+    refs = [...app, ...dig, ...rad].sort((a, b) => (b.hits || 0) - (a.hits || 0) || b.timeMs - a.timeMs);
   }
   if (!refs.length) refs = recentProjectHistory(ws, opts.excludeSessionId, Math.min(limit, 8));
   const seen = new Set<string>();
@@ -993,9 +1144,12 @@ export function findProjectHistory(
  */
 export function buildProjectContext(
   ws: Workspace, question: string, cwd?: string, extraNote?: string,
-  opts: { excludeSessionId?: string; historyLimit?: number; mode?: 'query' | 'exec' } = {},
+  opts: { excludeSessionId?: string; historyLimit?: number; mode?: 'query' | 'exec' | 'plan' | 'chat' } = {},
 ): ProjectPromptContext {
   const mode = opts.mode || 'query';
+  const isPlan = mode === 'plan';
+  // exec / chat：项目内正常对话口径（chat = 统一 AI 对话里 MengTide 的普通对话，不限制只读）
+  const isExec = mode === 'exec' || mode === 'chat';
   const workDir = cwd || ws.localDirs[0] || ws.dirs[0] || '';
   const kn = knowledgeOf(ws, memories());
   const root = noteRoot();
@@ -1005,7 +1159,7 @@ export function buildProjectContext(
   try {
     const hist = findProjectHistory(ws, question, {
       excludeSessionId: opts.excludeSessionId,
-      limit: opts.historyLimit ?? (mode === 'query' ? 12 : 4),
+      limit: opts.historyLimit ?? (mode === 'chat' ? 6 : mode === 'exec' ? 4 : 12),
     });
     refs = hist.refs;
     keywords = hist.keywords;
@@ -1019,26 +1173,33 @@ export function buildProjectContext(
         '只读要求：禁止修改、创建、删除任何文件，禁止运行会改变项目或系统状态的命令；只能只读查看（read / grep / find / ls / read_project_file，以及项目记忆 / 档案 / 知识库）。',
         '输出要求：用中文按时间线或主题把相关历史串成一条完整线索——背景与目标、关键进展与结论、当前未闭环 / 风险 / 分歧、建议的下一步；引用历史时标明来源（如 [历史记录 3] / 项目记忆 / 代码路径）。找不到或不确定的地方明确说明，不要编造。',
       ]
-    : [
-        `你现在在「项目对话」中：项目「${ws.name}」的工作目录是 ${workDir}（也是本次会话的当前工作目录）。`,
-        '请直接在这个代码目录里工作：用 read / bash 查看代码与运行命令，需要改动时用 edit / write；遵守仓库里的 AGENTS.md / CLAUDE.md / README 等约定。',
-      ];
+    : isPlan
+      ? [
+          `你现在在「出计划」对话中：项目「${ws.name}」的工作目录是 ${workDir}（本次会话的当前工作目录）。`,
+          '你的任务是为用户在工作项里推进的事情制定 / 修改一份可直接执行的开发计划；这是一条可继续追问的对话，用户会接着提修改意见。',
+          '只读要求：禁止修改、创建、删除任何文件，禁止运行会改变项目或系统状态的命令；只能只读查看代码（read / grep / find / ls / read_project_file，以及项目记忆 / 档案 / 知识库）。',
+          '输出要求：每次回复都输出「完整的最新计划」Markdown（不是只给差异），分节标题统一用 `###`（不要用 `##`）：目标与范围 / 现状与关键代码位置（写明文件相对路径）/ 改动方案与分步步骤 / 验证方式 / 风险与注意事项；不要寒暄、不要加「以下是计划」之类的前缀，不要编造不存在的代码位置。',
+        ]
+      : [
+          `你现在在「项目对话」中：项目「${ws.name}」的工作目录是 ${workDir}（也是本次会话的当前工作目录）。`,
+          '请直接在这个代码目录里工作：用 read / bash 查看代码与运行命令，需要改动时用 edit / write；遵守仓库里的 AGENTS.md / CLAUDE.md / README 等约定。',
+        ];
   if (ws.description) lines.push(`项目说明：${ws.description}`);
   if (ws.aliases.length) lines.push(`项目别名：${ws.aliases.join('、')}`);
   const kbLines: string[] = [];
   if (kn.memory) kbLines.push(`- 项目记忆（${kn.memory.entries} 条）：${abs(kn.memory.rel)}`);
   if (kn.archive) kbLines.push(`- 项目蒸馏档案（${kn.archive.rounds} 轮）：${abs(kn.archive.rel)}`);
   if (kbLines.length) {
-    lines.push('', mode === 'query'
-      ? '知识库里这个项目已有的沉淀（可按需用只读方式查阅，补全线索）：'
-      : '知识库里这个项目已有的沉淀（动手前可按需先读，了解历史与既有约定）：', ...kbLines);
+    lines.push('', isExec
+      ? '知识库里这个项目已有的沉淀（动手前可按需先读，了解历史与既有约定）：'
+      : '知识库里这个项目已有的沉淀（可按需用只读方式查阅，补全线索）：', ...kbLines);
   }
   if (refs.length) {
     lines.push(
       '',
-      mode === 'query'
-        ? `与本问题相关的历史对话（系统根据本次问题，从本项目的应用内 / 飞书对话与其他 AI 工具采集的对话里检索出的 ${refs.length} 条记录及片段；按相关度排序，可能不全或已过时，请结合它们整理线索，涉及代码现状可只读核对）：`
-        : '与本问题相关的历史对话（系统根据本次问题，从本项目的应用内 / 飞书对话与其他 AI 工具采集的对话里自动检索出的片段，仅作参考；可能不完整或已过时，涉及代码现状请以工作目录里的实际代码为准）：',
+      isExec
+        ? '与本问题相关的历史对话（系统根据本次问题，从本项目的应用内 / 飞书对话与其他 AI 工具采集的对话里自动检索出的片段，仅作参考；可能不完整或已过时，涉及代码现状请以工作目录里的实际代码为准）：'
+        : `与本问题相关的历史对话（系统根据本次问题，从本项目的应用内 / 飞书对话与其他 AI 工具采集的对话里检索出的 ${refs.length} 条记录及片段；按相关度排序，可能不全或已过时，请结合它们整理线索，涉及代码现状可只读核对）：`,
     );
     refs.forEach((r, i) => {
       lines.push(`[历史记录 ${i + 1}] 来源：${r.sourceLabel}${r.time ? ' · ' + r.time : ''}${r.title ? ' · 标题：' + r.title : ''}`);
@@ -1049,6 +1210,16 @@ export function buildProjectContext(
     lines.push(
       '',
       '请基于以上信息给出完整线索。如果相关历史记录较多，优先按时间线归纳阶段结论，并指出还缺哪些信息才能闭环；不要修改项目文件。',
+    );
+  } else if (isPlan) {
+    lines.push(
+      '',
+      '请基于以上信息先只读核对工作目录里的真实代码，再输出完整的最新计划（Markdown，用 `###` 分节）。如果用户是在要求修改计划，请结合用户意见输出修改后的完整计划全文，不要修改任何项目文件。',
+    );
+  } else if (mode === 'chat') {
+    lines.push(
+      '',
+      '请结合以上项目信息与工作目录里的真实代码正常对话；需要改代码或执行命令时直接做（遵守仓库约定），完成后在回复末尾简短说明改动与验证。',
     );
   } else {
     lines.push(
@@ -1064,7 +1235,7 @@ export function buildProjectContext(
 /** 兼容旧调用：只要提示词字符串（默认查询模式；历史检索仍生效，参考记录由 buildProjectContext 返回） */
 export function buildProjectPrompt(
   ws: Workspace, question: string, cwd?: string, extraNote?: string,
-  opts: { excludeSessionId?: string; historyLimit?: number; mode?: 'query' | 'exec' } = {},
+  opts: { excludeSessionId?: string; historyLimit?: number; mode?: 'query' | 'exec' | 'plan' | 'chat' } = {},
 ): string {
   return buildProjectContext(ws, question, cwd, extraNote, opts).prompt;
 }
@@ -1302,7 +1473,7 @@ function cleanInput(input: WorkspaceInput): { name: string; aliases: string[]; d
   const dirs = parseList(input.dirs);
   const description = String(input.description || '').trim();
   if (!name) return { name, aliases: [], dirs, description, error: '请填写项目名称' };
-  if (!dirs.length) return { name, aliases: [], dirs, description, error: '至少需要一个项目目录' };
+  // 代码目录可选：没有目录的工作区（事项 / 笔记型）只挂工作项与笔记，不能发起代码开发对话
   // 别名不能和名称重复（重复没有意义，还会让按名匹配多算一次）
   const aliases = parseList(input.aliases).filter(a => normName(a) !== normName(name));
   return { name, aliases, dirs, description };
@@ -1318,7 +1489,7 @@ export function saveWorkspace(input: WorkspaceInput, id?: number):
   if (dup) return { ok: false, error: `已经有一个叫「${dup.name}」的项目了` };
   const data = {
     name: c.name,
-    dir: c.dirs[0],
+    dir: c.dirs[0] || '',
     description: c.description,
     dirs: JSON.stringify(c.dirs),
     aliases: JSON.stringify(c.aliases),
@@ -1330,7 +1501,7 @@ export function saveWorkspace(input: WorkspaceInput, id?: number):
     if (!beforeRow) return { ok: false, error: '项目不存在或已解除登记' };
     db.project.update(target, data);
   } else {
-    target = Number(db.project.add(c.name, 'code', c.dirs[0], c.description, '').id);
+    target = Number(db.project.add(c.name, 'code', c.dirs[0] || '', c.description, '').id);
     db.project.update(target, data);
   }
   // 工作区正本落笔记库（跨设备同步）：没有 key 的补一个，再写 md（改名会同步改文件名）
@@ -1375,7 +1546,23 @@ export function saveWorkspace(input: WorkspaceInput, id?: number):
 export function unregisterWorkspace(id: number): { ok: boolean; error?: string } {
   const row = db.project.get(Number(id));
   if (!row || row.type !== 'code') return { ok: false, error: '项目不存在或已解除登记' };
-  try { removeWorkspaceNote(String(row.sync_key || '').trim()); } catch (e: any) { logger.warn('[Workspace] 删除工作区正本失败: %s', e?.message || e); }
+  try {
+    // 按 key 删之外，再按同名 / 同目录兜底删除所有正本：
+    // 历史上同一工作区可能被写成多个不同 key 的 md（或旧登记没有 sync_key），只删一个会导致重启后从剩余正本复活
+    const key = String(row.sync_key || '').trim();
+    const name = String(row.name || '').trim();
+    const rowDirs = new Set<string>();
+    for (const d of parseList(row.dirs)) rowDirs.add(normDirPath(d));
+    if (row.dir) rowDirs.add(normDirPath(row.dir));
+    removeWorkspaceNote(key);
+    for (const x of scanWorkspaceNotes()) {
+      const sameName = !!name && normName(x.note.name) === normName(name);
+      const sameDir = x.note.dirs.length > 0 && x.note.dirs.some((d) => rowDirs.has(normDirPath(d)));
+      if ((key && x.note.key === key) || sameName || sameDir) {
+        try { fs.unlinkSync(x.abs); logger.info('[Workspace] 删除工作区正本: %s', path.basename(x.abs)); } catch { /* 忽略 */ }
+      }
+    }
+  } catch (e: any) { logger.warn('[Workspace] 删除工作区正本失败: %s', e?.message || e); }
   db.project.removeWorkspace(Number(id));
   logger.info('[Workspace] 已解除登记「%s」(id=%s)', row.name, id);
   return { ok: true };

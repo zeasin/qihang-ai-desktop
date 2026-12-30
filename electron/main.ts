@@ -41,7 +41,7 @@ import * as prefDrafts from './services/pref-drafts';
 import * as chatDigest from './services/chat-digest';
 import * as appConfig from './services/app-config';
 import { quickCaptureNote, safeNoteAbs, toNoteRel } from './services/note-files';
-import { runPi, listPiModels, listBuiltinModelConfigs, saveBuiltinModelConfigs, testBuiltinModelConnection, syncDefaultModelSettings, resetPiSession, resetAllPiSessions } from './services/pi-agent';
+import { runPi, listPiModels, listBuiltinModelConfigs, saveBuiltinModelConfigs, testBuiltinModelConnection, syncDefaultModelSettings, resetPiSession, resetAllPiSessions, streamingPiSessionMode, steerPiSession, abortSession } from './services/pi-agent';
 import * as mcpManager from './services/mcp-manager';
 import { agentVersions } from './services/agent-versions';
 import { buildDataToolDefs } from './services/tools';
@@ -52,6 +52,7 @@ import { recordInboxMessage } from './services/inbox-store';
 import * as emailImap from './services/email-imap';
 import * as workspace from './services/workspace';
 import * as workItems from './services/work-items';
+import * as workPlan from './services/work-plan';
 import { resolveFeishuTarget, listRoutingProjects, bindChatToProject, buildProjectChoiceText, stashPendingBody, takePendingBody, markAskedChoice, isAwaitingChoice, clearAskedChoice, buildProjectButtons, boundProjectId, needsProjectChoice, stashPendingFollowup, peekPendingFollowup, clearPendingFollowup, resolveFeishuAsker, buildAskerNote, describeFeishuAsker, buildFeishuAckText, isFeishuAccessAllowed } from './services/feishu-router';
 import * as scheduler from './services/scheduler';
 import * as pageData from './services/page-data';
@@ -68,9 +69,9 @@ import { startRadarDigest, backfillSummaries, requestDigest, requestDigestForce,
 import { getWeekly } from './radar/radar-weekly';
 import { resumeCards, distillProjectsManual } from './radar/radar-project-memory';
 import { saveResultToNote } from './services/note-output';
-import { ensureNoteLayout, getDefaultNoteRoot, getNoteLibrary, migrateNoteLibraryFromProjects } from './radar/note-layout';
+import { ensureNoteLayout, getDefaultNoteRoot, getNoteLibrary, migrateNoteLibraryFromProjects, MENG_TIDE_TOOL, SESSIONS_DIR } from './radar/note-layout';
 import { runNoteImport, ensureSessionWatch, startNoteImport, findSummaryNoteFile, reportSessionGap } from './radar/note-import';
-import { hasSummaryNotesDir, summariesFromNotes, summaryDateCountsFromNotes, findSummaryNote } from './radar/note-summaries';
+import { hasSummaryNotesDir, summariesFromNotes, summaryDateCountsFromNotes, findSummaryNote, summaryNoteRelPath } from './radar/note-summaries';
 import { upgradeLegacySummaryNotes } from './radar/note-upgrade';
 import { approver } from './approval/approver';
 import * as runStore from './approval/run-store';
@@ -686,7 +687,7 @@ const feishuMessageHandler = async (msg) => {
       if (!proj) {
         const devProjects = listDevProjects();
         if (!devProjects.length) {
-          feishu.replyCard(msg, '⚠️ 还没有可用的代码工作区。请先在电脑端左侧导航的「Coding 工作区」页点「登记工作区」添加代码目录，再通过飞书 /开发 派活。', '⚠️ 无代码工作区');
+          feishu.replyCard(msg, '⚠️ 还没有可用的代码工作区。请先在电脑端左侧导航的「工作区」页点「登记工作区」添加代码目录，再通过飞书 /开发 派活。', '⚠️ 无代码工作区');
           return;
         }
         stashDevPending(msg.chatId, bodyText || rest);
@@ -919,7 +920,7 @@ const feishuMessageHandler = async (msg) => {
     const allProjects = listRoutingProjects(db);
 
     if (!allProjects.length && !defaultProject) {
-      feishu.replyCard(msg, '⚠️ 请先在电脑端左侧导航的「Coding 工作区」页点「登记工作区」添加代码目录，配置完成后即可通过飞书派活。', '⚠️ 项目未配置');
+      feishu.replyCard(msg, '⚠️ 请先在电脑端左侧导航的「工作区」页点「登记工作区」添加代码目录，配置完成后即可通过飞书派活。', '⚠️ 项目未配置');
       return;
     }
 
@@ -929,7 +930,7 @@ const feishuMessageHandler = async (msg) => {
       // 会话绑定变成卡片上的默认选项「就用当前项目」；真正接着原会话聊的是结果卡片的「💬 接着问」按钮（continue_task）。
       if (!allProjects.length) {
         // 没有可选项目（只有默认笔记库）：直接按默认问答执行，不再问
-        feishu.replyCard(msg, '当前没有可切换的工作区，普通提问会默认走笔记库 / 知识库问答；需要指定工作区请先在桌面端「Coding 工作区」页登记。', '📂 没有可选项目');
+        feishu.replyCard(msg, '当前没有可切换的工作区，普通提问会默认走笔记库 / 知识库问答；需要指定工作区请先在桌面端「工作区」页登记。', '📂 没有可选项目');
         return;
       }
       const pendingBody = String(target.cleanText || '').trim();
@@ -995,7 +996,7 @@ const feishuMessageHandler = async (msg) => {
     // 会话化（2026-10-31）：飞书消息不再落 plan_tasks，直接落纯会话（source='feishu'），
     // 对话页合并展示并带「飞书」徽标；任务页从此只保留后台调度任务。
     const sessionId = 'feishu_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
-    // 工作区派活记成 mode='project'：会话挂在工作区上，并入 Coding 工作区页时间线，在对话页 / Coding 工作区页都能续聊
+    // 工作区派活记成 mode='project'：会话挂在工作区上，并入 工作区页时间线，在对话页 / 工作区页都能续聊
     db.chat.createSession(sessionId, feishuProjectId, bodyText.slice(0, 30), feishuWs ? 'project' : 'kb', 'pi', 'feishu', msg.chatId || '');
     db.chat.addMessage(sessionId, 'user', bodyText, 'general', turnImages.length ? turnImages : undefined);
     feishuRunningSessions.add(sessionId);
@@ -1005,7 +1006,7 @@ const feishuMessageHandler = async (msg) => {
     // 检索由 agent 自己跑：用 bash（rg/find/grep）搜、用 read 读，直接对着项目目录操作。
     // 笔记库项目走 buildKbPrompt；工作区走项目口径 buildProjectPrompt（与桌面项目对话同一份）。
     // 工作区派活：与桌面工作区问答共用 buildProjectContext——自动检索本工作区相关历史对话片段注入提示词，
-    // 参考记录随回答一起落库，Coding 工作区页点开这条回答时能看到并点开被参考的历史记录
+    // 参考记录随回答一起落库，工作区页点开这条回答时能看到并点开被参考的历史记录
     const projectCtx = feishuWs && feishuWs.workspace
       ? workspace.buildProjectContext(feishuWs.workspace, bodyText, projectDir, askerNote, { excludeSessionId: sessionId })
       : null;
@@ -1229,7 +1230,8 @@ function extractImageRefs(md: string): string[] {
     const rel = m[1];
     if (!rel) continue;
     if (/^(https?:|data:|mailto:)/i.test(rel)) continue;
-    if (rel.includes('..')) continue;
+    // 允许 ../ 引用（如笔记另存到别的目录后指回收件箱 _附件/）；越出笔记库根目录的会被 readNoteAssets 拦掉
+    if (path.isAbsolute(rel)) continue;
     refs.push(rel);
   }
   return refs;
@@ -1545,8 +1547,8 @@ ipcMain.handle('backup:openDir', async (_, { dir }) => {
  * emit 决定这轮的增量事件播给谁（桌面窗口当场演出来）。
  */
 async function runChatTurn(
-  { question, sessionId, projectDir, images, agent, modelName, mcpServerId, outputTarget }:
-    { question: string; sessionId?: string; projectDir?: string; images?: any[]; agent?: string; modelName?: string; mcpServerId?: string; outputTarget?: string },
+  { question, sessionId, projectDir, images, agent, modelName, mcpServerId, outputTarget, purpose }:
+    { question: string; sessionId?: string; projectDir?: string; images?: any[]; agent?: string; modelName?: string; mcpServerId?: string; outputTarget?: string; purpose?: string },
   emit: (channel: string, data: any) => void,
 ) {
   const sid = sessionId || 'session_' + Date.now();
@@ -1567,8 +1569,13 @@ async function runChatTurn(
 
     const existing = db.chat.messages(sid);
     if (existing.length === 0 && !scopedServer) {
-      const title = question.length > 30 ? question.slice(0, 30) + '...' : question;
-      db.chat.updateSessionTitle(sid, title);
+      // 只给「新对话」这类占位标题的会话用首条问题命名；已有正式标题（如出计划对话 / 工作项关联标题）保留
+      const curTitle = String(sessionRow?.title || '').trim();
+      const placeholderTitle = !curTitle || curTitle === '新对话' || curTitle === '新任务' || curTitle === '（无标题）';
+      if (placeholderTitle && purpose !== 'plan') {
+        const title = question.length > 30 ? question.slice(0, 30) + '...' : question;
+        db.chat.updateSessionTitle(sid, title);
+      }
     }
 
     db.chat.addMessage(sid, 'user', question, activeAgent, images);
@@ -1586,6 +1593,23 @@ async function runChatTurn(
         return;
       }
       projectDir = wsChat.cwd;
+    }
+
+    // 对话进行中继续补充：同一会话的 pi agent 还在跑时，不另起一轮，直接把这条消息作为 steer
+    // 注入当前回合（当前助手回合的工具结算后、下一次模型调用前被模型看到，与 Claude Code 执行中继续发消息一致）。
+    // 只在工具模式一致时注入：出计划（只读）还在跑时发来的执行消息不注入只读回合，等本轮结束按新工具模式另起一轮。
+    const streamingMode = streamingPiSessionMode(sid);
+    if (streamingMode) {
+      const wantReadOnly = !!(wsChat && wsChat.ok && wsChat.workspace) && (purpose === 'plan' || purpose === 'query');
+      if ((streamingMode === 'readonly') === wantReadOnly) {
+        const steerRes = await steerPiSession(sid, question, images);
+        if (steerRes.ok) {
+          logger.info('[Chat] 会话 %s 运行中继续补充: %d字%s', sid, question.length, images?.length ? ` +${images.length}张图` : '');
+          emit('chat:status', { sessionId: sid, text: '已补充到当前执行中…' });
+          return;
+        }
+        logger.warn('[Chat] 补充消息注入失败，按新一轮处理: %s', steerRes.error || '');
+      }
     }
 
     // ===== 项目前置检查 =====
@@ -1651,7 +1675,9 @@ async function runChatTurn(
     if (wsChat && wsChat.ok && wsChat.workspace) {
       // 项目对话：工作目录是真实代码目录，提示词带上项目身份、项目记忆 / 档案，
       // 以及系统自动检索出的本项目相关历史对话片段（参考记录随回答落库并返回前端）
-      const ctx = workspace.buildProjectContext(wsChat.workspace, question, projectDir, undefined, { excludeSessionId: sid, mode: 'query' });
+      // 出计划对话（purpose=plan）：只读出计划口径；purpose=query：只读查询；其余（chat）：项目内正常对话，不限制只读
+      const wsMode = purpose === 'plan' ? 'plan' : purpose === 'query' ? 'query' : 'chat';
+      const ctx = workspace.buildProjectContext(wsChat.workspace, question, projectDir, undefined, { excludeSessionId: sid, mode: wsMode });
       turnPrompt = ctx.prompt;
       turnRefs = ctx.refs || [];
     } else if (sessionRow && sessionRow.mode === 'kb' && projectDir) {
@@ -1675,6 +1701,8 @@ async function runChatTurn(
     }
 
     const modelPattern = piModelPattern(modelName);
+    // 项目对话里只有「出计划 / 只读查询」限制只读；普通 AI 对话（purpose=chat）正常可用全部工具
+    const projectReadOnly = !!(wsChat && wsChat.ok && wsChat.workspace) && (purpose === 'plan' || purpose === 'query');
     await runPi({
       prompt: turnPrompt,
       sessionId: sid,
@@ -1682,8 +1710,7 @@ async function runChatTurn(
       modelPattern,
       images,
       customTools: toolDefs,
-      // 项目对话 = 项目查询：只读梳理历史与线索，不直接改代码（动手改代码走派发给其他智能体）
-      readOnly: isProjectQuery,
+      readOnly: projectReadOnly,
       mcpServerIds: scopedServer ? [scopedServer.id] : undefined,
       onDelta: (delta) => {
         reply += delta;
@@ -1714,9 +1741,11 @@ async function runChatTurn(
         // 偏好自动沉淀：回合收口后后台判断是否值得沉淀偏好（fire-and-forget，fail-open 绝不阻塞）
         if (!scopedServer) {
           try { prefDrafts.maybeDraftFromChat(sid, question, reply); } catch {}
-          // 工作台对话沉淀：空闲后把摘要写到笔记库 qihang-work/AI对话/
+          // 工作台对话沉淀：回合结束立即把本轮对话并入摘要（qihang-work/会话/，与外部会话摘要同目录），落盘后通知摘要列表刷新
           if (String(sessionRow?.source || 'ui') === 'ui') {
-            try { chatDigest.scheduleChatDraft(sid); } catch {}
+            void chatDigest.digestAfterTurn(sid).then((r) => {
+              if (r && r.ok && r.updated) sendToRenderer('chat:digest-updated', { sessionId: sid, rel: r.rel || '' });
+            });
           }
         }
       },
@@ -1727,6 +1756,28 @@ async function runChatTurn(
   }
 }
 ipcMain.handle('chat:send', (_, payload) => runChatTurn(payload, emitChatEvent));
+// 停止当前正在跑的对话回合（停止后可换模型重新提问）
+ipcMain.handle('chat:abort', async (_, { sessionId } = {}) => {
+  if (!sessionId) return { ok: false, error: '缺少 sessionId' };
+  await abortSession(String(sessionId));
+  return { ok: true };
+});
+// 统一 AI 对话的 Claude Code 形式：在工作区代码目录启动受管 Claude Code 会话（用默认配置：默认模型 / 默认权限）
+ipcMain.handle('chat:claude:start', async (_, { workspaceId, prompt, title, images } = {}) => {
+  const target = workspace.resolveChatProject(Number(workspaceId));
+  if (!target || !target.ok || !target.cwd || !target.workspace) {
+    return { ok: false, error: (target && target.error) || '本机没有这个项目的目录，无法发起 Claude Code 对话' };
+  }
+  const text = String(prompt || '').trim();
+  const imgs = Array.isArray(images) ? images : [];
+  if (!text && !imgs.length) return { ok: false, error: '对话内容不能为空' };
+  const t = String(title || '').trim() || ((text || '图片对话').length > 30 ? (text || '图片对话').slice(0, 30) + '...' : (text || '图片对话'));
+  const res = await approver.dispatchTask({
+    agent: 'claude', cwd: target.cwd, title: t, prompt: text || '请查看这张图片', mode: 'managed',
+    ...(imgs.length ? { images: imgs } : {}),
+  });
+  return res;
+});
 ipcMain.handle('chat:session:create', (_, { id, projectId, title, mode, source, agent }) => {
   const sid = id || 'chat_' + Date.now();
   const row = db.chat.createSession(sid, projectId, title, mode || 'general', agent, source || 'ui');
@@ -1757,7 +1808,10 @@ ipcMain.handle('chat:session:updateTitle', (_, { sessionId, title }) => {
 });
 ipcMain.handle('chat:digest', async (_, { sessionId } = {}) => {
   try {
-    return await chatDigest.digestChatSession(String(sessionId || ''), 'manual');
+    const sid = String(sessionId || '');
+    const r = await chatDigest.digestChatSession(sid, 'manual');
+    if (r.ok && r.updated) sendToRenderer('chat:digest-updated', { sessionId: sid, rel: r.rel || '' });
+    return r;
   } catch (e: any) {
     return { ok: false, error: e?.message || String(e) };
   }
@@ -1916,6 +1970,7 @@ ipcMain.handle('radar:sessions', (_, { tool, q, page, pageSize }) => {
 });
 ipcMain.handle('radar:messages', (_, { tool, sessionId }) => {
   try {
+    if (String(tool || '') === MENG_TIDE_TOOL) return { ok: true, rows: chatDigest.getChatSessionMessages(String(sessionId || '')) };
     return { ok: true, rows: agentRadar.getMessages(String(tool || ''), String(sessionId || '')) };
   } catch (e: any) {
     return { ok: false, error: e && e.message ? e.message : String(e), rows: [] };
@@ -1923,14 +1978,64 @@ ipcMain.handle('radar:messages', (_, { tool, sessionId }) => {
 });
 ipcMain.handle('radar:state-events', (_, { tool, sessionId }) => {
   try {
+    if (String(tool || '') === MENG_TIDE_TOOL) return { ok: true, rows: [] };
     return { ok: true, rows: agentRadar.stateEvents(String(tool || ''), String(sessionId || '')) };
   } catch (e: any) {
     return { ok: false, error: e && e.message ? e.message : String(e), rows: [] };
   }
 });
+// ========== MengTide 自有对话摘要（统一目录 qihang-work/会话/，type: chat-session）接入会话摘要详情 / 原文回看 ==========
+/** 工作台自有对话的会话信息（与雷达会话详情页同形，供摘要详情 / 会话详情复用） */
+function mengTideSessionInfo(sid: string): any | null {
+  if (!sid) return null;
+  const row = findSummaryNote(MENG_TIDE_TOOL, sid);
+  const note = chatDigest.readChatDigestNote(sid);
+  let session: any = null;
+  try { session = db.chat.getSession(sid); } catch { session = null; }
+  if (!row && !note && !session) return null;
+  const meta = note?.meta;
+  const mark = Number(meta?.digest_mark || 0) || Number(meta?.digested_up_to || 0);
+  const stats = chatDigest.chatDialogueStats(sid, mark);
+  return {
+    tool: MENG_TIDE_TOOL,
+    sessionId: sid,
+    title: row?.title || String(meta?.title || '') || String(session?.title || '') || '（无标题）',
+    originalTitle: '',
+    summary: row?.summary || note?.summary || '',
+    category: '',
+    projectDir: row?.projectDir || String(meta?.project_dir || ''),
+    summaryAt: row?.summaryAt || 0,
+    summaryCreatedAt: row?.summaryCreatedAt || 0,
+    summaryUpdatedAt: row?.summaryUpdatedAt || 0,
+    summaryMsgCount: mark,
+    firstUser: stats.firstUser,
+    userMsgCount: stats.userTotal,
+    dialogueStats: { total: stats.total, covered: stats.covered, userTotal: stats.userTotal },
+    messageCount: stats.total,
+    state: 'idle',
+    frozen: 0,
+    muted: 0,
+    valueScore: 0,
+    archiveSummary: '',
+  };
+}
+
+/** 批量重摘 MengTide 自有对话摘要（按筛选命中的会话摘要笔记逐条全文重摘，后台串行） */
+function regenMengTideBatch(opts: { q?: string; date?: string }): number {
+  const rows = summariesFromNotes({ tool: MENG_TIDE_TOOL, q: opts.q, date: opts.date, page: 1, pageSize: 200 }).rows;
+  if (!rows.length) return 0;
+  void (async () => {
+    for (const r of rows) {
+      try { await chatDigest.digestChatSession(r.sessionId, 'regen'); } catch { /* 单条失败继续下一条 */ }
+    }
+  })();
+  return rows.length;
+}
+
 ipcMain.handle('radar:session-info', (_, { tool, sessionId }) => {
   try {
     const t = String(tool || ''), sid = String(sessionId || '');
+    if (t === MENG_TIDE_TOOL) return { ok: true, info: mengTideSessionInfo(sid) };
     // 摘要内容直接读笔记库正本 md（有摘要正本时以 md 为准；会话消息数/存档终稿等元信息仍可取自本机 radar.db）
     const noteInfo = findSummaryNote(t, sid);
     const dbInfo = agentRadar.sessionInfo(t, sid);
@@ -1995,6 +2100,7 @@ ipcMain.handle('radar:summary-dates', (_, opts) => {
 });
 ipcMain.handle('radar:unfreeze', (_, { tool, sessionId }) => {
   try {
+    if (String(tool || '') === MENG_TIDE_TOOL) return { ok: false, error: 'MengTide 对话摘要不支持冻结/解冻' };
     return { ok: agentRadar.unfreeze(String(tool || ''), String(sessionId || '')) };
   } catch (e: any) {
     return { ok: false, error: e && e.message ? e.message : String(e) };
@@ -2003,6 +2109,7 @@ ipcMain.handle('radar:unfreeze', (_, { tool, sessionId }) => {
 // 手动存档（冻结）：写标记 + 即时入队 AI 摘要（存档才摘要）
 ipcMain.handle('radar:freeze', (_, { tool, sessionId }) => {
   try {
+    if (String(tool || '') === MENG_TIDE_TOOL) return { ok: false, error: 'MengTide 对话摘要不支持存档' };
     const ok = agentRadar.freeze(String(tool || ''), String(sessionId || ''));
     if (ok) requestDigest(String(tool || ''), String(sessionId || ''));
     return { ok };
@@ -2035,19 +2142,28 @@ ipcMain.handle('radar:digest-backfill', () => {
   }
 });
 // 手动强制重摘（详情页「重新生成摘要」）：免门槛直接全文重摘
-ipcMain.handle('radar:summary-regen', (_, { tool, sessionId }) => {
+ipcMain.handle('radar:summary-regen', async (_, { tool, sessionId }) => {
   try {
-    requestDigestForce(String(tool || ''), String(sessionId || ''));
+    const t = String(tool || ''), sid = String(sessionId || '');
+    if (t === MENG_TIDE_TOOL) {
+      const r = await chatDigest.digestChatSession(sid, 'regen');
+      return { ok: !!r.ok, error: r.ok ? undefined : (r.error || '重新生成失败') };
+    }
+    requestDigestForce(t, sid);
     return { ok: true };
   } catch (e: any) {
     return { ok: false, error: e && e.message ? e.message : String(e) };
   }
 });
 // 手动「立即更新摘要」（摘要页/会话页）：实时滚动修订，只绕过冷却与价值分门槛，不闭合轮次
-ipcMain.handle('radar:summary-refresh', (_, { tool, sessionId }) => {
+ipcMain.handle('radar:summary-refresh', async (_, { tool, sessionId }) => {
   try {
-    if (!agentRadar.isEnabled()) return { ok: false, error: '智能体雷达未开启' };
     const t = String(tool || ''), sid = String(sessionId || '');
+    if (t === MENG_TIDE_TOOL) {
+      const r = await chatDigest.digestChatSession(sid, 'draft');
+      return { ok: !!r.ok, error: r.ok ? undefined : (r.error || r.skipped || '更新失败') };
+    }
+    if (!agentRadar.isEnabled()) return { ok: false, error: '智能体雷达未开启' };
     if (!t || !sid) return { ok: false, error: '缺少会话标识' };
     requestDigestRefresh(t, sid);
     return { ok: true };
@@ -2058,21 +2174,37 @@ ipcMain.handle('radar:summary-refresh', (_, { tool, sessionId }) => {
 // 批量强制重摘（摘要视图按筛选范围）：命中的摘要会话逐条免门槛全文重摘
 ipcMain.handle('radar:summary-regen-batch', (_, opts) => {
   try {
-    const count = requestDigestForceBatch({
-      tool: opts?.tool ? String(opts.tool) : undefined,
-      q: opts?.q ? String(opts.q) : undefined,
+    const tool = opts?.tool ? String(opts.tool) : undefined;
+    const q = opts?.q ? String(opts.q) : undefined;
+    const date = opts?.date ? String(opts.date) : undefined;
+    if (tool === MENG_TIDE_TOOL) {
+      return { ok: true, count: regenMengTideBatch({ q, date }) };
+    }
+    let chatCount = 0;
+    if (!tool) chatCount = regenMengTideBatch({ q, date });
+    const radarCount = requestDigestForceBatch({
+      tool,
+      q,
       category: opts?.category ? String(opts.category) : undefined,
-      date: opts?.date ? String(opts.date) : undefined,
+      date,
     });
-    return { ok: true, count };
+    return { ok: true, count: radarCount + chatCount };
   } catch (e: any) {
     return { ok: false, error: e && e.message ? e.message : String(e), count: 0 };
   }
 });
 // 摘要落盘文件定位（摘要详情/会话详情「打开摘要文件」）：按会话短 id 找正本文件，跳笔记打开
-ipcMain.handle('radar:summary-note-file', (_, { sessionId }) => {
+ipcMain.handle('radar:summary-note-file', (_, { tool, sessionId }) => {
   try {
-    const hit = findSummaryNoteFile(String(sessionId || ''));
+    const t = String(tool || ''), sid = String(sessionId || '');
+    if (t === MENG_TIDE_TOOL) {
+      const row = findSummaryNote(MENG_TIDE_TOOL, sid);
+      if (!row) return { ok: false, error: '还没有生成摘要文件（对话结束后会自动生成）' };
+      const lib = getNoteLibrary();
+      const rel = summaryNoteRelPath(row.file) || `${SESSIONS_DIR}/${row.file}`;
+      return { ok: true, rel, fileName: row.file, libId: lib?.id ?? null };
+    }
+    const hit = findSummaryNoteFile(sid);
     if (!hit) return { ok: false, error: '还没有生成摘要文件（会话收口定稿后自动生成；也可在摘要列表点「批量重摘」强制生成）' };
     const lib = getNoteLibrary();
     return { ok: true, rel: hit.rel, fileName: hit.fileName, libId: lib?.id ?? null };
@@ -2083,6 +2215,7 @@ ipcMain.handle('radar:summary-note-file', (_, { sessionId }) => {
 // 无价值标记写回（详情页「标记无价值」）：muted=1 退出摘要队列与检索面，可随时取消
 ipcMain.handle('radar:set-muted', (_, { tool, sessionId, muted }) => {
   try {
+    if (String(tool || '') === MENG_TIDE_TOOL) return { ok: false, error: 'MengTide 对话摘要不支持无价值标记' };
     const ok = agentRadar.setMuted(String(tool || ''), String(sessionId || ''), muted === true);
     return { ok, error: ok ? undefined : '雷达服务未运行，稍后重试' };
   } catch (e: any) {
@@ -2430,7 +2563,9 @@ ipcMain.handle('work:link', (_, { workItemId, entityType, entityRef, role, title
 ipcMain.handle('work:unlink', (_, { workItemId, linkId }) => workItems.unlinkEntity(Number(workItemId), Number(linkId)));
 ipcMain.handle('work:byEntity', (_, { entityType, entityRef }) => workItems.byEntity(entityType, entityRef));
 ipcMain.handle('work:fromNote', (_, { entityRef, title }) => workItems.fromNote({ entityRef: String(entityRef || ''), title: title ? String(title) : '' }));
-ipcMain.handle('work:context', (_, { id }) => workItems.contextFor(Number(id)));
+ipcMain.handle('work:context', (_, { id, forPlan } = {}) => workItems.contextFor(Number(id), { forPlan: !!forPlan }));
+// 出计划：新建一条 AI 对话（MengTide 工作区问答 / Claude Code 出计划对话），前端拿到 sessionId 后自动跳转
+ipcMain.handle('work:plan:start', (_, payload) => workPlan.startPlanConversation(payload || {}));
 ipcMain.handle('work:image:upload', (_, { dataUrl }) => workItems.uploadImage(String(dataUrl || '')));
 ipcMain.handle('work:readAssets', (_, { content }) => workItems.readAssets(String(content || '')));
 ipcMain.handle('work:dispatch:start', async (_, payload) => {
@@ -2463,7 +2598,11 @@ ipcMain.handle('work:dispatch:start', async (_, payload) => {
       goal: item.goal,
       contextText: text,
     });
-    if (item.workspaceId == null) workItems.updateItem(workItemId, { workspaceId });
+    const patch: Record<string, any> = {};
+    if (item.workspaceId == null) patch.workspaceId = workspaceId;
+    // 计划已确认、开始执行：工作项从「计划中」回到「推进中」
+    if (item.status === 'planning') patch.status = 'active';
+    if (Object.keys(patch).length) workItems.updateItem(workItemId, patch);
   } catch (e: any) {
     logger.warn('[WorkItems] 记录开发执行失败: %s', e?.message || e);
   }
@@ -2979,8 +3118,13 @@ app.whenReady().then(async () => {
     // 笔记库布局初始化契约：建 qihang-work/ 目录树 + README/AGENTS 初始文件（已有不覆盖）
     // + 旧位置（AI活动/、日报/AI活动/）存量 .md 一次性幂等迁入
     try { ensureNoteLayout(); } catch (e: any) { logger.warn('[NoteLayout] 初始化失败: %s', e?.message || e); }
-    // Coding 工作区跨设备同步：笔记库「工作区/」正本 ↔ 本机登记表（本地旧登记自动导出为 md）
+    // 工作区跨设备同步：笔记库「工作区/」正本 ↔ 本机登记表（本地旧登记自动导出为 md）
     try { workspace.syncWorkspacesFromNotes(true); } catch (e: any) { logger.warn('[Workspace] 同步工作区正本失败: %s', e?.message || e); }
+    // 统一存储回填：历史受管 Claude Code / DSH 会话镜像进 prj_sessions / prj_messages（幂等）
+    try {
+      const bf = runStore.backfillChatMirror();
+      if (bf.sessions) logger.info('[RunStore] 统一对话表回填：%d 个受管会话', bf.sessions);
+    } catch (e: any) { logger.warn('[RunStore] 统一对话表回填失败: %s', e?.message || e); }
     // 工作项正本在笔记库：把旧版 SQLite 里的工作项一次性导出为 md（幂等；旧表保留作备份）
     try {
       const wr = workItems.initWorkItemNotes();
@@ -3045,7 +3189,7 @@ app.whenReady().then(async () => {
   agentRadar.onRound((stat) => sendToRenderer('radar:event', { type: 'round', stat }));
   // 提炼层②：AI 会话摘要（订阅 idle 收口事件；价值分门槛挡住水会话，达标才调模型）
   startRadarDigest();
-  // 工作台 AI 对话沉淀：空闲暂存稿 + 日界/启动补定稿落盘笔记库 qihang-work/AI对话/
+  // 工作台 AI 对话沉淀：回合结束即时暂存稿 + 日界/启动补定稿落盘笔记库 qihang-work/会话/
   chatDigest.startChatDigest();
   // 雷达采集线程（重 IO/CPU：整文件解析、SQLCipher 解密、批量入库）等窗口显示后再启动：
   // 之前随服务启动与渲染进程同时竞争 CPU/磁盘，启动日志显示曾把首帧从 ~1s 拖到 3s+（白屏几秒）。

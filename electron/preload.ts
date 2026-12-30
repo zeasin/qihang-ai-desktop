@@ -2,7 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 
 const VALID_CHANNELS = [
   'chat:delta', 'chat:status', 'chat:thinking', 'chat:tool', 'chat:done', 'chat:error',
-  'chat:remote', 'chat:created', 'nav:open-session',
+  'chat:remote', 'chat:created', 'nav:open-session', 'chat:digest-updated',
   'service:status', 'service:toggle', 'feishu:message',
   'task:changed',
   'radar:event', 'radar:brief:event', 'win:maximized', 'approver:event',
@@ -117,8 +117,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // Chat (general)
   chat: {
-    send: (question: string, sessionId: string, projectDir: string, images: unknown, agent: string, modelName: string, mcpServerId?: string, outputTarget?: string) =>
-      ipcRenderer.invoke('chat:send', { question, sessionId, projectDir, images, agent, modelName, mcpServerId, outputTarget }),
+    send: (question: string, sessionId: string, projectDir: string, images: unknown, agent: string, modelName: string, mcpServerId?: string, outputTarget?: string, purpose?: string) =>
+      ipcRenderer.invoke('chat:send', { question, sessionId, projectDir, images, agent, modelName, mcpServerId, outputTarget, purpose }),
+    abort: (sessionId: string) => ipcRenderer.invoke('chat:abort', { sessionId }),
     createSession: (sessionId: string, projectId: number, title: string, mode: string, agent: string, source: string) =>
       ipcRenderer.invoke('chat:session:create', { id: sessionId, projectId, title, mode, source, agent }),
     getSessions: (projectId?: number) => projectId ? ipcRenderer.invoke('chat:session:listByProject', { projectId }) : ipcRenderer.invoke('chat:session:list'),
@@ -129,6 +130,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     updateAgent: (sessionId: string, agent: string) => ipcRenderer.invoke('chat:session:updateAgent', { sessionId, agent }),
     updateProject: (sessionId: string, projectId: number | null) => ipcRenderer.invoke('chat:session:updateProject', { sessionId, projectId }),
     digest: (sessionId: string) => ipcRenderer.invoke('chat:digest', { sessionId }),
+    /** 统一 AI 对话的 Claude Code 形式：在工作区目录启动受管 Claude Code 会话（默认配置） */
+    startClaude: (payload: { workspaceId: number; prompt: string; title?: string }) =>
+      ipcRenderer.invoke('chat:claude:start', payload),
   },
 
   // 智能体雷达（监控本机其他 AI 工具 + 会话对话本地沉淀）
@@ -239,7 +243,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     unlink: (workItemId: number, linkId: number) => ipcRenderer.invoke('work:unlink', { workItemId, linkId }),
     byEntity: (entityType: string, entityRef: string) => ipcRenderer.invoke('work:byEntity', { entityType, entityRef }),
     fromNote: (entityRef: string, title?: string) => ipcRenderer.invoke('work:fromNote', { entityRef, title }),
-    context: (id: number) => ipcRenderer.invoke('work:context', { id }),
+    context: (id: number, forPlan?: boolean) => ipcRenderer.invoke('work:context', { id, forPlan: !!forPlan }),
+    planStart: (payload: { workItemId: number; workspaceId?: number | null; contextText?: string; planner?: 'mengtide' | 'claude'; modelPattern?: string }) =>
+      ipcRenderer.invoke('work:plan:start', payload),
     image: {
       upload: (dataUrl: string) => ipcRenderer.invoke('work:image:upload', { dataUrl }),
     },

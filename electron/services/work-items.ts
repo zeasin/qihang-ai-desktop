@@ -20,7 +20,7 @@ import { getDefaultNoteRoot, WORK_ITEMS_DIR } from '../radar/note-layout';
 import { formatLocal, fullStamp, nowLocal, parseLocal } from './time-util';
 import logger from './logger';
 
-export const WORK_ITEM_STATUSES = ['active', 'waiting', 'review', 'done', 'paused'] as const;
+export const WORK_ITEM_STATUSES = ['active', 'planning', 'waiting', 'review', 'done', 'paused'] as const;
 export type WorkItemStatus = (typeof WORK_ITEM_STATUSES)[number];
 
 export const WORK_ITEM_ENTITY_TYPES = ['note', 'run', 'chat', 'session', 'file', 'memory'] as const;
@@ -35,6 +35,8 @@ export interface WorkItem {
   goal: string;
   status: WorkItemStatus;
   nextAction: string;
+  /** MengTide 只读读代码后为这件工作项生成的执行计划（Markdown；计划与执行分开，确认后才交给外部智能体执行） */
+  plan: string;
   workspaceId: number | null;
   projectName: string;
   owner: string;
@@ -82,6 +84,7 @@ export interface CreateWorkItemInput {
   goal?: string;
   status?: string;
   nextAction?: string;
+  plan?: string;
   workspaceId?: number | null;
   projectName?: string;
   owner?: string;
@@ -99,11 +102,25 @@ export interface LinkInput {
 }
 
 const ATTACH_DIR = '_附件';
-const SECTION_MARKERS = ['## 目标', '## 下一步', '## 关联', '## 开发'];
+const SECTION_MARKERS = ['## 目标', '## 下一步', '## 计划', '## 关联', '## 开发'];
 const EMPTY_GOAL = '（还没有填写目标）';
 const EMPTY_NEXT = '（还没有下一步）';
+const EMPTY_PLAN = '（还没有计划）';
 const EMPTY_LINKS = '（暂无关联）';
 const EMPTY_RUNS = '（暂无开发）';
+
+/**
+ * 计划正文写进 md 的「## 计划」小节：如果模型输出里恰好有一级标题和专题分节同名，
+ * 会把小节截断——统一降为 `###`，保证回读时计划完整。
+ */
+export function sanitizePlanText(value: unknown): string {
+  return String(value || '')
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((line) => (/^##\s+(目标|下一步|计划|关联|开发)\s*$/.test(line.trim()) ? line.replace(/^(\s*)##/, '$1###') : line))
+    .join('\n')
+    .trim();
+}
 
 const NO_NOTES_ERROR = '还没有可用的笔记库：工作项以笔记库里的 Markdown 为唯一正本，请先到「笔记库」添加项目目录';
 
@@ -207,17 +224,20 @@ export function readAssets(content: string): Record<string, string> {
   const text = String(content || '');
   if (!text) return assets;
   const root = getDefaultNoteRoot();
+  const rootAbs = root ? path.resolve(root) : '';
+  // 正文里的图片相对 工作项/ 目录：常规是 _附件/xxx；快速记录粘贴的图落在 收件箱/_附件/，写成 ../收件箱/_附件/xxx
   const dir = root ? path.resolve(root, WORK_ITEMS_DIR) : '';
   const seen = new Set<string>();
   let m: RegExpExecArray | null;
-  const re = /(?:^|[\s("'])((?:_附件\/)[\w\-./]+\.(?:png|jpe?g|webp|gif))/gi;
+  const re = /(?:^|[\s("'])((?:\.\.\/[^)\s"'/]+\/)?_附件\/[\w\-./]+\.(?:png|jpe?g|webp|gif))/gi;
   while ((m = re.exec(text)) !== null) {
     const rel = m[1];
     if (seen.has(rel)) continue;
     seen.add(rel);
-    if (!root || !dir) continue;
+    if (!root || !dir || !rootAbs) continue;
     const abs = path.resolve(dir, rel);
-    if (abs !== dir && !abs.startsWith(dir + path.sep)) continue;
+    // 允许 ../ 引用笔记库里其他目录的附件，但不能越出笔记库根目录
+    if (abs !== rootAbs && !abs.startsWith(rootAbs + path.sep)) continue;
     try {
       const st = fs.statSync(abs);
       if (!st.isFile() || st.size > 8 * 1024 * 1024) continue;
@@ -293,6 +313,7 @@ export function buildWorkItemMarkdown(item: WorkItemDetail): string {
   body.push(`# ${item.title}`, '');
   body.push('## 目标', '', String(item.goal || '').trim() || EMPTY_GOAL, '');
   body.push('## 下一步', '', String(item.nextAction || '').trim() || EMPTY_NEXT, '');
+  body.push('## 计划', '', sanitizePlanText(item.plan) || EMPTY_PLAN, '');
   body.push('## 关联', '');
   if (item.links.length) body.push(...item.links.map(buildLinkLine));
   else body.push(EMPTY_LINKS);
@@ -314,6 +335,7 @@ interface ParsedWorkItemNote {
   heading: string;
   goal: string;
   nextAction: string;
+  plan: string;
   links: ParsedLink[];
   hasLinksSection: boolean;
   runs: ParsedRun[];
@@ -344,6 +366,8 @@ export function parseWorkItemMarkdown(raw: string): ParsedWorkItemNote | null {
   if (goal === null || goal === EMPTY_GOAL) goal = '';
   let nextAction = mdSection(body, '下一步');
   if (nextAction === null || nextAction === EMPTY_NEXT) nextAction = '';
+  let plan = mdSection(body, '计划');
+  if (plan === null || plan === EMPTY_PLAN) plan = '';
 
   const linksSection = mdSection(body, '关联');
   const hasLinksSection = linksSection !== null;
@@ -408,7 +432,7 @@ export function parseWorkItemMarkdown(raw: string): ParsedWorkItemNote | null {
     flush();
   }
 
-  return { fm, heading, goal, nextAction, links, hasLinksSection, runs };
+  return { fm, heading, goal, nextAction, plan, links, hasLinksSection, runs };
 }
 
 /** 文件内容指纹（sha1 前 16 位，归一化行尾） */
@@ -522,6 +546,7 @@ function detailFromScanned(f: ScannedFile, id: number, wsList?: Array<{ id: numb
     goal: parsed.goal,
     status: normalStatus(unquote(fm['status'] || '')),
     nextAction: parsed.nextAction,
+    plan: parsed.plan,
     workspaceId,
     projectName,
     owner: unquote(fm['owner'] || ''),
@@ -721,7 +746,7 @@ export function list(opts: { status?: string; q?: string; workspaceId?: number |
   if (q) {
     items = items.filter((it) => [it.title, it.goal, it.nextAction, it.projectName].some((v) => String(v || '').toLowerCase().includes(q)));
   }
-  const rank: Record<string, number> = { review: 0, active: 1, waiting: 2, paused: 3 };
+  const rank: Record<string, number> = { review: 0, planning: 1, active: 2, waiting: 3, paused: 4 };
   items.sort((a, b) => {
     const ra = rank[a.status] ?? 4;
     const rb = rank[b.status] ?? 4;
@@ -751,6 +776,7 @@ export function create(input: CreateWorkItemInput): WorkItemDetail {
     goal: String(input?.goal || '').trim(),
     status: normalStatus(input?.status),
     nextAction: String(input?.nextAction || '').trim(),
+    plan: sanitizePlanText(input?.plan),
     workspaceId,
     projectName,
     owner: String(input?.owner || '').trim(),
@@ -777,6 +803,7 @@ export function update(id: number, patch: UpdateWorkItemInput): WorkItemDetail |
   if (patch.goal !== undefined) current.goal = String(patch.goal || '').trim();
   if (patch.status !== undefined) current.status = normalStatus(patch.status);
   if (patch.nextAction !== undefined) current.nextAction = String(patch.nextAction || '').trim();
+  if (patch.plan !== undefined) current.plan = sanitizePlanText(patch.plan);
   if (patch.workspaceId !== undefined || patch.projectName !== undefined) {
     const rawWs = patch.workspaceId as any;
     const workspaceId = patch.workspaceId !== undefined
@@ -919,8 +946,11 @@ function readNoteSnippet(rel: string, cap: number): string {
   }
 }
 
-/** 交给智能体的上下文包：只带目标、约束和关联摘要，不塞整段聊天记录。 */
-export function contextPack(itemId: number): { ok: boolean; text: string; refs: number; error?: string } {
+/**
+ * 交给智能体的上下文包：只带目标、约束和关联摘要，不塞整段聊天记录。
+ * forPlan=true 时执行要求换成「只出计划、只读不改代码」的小口径（MengTide 出计划阶段用）。
+ */
+export function contextPack(itemId: number, opts: { forPlan?: boolean } = {}): { ok: boolean; text: string; refs: number; error?: string } {
   const item = get(itemId);
   if (!item) return { ok: false, text: '', refs: 0, error: '工作项不存在' };
 
@@ -952,14 +982,29 @@ export function contextPack(itemId: number): { ok: boolean; text: string; refs: 
     }
   }
 
-  lines.push(
-    '',
-    '## 执行要求',
-    '- 先阅读工作区代码和仓库约定，再开始改动。',
-    '- 只做实现目标所必需的最小改动；完成后说明改了什么、如何验证、还有哪些遗留。',
-  );
+  if (opts.forPlan) {
+    lines.push(
+      '',
+      '## 出计划要求',
+      '- 本次只出执行计划：只读浏览工作区代码与仓库约定，不修改任何文件，也不执行会改动文件的命令。',
+      '- 计划要基于真实代码现状：写清涉及的文件路径（相对仓库根目录）、关键位置、改动要点、执行顺序和验证方式。',
+    );
+  } else {
+    lines.push(
+      '',
+      '## 执行要求',
+      '- 先阅读工作区代码和仓库约定，再开始改动。',
+      '- 只做实现目标所必需的最小改动；完成后说明改了什么、如何验证、还有哪些遗留。',
+    );
+  }
 
   return { ok: true, text: lines.filter((x) => x !== '').join('\n'), refs };
+}
+
+/** 出计划阶段的工作项上下文（执行要求为只读只出计划） */
+export function planContext(itemId: number): { ok: boolean; text: string; error?: string } {
+  const res = contextPack(itemId, { forPlan: true });
+  return { ok: res.ok, text: res.text, error: res.error };
 }
 
 function normalizeRun(r: WorkItemRun, idx: number, itemId: number): WorkItemRun {
@@ -1109,6 +1154,7 @@ function rowToLegacyItem(r: any): WorkItemDetail {
     goal: String(r.goal || ''),
     status: normalStatus(r.status),
     nextAction: String(r.next_action || ''),
+    plan: '',
     workspaceId: r.workspace_id == null || r.workspace_id === '' ? null : Number(r.workspace_id) || null,
     projectName: String(r.project_name || ''),
     owner: String(r.owner || ''),
@@ -1232,8 +1278,8 @@ export function linkEntity(
 }
 
 /** IPC 形态：调用方要的是「带了多少资料 / 单据 / 开发」，不是内部 refs 总数。 */
-export function contextFor(itemId: number): { ok: boolean; text: string; counts: { links: number; runs: number; notes: number }; error?: string } {
-  const result = contextPack(itemId);
+export function contextFor(itemId: number, opts: { forPlan?: boolean } = {}): { ok: boolean; text: string; counts: { links: number; runs: number; notes: number }; error?: string } {
+  const result = contextPack(itemId, opts);
   const item = get(itemId);
   return {
     ok: result.ok,

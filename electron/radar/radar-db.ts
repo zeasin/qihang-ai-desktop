@@ -23,6 +23,8 @@ export interface MessageRow {
 export interface SessionRow {
   tool: string;
   sessionId: string;
+  /** 应用内项目对话的智能体（pi / claude / dsh）；雷达采集行没有 */
+  agent?: string;
   projectDir: string;
   title: string;
   /** 原标题（首次采集到的源标题/用户自命名；只写一次、永不改，AI 升级标题后仍保留） */

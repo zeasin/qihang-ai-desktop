@@ -96,6 +96,8 @@ interface SessionHandle {
   currentModelPattern?: string;
   customTools: any[];
   tail: Promise<void>; // 同一会话内的串行链，保证 prompt 不并发
+  /** 创建会话时的工具模式：工具集在创建时固定，只读 ↔ 可读写切换必须重建会话 */
+  toolMode: 'readonly' | 'readwrite';
 }
 const sessions = new Map<string, SessionHandle>();
 
@@ -134,6 +136,37 @@ function sessionFilePath(sessionId: string): string {
   return path.join(getAgentDir(), 'sessions', `assistant-v2-${safe}.jsonl`);
 }
 
+/**
+ * 内联 pi 扩展：每次发请求前，把「空正文」的助手消息 / 空文本块从请求上下文里过滤掉（不改会话历史本身）。
+ * 推理型模型（如商汤 glm-5.3）偶尔只输出 thinking、正文为空，会话记录里会留下一条 text 为 "" 的助手消息；
+ * sensenova 的 Responses 接口遇到 content.0.text 为空会直接 400（text is required），
+ * 而这条空消息一直留在历史里，会让整条会话之后每一轮都报同样的错。请求前滤掉即可恢复。
+ */
+function createEmptyAssistantGuardExtension(): (pi: any) => void {
+  return (pi: any) => {
+    if (!pi || typeof pi.on !== 'function') return;
+    pi.on('context', (event: any) => {
+      const msgs = Array.isArray(event?.messages) ? event.messages : null;
+      if (!msgs) return;
+      let changed = false;
+      const out: any[] = [];
+      for (const m of msgs) {
+        if (m && (m.role === 'assistant' || m.role === 'user') && Array.isArray(m.content)) {
+          const filtered = m.content.filter((b: any) => !(b && b.type === 'text' && !String(b.text ?? '').trim()));
+          if (filtered.length !== m.content.length) {
+            changed = true;
+            if (filtered.length === 0) continue; // 整条消息只有空文本：丢弃这条空回复
+            out.push({ ...m, content: filtered });
+            continue;
+          }
+        }
+        out.push(m);
+      }
+      if (changed) return { messages: out };
+    });
+  };
+}
+
 async function getSession(opts: {
   sessionId: string;
   cwd?: string;
@@ -154,7 +187,18 @@ async function getSession(opts: {
     allowedTools = [...names];
   }
   const finalExcludeTools = [...new Set([...excludeTools, ...(readOnly ? ['bash', 'edit', 'write', 'powershell'] : [])])];
+  const toolMode: SessionHandle['toolMode'] = readOnly ? 'readonly' : 'readwrite';
   let handle = sessions.get(sessionId);
+  if (handle && handle.toolMode !== toolMode) {
+    // 会话创建时工具集就固定了：出计划对话（只读：只有 read/grep/find/ls）切到执行（可读写）时，
+    // 若沿用缓存句柄仍没有 edit / write / bash，AI 只能继续文字描述、改不了代码。工具模式变化就重建会话，
+    // 历史消息都在会话 jsonl 里，重建不丢上下文。
+    logger.info('[PiAgent] 会话 %s 工具模式变化（%s → %s），重建会话', sessionId, handle.toolMode, toolMode);
+    try { await handle.tail; } catch { /* 上一轮失败不影响重建 */ }
+    try { handle.session.dispose(); } catch { /* ignore */ }
+    sessions.delete(sessionId);
+    handle = undefined;
+  }
   if (handle) {
     // 会话已缓存：工具集在创建时固定，后续调用若请求不同工具集，沿用已注册的并告警
     if (customTools.length && handle.customTools.length !== customTools.length) {
@@ -204,19 +248,21 @@ async function getSession(opts: {
     agentDir: getAgentDir(),
     settingsManager,
     systemPrompt: buildSystemPrompt(),
-    // 用带 loadConfig 注入的 MCP 扩展替换内置 mcp 扩展（同名 replaceable）：
-    // 数据源读应用 config.json 的 mcpServers，不读 ~/.pi/agent/mcp.json，避免与 pi CLI 配置互染
-    ...(typeof sdk.createMcpExtension === 'function'
-      ? {
-          extensionFactories: [{
+    extensionFactories: [
+      // 用带 loadConfig 注入的 MCP 扩展替换内置 mcp 扩展（同名 replaceable）：
+      // 数据源读应用 config.json 的 mcpServers，不读 ~/.pi/agent/mcp.json，避免与 pi CLI 配置互染
+      ...(typeof sdk.createMcpExtension === 'function'
+        ? [{
             name: 'mcp',
             factory: sdk.createMcpExtension({
               loadConfig: () => buildLoadedMcpConfig(mcpServerIds) as any,
               startupWaitMs: 8000,
             }),
-          }],
-        }
-      : {}),
+          }]
+        : []),
+      // 请求前过滤空文本消息（见 createEmptyAssistantGuardExtension 注释）
+      { name: 'empty-reply-guard', hidden: true, factory: createEmptyAssistantGuardExtension() },
+    ],
   });
   await resourceLoader.reload();
   const { session } = await sdk.createAgentSession({
@@ -235,6 +281,21 @@ async function getSession(opts: {
     excludeTools: finalExcludeTools.length ? finalExcludeTools : undefined,
   });
   if (modelFallbackMessage) logger.warn('[PiAgent] %s', modelFallbackMessage);
+  // 同一会话先按只读（出计划）跑过的话，会话记录里存的是受限工具集（read/grep/find/ls）；
+  // pi SDK 恢复既有会话时会按记录里的工具集还原，导致切到可读写后 bash / edit / write 仍不生效。
+  // 可读写模式下把内置写工具补齐（MCP / 扩展 / 自定义工具保持已启用的那些）。
+  if (!readOnly && typeof session.getActiveToolNames === 'function' && typeof session.setActiveToolsByName === 'function') {
+    try {
+      const active = (session.getActiveToolNames() || []) as string[];
+      const missing = ['read', 'bash', 'edit', 'write'].filter((n) => !active.includes(n));
+      if (missing.length) {
+        session.setActiveToolsByName([...active, ...missing]);
+        logger.info('[PiAgent] 会话 %s 恢复的工具集缺少内置工具，已补齐：%s', sessionId, missing.join(','));
+      }
+    } catch (e: any) {
+      logger.warn('[PiAgent] 补齐可读写工具失败（%s）: %s', sessionId, e?.message || e);
+    }
+  }
 
   // 触发扩展 session_start：MCP server 的连接在这里才发生（SDK 的 createAgentSession 不自动触发）。
   // 无启用源时 loadConfig 返回空配置，这一步近似空操作。
@@ -244,7 +305,7 @@ async function getSession(opts: {
     logger.warn('[PiAgent] bindExtensions failed (MCP 可能不可用): %s', e.message);
   }
 
-  handle = { session, registry: bundle.registry, customTools, tail: Promise.resolve() };
+  handle = { session, registry: bundle.registry, customTools, tail: Promise.resolve(), toolMode };
   sessions.set(sessionId, handle);
   return handle;
 }
@@ -540,6 +601,11 @@ export async function runPi(opts: RunPiOptions): Promise<void> {
       if (last && last.role === 'assistant' && last.stopReason === 'error') {
         finished = true;
         onError(last.errorMessage ? friendlyPiError(last.errorMessage) : 'pi 处理出错');
+      } else if (last && last.role === 'assistant' && (last as any).stopReason === 'aborted') {
+        // 用户手动停止：直接收口，不再自动追问空白正文
+        finished = true;
+        logger.info('[PiAgent] 会话 %s 已被用户中止', sessionId);
+        onDone(finalText);
       } else {
         const lastText = last && last.role === 'assistant' ? assistantText(last) : '';
         if (last && last.role === 'assistant' && !lastText.trim()) {
@@ -619,6 +685,39 @@ export async function abortSession(sessionId: string): Promise<void> {
     await handle.session.abort();
   } catch (e: any) {
     logger.warn('[PiAgent] abort failed for %s: %s', sessionId, e.message);
+  }
+}
+
+/** 该会话的 pi agent 当前是否在跑，在跑时返回它的工具模式（「对话进行中继续补充」的分流判断；不在跑返回 null） */
+export function streamingPiSessionMode(sessionId: string): 'readonly' | 'readwrite' | null {
+  const handle = sessions.get(sessionId);
+  try {
+    if (!handle || !handle.session?.isStreaming) return null;
+    return handle.toolMode;
+  } catch { return null; }
+}
+
+/**
+ * 对话进行中继续补充：向正在跑的 pi 会话注入一条用户消息（steer）。
+ * 与 Claude Code 执行过程中继续发消息一致——当前助手回合的工具调用结算后、下一次模型调用前交给模型；
+ * 不另起一轮 runPi，输出仍由正在跑的那一轮统一流式回传与收口。
+ */
+export async function steerPiSession(
+  sessionId: string, text: string, images?: Array<{ data: string; mimeType?: string }>,
+): Promise<{ ok: boolean; error?: string }> {
+  const handle = sessions.get(sessionId);
+  if (!handle) return { ok: false, error: '会话未在运行' };
+  try {
+    const imgs = (Array.isArray(images) ? images : [])
+      .filter((i) => i && typeof i.data === 'string' && i.data)
+      .slice(0, 8)
+      .map((i) => ({ type: 'image' as const, data: i.data, mimeType: i.mimeType || 'image/png' }));
+    const opts: any = { expandPromptTemplates: false, source: 'interactive', streamingBehavior: 'steer' };
+    if (imgs.length) opts.images = imgs;
+    await handle.session.prompt(String(text || ''), opts);
+    return { ok: true };
+  } catch (e: any) {
+    return { ok: false, error: e?.message || String(e) };
   }
 }
 

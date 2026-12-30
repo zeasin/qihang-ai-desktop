@@ -260,7 +260,7 @@ function normalizeImages(raw: any): any[] | undefined {
   return list.length ? list : undefined;
 }
 
-// ========== 首页 / 事项 / Coding 工作区 / 远程开发（对齐桌面端与飞书）的数据整形 ==========
+// ========== 首页 / 事项 / 工作区 / 远程开发（对齐桌面端与飞书）的数据整形 ==========
 
 /** 移动端 H5 发起的远程开发会话使用虚拟飞书 chatId（不往飞书发卡，交互改由 H5 直接回答） */
 const MOBILE_DEV_CHAT_ID = 'mobile';
@@ -750,7 +750,7 @@ async function handleCreateSession(req: http.IncomingMessage, res: http.ServerRe
     const okProj = !!db.project.get(projectId) || (!!lib && Number(lib.id) === projectId);
     if (!okProj) projectId = null;
   }
-  // 工作区问答（mode='project'）只允许挂在已登记的代码工作区上，与桌面 Coding 工作区页同口径
+  // 工作区问答（mode='project'）只允许挂在已登记的代码工作区上，与桌面 工作区页同口径
   let mode = String(body?.mode || '') === 'project' ? 'project' : 'general';
   if (mode === 'project' && (projectId === null || !workspace.resolveChatProject(projectId))) mode = 'general';
   const modelId = String(body?.modelId || '').trim();
@@ -1172,7 +1172,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
     });
     return sendJson(res, result.ok ? 200 : 400, result);
   }
-  // ---------- Coding 工作区（对齐桌面「Coding 工作区」页：登记工作区 / 对话时间线 / 派发 / 工作区问答） ----------
+  // ---------- 工作区（对齐桌面「工作区」页：登记工作区 / 对话时间线 / 派发 / 工作区问答） ----------
   if (req.method === 'GET' && pathname === '/api/workspaces') {
     try {
       return sendJson(res, 200, { ok: true, workspaces: workspace.workspaceOverview() });

@@ -282,7 +282,12 @@ radarSessions = Array.from({ length: 5 }, (_, i) => ({
 console.log('\n[7] 登记与修改');
 reset();
 check('名称为空不能登记', ws.saveWorkspace({ name: '  ', dirs: ['D:\\a'] }).error, '请填写项目名称');
-check('没有目录不能登记', ws.saveWorkspace({ name: 'a', dirs: [] }).error, '至少需要一个项目目录');
+{
+  const bare = ws.saveWorkspace({ name: '纯事项', dirs: [], description: '没有代码目录的工作区' });
+  check('没有代码目录也能登记（事项 / 笔记型工作区）', [bare.ok, bare.workspace && bare.workspace.dirs], [true, []]);
+  check('无目录工作区保存后 dir 列为空', projectRows.find((r) => r.name === '纯事项').dir, '');
+  ws.unregisterWorkspace(bare.workspace.id);
+}
 {
   // dirs 模拟库里的存储形态（JSON 数组字符串）：JSON 里反斜杠要双写才是合法转义
   const r = ws.saveWorkspace({ name: 'ERP', aliases: 'erp, 启航ERP, ERP', dirs: '["D:\\\\erp","/Users/x/erp"]', description: ' 说明 ' });

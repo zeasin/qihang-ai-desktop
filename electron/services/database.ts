@@ -609,12 +609,93 @@ const chat = {
    *  带回首条用户消息、最后一条助手回复（作时间线副标题）与消息数，供 workspace.ts 并进项目时间线 */
   projectConversations: (projectId) => {
     try {
-      return q(`SELECT s.session_id, s.title, s.source, s.created_at, s.updated_at,
+      return q(`SELECT s.session_id, s.title, s.source, s.active_agent, s.created_at, s.updated_at,
         (SELECT COUNT(*) FROM prj_messages m WHERE m.session_id = s.session_id) AS msg_count,
         (SELECT content FROM prj_messages m WHERE m.session_id = s.session_id AND m.role = 'user' ORDER BY m.id ASC LIMIT 1) AS first_user,
         (SELECT content FROM prj_messages m WHERE m.session_id = s.session_id AND m.role = 'assistant' AND content <> '' ORDER BY m.id DESC LIMIT 1) AS last_assistant
         FROM prj_sessions s WHERE s.project_id = ? AND s.mode = 'project' ORDER BY s.updated_at DESC`, Math.trunc(Number(projectId)));
     } catch { return []; }
+  },
+  // ===== 受管智能体会话（Claude Code / DSH）统一入库：和普通对话同存 prj_sessions / prj_messages =====
+  /** 按 cwd 匹配已登记工作区（prj_projects type='code'），取目录前缀最长匹配 */
+  resolveWorkspaceIdByCwd: (cwd: string): number | null => {
+    try {
+      const norm = (p: any) => String(p || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+      const c = norm(cwd);
+      if (!c) return null;
+      const rows = q("SELECT id, dir, dirs FROM prj_projects WHERE type = 'code'") as any[];
+      let best = 0;
+      let bestLen = -1;
+      for (const r of rows || []) {
+        const list: string[] = [];
+        const raw = String(r.dirs || '').trim();
+        if (raw) {
+          let arr: any = raw;
+          if (raw.startsWith('[')) { try { arr = JSON.parse(raw); } catch { arr = []; } }
+          else arr = raw.split(/[\n,，;；]+/);
+          if (Array.isArray(arr)) for (const x of arr) list.push(String(x || ''));
+        }
+        if (r.dir) list.push(String(r.dir));
+        for (const d of list) {
+          const nd = norm(d);
+          if (nd && (c === nd || c.startsWith(nd + '/'))) {
+            if (nd.length > bestLen) { bestLen = nd.length; best = Number(r.id) || 0; }
+          }
+        }
+      }
+      return best || null;
+    } catch { return null; }
+  },
+  /** 受管会话写入 prj_sessions（已存在则更新标题 / 工作区 / 智能体），mode 固定 project 归入工作区对话 */
+  upsertManagedSession: (input: { id: string; title?: string; cwd?: string; agent?: string; updatedAt?: string }) => {
+    try {
+      const id = String(input?.id || '');
+      if (!id) return;
+      const agent = String(input?.agent || 'claude');
+      const title = String(input?.title || '').trim() || 'AI 对话';
+      const pid = chat.resolveWorkspaceIdByCwd(String(input?.cwd || ''));
+      const at = String(input?.updatedAt || '').trim();
+      const existing = qOne<any>('SELECT session_id FROM prj_sessions WHERE session_id = ?', id);
+      if (existing) {
+        run(
+          `UPDATE prj_sessions SET title = CASE WHEN IFNULL(title, '') IN ('', '新对话', '新任务') THEN ? ELSE title END,
+             mode = 'project', active_agent = ?, project_id = COALESCE(?, project_id),
+             updated_at = ${at ? '?' : "datetime('now', '+8 hours')"} WHERE session_id = ?`,
+          ...(at ? [title, agent, pid, at, id] : [title, agent, pid, id]),
+        );
+      } else {
+        run(
+          at
+            ? "INSERT INTO prj_sessions (session_id, source, title, mode, project_id, active_agent, updated_at) VALUES (?, 'ui', ?, 'project', ?, ?, ?)"
+            : "INSERT INTO prj_sessions (session_id, source, title, mode, project_id, active_agent) VALUES (?, 'ui', ?, 'project', ?, ?)",
+          ...(at ? [id, title, pid, agent, at] : [id, title, pid, agent]),
+        );
+      }
+    } catch (e: any) {
+      logger.warn('[DB] 写入受管会话失败: %s', e?.message || e);
+    }
+  },
+  /** 受管会话转录 → prj_messages 整表替换（user / assistant 分组后的消息）；updatedAt 为空时按当前时间刷新活跃时间 */
+  replaceManagedMessages: (sessionId: string, msgs: Array<{ role: string; content: string; thinking?: string; images?: any[] }>, updatedAt?: string) => {
+    try {
+      const id = String(sessionId || '');
+      if (!id) return;
+      const existing = qOne<any>('SELECT session_id FROM prj_sessions WHERE session_id = ?', id);
+      if (!existing) return;
+      run('DELETE FROM prj_messages WHERE session_id = ?', id);
+      for (const m of msgs || []) {
+        const role = m.role === 'user' ? 'user' : 'assistant';
+        run(
+          "INSERT INTO prj_messages (session_id, role, content, mode, images, thinking) VALUES (?, ?, ?, 'project', ?, ?)",
+          id, role, String(m.content || ''), m.images && m.images.length ? JSON.stringify(m.images) : null, String(m.thinking || ''),
+        );
+      }
+      const at = String(updatedAt || '').trim();
+      if (at) run('UPDATE prj_sessions SET updated_at = ? WHERE session_id = ?', at, id);
+      else run("UPDATE prj_sessions SET updated_at = datetime('now', '+8 hours') WHERE session_id = ?", id);
+    } catch (e: any) {
+      logger.warn('[DB] 写入受管会话消息失败: %s', e?.message || e);
+    }
   },
   addMessage: (sessionId, role, content, mode?, images?, thinking?, durationMs?, refs?) => {
     const imagesJson = images?.length ? JSON.stringify(images) : null;

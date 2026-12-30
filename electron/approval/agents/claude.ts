@@ -724,6 +724,16 @@ export class ClaudeAdapter implements AgentAdapter {
           plan,
           toolUseID,
         });
+        if (decision === "stop") {
+          // 只出计划：计划已回调保存并转录到对话；拒绝但不中断（中断会让 CLI 报错并卡死会话，无法停止/追问）
+          this.transcribe(cs, "text", plan);
+          return {
+            behavior: "deny",
+            message: "计划已收到并保存到工作项。请结束本轮：不要再调用任何工具，简短回复一句「计划已提交」即可；用户确认前不要修改任何文件。",
+            interrupt: false,
+            toolUseID,
+          };
+        }
         if (decision === "deny") {
           return { behavior: "deny", message: "用户未批准该计划，请继续完善计划或询问用户具体想调整的地方", interrupt: false, toolUseID };
         }

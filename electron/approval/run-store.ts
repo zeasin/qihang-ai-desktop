@@ -22,7 +22,76 @@ export interface StoredSession extends AgentSession {
 
 const TERMINAL = new Set(['idle', 'failed', 'aborted']);
 
+/** 毫秒时间戳 → 与库里 datetime('now','+8 hours') 同格式的东八区墙上时间 */
+function dbLocalTime(ms: number): string {
+  const d = new Date(ms + 8 * 3600 * 1000);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}`;
+}
+
+/** 写入统一对话表 prj_sessions（标题 / 工作区 / 智能体）；失败不影响运行态落库。updatedAt 为空表示实时活动，按当前时间刷新 */
+function mirrorSessionToChat(s: AgentSession, updatedAt?: string): void {
+  try {
+    (db.chat as any).upsertManagedSession({
+      id: String(s.id || ''),
+      title: String(s.title || ''),
+      cwd: String(s.cwd || ''),
+      agent: String(s.agent || 'claude'),
+      ...(updatedAt ? { updatedAt } : {}),
+    });
+  } catch (e: any) {
+    logger.warn('[RunStore] 镜像会话到统一对话表失败: %s', e?.message || e);
+  }
+}
+
+/**
+ * 托管转录条目 → 统一对话消息（prj_messages 的 user / assistant 分组）：
+ *   - 「任务：」「追问：」「出计划：」系统条目是用户发言，算 user；
+ *   - 其后的 text / thinking 归入同一轮 assistant 回复（text 拼正文，thinking 拼思考）；
+ *   - tool 调用不进正文（工具详情仍在 agent_run_entries，开发对话面板照常显示）。
+ */
+export function transcriptToChatMessages(entries: TranscriptEntry[]): Array<{ role: 'user' | 'assistant'; content: string; thinking?: string; images?: any[] }> {
+  const out: Array<{ role: 'user' | 'assistant'; content: string; thinking?: string; images?: any[] }> = [];
+  let textParts: string[] = [];
+  let thinkingParts: string[] = [];
+  const flush = (): void => {
+    const content = textParts.join('\n\n').trim();
+    const thinking = thinkingParts.join('\n\n').trim();
+    if (content) out.push({ role: 'assistant', content, ...(thinking ? { thinking } : {}) });
+    textParts = [];
+    thinkingParts = [];
+  };
+  for (const e of entries || []) {
+    if (e.kind === 'system') {
+      const m = /^(任务|追问|出计划)：(.*)$/s.exec(String(e.text || ''));
+      if (m) {
+        flush();
+        out.push({ role: 'user', content: m[2].trim(), ...(Array.isArray(e.images) && e.images.length ? { images: e.images } : {}) });
+      }
+      continue;
+    }
+    if (e.kind === 'text') {
+      const t = String(e.text || '').trim();
+      if (t) textParts.push(t);
+    } else if (e.kind === 'thinking') {
+      const t = String(e.text || '').trim();
+      if (t) thinkingParts.push(t);
+    }
+  }
+  flush();
+  return out;
+}
+
+function mirrorTranscriptToChat(sessionId: string, entries: TranscriptEntry[], updatedAt?: string): void {
+  try {
+    (db.chat as any).replaceManagedMessages(String(sessionId || ''), transcriptToChatMessages(entries), updatedAt);
+  } catch (e: any) {
+    logger.warn('[RunStore] 镜像转录到统一对话消息失败: %s', e?.message || e);
+  }
+}
+
 export function upsertSession(s: AgentSession): void {
+  mirrorSessionToChat(s);
   try {
     const now = new Date().toISOString();
     const terminal = TERMINAL.has(String(s.status || ''));
@@ -62,6 +131,7 @@ export function upsertSession(s: AgentSession): void {
 /** 整表替换某会话的转录快照（一次事务写入，避免逐条提交拖慢主进程） */
 export function saveTranscript(sessionId: string, entries: TranscriptEntry[]): void {
   if (!sessionId) return;
+  mirrorTranscriptToChat(sessionId, entries);
   try {
     db.transaction(() => {
       db.run('DELETE FROM agent_run_entries WHERE session_id = ?', sessionId);
@@ -82,6 +152,40 @@ export function saveTranscript(sessionId: string, entries: TranscriptEntry[]): v
   } catch (e: any) {
     logger.warn('[RunStore] 保存转录失败: %s', e?.message || e);
   }
+}
+
+/**
+ * 启动回填（幂等）：把 agent_run_sessions / agent_run_entries 里的历史受管会话
+ * 全部镜像进统一对话表 prj_sessions / prj_messages（这样左侧「AI 对话」只读 prj_* 一张表就够）。
+ */
+export function backfillChatMirror(limit = 500): { sessions: number } {
+  let n = 0;
+  try {
+    const rows = db.q<any>(
+      'SELECT * FROM agent_run_sessions ORDER BY created_at DESC LIMIT ?',
+      Math.max(1, Math.min(2000, Number(limit) || 500)),
+    );
+    for (const r of rows || []) {
+      const s = rowToSession(r);
+      if (!s.id) continue;
+      const entries = getStoredTranscript(s.id);
+      // 会话真实最后活动时间取「转录最后一条时间 / agent_run_sessions.updated_at」较晚者，
+      // 避免回填时把统一对话表的 updated_at 刷成当前时间（导致左侧列表不按真实更新时间排序）
+      let lastMs = Date.parse(String(r.updated_at || '')) || 0;
+      for (const e of entries || []) {
+        const t = Date.parse(String(e.ts || ''));
+        if (Number.isFinite(t) && t > lastMs) lastMs = t;
+      }
+      if (!lastMs) lastMs = Date.parse(String(s.createdAt || '')) || Date.parse(String(r.created_at || '')) || Date.now();
+      const at = dbLocalTime(lastMs);
+      mirrorSessionToChat(s, at);
+      mirrorTranscriptToChat(s.id, entries, at);
+      n++;
+    }
+  } catch (e: any) {
+    logger.warn('[RunStore] 回填统一对话表失败: %s', e?.message || e);
+  }
+  return { sessions: n };
 }
 
 /** 应用启动时调用一次：上次进程退出时还在 starting/running 的会话不可能复活，收口为失败 */
