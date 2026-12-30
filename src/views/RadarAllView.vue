@@ -15,7 +15,7 @@
           <h1>{{ viewMode === 'summaries' ? 'AI 会话摘要' : '原始对话记录' }}</h1>
           <div class="text-muted header-sub">
             {{ viewMode === 'summaries'
-              ? `这里是 AI 提炼过的会话摘要，不是原始对话 · ${dateFilter ? dateFilter + ' · ' : ''}共 ${total} 条 · 点卡片看摘要详情，可再跳原文`
+              ? `这里是 AI 提炼过的会话摘要（含 MengTide 自有对话），不是原始对话 · ${dateFilter ? dateFilter + ' · ' : ''}共 ${total} 条 · 点卡片看摘要详情，可再跳原文`
               : `雷达采集的原始对话列表 · 共 ${total} 个会话 · 点行看消息全文` }}
           </div>
         </div>
@@ -50,7 +50,7 @@
       <span class="view-sep"></span>
       <span class="view-label text-muted">看</span>
       <button class="filter-chip" :class="{ on: viewMode === 'summaries' }" @click="setViewMode('summaries')">摘要</button>
-      <button class="filter-chip" :class="{ on: viewMode === 'sessions' }" @click="setViewMode('sessions')">原始对话</button>
+      <button v-if="toolFilter !== 'qihang'" class="filter-chip" :class="{ on: viewMode === 'sessions' }" @click="setViewMode('sessions')">原始对话</button>
       <template v-if="viewMode === 'summaries'">
         <div class="date-filter-wrap">
           <button
@@ -161,7 +161,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import AppIcon from '../components/AppIcon.vue';
 import { cleanSummaryText } from '../utils/summary-text';
@@ -170,6 +170,7 @@ const API: any = (window as any).electronAPI;
 const router = useRouter();
 
 const TOOL_LABELS: Record<string, string> = {
+  qihang: 'MengTide',
   zcode: 'ZCode', 'claude-code': 'Claude Code', codex: 'Codex', opencode: 'OpenCode',
   qoder: 'Qoder', trae: 'Trae', dsh: 'DSH', pi: 'Pi', mcode: 'MiniMax Code', autoclaw: 'AutoClaw', stepcode: 'StepCode',
 };
@@ -177,7 +178,8 @@ const toolLabel = (t: string) => TOOL_LABELS[t] || t;
 
 const toolOptions = [
   { key: '', label: '全部' },
-  ...Object.keys(TOOL_LABELS).map((k) => ({ key: k, label: TOOL_LABELS[k] })),
+  { key: 'qihang', label: 'MengTide' },
+  ...Object.keys(TOOL_LABELS).filter((k) => k !== 'qihang').map((k) => ({ key: k, label: TOOL_LABELS[k] })),
 ];
 
 const rows = ref<any[]>([]);
@@ -329,6 +331,8 @@ async function load() {
 
 function setToolFilter(key: string) {
   toolFilter.value = key;
+  // MengTide 自有对话只有摘要（原始对话在项目 / 笔记工作区里），筛到它时自动回到摘要视图
+  if (key === 'qihang' && viewMode.value === 'sessions') viewMode.value = 'summaries';
   page.value = 1;
   void load();
   if (viewMode.value === 'summaries') void loadDateCounts();
@@ -457,10 +461,22 @@ function shortDir(dir: string): string {
   return parts.length > 2 ? parts.slice(-2).join('/') : d;
 }
 
+let offDigestUpdated: (() => void) | undefined;
+let digestReloadTimer: number | undefined;
 onMounted(() => {
   load();
   void loadGap();
   void loadDateCounts();
+  // 工作台对话结束、即时摘要落盘后刷新摘要列表（同一轮内多次落盘只刷一次）
+  offDigestUpdated = API.on('chat:digest-updated', () => {
+    if (viewMode.value !== 'summaries') return;
+    if (digestReloadTimer) window.clearTimeout(digestReloadTimer);
+    digestReloadTimer = window.setTimeout(() => { void load(); void loadDateCounts(); }, 400);
+  });
+});
+onUnmounted(() => {
+  offDigestUpdated?.();
+  if (digestReloadTimer) window.clearTimeout(digestReloadTimer);
 });
 </script>
 

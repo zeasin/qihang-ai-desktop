@@ -10,11 +10,21 @@
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { SESSIONS_DIR, resolveNoteDir } from './note-layout';
+import { SESSIONS_DIR, CHAT_DIGEST_DIR, MENG_TIDE_TOOL, isManagedAgent, resolveNoteDir } from './note-layout';
 import { parseFrontmatter, parseTimeline, extractTopSummary } from './radar-note-save';
 import { agentRadar } from '../services/agent-radar';
+import * as db from '../services/database';
 
 const LABEL_RE = /^(\d{4}-\d{2}-\d{2}) (\d{2}):(\d{2})(?:\s*·\s*(.+))?$/;
+
+/** frontmatter 值去引号（chat-digest 写入的字符串字段是 JSON.stringify 过的） */
+function unquote(raw: string): string {
+  const s = String(raw || '').trim();
+  if (s.startsWith('"') && s.endsWith('"')) {
+    try { return JSON.parse(s); } catch { return s.slice(1, -1); }
+  }
+  return s;
+}
 
 /** 「YYYY-MM-DD HH:mm」（东八区）→ epoch 毫秒；解析失败返回 0 */
 function labelTs(s: string): number {
@@ -70,12 +80,21 @@ export interface SummaryNoteRow {
   file: string;
 }
 
-/** 解析单个会话摘要正本文件；缺 tool 或摘要正文返回 null */
+function isChatFm(fm: Record<string, string>): boolean {
+  return unquote(String(fm.type || '')) === 'chat-session';
+}
+
+/** 解析单个外部工具会话摘要正本文件；缺 tool / 摘要正文或不是外部会话摘要返回 null */
 export function parseSummaryNoteFile(abs: string): SummaryNoteRow | null {
   let raw = '';
   try { raw = fs.readFileSync(abs, 'utf-8'); } catch { return null; }
   const parsed = parseFrontmatter(raw);
   if (!parsed) return null;
+  if (isChatFm(parsed.fm)) return null; // 同目录的 MengTide 自有对话摘要交给 parseChatSummaryNoteFile
+  return parseSummaryParsed(abs, raw, parsed);
+}
+
+function parseSummaryParsed(abs: string, raw: string, parsed: NonNullable<ReturnType<typeof parseFrontmatter>>): SummaryNoteRow | null {
   const fm = parsed.fm;
   const tool = String(fm.tool || '').trim();
   if (!tool) return null;
@@ -135,18 +154,112 @@ export function parseSummaryNoteFile(abs: string): SummaryNoteRow | null {
   };
 }
 
-/** 扫描笔记库会话目录，返回全部摘要行（按工具+会话 id 去重取最近更新的一份） */
-export function loadSummaryNotes(): SummaryNoteRow[] {
-  const dir = resolveNoteDir(SESSIONS_DIR);
-  if (!dir || !fs.existsSync(dir)) return [];
-  let names: string[] = [];
-  try { names = fs.readdirSync(dir).filter((f) => f.toLowerCase().endsWith('.md')); } catch { return []; }
+/** 解析单个工作台对话摘要文件（type: chat-session）；缺 id 或摘要正文返回 null。
+ *  派发给 Claude Code / DSH / OpenCode 的任务对话（frontmatter.agent 或本机 prj_sessions.active_agent 为托管智能体）
+ *  不算 MengTide 自有对话，直接排除（它们归各自工具采集的会话摘要）。 */
+export function parseChatSummaryNoteFile(abs: string): SummaryNoteRow | null {
+  let raw = '';
+  try { raw = fs.readFileSync(abs, 'utf-8'); } catch { return null; }
+  const parsed = parseFrontmatter(raw);
+  if (!parsed) return null;
+  if (!isChatFm(parsed.fm)) return null;
+  return parseChatParsed(abs, raw, parsed);
+}
+
+function parseChatParsed(abs: string, raw: string, parsed: NonNullable<ReturnType<typeof parseFrontmatter>>): SummaryNoteRow | null {
+  const fm = parsed.fm;
+  const sessionId = unquote(fm.id || '');
+  if (!sessionId) return null;
+  const agent = unquote(fm.agent || '');
+  if (isManagedAgent(agent)) return null;
+  if (!agent) {
+    try {
+      const row: any = db.qOne('SELECT active_agent FROM prj_sessions WHERE session_id = ?', sessionId);
+      if (row && isManagedAgent(row.active_agent)) return null;
+    } catch { /* 查不到本机会话按自有对话处理（他机同步来的笔记） */ }
+  }
+  const body = raw.slice(parsed.bodyStart);
+  const summary = extractTopSummary(body);
+  if (!summary) return null;
+  const fmCreatedTs = labelTs(unquote(fm.created || ''));
+  const fmUpdatedTs = labelTs(unquote(fm.updated || ''));
+  const chatTs = labelTs(unquote(fm.chat_time || '')) || fmUpdatedTs || fmCreatedTs;
+  const summaryCreatedAt = fmCreatedTs || chatTs;
+  const summaryUpdatedAt = fmUpdatedTs || chatTs;
+  return {
+    tool: MENG_TIDE_TOOL,
+    sessionId,
+    title: unquote(fm.title || '').trim(),
+    originalTitle: '',
+    originalQuestion: '',
+    dialogueTotal: 0,
+    dialogueCovered: 0,
+    userTotal: 0,
+    projectDir: unquote(fm.project_dir || '').trim(),
+    summary,
+    category: '',
+    summaryAt: chatTs,
+    summaryCreatedAt,
+    summaryUpdatedAt,
+    sourceUpdatedAt: chatTs || fmUpdatedTs,
+    createdTs: summaryCreatedAt,
+    updatedTs: summaryUpdatedAt,
+    messageCount: 0,
+    state: 'idle',
+    frozen: 0,
+    muted: 0,
+    valueScore: 0,
+    origin: 'file',
+    file: path.basename(abs),
+  };
+}
+
+/** 扫描统一目录 会话/ 与旧目录 AI对话/ 中的 MengTide 自有对话摘要（type: chat-session），按会话 id 去重取最近更新的一份 */
+export function loadChatSummaryNotes(): SummaryNoteRow[] {
   const map = new Map<string, SummaryNoteRow>();
+  const dirs = [resolveNoteDir(SESSIONS_DIR), resolveNoteDir(CHAT_DIGEST_DIR)];
+  for (const dir of dirs) {
+    if (!dir || !fs.existsSync(dir)) continue;
+    let names: string[] = [];
+    try { names = fs.readdirSync(dir).filter((f) => f.toLowerCase().endsWith('.md')); } catch { continue; }
+    for (const name of names) {
+      const abs = path.join(dir, name);
+      try { if (!fs.statSync(abs).isFile()) continue; } catch { continue; }
+      const row = parseChatSummaryNoteFile(abs);
+      if (!row) continue;
+      const old = map.get(row.sessionId);
+      if (!old || row.summaryUpdatedAt > old.summaryUpdatedAt) map.set(row.sessionId, row);
+    }
+  }
+  return Array.from(map.values());
+}
+
+/** 扫描统一会话目录 会话/（外部工具会话摘要 + MengTide 自有对话摘要同目录，按 frontmatter 分派），
+ *  再合并旧目录 AI对话/ 的存量自有对话摘要；按工具+会话 id 去重取最近更新的一份 */
+export function loadSummaryNotes(): SummaryNoteRow[] {
+  const map = new Map<string, SummaryNoteRow>();
+  const dir = resolveNoteDir(SESSIONS_DIR);
+  let names: string[] = [];
+  if (dir && fs.existsSync(dir)) {
+    try { names = fs.readdirSync(dir).filter((f) => f.toLowerCase().endsWith('.md')); } catch { names = []; }
+  }
   for (const name of names) {
-    const abs = path.join(dir, name);
+    const abs = path.join(dir as string, name);
     try { if (!fs.statSync(abs).isFile()) continue; } catch { continue; }
-    const row = parseSummaryNoteFile(abs);
+    // 统一目录里既有外部工具会话摘要（frontmatter.tool）也有工作台自有对话摘要（frontmatter type: chat-session）：只读一次文件再分派
+    let raw = '';
+    try { raw = fs.readFileSync(abs, 'utf-8'); } catch { continue; }
+    const parsed = parseFrontmatter(raw);
+    if (!parsed) continue;
+    const row = isChatFm(parsed.fm)
+      ? parseChatParsed(abs, raw, parsed)
+      : parseSummaryParsed(abs, raw, parsed);
     if (!row) continue;
+    const key = `${row.tool}/${row.sessionId}`;
+    const old = map.get(key);
+    if (!old || row.summaryUpdatedAt > old.summaryUpdatedAt) map.set(key, row);
+  }
+  for (const row of loadChatSummaryNotes()) {
     const key = `${row.tool}/${row.sessionId}`;
     const old = map.get(key);
     if (!old || row.summaryUpdatedAt > old.summaryUpdatedAt) map.set(key, row);
@@ -154,10 +267,23 @@ export function loadSummaryNotes(): SummaryNoteRow[] {
   return Array.from(map.values());
 }
 
-/** 笔记库会话目录是否可用（不可用时调用方可回退 radar.db） */
+/** 摘要文件名 → 笔记库内相对路径（统一目录 会话/ 优先，兼容旧目录 AI对话/）；找不到文件返回 null */
+export function summaryNoteRelPath(file: string): string | null {
+  const name = path.basename(String(file || ''));
+  if (!name) return null;
+  for (const rel of [SESSIONS_DIR, CHAT_DIGEST_DIR]) {
+    const dir = resolveNoteDir(rel);
+    if (dir && fs.existsSync(path.join(dir, name))) return `${rel}/${name}`;
+  }
+  return null;
+}
+
+/** 笔记库摘要目录是否可用（不可用时调用方可回退 radar.db） */
 export function hasSummaryNotesDir(): boolean {
-  const dir = resolveNoteDir(SESSIONS_DIR);
-  return !!dir && fs.existsSync(dir);
+  const a = resolveNoteDir(SESSIONS_DIR);
+  if (a && fs.existsSync(a)) return true;
+  const b = resolveNoteDir(CHAT_DIGEST_DIR);
+  return !!b && fs.existsSync(b);
 }
 
 /** 摘要列表（直接读笔记库 md）：筛选 + 搜索 + 日期（AI 对话时间东八区自然日）+ 分页 */

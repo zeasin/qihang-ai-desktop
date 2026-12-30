@@ -95,6 +95,29 @@ config = { notesDir: NOTES_DIR };
   check('id 回落 0，名称取目录名', [lib.id, lib.name, lib.dir], [0, NOTES_NAME, path.resolve(NOTES_DIR)]);
 }
 
+console.log('\n[4] ensureNoteLayout：AI对话/ 存量迁移进 会话/，全新安装不再创建 AI对话/');
+{
+  const os = require('os');
+  const fs = require('fs');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'qihang-layout-'));
+  try {
+    fs.mkdirSync(path.join(tmp, 'qihang-work', 'AI对话'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, 'qihang-work', 'AI对话', '2026-12-27-旧对话-abcd1234.md'), '---\ntype: chat-session\n---\n', 'utf-8');
+    config = { notesDir: tmp };
+    const r = layout.ensureNoteLayout();
+    check('迁移成功且旧目录清空', [r.ok, fs.existsSync(path.join(tmp, 'qihang-work', '会话', '2026-12-27-旧对话-abcd1234.md')), fs.existsSync(path.join(tmp, 'qihang-work', 'AI对话'))], [true, true, false]);
+    const r2 = layout.ensureNoteLayout();
+    check('重复执行幂等', [r2.ok, r2.createdDirs.length, r2.movedFiles.length], [true, 0, 0]);
+    const tmp2 = fs.mkdtempSync(path.join(os.tmpdir(), 'qihang-layout-'));
+    config = { notesDir: tmp2 };
+    layout.ensureNoteLayout();
+    check('全新安装只建 会话/，不建 AI对话/', [fs.existsSync(path.join(tmp2, 'qihang-work', '会话')), fs.existsSync(path.join(tmp2, 'qihang-work', 'AI对话'))], [true, false]);
+    try { fs.rmSync(tmp2, { recursive: true, force: true }); } catch {}
+  } finally {
+    try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}
+  }
+}
+
 Module._load = origLoad;
 console.log(`\n————————————————\n通过 ${pass} / 失败 ${fail}`);
 process.exit(fail ? 1 : 0);

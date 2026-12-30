@@ -45,6 +45,7 @@ export function parseSessionFile(abs: string): NoteImportEntry | null {
   const parsed = parseFrontmatter(raw);
   if (!parsed) return null;
   const fm = parsed.fm;
+  if (String(fm.type || '').trim() === 'chat-session') return null; // 统一目录里同放工作台自有对话摘要，不回填雷达影子索引
   const tool = String(fm.tool || '').trim();
   if (!tool) return null;  // 非会话正本（无工具线索）不回填
   let sessionId = String(fm.id || '').trim();
@@ -223,6 +224,8 @@ function runNoteImportIncremental(): void {
       const e = parseSessionFile(path.join(dir, f));
       if (e) entries.push(e);
     }
+    // 统一会话目录里的工作台自有对话摘要不会解析出条目：直接返回，避免每次沉淀写入都打一条 0 文件的回填日志
+    if (!entries.length) return;
     if (!agentRadar.importSessionNotes(entries)) return;   // 雷达未运行，静默跳过
     logger.info('[NoteImport] 会话文件增量回填（文件变更）: %d 个文件', entries.length);
   } catch (e: any) {
@@ -293,7 +296,13 @@ export function findSummaryNoteFile(sessionId: string): { rel: string; fileName:
   const tag = String(sessionId || '').replace(/[^a-zA-Z0-9]/g, '').slice(0, 8);
   if (!tag) return null;
   try {
-    const hit = fs.readdirSync(dir).find((f) => f.toLowerCase().endsWith(`-${tag.toLowerCase()}.md`));
+    const cands = fs.readdirSync(dir).filter((f) => f.toLowerCase().endsWith(`-${tag.toLowerCase()}.md`));
+    const hit = cands.find((f) => {
+      try {
+        const p = parseFrontmatter(fs.readFileSync(path.join(dir, f), 'utf-8'));
+        return !!p && String(p.fm.type || '').trim() !== 'chat-session'; // 跳过同目录的工作台自有对话摘要
+      } catch { return false; }
+    });
     if (!hit) return null;
     const root = getDefaultNoteRoot();
     if (!root) return null;

@@ -34,8 +34,10 @@ const aiStub = {
   },
 };
 const noteLayoutStub = {
+  SESSIONS_DIR: 'qihang-work/会话',
   CHAT_DIGEST_DIR: 'qihang-work/AI对话',
   getDefaultNoteRoot: () => notesDir,
+  isManagedAgent: (a) => ['claude', 'dsh', 'opencode'].includes(String(a || '').toLowerCase()),
 };
 const logger = { info() {}, warn() {}, error() {}, debug() {} };
 
@@ -57,7 +59,8 @@ function check(name, cond, extra) {
   if (cond) { pass++; console.log('  ✓ ' + name); }
   else { fail++; console.log('  ✗ ' + name + (extra ? '\n      ' + extra : '')); }
 }
-const dir = path.join(notesDir, 'qihang-work', 'AI对话');
+const dir = path.join(notesDir, 'qihang-work', '会话');
+const legacyDir = path.join(notesDir, 'qihang-work', 'AI对话');
 const readNote = () => {
   const files = fs.existsSync(dir) ? fs.readdirSync(dir) : [];
   if (!files.length) return { file: '', raw: '' };
@@ -75,7 +78,7 @@ const readNote = () => {
 
   // 1. 暂存稿：只刷顶部摘要卡，不产生轮次、不推进定稿游标
   const d1 = await chatDigest.digestChatSession(sid, 'draft');
-  check('暂存稿返回成功并落盘', d1.ok && /^qihang-work\/AI对话\/\d{4}-\d{2}-\d{2}-.*\.md$/.test(d1.rel || ''), JSON.stringify(d1));
+  check('暂存稿返回成功并落盘到统一目录 会话/', d1.ok && /^qihang-work\/会话\/\d{4}-\d{2}-\d{2}-MengTide-.*\.md$/.test(d1.rel || ''), JSON.stringify(d1));
   let note = readNote();
   check('暂存稿写入摘要卡与 frontmatter', /## 摘要/.test(note.raw) && /\*\*主题\*\*/.test(note.raw) && /digested_up_to: 0/.test(note.raw) && /digest_mark: 2/.test(note.raw) && /project_dir: "D:\/projects\/demo"/.test(note.raw), note.raw.slice(0, 400));
   check('暂存稿不生成轮次时间线', !/## 轮次时间线/.test(note.raw));
@@ -129,6 +132,56 @@ const readNote = () => {
   ]);
   const s1 = await chatDigest.digestChatSession(sid2, 'manual');
   check('内容过少不调用 AI', s1.ok === false && /内容太少/.test(s1.error || ''), JSON.stringify(s1));
+
+  // 7. 派发给 Claude Code / DSH 的任务对话不沉淀（不算 MengTide 自有对话）
+  const sid3 = 'chat_managed';
+  sessionMap.set(sid3, { session_id: sid3, source: 'ui', title: '派发任务', project_id: 1, active_agent: 'claude' });
+  msgsMap.set(sid3, [
+    { id: 1, role: 'user', content: '帮我修复登录接口的空引用问题并补充校验逻辑', created_at: '2026-12-28 10:00:00' },
+    { id: 2, role: 'assistant', content: '已修复 login.ts 并在 token 为空时提前返回 401，补充了单元测试。', created_at: '2026-12-28 10:01:00' },
+  ]);
+  const beforeManagedSeq = summarySeq;
+  const m1 = await chatDigest.digestChatSession(sid3, 'draft');
+  check('派发任务对话不沉淀', m1.ok === false && /不在 MengTide/.test(m1.error || '') && summarySeq === beforeManagedSeq, JSON.stringify(m1));
+
+  // 8. 重新生成（regen）：全文重摘顶部摘要卡，保留轮次时间线
+  const sid4 = 'chat_regen';
+  sessionMap.set(sid4, { session_id: sid4, source: 'ui', title: '重摘测试', project_id: 1, active_agent: 'pi' });
+  msgsMap.set(sid4, [
+    { id: 1, role: 'user', content: '把订单导出改成异步任务并加进度提示，避免超时', created_at: '2026-12-28 10:00:00' },
+    { id: 2, role: 'assistant', content: '已改为异步导出队列，导出页面增加进度条与完成通知。', created_at: '2026-12-28 10:01:00' },
+  ]);
+  await chatDigest.digestChatSession(sid4, 'draft');
+  await chatDigest.digestChatSession(sid4, 'finalize');
+  const beforeRegenSeq = summarySeq;
+  const r1 = await chatDigest.digestChatSession(sid4, 'regen');
+  const regenNote = chatDigest.readChatDigestNote(sid4);
+  check('regen 重新生成摘要并保留轮次', r1.ok && summarySeq === beforeRegenSeq + 1 && !!regenNote && /第 1 轮/.test(regenNote.body) && /agent: "pi"/.test(fs.readFileSync(regenNote.abs, 'utf-8')), JSON.stringify(r1));
+
+  // 9. 旧目录兼容：AI对话/ 存量笔记可读，写入时自动迁到统一目录 会话/
+  const crypto = require('crypto');
+  const legacySid = 'chat_legacy_migrate';
+  const legacyTag = crypto.createHash('sha1').update(legacySid, 'utf-8').digest('hex').slice(0, 8);
+  fs.mkdirSync(legacyDir, { recursive: true });
+  const legacyFile = path.join(legacyDir, `2026-12-27-旧对话-${legacyTag}.md`);
+  fs.writeFileSync(legacyFile, [
+    '---', 'type: chat-session', `id: "${legacySid}"`, 'title: "旧对话"', 'project: ""', 'project_dir: ""', 'agent: "pi"',
+    'created: "2026-12-27 10:00"', 'updated: "2026-12-27 10:00"', 'chat_time: "2026-12-27 10:00"',
+    'digested_up_to: 0', 'digest_mark: 0', 'hash: ""', 'human_edited: false', '---', '',
+    `> 来源：工作台 AI 对话 · 会话 ${legacyTag}`, '', '## 摘要', '', '**主题**：旧摘要', '',
+  ].join('\n'), 'utf-8');
+  const beforeLegacy = chatDigest.readChatDigestNote(legacySid);
+  const legacyListed = chatDigest.listChatDigestNotes().some((n) => n.sessionId === legacySid);
+  check('旧目录 AI对话/ 存量笔记兼容可读', !!beforeLegacy && /^qihang-work\/AI对话\//.test(beforeLegacy.rel) && legacyListed, JSON.stringify(beforeLegacy && beforeLegacy.rel));
+  sessionMap.set(legacySid, { session_id: legacySid, source: 'ui', title: '旧对话', project_id: null, active_agent: 'pi' });
+  msgsMap.set(legacySid, [
+    { id: 1, role: 'user', content: '确认一下旧目录里的对话摘要迁移到统一目录后还能继续滚动更新吗', created_at: '2026-12-27 10:00:00' },
+    { id: 2, role: 'assistant', content: '可以：读取兼容旧目录，写入时先把旧文件迁到 会话/ 再更新。', created_at: '2026-12-27 10:01:00' },
+  ]);
+  const mig = await chatDigest.digestChatSession(legacySid, 'draft');
+  const migrated = chatDigest.readChatDigestNote(legacySid);
+  const migRaw = fs.existsSync(path.join(dir, path.basename(legacyFile))) ? fs.readFileSync(path.join(dir, path.basename(legacyFile)), 'utf-8') : '';
+  check('写入时旧文件迁移到 会话/ 并更新', mig.ok && !fs.existsSync(legacyFile) && !!migrated && /^qihang-work\/会话\//.test(migrated.rel) && /digest_mark: 2/.test(migRaw) && /\*\*主题\*\*：测试主题/.test(migRaw), JSON.stringify(mig));
 
   console.log(`\n通过 ${pass}，失败 ${fail}`);
   try { fs.rmSync(notesDir, { recursive: true, force: true }); } catch {}

@@ -143,7 +143,7 @@ const total = computed(() => results.value.notes.length + results.value.sessions
 const TOOL_LABELS: Record<string, string> = {
   claude: 'Claude Code', claudecode: 'Claude Code', 'claude-code': 'Claude Code',
   codex: 'Codex', zcode: 'ZCode', opencode: 'OpenCode', qoder: 'Qoder',
-  trae: 'Trae', dsh: 'DSH', pi: 'Pi',
+  trae: 'Trae', dsh: 'DSH', pi: 'Pi', qihang: 'MengTide',
 };
 function toolLabel(t: string) { return TOOL_LABELS[String(t || '').toLowerCase()] || String(t || ''); }
 function shortDir(d: string) { const p = String(d || '').replace(/\\/g, '/'); return p.length > 36 ? '…' + p.slice(-35) : p; }

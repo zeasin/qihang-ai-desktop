@@ -5,8 +5,8 @@
  *   qihang-work/
  *     README.md    目录说明与使用约定（初始化写入，已有不覆盖）
  *     AGENTS.md    给外部 AI 工具读的规则文件（库里有什么、怎么查，初始化写入）
- *     会话/        定稿摘要 + 轮次时间线（锚：会话短 id）
- *     AI对话/      工作台 AI 对话摘要卡 + 轮次时间线（锚：会话短锚）
+ *     会话/        会话摘要正本：外部工具会话定稿摘要 + 工作台 AI 对话摘要卡（均含轮次时间线，锚：会话短 id）
+ *     （AI对话/ 为旧版自有对话摘要目录，仅作迁移源与兼容读，新内容统一写入 会话/）
  *     项目/        项目档案（锚：项目名）
  *     简报/        昨日简报（锚：日期 + 设备名，多设备各自生成不冲突）
  *     周报/        本周开发动态（锚：周一日期）
@@ -29,8 +29,19 @@ import * as db from '../services/database';
 import * as appConfig from '../services/app-config';
 import logger from '../services/logger';
 
+/** 工作台自有 AI 对话（MengTide）在会话体系里的 tool 标识：摘要列表 / 速查 / 引用统一用它 */
+export const MENG_TIDE_TOOL = 'qihang';
+
+/** 在软件里派发运行的智能体会话（Claude Code / DSH / OpenCode）：对话会同步进 prj_sessions 用于回看，
+ *  但它们属于各自工具（智能体雷达单独采集），不算 MengTide 自有对话——摘要列表 / 速查 / 简报 / 引用都排除 */
+const MANAGED_AGENTS = new Set(['claude', 'dsh', 'opencode']);
+export function isManagedAgent(agent: unknown): boolean {
+  return MANAGED_AGENTS.has(String(agent || '').trim().toLowerCase());
+}
+
 export const WORK_ROOT = 'qihang-work';
 export const SESSIONS_DIR = 'qihang-work/会话';
+/** 旧版 MengTide 自有对话摘要目录（已并入 会话/；仅作存量迁移源与兼容读，新内容不再写入这里） */
 export const CHAT_DIGEST_DIR = 'qihang-work/AI对话';
 export const PROJECTS_DIR = 'qihang-work/项目';
 export const BRIEFS_DIR = 'qihang-work/简报';
@@ -50,6 +61,8 @@ const LEGACY_DIRS: Array<{ src: string; dst: string }> = [
   { src: 'AI活动/项目', dst: PROJECTS_DIR },
   { src: 'AI活动/周报', dst: WEEKLIES_DIR },
   { src: '日报/AI活动', dst: BRIEFS_DIR },
+  // 2026-12-30 自有对话摘要与外部会话摘要统一保存位置：AI对话/ 并入 会话/
+  { src: CHAT_DIGEST_DIR, dst: SESSIONS_DIR },
 ];
 
 /** 默认笔记库根目录（绝对路径；无笔记库返回 null）
@@ -152,14 +165,13 @@ const README_TEMPLATE = `# qihang-work · MengTide 梦涛工作区
 
 | 子目录 | 内容 | 唯一锚点 |
 | --- | --- | --- |
-| 会话/ | 外部 AI 工具的会话定稿摘要 + 轮次时间线 | 会话短 id（文件名末段） |
-| AI对话/ | 工作台 AI 对话摘要卡 + 轮次时间线（原始消息留在本机 SQLite） | 会话短锚（文件名末段） |
+| 会话/ | 全部会话摘要：外部 AI 工具的会话定稿摘要 + 工作台 AI 对话摘要卡 + 轮次时间线（原始对话留在各自设备，不写入本目录） | 会话短 id（文件名末段） |
 | 项目/ | 项目档案（多轮定稿蒸馏） | 项目名 |
 | 简报/ | 昨日 AI 活动简报 | 日期 + 设备名 |
 | 周报/ | 本周开发动态 | 周一日期 |
 | 工单/ | 工单/待办正本（内容数据源，App 读取并索引；可手工编辑字段/状态/正文） | 工单号（frontmatter 与文件名前缀） |
 | 工作项/ | 工作项正本（内容数据源，App 读取并索引；可手工编辑字段/状态/目标/关联） | 工作项号（frontmatter 与文件名前缀） |
-| 工作区/ | Coding 工作区登记（名称/别名/跨设备目录/说明，App 读写；多设备按 key 合并同步） | frontmatter key |
+| 工作区/ | 工作区登记（名称/别名/跨设备目录/说明，App 读写；多设备按 key 合并同步） | frontmatter key |
 | 待办状态.md | 待办「忽略 / 稍后」与循环待办本轮完成状态（App 读写） | 文件内 JSON 块 |
 | 项目记忆/ | 各 AI 工具与工作台沉淀的项目长期记忆（MCP memory_* 工具读写） | 项目名 |
 | 过程记忆/ | 随手记与会话交接摘要（按时间追加，一条一节） | 项目名 |
@@ -178,16 +190,16 @@ const AGENTS_TEMPLATE = `# qihang-work 使用规则（供 AI 工具阅读）
 
 ## 目录结构
 
-- \`会话/\`：AI 会话定稿摘要，文件名格式 \`YYYY-MM-DD-<工具>-<标题>-<会话短id>.md\`。
-  正文首段是最新一轮的「做了什么 / 关键决策 / 涉及文件 / 结果与遗留」摘要卡；
+- \`会话/\`：全部会话摘要（外部 AI 工具会话 + 工作台 AI 对话）。
+  外部工具会话文件名格式 \`YYYY-MM-DD-<工具>-<标题>-<会话短id>.md\`，正文首段是最新一轮的「做了什么 / 关键决策 / 涉及文件 / 结果与遗留」摘要卡；
   「## 轮次时间线」小节按时间累积全部历史轮次定稿。frontmatter 三个时间字段：\`chatTime\` = AI 对话时间（原始 AI 会话的时间，列表按它排序），\`created\` = 摘要创建时间，\`updated\` = 摘要最近更新时间。
-- \`AI对话/\`：工作台 AI 对话的摘要沉淀，文件名格式 \`YYYY-MM-DD-<标题>-<会话短锚>.md\`，正文是「主题 / 结论与产出 / 决策与约定 / 遗留与下一步」摘要卡 + \`## 轮次时间线\`；原始对话全文留在本机 SQLite，不写入本目录。
+  工作台 AI 对话摘要文件名格式 \`YYYY-MM-DD-MengTide-<标题>-<会话短锚>.md\`（frontmatter \`type: chat-session\`），正文是「主题 / 结论与产出 / 决策与约定 / 遗留与下一步」摘要卡 + \`## 轮次时间线\`；原始对话全文留在对应设备的本地数据库，不写入本目录。
 - \`项目/\`：项目档案，按项目名命名。正文含「项目现状 / 已完成 / 关键决策 / 当前状态与遗留」。
 - \`简报/\`：每日 AI 活动简报（按 日期-设备名 命名，本机生成）。
 - \`周报/\`：每周开发动态汇总。
 - \`工单/\`：工单/待办的内容正本，文件名格式 \`<工单号>-<标题>.md\`，frontmatter 是结构化字段（标题/状态/类型/处理人/承诺时间/created/modified 等），正文是「## 内容 / ## 备注」。可直接读写这里新建或修改工单（状态变更会记入流转节点）；流转节点/处理记录只在本机 SQLite。
 - \`工作项/\`：工作项（一件事的卷宗）的唯一正本，文件名格式 \`<编号>-<标题>.md\`，frontmatter 是结构化字段（编号/标题/状态/项目/工作区/负责人/时间要求/created/modified），正文是「## 目标 / ## 下一步 / ## 关联 / ## 开发」，图片在 \`工作项/_附件/\`。工作台直接读写这些 md，可直接读写这里新建或更新工作项。
-- \`工作区/\`：Coding 工作区登记，文件名 \`<工作区名>.md\`，frontmatter 是名称/别名/跨设备目录列表/说明，多设备随笔记库同步。
+- \`工作区/\`：工作区登记，文件名 \`<工作区名>.md\`，frontmatter 是名称/别名/跨设备目录列表/说明，多设备随笔记库同步。
 - \`项目记忆/\`：项目长期记忆，按项目名命名（\`<项目名>.md\`，一条记忆一节）。各 AI 工具经记忆 MCP（qihang-kb 的 memory_overview / memory_read / memory_search / memory_write）读写；新会话开始时建议先 memory_overview 了解项目沉淀。
 - \`过程记忆/\`：随手记（memory_note）与会话交接摘要（memory_handoff），按项目名一个文件，按时间追加（\`## 名称（时间 [agent]）\`）。新会话开始时用 memory_notes_recent 恢复"刚才做到哪、下一步做什么"。
 - \`用户记忆.md\`：用户级全局记忆（跨项目跨工具共享，分节存储），经 user_memory_read / user_memory_write 读写。
@@ -196,7 +208,7 @@ const AGENTS_TEMPLATE = `# qihang-work 使用规则（供 AI 工具阅读）
 
 1. 回答「某项目做到哪了」类问题时，优先读 \`项目/<项目名>.md\`（项目档案），再按需读 \`会话/\` 里的定稿摘要。
 2. 摘要与档案由 AI 自动生成并持续更新；如发现内容过期或错误，指出即可，不建议直接大改（会话文件的人工修改会被保留，但项目档案会被自动蒸馏覆盖）。
-3. 工作台 AI 对话只在 \`AI对话/\` 沉淀摘要卡，原始对话全文留在采集设备的本地数据库，需要全文时请回对应设备查看。
+3. 工作台 AI 对话只在 \`会话/\` 沉淀摘要卡（原文标记「> 来源：工作台 AI 对话」），原始对话全文留在采集设备的本地数据库，需要全文时请回对应设备查看。
 `;
 
 export interface EnsureResult {
@@ -220,7 +232,7 @@ export function ensureNoteLayout(): EnsureResult {
     if (!root) return { ...res, error: '没有可用的笔记库' };
     res.root = root;
 
-    for (const rel of [WORK_ROOT, SESSIONS_DIR, CHAT_DIGEST_DIR, PROJECTS_DIR, BRIEFS_DIR, WEEKLIES_DIR, TICKETS_DIR, WORK_ITEMS_DIR, WORKSPACES_DIR, MEMORY_DIR, PROCESS_DIR]) {
+    for (const rel of [WORK_ROOT, SESSIONS_DIR, PROJECTS_DIR, BRIEFS_DIR, WEEKLIES_DIR, TICKETS_DIR, WORK_ITEMS_DIR, WORKSPACES_DIR, MEMORY_DIR, PROCESS_DIR]) {
       const abs = path.resolve(root, rel);
       if (!abs.startsWith(root)) continue;
       if (!fs.existsSync(abs)) {

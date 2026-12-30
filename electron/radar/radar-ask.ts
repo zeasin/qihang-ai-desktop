@@ -195,8 +195,21 @@ interface WorkItem {
 
 const PENDING_RE = /进行中|未完成|遗留|尚未|暂缓|待办|待处理|待确认|待验证|未做|未提交|TODO|待补|待定/;
 
+/** 摘要卡 → 工作记录的「做了什么 / 结果与遗留」。
+ *  外部工具摘要卡用「做了什么 / 结果与遗留」；MengTide 自有对话摘要卡用「主题 / 结论与产出 / 决策与约定 / 遗留与下一步」，做同样的映射 */
+function workFieldsOf(summary: string): { did: string; result: string } {
+  const did = cardField(summary, '做了什么') || cardField(summary, '主题') || cardField(summary, '结论与产出');
+  let result = cardField(summary, '结果与遗留');
+  if (!result) {
+    result = [cardField(summary, '遗留与下一步'), cardField(summary, '决策与约定')]
+      .filter((x) => x && !/^(无|无。|暂无)$/.test(x))
+      .join('；');
+  }
+  return { did, result };
+}
+
 /** 窗口内的工作记录：轮次定稿（真实对话时间）+ 没有定稿的会话摘要；同一件事跨工具的多个会话按标题去重。
- *  素材来自检索核心的 browseCandidates，和首页盘点列表看到的是同一批会话与定稿。 */
+ *  素材来自检索核心的 browseCandidates，和首页盘点列表看到的是同一批会话与定稿（含 MengTide 自有对话摘要）。 */
 function collectWork(scope: QueryScope): { items: WorkItem[]; sessions: number } {
   const c = browseCandidates(scope);
   const items = new Map<string, WorkItem>();
@@ -207,10 +220,11 @@ function collectWork(scope: QueryScope): { items: WorkItem[]; sessions: number }
     items.set(titleKey(it), it);
   };
   for (const r of c.rounds) {
+    const f = workFieldsOf(r.summary);
     add({
       key: `${r.tool}|${r.sessionId}`, time: r.endTs || r.closedAt,
       category: r.category || cardField(r.summary, '会话类型'), title: r.title,
-      did: cardField(r.summary, '做了什么'), result: cardField(r.summary, '结果与遗留'),
+      did: f.did, result: f.result,
       weight: r.valueScore * 10000 + r.messageCount,
       ref: { tool: r.tool, sessionId: r.sessionId, title: r.title, projectDir: r.projectDir },
     });
@@ -219,10 +233,11 @@ function collectWork(scope: QueryScope): { items: WorkItem[]; sessions: number }
   for (const s of c.sessions) {
     const key = `${s.tool}|${s.sessionId}`;
     if (withRound.has(key) || !s.summary) continue;   // 有定稿的会话用定稿（不可变，比暂存稿可信）
+    const f = workFieldsOf(s.summary);
     add({
       key, time: s.summaryAt || s.sourceUpdatedAt || s.sourceCreatedAt,
       category: s.category || cardField(s.summary, '会话类型'), title: s.title || '',
-      did: cardField(s.summary, '做了什么'), result: cardField(s.summary, '结果与遗留'),
+      did: f.did, result: f.result,
       weight: (s.valueScore || 0) * 10000 + (s.messageCount || 0),
       ref: { tool: s.tool, sessionId: s.sessionId, title: s.title || '', projectDir: s.projectDir || '' },
     });
@@ -272,7 +287,7 @@ function askBrowse(question: string, intent: QueryIntent, scope: QueryScope, mod
       + (included < items.length ? `（其余 ${items.length - included} 条较早的记录未提供，回答时说明这一点）` : ''),
   ];
   const prompt = [
-    '你是「速查」助手。下面是从本机 AI 编码工具（Claude Code / ZCode / OpenCode 等）历史会话中整理的材料，每段开头的 [S1] [S2] 是来源编号，与来源列表一一对应。',
+    '你是「速查」助手。下面是从本机 AI 编码工具（Claude Code / ZCode / OpenCode 等）历史会话与 MengTide 工作台自有对话中整理的材料，每段开头的 [S1] [S2] 是来源编号，与来源列表一一对应。',
     '',
     '## 本次检索范围（材料已按此过滤，回答也不要超出这个范围）',
     ...scopeLines(intent, coverage),
@@ -348,7 +363,7 @@ function askSearch(question: string, intent: QueryIntent, scope: QueryScope, mod
   }
 
   const prompt = [
-    '你是「速查」助手。下面是从本机 AI 编码工具（Claude Code / ZCode / OpenCode 等）历史会话中检索到的材料，每段开头的 [S1] [S2] 是来源编号，与来源列表一一对应。以「项目档案」开头的来源是跨会话蒸馏的项目级记忆（不限时间，只作背景），以「轮次定稿」或「会话摘要」开头的来源是该会话的 AI 提炼卡片（可信度高，可直接作答），其余是原始对话片段。',
+    '你是「速查」助手。下面是从本机 AI 编码工具（Claude Code / ZCode / OpenCode 等）历史会话与 MengTide 工作台自有对话中检索到的材料，每段开头的 [S1] [S2] 是来源编号，与来源列表一一对应。以「项目档案」开头的来源是跨会话蒸馏的项目级记忆（不限时间，只作背景），以「轮次定稿」或「会话摘要」开头的来源是该会话的 AI 提炼卡片（可信度高，可直接作答），其余是原始对话片段。',
     '',
     '## 本次检索范围（材料已按此过滤，回答也不要超出这个范围）',
     ...scopeLines(intent, [`- 关键词：${keywords.join('、')}`]),

@@ -147,6 +147,7 @@ async function loadModels() {
 onMounted(loadModels);
 
 const TOOL_LABELS: Record<string, string> = {
+  qihang: 'MengTide',
   zcode: 'ZCode', 'claude-code': 'Claude Code', codex: 'Codex', opencode: 'OpenCode',
   qoder: 'Qoder', trae: 'Trae', dsh: 'DSH', pi: 'Pi', mcode: 'MiniMax Code', autoclaw: 'AutoClaw', stepcode: 'StepCode',
 };

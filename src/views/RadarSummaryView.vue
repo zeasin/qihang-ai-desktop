@@ -55,7 +55,7 @@
         <button class="btn btn-secondary btn-sm" @click="goBack">返回</button>
       </div>
       <div v-else-if="info && !info.summary && !loading" class="state-note">
-        <p class="text-muted">该会话还没有摘要（价值分达标的会话收口后自动提炼）。</p>
+        <p class="text-muted">{{ tool === 'qihang' ? '该对话还没有摘要（对话结束后会自动生成）。' : '该会话还没有摘要（价值分达标的会话收口后自动提炼）。' }}</p>
         <div v-if="refreshTip" class="text-muted" style="font-size:12px;">{{ refreshTip }}</div>
         <div style="display:flex; gap:8px;">
           <button v-if="!info.frozen" class="btn btn-primary btn-sm" :disabled="refreshing" @click="refreshSummary">
@@ -115,6 +115,7 @@ const info = ref<any>(null);
 const loading = ref(true);
 
 const TOOL_LABELS: Record<string, string> = {
+  qihang: 'MengTide',
   zcode: 'ZCode', 'claude-code': 'Claude Code', codex: 'Codex', opencode: 'OpenCode',
   qoder: 'Qoder', trae: 'Trae', dsh: 'DSH', pi: 'Pi', mcode: 'MiniMax Code', autoclaw: 'AutoClaw', stepcode: 'StepCode',
 };
@@ -161,6 +162,7 @@ function fmtClock(ts: number): string {
 }
 /** 预计自动刷新时刻：上次摘要更新时间 + 30 分钟冷却；已过冷却则巡检约 5 分钟内会处理 */
 const nextRefreshText = computed(() => {
+  if (tool.value === 'qihang') return '（对话结束后自动更新）';
   const last = Number(info.value?.summaryUpdatedAt) || 0;
   if (!last) return '';
   const at = last + 30 * 60_000;

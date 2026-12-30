@@ -28,15 +28,15 @@
       <div class="header-actions">
         <div class="seg">
           <button class="seg-btn" :class="{ on: tab === 'messages' }" @click="tab = 'messages'">对话记录</button>
-          <button class="seg-btn" :class="{ on: tab === 'timeline' }" @click="tab = 'timeline'">状态时间线</button>
+          <button v-if="!isMengTide" class="seg-btn" :class="{ on: tab === 'timeline' }" @click="tab = 'timeline'">状态时间线</button>
         </div>
         <button v-if="info" class="btn btn-secondary btn-sm" :disabled="regening" title="免门槛重新全文提炼 AI 摘要，完成后自动更新" @click="regenSummary">
           {{ regening ? '重摘中…' : '重新生成摘要' }}
         </button>
-        <button v-if="info" class="btn btn-secondary btn-sm" :title="info.muted ? '取消标记，恢复参与摘要与检索' : '标记为无价值：退出 AI 摘要与检索（问雷达/MCP），可随时取消'" @click="toggleMute">
+        <button v-if="info && !isMengTide" class="btn btn-secondary btn-sm" :title="info.muted ? '取消标记，恢复参与摘要与检索' : '标记为无价值：退出 AI 摘要与检索（问雷达/MCP），可随时取消'" @click="toggleMute">
           {{ info.muted ? '取消无价值' : '标记无价值' }}
         </button>
-        <button v-if="info && !info.frozen" class="btn btn-secondary btn-sm" :disabled="freezing" title="存档后自动生成 AI 摘要，并暂停正文采集" @click="archive">
+        <button v-if="info && !info.frozen && !isMengTide" class="btn btn-secondary btn-sm" :disabled="freezing" title="存档后自动生成 AI 摘要，并暂停正文采集" @click="archive">
           {{ freezing ? '已存档' : '存档' }}
         </button>
       </div>
@@ -62,7 +62,7 @@
         </div>
         <div v-else class="state-note">
           <p class="text-muted">
-            元数据已入档，正文还没有采集到——可能采集仍在进行中（稍后刷新），或源会话本身没有对话内容。
+            {{ isMengTide ? '本机没有这段对话的原始消息（可能来自其他电脑同步来的摘要，原始对话留在对应电脑上）。' : '元数据已入档，正文还没有采集到——可能采集仍在进行中（稍后刷新），或源会话本身没有对话内容。' }}
           </p>
           <button class="btn btn-secondary btn-sm" @click="reload">重新加载</button>
         </div>
@@ -180,6 +180,7 @@ const router = useRouter();
 
 const tool = computed(() => String(route.params.tool || ''));
 const sessionId = computed(() => String(route.params.sessionId || ''));
+const isMengTide = computed(() => tool.value === 'qihang');
 
 const info = ref<any>(null);
 const messages = ref<any[]>([]);
@@ -188,6 +189,7 @@ const tab = ref<'messages' | 'timeline'>('messages');
 const loading = ref(false);
 
 const TOOL_LABELS: Record<string, string> = {
+  qihang: 'MengTide',
   zcode: 'ZCode', 'claude-code': 'Claude Code', codex: 'Codex', opencode: 'OpenCode',
   qoder: 'Qoder', trae: 'Trae', dsh: 'DSH', pi: 'Pi', mcode: 'MiniMax Code', autoclaw: 'AutoClaw', stepcode: 'StepCode',
 };
@@ -216,6 +218,7 @@ const pendingCount = computed(() => Math.max(0, dialogueTotal.value - dialogueCo
 /** 用户提问轮数（用户实际发出的消息数） */
 const userMsgCount = computed(() => Number(info.value?.dialogueStats?.userTotal ?? info.value?.userMsgCount) || 0);
 const summaryEmptyText = computed(() => {
+  if (isMengTide.value) return '对话结束后自动生成摘要';
   if (state.value === 'running') return '会话进行中，回合结束后自动生成摘要';
   const score = Number(info.value?.valueScore) || 0;
   if (score < 3) return `会话较短（价值分 ${score}/3），达到 3 分后自动生成摘要`;

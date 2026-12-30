@@ -26,9 +26,44 @@ import {
   type KnownProject, type QueryIntent, type GramDf,
 } from './query-intent';
 import { MEMORY_SAVE_DIR } from '../radar/radar-project-memory';
-import { MEMORY_DIR, PROCESS_DIR, getDefaultNoteRoot, getNoteLibrary } from '../radar/note-layout';
+import { MEMORY_DIR, PROCESS_DIR, MENG_TIDE_TOOL, getDefaultNoteRoot, getNoteLibrary } from '../radar/note-layout';
+import { loadSummaryNotes, type SummaryNoteRow } from '../radar/note-summaries';
 import { listMemoryFiles } from '../memory/memory-store';
 import logger from '../services/logger';
+
+// ========== MengTide 自有对话摘要（qihang-work/会话/ 中的 type: chat-session 文件，兼容旧目录 AI对话/）纳入速查 ==========
+// 外部工具会话来自 radar.db；自有对话的 AI 摘要正本是笔记库 会话/ 下的 chat-session 笔记（已排除派发给 Claude Code / DSH 的会话）。
+let chatSummaryCache: { at: number; rows: SummaryNoteRow[] } | null = null;
+function chatSummaryRows(): SummaryNoteRow[] {
+  if (!chatSummaryCache || Date.now() - chatSummaryCache.at > 10_000) {
+    let rows: SummaryNoteRow[] = [];
+    try { rows = loadSummaryNotes().filter((r) => r.tool === MENG_TIDE_TOOL); } catch { rows = []; }
+    chatSummaryCache = { at: Date.now(), rows };
+  }
+  return chatSummaryCache.rows;
+}
+function normDirKey(d: string): string {
+  return String(d || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+}
+function dirNameOf(dir: string): string {
+  const s = String(dir || '').trim().replace(/[\\/]+$/, '');
+  return s.split(/[\\/]/).filter(Boolean).pop() || '';
+}
+/** 目录是否在速查的项目范围内（不限项目 = 全部；否则按归一化目录精确匹配） */
+function dirInScope(dir: string, scope: QueryScope): boolean {
+  const dirs = scope?.projectDirs;
+  if (!dirs || !dirs.length) return true;
+  const n = normDirKey(dir);
+  return !!n && dirs.some((d) => normDirKey(d) === n);
+}
+function hasTimeWindow(scope: QueryScope): boolean {
+  return !!(scope && (scope.since || scope.until));
+}
+function tsInWindow(ts: number, scope: QueryScope): boolean {
+  const since = Number(scope?.since) || 0;
+  const until = Number(scope?.until) || Number.MAX_SAFE_INTEGER;
+  return ts >= since && ts < until;
+}
 
 // ========== 意图 / 范围（knowledgeSearch 与 askRadar 共用） ==========
 
@@ -66,6 +101,19 @@ function projectIndex(): ReturnType<typeof agentRadar.projectIndex> {
 /** 已知项目：雷达项目清单（目录 basename）+ 笔记库「项目记忆 / 过程记忆」的文件名（有记忆但本机没会话的项目也认得出来） */
 function knownProjects(): KnownProject[] {
   const known: KnownProject[] = projectIndex().map((p) => ({ name: p.name, sessions: p.sessions, junk: p.junk }));
+  // MengTide 自有对话摘要里的项目目录（项目只在工作台对话里出现过时也能认出来）
+  try {
+    const byName = new Map<string, number>();
+    for (const r of chatSummaryRows()) {
+      const name = dirNameOf(r.projectDir);
+      if (name) byName.set(name, (byName.get(name) || 0) + 1);
+    }
+    for (const [name, count] of byName) {
+      const hit = known.find((k) => k.name.toLowerCase() === name.toLowerCase());
+      if (hit) hit.sessions = Math.max(hit.sessions || 0, count);
+      else known.push({ name, sessions: count });
+    }
+  } catch { /* 自有对话摘要不可用时不影响项目清单 */ }
   const root = (() => { try { return getDefaultNoteRoot(); } catch { return null; } })();
   if (root) {
     for (const dir of [MEMORY_DIR, PROCESS_DIR]) {
@@ -127,6 +175,13 @@ export function resolveQueryIntent(q: string, override: QueryOverride = {}): Que
 export function scopeOf(intent: QueryIntent): QueryScope {
   const names = new Set((intent.project?.matched || []).map((n) => n.toLowerCase()));
   const dirs = projectIndex().filter((p) => names.has(p.name.toLowerCase())).flatMap((p) => p.dirs);
+  // 自有对话摘要的项目目录也纳入范围（雷达里没有会话、只在工作台对话里出现的项目同样能查到）
+  try {
+    for (const r of chatSummaryRows()) {
+      if (!r.projectDir || !names.has(dirNameOf(r.projectDir).toLowerCase())) continue;
+      if (!dirs.some((d) => normDirKey(d) === normDirKey(r.projectDir))) dirs.push(r.projectDir);
+    }
+  } catch { /* 忽略 */ }
   return {
     // 认出了项目但本机没有它的会话：给一个不可能命中的值，让会话 / 定稿 / 消息三路为空（笔记仍按项目名检索）
     projectDirs: intent.project ? (dirs.length ? dirs : ['\u0000no-session']) : undefined,
@@ -152,13 +207,16 @@ export interface KnowledgeSearchResult {
 }
 
 /** 盘点模式不列的笔记：会话摘要与会话列表重复，简报 / 周报是二次汇总 */
-const DERIVED_NOTE_DIRS = ['qihang-work/会话/', 'qihang-work/简报/', 'qihang-work/周报/'];
+const DERIVED_NOTE_DIRS = ['qihang-work/会话/', 'qihang-work/AI对话/', 'qihang-work/简报/', 'qihang-work/周报/'];
 
 const sessionKey = (r: { tool: string; sessionId: string }) => `${r.tool}|${r.sessionId}`;
 
-/** 摘要卡里的「做了什么」一行（列表副标题用） */
+/** 摘要卡里的「做了什么」一行（列表副标题用）；MengTide 自有对话摘要卡用「主题 / 结论与产出」 */
 export function briefOf(summary: string): string {
-  const m = String(summary || '').match(/\*\*做了什么\*\*[：:]\s*(.+)/);
+  const s = String(summary || '');
+  const m = s.match(/\*\*做了什么\*\*[：:]\s*(.+)/)
+    || s.match(/\*\*主题\*\*[：:]\s*(.+)/)
+    || s.match(/\*\*结论与产出\*\*[：:]\s*(.+)/);
   return (m ? m[1] : '').replace(/\*\*/g, '').replace(/\s+/g, ' ').trim().slice(0, 160);
 }
 
@@ -277,7 +335,22 @@ const roundOf = (r: any): RoundCandidate => ({
   hits: 0,
 });
 
-/** 盘点模式取材：项目 + 创建时间窗内的会话，和窗口内的轮次定稿，一次查齐 */
+/** MengTide 自有对话摘要 → 盘点模式的会话行（与雷达会话同形） */
+function toChatBrowseSession(r: SummaryNoteRow, carried: boolean): any {
+  const createdAt = r.summaryCreatedAt || r.createdTs || r.updatedTs || r.summaryAt || 0;
+  const updatedAt = r.summaryAt || r.summaryUpdatedAt || r.updatedTs || createdAt;
+  return {
+    tool: r.tool, sessionId: r.sessionId, projectDir: r.projectDir, title: r.title,
+    messageCount: r.messageCount || 0, sourceUpdatedAt: updatedAt, sourceCreatedAt: createdAt,
+    capturedAt: 0, syncedAt: 0, lastSyncedSeq: 0, state: 'idle', stateChangedAt: 0,
+    frozen: 0, frozenReason: '', missingSince: 0, valueScore: 0,
+    summary: r.summary, summaryAt: r.summaryAt || updatedAt, category: r.category || '',
+    firstUser: r.originalQuestion || '',
+    carried, roundsInWindow: 0, latest: null,
+  };
+}
+
+/** 盘点模式取材：项目 + 创建时间窗内的会话（外部工具 + MengTide 自有对话摘要），和窗口内的轮次定稿，一次查齐 */
 export function browseCandidates(scope: QueryScope): BrowseCandidates {
   return memoized(`b|${scopeKey(scope)}`, () => {
     const rounds = agentRadar.browseRounds(scope, 800).map(roundOf);
@@ -294,10 +367,29 @@ export function browseCandidates(scope: QueryScope): BrowseCandidates {
       const k = sessionKey(s);
       return { ...s, carried, roundsInWindow: counts.get(k) || 0, latest: latest.get(k) || null };
     };
+    const hasWin = hasTimeWindow(scope);
+    const chatIn: BrowseSession[] = [];
+    const chatCarried: BrowseSession[] = [];
+    try {
+      for (const r of chatSummaryRows()) {
+        if (!dirInScope(r.projectDir, scope)) continue;
+        const created = r.summaryCreatedAt || r.createdTs || r.updatedTs || r.summaryAt || 0;
+        const active = r.summaryAt || r.summaryUpdatedAt || r.updatedTs || created;
+        if (!hasWin || tsInWindow(created, scope)) chatIn.push(toChatBrowseSession(r, false));
+        else if (tsInWindow(active, scope)) chatCarried.push(toChatBrowseSession(r, true));
+      }
+    } catch { /* 自有对话摘要不可用时只用雷达会话 */ }
+    const sortByCreated = (a: BrowseSession, b2: BrowseSession) =>
+      (Number(b2.sourceCreatedAt) || 0) - (Number(a.sourceCreatedAt) || 0);
     return {
-      total: b.total,
-      withSummary: b.withSummary,
-      sessions: [...b.rows.map((s) => toSession(s, false)), ...b.carried.map((s) => toSession(s, true))],
+      total: b.total + chatIn.length,
+      withSummary: b.withSummary + chatIn.length,
+      sessions: [
+        ...b.rows.map((s) => toSession(s, false)),
+        ...chatIn,
+        ...b.carried.map((s) => toSession(s, true)),
+        ...chatCarried,
+      ].sort(sortByCreated),
       rounds,
     };
   });
@@ -373,7 +465,28 @@ export function searchCandidates(keywords: string[], scope: QueryScope): { sessi
       c.hits = c.messages.length;
       c.score = c.kwHits + 2 * c.textHits;
       return c;
-    }).sort((a, b) => b.score - a.score || b.kwHits - a.kwHits || b.hits - a.hits
+    });
+    // ①.5 MengTide 自有对话摘要（AI对话/）：按标题 / 摘要命中关键词，命中即拿摘要作答
+    const hasWin = hasTimeWindow(scope);
+    try {
+      for (const r of chatSummaryRows()) {
+        if (!dirInScope(r.projectDir, scope)) continue;
+        const text = `${r.title || ''}\n${r.summary || ''}`.toLowerCase();
+        const words = new Set<string>();
+        for (const kw of kws) if (text.includes(kw.toLowerCase())) words.add(kw.toLowerCase());
+        if (!words.size) continue;
+        const createdAt = r.summaryCreatedAt || r.createdTs || r.updatedTs || r.summaryAt || 0;
+        const updatedAt = r.summaryUpdatedAt || r.summaryAt || r.updatedTs || createdAt;
+        if (hasWin && !tsInWindow(createdAt || updatedAt, scope) && !tsInWindow(updatedAt, scope)) continue;
+        sessions.push({
+          tool: r.tool, sessionId: r.sessionId, title: r.title, projectDir: r.projectDir,
+          createdAt: createdAt || updatedAt, updatedAt, state: 'idle', category: r.category || '', valueScore: 0,
+          kwHits: words.size, hits: 0, textHits: words.size, score: words.size + 2 * words.size,
+          summary: r.summary, messages: [],
+        });
+      }
+    } catch { /* 自有对话摘要不可用时只用雷达会话 */ }
+    sessions.sort((a, b) => b.score - a.score || b.kwHits - a.kwHits || b.hits - a.hits
       || b.valueScore - a.valueScore || b.updatedAt - a.updatedAt);
     // ③ 轮次定稿：每个词各查一次，合并后按命中的关键词数 → 轮次时间排
     const roundMap = new Map<string, RoundCandidate>();

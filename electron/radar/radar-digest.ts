@@ -20,6 +20,7 @@ import { agentRadar } from '../services/agent-radar';
 import { generateWithPi } from '../services/ai-generate';
 import { reportSummaryNote, backfillSummaryNotes } from './radar-note-save';
 import { hasSummaryNotesDir, summariesFromNotes } from './note-summaries';
+import { MENG_TIDE_TOOL } from './note-layout';
 import logger from '../services/logger';
 import * as appConfig from '../services/app-config';
 
@@ -338,11 +339,13 @@ export function requestDigestForceBatch(opts: { tool?: string; q?: string; categ
         page: 1,
         pageSize: 200,
       }).rows;
-  for (const r of rows) enqueue(r.tool, r.sessionId, true, 'finalize', true);
+  // MengTide 自有对话摘要（AI对话/）不归雷达队列重摘：由 chat-digest 处理（main 里单独分流）
+  const radarRows = rows.filter((r: any) => String(r.tool || '') !== MENG_TIDE_TOOL);
+  for (const r of radarRows) enqueue(r.tool, r.sessionId, true, 'finalize', true);
   void pump();
   logger.info('[RadarDigest] 批量强制重摘入队 %s 个会话（筛选 tool=%s q=%s category=%s）',
-    rows.length, opts.tool || '-', opts.q || '-', opts.category || '-');
-  return rows.length;
+    radarRows.length, opts.tool || '-', opts.q || '-', opts.category || '-');
+  return radarRows.length;
 }
 
 /** 循环消化队列直到取空；处理中新入队的任务也会被顺带取走，调用方 pump 一次即可 */

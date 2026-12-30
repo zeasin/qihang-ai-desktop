@@ -71,11 +71,21 @@ export function sessionTag(sessionId: string): string {
   return String(sessionId || '').replace(/[^a-zA-Z0-9]/g, '').slice(0, 8);
 }
 
+/** 统一会话目录里混放的工作台自有对话摘要（frontmatter type: chat-session）：外部工具的定位/迁移逻辑一律跳过 */
+function isChatDigestNote(abs: string): boolean {
+  try {
+    const parsed = parseFrontmatter(fs.readFileSync(abs, 'utf-8'));
+    return !!parsed && String(parsed.fm.type || '').trim() === 'chat-session';
+  } catch {
+    return false;
+  }
+}
+
 /** 按会话短 id 找目录里已有的落盘文件（存在即更新，保证幂等）；目录不存在返回 null */
 function findExisting(dir: string, tag: string): string | null {
   if (!tag) return null;
   try {
-    const hit = fs.readdirSync(dir).find((f) => f.endsWith(`-${tag}.md`));
+    const hit = fs.readdirSync(dir).find((f) => f.endsWith(`-${tag}.md`) && !isChatDigestNote(path.join(dir, f)));
     return hit ? path.join(dir, hit) : null;
   } catch {
     return null;
@@ -563,6 +573,7 @@ export function migrateSummaryNoteTimes(reason = ''): SummaryTimeMigrateResult {
       if (!parsed) continue; // 无 frontmatter 的旧格式：交给 note-upgrade 先升级
       res.scanned++;
       const fm = parsed.fm;
+      if (String(fm.type || '').trim() === 'chat-session') continue; // 工作台自有对话摘要不参与雷达时间字段迁移
       if (fm.chatTime && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(fm.created || '') && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(fm.updated || '')) {
         continue; // 已是三时间字段格式
       }

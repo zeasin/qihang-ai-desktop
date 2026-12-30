@@ -123,6 +123,7 @@ export function upgradeLegacySummaryNotes(reason = ''): UpgradeResult {
     const parsed = parseFrontmatter(raw);
     if (!parsed) continue;
     const fm = parsed.fm;
+    if (String(fm.type || '').trim() === 'chat-session') continue; // 工作台自有对话摘要不归结构升级管
     if (String(fm.id || '').trim()) continue;          // 已有 id
     const tool = String(fm.tool || '').trim();
     const tag = f.replace(/\.md$/i, '').split('-').pop() || '';

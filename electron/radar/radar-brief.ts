@@ -24,7 +24,7 @@ import { flushRoundClosures } from './radar-digest';
 import { distillProjectMemories, radarFollowups } from './radar-project-memory';
 import { generateWithPi } from '../services/ai-generate';
 import { pickTodayTodos, renderTodoCandidates, type PickedTodo, type TodoContextDoc } from './todo-picker';
-import { BRIEFS_DIR, getDefaultNoteRoot } from './note-layout';
+import { BRIEFS_DIR, getDefaultNoteRoot, isManagedAgent } from './note-layout';
 import { collectSiteSide, type SiteSide } from './qihang-site-digest';
 import { listInboxMessages, readInboxJsonl, type InboxMessage } from '../services/inbox-store';
 import { fetchEmailsInRange } from '../services/email-imap';
@@ -215,6 +215,18 @@ function collectAiSide(range: { start: number; end: number }): AiSide {
 function collectWorkbenchSide(range: { start: number; end: number }): AiSide {
   const startStr = dateKey(new Date(range.start)) + ' 00:00:00';
   const endStr = dateKey(new Date(range.end)) + ' 00:00:00';
+  // MengTide 自有对话摘要（AI对话/）：按会话 id 取顶部摘要卡，并进昨日动态（派发给 Claude Code / DSH 的任务对话不算自有对话）
+  const noteBySess = new Map<string, { title: string; summary: string }>();
+  try {
+    for (const n of listChatDigestNotes()) {
+      if (!n.sessionId || isManagedAgent(n.agent)) continue;
+      // 优先取落在昨日窗口内的定稿轮次（按日快照，不混入今天的内容），没有则退回顶部摘要卡
+      const inWin = (n.rounds || []).filter((r) => r.tsMs >= range.start && r.tsMs < range.end);
+      const pick = inWin.length ? inWin[inWin.length - 1].summary : '';
+      const summary = cleanMsg(pick || n.summary || '');
+      if (summary) noteBySess.set(n.sessionId, { title: n.title || '', summary });
+    }
+  } catch { /* 摘要笔记读取失败不影响简报 */ }
   let rows: any[] = [];
   try {
     rows = q<any>(`SELECT s.session_id AS sid, s.title AS title, p.name AS pname, p.dir AS pdir, p.type AS ptype,
@@ -223,6 +235,7 @@ function collectWorkbenchSide(range: { start: number; end: number }): AiSide {
       JOIN prj_sessions s ON s.session_id = m.session_id
       LEFT JOIN prj_projects p ON p.id = s.project_id
       WHERE IFNULL(s.source, 'ui') = 'ui' AND s.session_id NOT LIKE 'mcpchat_%'
+        AND LOWER(IFNULL(s.active_agent, 'pi')) NOT IN ('claude', 'dsh', 'opencode')
         AND m.role IN ('user', 'assistant') AND TRIM(m.content) <> ''
         AND m.created_at >= ? AND m.created_at < ?
       ORDER BY m.created_at ASC LIMIT 800`, startStr, endStr) || [];
@@ -275,11 +288,13 @@ function collectWorkbenchSide(range: { start: number; end: number }): AiSide {
     g.count++;
     const lastTs = Number(msgs[msgs.length - 1].ts) || 0;
     if (lastTs > g.latest) g.latest = lastTs;
-    const seg = [`- [工作台对话] ${sitem.title}（昨日 ${msgs.length} 条消息，最后活动 ${fmtTs(lastTs)}）`];
+    const seg = [`- [MengTide] ${sitem.title}（昨日 ${msgs.length} 条消息，最后活动 ${fmtTs(lastTs)}）`];
     if (asks.length) seg.push(`  昨日请求：${asks.join(' / ')}`);
     if (conclusion) seg.push(`  昨日结果：${conclusion}`);
+    const digest = noteBySess.get(sid)?.summary || '';
+    if (digest) seg.push(`  对话摘要：${digest.slice(0, PER_MSG_CHARS * 2)}`);
     g.lines.push(seg.join('\n'));
-    g.docs.push({ title: `${g.project} · ${sitem.title}`, text: [asks.join(' '), conclusion].filter(Boolean).join(' ') });
+    g.docs.push({ title: `${g.project} · ${sitem.title}`, text: [asks.join(' '), conclusion, digest].filter(Boolean).join(' ') });
   }
   const sorted = Array.from(groups.values()).sort((a, b) =>
     (b.count - a.count) || (b.latest - a.latest) || a.project.localeCompare(b.project));
@@ -348,6 +363,7 @@ function collectSyncedAiSide(range: { start: number; end: number }): AiSide {
     } catch { /* 读取失败按无本机会话处理 */ }
     for (const note of listChatDigestNotes()) {
       if (note.sessionId && localIds.has(note.sessionId)) continue;
+      if (isManagedAgent(note.agent)) continue;
       const rounds = (note.rounds || [])
         .filter((r) => r.tsMs >= range.start && r.tsMs < range.end)
         .map((r) => ({ ts: r.tsMs, text: cleanMsg(r.summary) }))
@@ -357,7 +373,7 @@ function collectSyncedAiSide(range: { start: number; end: number }): AiSide {
       const title = note.title || '未命名对话';
       const briefText = rounds.map((r) => r.text).join(' / ').slice(0, PER_MSG_CHARS * 4);
       pushLine(note.projectDir, [
-        `- [工作台对话·同步] ${title}（同步自其他电脑 · 昨日 ${rounds.length} 轮，最后 ${fmtTs(lastTs)}）`,
+        `- [MengTide·同步] ${title}（同步自其他电脑 · 昨日 ${rounds.length} 轮，最后 ${fmtTs(lastTs)}）`,
         `  昨日内容：${briefText}`,
       ], briefText.slice(0, 1200), title, lastTs);
     }
