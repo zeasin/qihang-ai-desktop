@@ -211,6 +211,8 @@ export interface SummaryNoteInfo {
   tool: string;
   sessionId: string;
   title: string;
+  /** 原标题（首次采集的源标题/用户自命名；与 title 不同时落 frontmatter.originalTitle 与引用行） */
+  originalTitle?: string;
   projectDir: string;
   sourceUpdatedAt: number;
 }
@@ -334,6 +336,9 @@ export function saveSummaryNote(
     humanEdited: humanEdited ? 'true' : 'false',
     hash: bodyHash(body),
   };
+  // 原标题保留：与当前标题不同时写进 frontmatter（AI 升级标题后仍可追溯用户的原始命名）
+  const origTitle = String(info.originalTitle || '').trim();
+  if (origTitle && origTitle !== String(info.title || '').trim()) fm.originalTitle = origTitle;
 
   try {
     fs.mkdirSync(dir, { recursive: true });
@@ -363,10 +368,13 @@ function rebuildBody(
   rewriteTop: boolean,
   summaryTs: number,
 ): string {
+  const headline = String(info.title || '（无标题）').trim();
+  const origTitle = String(info.originalTitle || '').trim();
   const head = [
-    `# ${String(info.title || '（无标题）').trim()}`,
+    `# ${headline}`,
     '',
     `> 智能体雷达自动归档 · 工具：${info.tool} · 项目：${info.projectDir || '未知'}`,
+    ...(origTitle && origTitle !== headline ? [`> 原标题：${origTitle}`] : []),
     `> AI对话时间：${fmtTs(summaryTs)}`,
     `> 人工修改会被保留：会话有新内容时只追加轮次，不重写已修改的摘要；显式「重建摘要」才会整体刷新`,
     '',
@@ -388,10 +396,15 @@ function rebuildBody(
  * 指纹含标题与项目：标题升级、项目重判也会触发一次重写，之后重新稳定。
  */
 export function summaryNoteMark(info: SummaryNoteInfo, summary: string): string {
+  // 原标题与当前标题相同时按空处理（frontmatter 只在与标题不同时才写 originalTitle；
+  // 这里同样归一，保证落盘/采集两端口径一致，不会因指纹不一致反复重写文件）
+  const t = String(info.title || '').trim();
+  const o = String(info.originalTitle || '').trim();
   return crypto.createHash('sha1').update([
     info.tool || '',
     info.sessionId || '',
-    String(info.title || '').trim(),
+    t,
+    o && o !== t ? o : '',
     info.projectDir || '',
     String(summary || '').trim(),
   ].join('\n'), 'utf-8').digest('hex').slice(0, 16);
@@ -570,6 +583,7 @@ export function backfillSummaryNotes(): StockBackfillResult {
           tool: r.tool,
           sessionId: r.sessionId,
           title: String(r.title || '').trim(),
+          originalTitle: String((r as any).originalTitle || '').trim(),
           projectDir: r.projectDir || '',
           sourceUpdatedAt: r.sourceUpdatedAt || 0,
         };

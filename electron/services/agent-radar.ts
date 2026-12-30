@@ -559,6 +559,24 @@ class AgentRadarService {
     return db ? db.getSession(tool, sessionId) : null;
   }
 
+  /** 会话首条用户消息（原始问题；摘要详情页展示用） */
+  firstUserMessage(tool: string, sessionId: string): string {
+    const db = this.queryDb();
+    return db ? db.firstUserMessage(tool, sessionId) : '';
+  }
+
+  /** 会话用户提问条数（区别于按原始记录计的 message_count） */
+  userMessageCount(tool: string, sessionId: string): number {
+    const db = this.queryDb();
+    return db ? db.userMessageCount(tool, sessionId) : 0;
+  }
+
+  /** 对话口径统计（用户/AI 有正文的消息条数，及其中已被摘要覆盖的条数） */
+  dialogueStats(tool: string, sessionId: string, coveredSeq: number): { total: number; covered: number; userTotal: number } {
+    const db = this.queryDb();
+    return db ? db.dialogueStats(tool, sessionId, coveredSeq) : { total: 0, covered: 0, userTotal: 0 };
+  }
+
   /** 摘要分页列表（会话档案「摘要」视图；只读查询，支持工具/会话类型/日期筛选，按 AI 对话时间倒序） */
   summaries(opts: { tool?: string; q?: string; category?: string; date?: string; page?: number; pageSize?: number }): any {
     const db = this.queryDb();
@@ -575,6 +593,12 @@ class AgentRadarService {
   sessionsNeedingSummary(minScore = 3, limit = 200): any[] {
     const db = this.queryDb();
     return db ? db.sessionsNeedingSummary(minScore, limit) : [];
+  }
+
+  /** 活跃会话的暂存稿补刷新候选（定时巡检用：持续 running 的会话不再依赖 idle 事件） */
+  sessionsNeedingRollingRefresh(minScore = 3, minAgeMs = 30 * 60_000, limit = 200): SessionRow[] {
+    const db = this.queryDb();
+    return db ? db.sessionsNeedingRollingRefresh(minScore, minAgeMs, limit) : [];
   }
 
   /** 未闭合轮次的会话（补摘扫描用；windowMs 传超大值可全量回溯历史积压，见 radar-digest 引导机制） */

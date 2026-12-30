@@ -404,6 +404,7 @@ interface ElectronAPI {
     ask: (question: string, model?: string, opts?: QueryOverride) => Promise<{ ok: boolean; answer?: string; refs?: any[]; hits?: number; intent?: QueryIntent; error?: string }>;
     digestBackfill: () => Promise<{ ok: boolean; count?: number; error?: string }>;
     summaryRegen: (tool: string, sessionId: string) => Promise<{ ok: boolean; error?: string }>;
+    summaryRefresh: (tool: string, sessionId: string) => Promise<{ ok: boolean; error?: string }>;
     summaryRegenBatch: (opts?: { tool?: string; q?: string; category?: string; date?: string }) =>
       Promise<{ ok: boolean; count?: number; error?: string }>;
     summaryNoteFile: (tool: string, sessionId: string) =>

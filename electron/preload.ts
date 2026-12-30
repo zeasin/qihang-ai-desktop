@@ -161,6 +161,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('radar:ask', { question, model, opts }),
     digestBackfill: () => ipcRenderer.invoke('radar:digest-backfill'),
     summaryRegen: (tool: string, sessionId: string) => ipcRenderer.invoke('radar:summary-regen', { tool, sessionId }),
+    summaryRefresh: (tool: string, sessionId: string) => ipcRenderer.invoke('radar:summary-refresh', { tool, sessionId }),
     summaryRegenBatch: (opts?: { tool?: string; q?: string; category?: string; date?: string }) =>
       ipcRenderer.invoke('radar:summary-regen-batch', opts || {}),
     summaryNoteFile: (tool: string, sessionId: string) =>

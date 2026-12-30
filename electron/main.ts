@@ -64,7 +64,7 @@ import * as notesGitSync from './services/notes-git-sync';
 import { agentRadar } from './services/agent-radar';
 import { askRadar } from './radar/radar-ask';
 import { requestBrief, getBriefStatus, getBriefCounts, onBriefEvent } from './radar/radar-brief';
-import { startRadarDigest, backfillSummaries, requestDigest, requestDigestForce, requestDigestForceBatch } from './radar/radar-digest';
+import { startRadarDigest, backfillSummaries, requestDigest, requestDigestForce, requestDigestForceBatch, requestDigestRefresh, notifyAgentTurnDone } from './radar/radar-digest';
 import { getWeekly } from './radar/radar-weekly';
 import { resumeCards, distillProjectsManual } from './radar/radar-project-memory';
 import { saveResultToNote } from './services/note-output';
@@ -1934,21 +1934,30 @@ ipcMain.handle('radar:session-info', (_, { tool, sessionId }) => {
     // 摘要内容直接读笔记库正本 md（有摘要正本时以 md 为准；会话消息数/存档终稿等元信息仍可取自本机 radar.db）
     const noteInfo = findSummaryNote(t, sid);
     const dbInfo = agentRadar.sessionInfo(t, sid);
+    // 原始问题（首条用户消息）+ 对话口径统计：界面计数用「对话」（用户/AI 正文，不含思考/工具调用记录），
+    // 摘要覆盖范围也按对话口径算（summaryMsgCount 是原始记录游标，经 dialogueStats 折算成对话条数）
+    const firstUser = agentRadar.firstUserMessage(t, sid);
+    const userMsgCount = agentRadar.userMessageCount(t, sid);
+    const dialogueStats = agentRadar.dialogueStats(t, sid, Number((dbInfo && dbInfo.summaryMsgCount) || 0));
     if (noteInfo) {
       const merged: any = {
         ...(dbInfo || {}),
         ...noteInfo,
         title: noteInfo.title || String((dbInfo && dbInfo.title) || ''),
+        originalTitle: noteInfo.originalTitle || String((dbInfo && dbInfo.originalTitle) || ''),
         projectDir: noteInfo.projectDir || String((dbInfo && dbInfo.projectDir) || ''),
         messageCount: (dbInfo && dbInfo.messageCount != null) ? dbInfo.messageCount : 0,
         archiveSummary: (dbInfo && dbInfo.archiveSummary) || '',
         frozen: (dbInfo && dbInfo.frozen) || 0,
         muted: (dbInfo && dbInfo.muted) || 0,
         valueScore: (dbInfo && dbInfo.valueScore) || 0,
+        firstUser,
+        userMsgCount,
+        dialogueStats,
       };
       return { ok: true, info: merged };
     }
-    return { ok: true, info: dbInfo };
+    return { ok: true, info: dbInfo ? { ...dbInfo, firstUser, userMsgCount, dialogueStats } : dbInfo };
   } catch (e: any) {
     return { ok: false, error: e && e.message ? e.message : String(e), info: null };
   }
@@ -2022,6 +2031,18 @@ ipcMain.handle('radar:digest-backfill', () => {
 ipcMain.handle('radar:summary-regen', (_, { tool, sessionId }) => {
   try {
     requestDigestForce(String(tool || ''), String(sessionId || ''));
+    return { ok: true };
+  } catch (e: any) {
+    return { ok: false, error: e && e.message ? e.message : String(e) };
+  }
+});
+// 手动「立即更新摘要」（摘要页/会话页）：实时滚动修订，只绕过冷却与价值分门槛，不闭合轮次
+ipcMain.handle('radar:summary-refresh', (_, { tool, sessionId }) => {
+  try {
+    if (!agentRadar.isEnabled()) return { ok: false, error: '智能体雷达未开启' };
+    const t = String(tool || ''), sid = String(sessionId || '');
+    if (!t || !sid) return { ok: false, error: '缺少会话标识' };
+    requestDigestRefresh(t, sid);
     return { ok: true };
   } catch (e: any) {
     return { ok: false, error: e && e.message ? e.message : String(e) };
@@ -3032,6 +3053,10 @@ app.whenReady().then(async () => {
   approver.onEvent((e) => {
     if (e?.type === 'session.started' || e?.type === 'session.updated' || e?.type === 'task-done') {
       try { workItems.handleApproverEvent(e); } catch (err: any) { logger.warn('[WorkItems] 事件回写失败: %s', err?.message || err); }
+    }
+    // 回合收口精确信号 → 雷达实时摘要入队（claude-code 等不必等 3 分钟静默）
+    if (e?.type === 'task-done' && e?.report?.sessionId) {
+      try { notifyAgentTurnDone(String(e.report.agent || ''), String(e.report.sessionId || '')); } catch { /* 摘要入队失败不影响事件总线 */ }
     }
     if (e?.type === 'open-session') {
       // 点击桌面完成通知：唤醒主窗口并让运行窗口聚焦到该会话

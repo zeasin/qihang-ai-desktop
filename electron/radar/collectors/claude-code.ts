@@ -9,6 +9,8 @@ const LOG = (msg: string, ...args: any[]) => console.log('[RADAR-CLAUDE]', msg, 
 interface ClaudeFileInfo {
   cwd: string;
   label: string;
+  /** 标题来源：custom=用户自命名（custom-title）/ tool=源工具摘要标题 / first_message=首条消息兜底 */
+  labelSource: string;
 }
 
 /**
@@ -78,6 +80,7 @@ export class ClaudeCodeCollector implements HubCollector {
           id: sessionId,
           file: sessionId,
           label: info.label,
+          labelSource: info.labelSource || '',
           messageCount: 0,
           createdAt: new Date(stat.birthtimeMs || stat.mtimeMs).toISOString(),
           updatedAt: new Date(stat.mtimeMs).toISOString(),
@@ -97,7 +100,7 @@ export class ClaudeCodeCollector implements HubCollector {
    * 拿到 cwd + 标题后再读少量开头行即停止。
    */
   private probeFile(full: string, stat: fs.Stats): ClaudeFileInfo {
-    const info: ClaudeFileInfo = { cwd: '', label: '' };
+    const info: ClaudeFileInfo = { cwd: '', label: '', labelSource: '' };
     const MAX_SCAN = Math.min(stat.size, 32 * 1024 * 1024);
     const CHUNK = 64 * 1024;
     const CWD_RE = /"cwd"\s*:\s*"((?:[^"\\]|\\.)*)"/;
@@ -197,6 +200,10 @@ export class ClaudeCodeCollector implements HubCollector {
       }
       if (pending) processLine(pending.replace(/\r$/, ''));
       info.label = customTitle || summaryLabel || firstUser || lastPrompt || '';
+      info.labelSource = customTitle ? 'custom'
+        : summaryLabel ? 'tool'
+        : (firstUser || lastPrompt) ? 'first_message'
+        : '';
     } catch {
       return info;
     } finally {

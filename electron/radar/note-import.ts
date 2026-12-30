@@ -66,6 +66,7 @@ export function parseSessionFile(abs: string): NoteImportEntry | null {
   if (!summary && entries.length) summary = entries[entries.length - 1].text.trim();
   if (!summary) return null;
   const title = String(fm.title || '').trim();
+  const originalTitle = String(fm.originalTitle || '').trim();
   const projectDir = String(fm.project || '').trim();
   const hasChatField = !!fm.chatTime;
   const fmCreatedTs = matchLabel(fm.created || '')?.ts || 0;
@@ -86,12 +87,13 @@ export function parseSessionFile(abs: string): NoteImportEntry | null {
     ? (fmCreatedTs || fileUpdatedTs || chatTs)
     : (fileUpdatedTs || chatTs); // 旧格式：created 是会话时间，last write(updated) 才是摘要创建时刻
   const summaryUpdatedAt = fileUpdatedTs || summaryCreatedAt || chatTs;
-  const info = { tool, sessionId, title, projectDir, sourceUpdatedAt: updatedTs };
+  const info = { tool, sessionId, title, originalTitle, projectDir, sourceUpdatedAt: updatedTs };
   return {
     tool,
     sessionId,
     projectDir,
     title,
+    originalTitle,
     createdTs,
     updatedTs,
     summaryAt,

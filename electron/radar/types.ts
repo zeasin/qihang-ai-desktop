@@ -3,6 +3,8 @@
 export interface SessionInfo {
   id: string;
   label?: string;
+  /** 标题来源（可选）：custom=用户自命名 / tool=源工具标题 / first_message=首条消息兜底；缺省不传 */
+  labelSource?: string;
   /** 源存储定位（sqlite 会话 id / jsonl 文件路径） */
   file: string;
   messageCount: number;

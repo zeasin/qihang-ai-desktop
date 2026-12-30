@@ -235,7 +235,7 @@
             </span>
             <span v-if="(s.valueScore || 0) >= 3" class="badge badge-warning" title="高价值会话：轮数/输入/时长达标，存档后提炼摘要">★ 高价值</span>
             <span v-if="s.summary || s.firstUser" class="sm-summary text-muted" :title="s.summary || s.firstUser">{{ (s.summary || s.firstUser || '').split('\n')[0].replace(/\*\*/g, '') }}</span>
-            <span class="sm-count text-muted">{{ s.actual_count || s.messageCount || 0 }} 消息</span>
+            <span class="sm-count text-muted" title="原始记录条数（思考、工具调用各占一条），不等于对话轮数">{{ s.actual_count || s.messageCount || 0 }} 条记录</span>
           </div>
           <div v-if="!sessions.length" class="row-empty text-muted">暂无会话，等待扫描…</div>
         </div>
@@ -884,7 +884,7 @@ onUnmounted(() => {
   font-size: 12px;
 }
 .sm-time { font-family: var(--font-mono); font-size: 11.5px; color: var(--text-muted); width: 70px; flex-shrink: 0; }
-.sm-tool { display: flex; align-items: center; gap: 7px; font-weight: 600; color: var(--text-primary); width: 110px; flex-shrink: 0; }
+.sm-tool { display: flex; align-items: center; gap: 7px; font-weight: 600; color: var(--text-primary); min-width: 110px; flex-shrink: 0; white-space: nowrap; }
 .sm-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
 .sm-dot.run { background: var(--primary); }
 .sm-dot.idle { background: var(--text-muted); opacity: 0.45; }

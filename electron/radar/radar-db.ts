@@ -25,6 +25,10 @@ export interface SessionRow {
   sessionId: string;
   projectDir: string;
   title: string;
+  /** 原标题（首次采集到的源标题/用户自命名；只写一次、永不改，AI 升级标题后仍保留） */
+  originalTitle?: string;
+  /** 标题来源：custom=用户自命名 / tool=源工具标题 / first_message=首条消息兜底 / ai=AI 升级 / manual=人工改名 */
+  titleSource?: string;
   messageCount: number;
   sourceUpdatedAt: number;
   sourceCreatedAt: number;
@@ -74,6 +78,8 @@ export interface NoteImportEntry {
   sessionId: string;
   projectDir: string;
   title: string;
+  /** 原标题（frontmatter.originalTitle；没有时留空，回填时退回 title） */
+  originalTitle?: string;
   createdTs: number;
   /** 会话最近活动时间（取自 会话更新 行 / created / updated；不是文件写入时间） */
   updatedTs: number;
@@ -288,6 +294,14 @@ export class RadarDb {
     if (!cols.includes('shadow_missing_since')) {
       this.db.exec('ALTER TABLE radar_session ADD COLUMN shadow_missing_since INTEGER NOT NULL DEFAULT 0');
     }
+    // 增量迁移：原标题保留（2026-12-30）——original_title 记首次采集的源标题/用户命名（只写一次、永不改），
+    // title_source 记标题来源（custom=用户自命名 / tool=源工具标题 / first_message=首条消息兜底 /
+    // ai=AI 升级 / manual=人工改名）。存量行把现有 title 回填为原标题。
+    if (!cols.includes('original_title')) {
+      this.db.exec("ALTER TABLE radar_session ADD COLUMN original_title TEXT NOT NULL DEFAULT ''");
+      this.db.exec("ALTER TABLE radar_session ADD COLUMN title_source TEXT NOT NULL DEFAULT ''");
+      this.db.exec("UPDATE radar_session SET original_title = title WHERE title <> ''");
+    }
     this.runDataMigrations();
   }
 
@@ -436,18 +450,25 @@ export class RadarDb {
     return String(p || '').toLowerCase();
   }
 
-  /** 会话 upsert（meta 批量；SQLite 版） */
-  upsertSessionMeta(rows: { tool: string; sessionId: string; projectDir: string; title: string; messageCount: number;
+  /** 会话 upsert（meta 批量；SQLite 版）。
+   *  标题规则（2026-12-30）：original_title 只在首次写入时落源标题，之后永不改；
+   *  title 一旦被 AI 升级（ai）或人工改名（manual），采集轮不再用源标题回写覆盖。 */
+  upsertSessionMeta(rows: { tool: string; sessionId: string; projectDir: string; title: string; titleSource?: string; messageCount: number;
       sourceUpdatedAt: number; sourceCreatedAt: number }[]): number {
     const now = Date.now();
     const stmt = this.db.prepare(`
       INSERT INTO radar_session
-        (tool, session_id, project_dir, title, message_count, source_updated_at,
+        (tool, session_id, project_dir, title, original_title, title_source, message_count, source_updated_at,
          source_created_at, captured_at, synced_at, missing_since)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
       ON CONFLICT(tool, session_id) DO UPDATE SET
         project_dir     = excluded.project_dir,
-        title           = CASE WHEN excluded.title <> '' THEN excluded.title ELSE title END,
+        title           = CASE WHEN radar_session.title_source IN ('ai', 'manual') THEN radar_session.title
+                               WHEN excluded.title <> '' THEN excluded.title ELSE radar_session.title END,
+        original_title  = CASE WHEN radar_session.original_title = '' THEN excluded.title ELSE radar_session.original_title END,
+        title_source    = CASE WHEN radar_session.title_source IN ('ai', 'manual') THEN radar_session.title_source
+                               WHEN excluded.title <> '' AND excluded.title_source <> '' THEN excluded.title_source
+                               ELSE radar_session.title_source END,
         message_count   = MAX(message_count, excluded.message_count),
         source_updated_at = MAX(source_updated_at, excluded.source_updated_at),
         source_created_at = CASE WHEN source_created_at = 0 THEN excluded.source_created_at ELSE source_created_at END,
@@ -458,6 +479,9 @@ export class RadarDb {
         -- 旧逻辑每轮把上千个会话的 synced_at 全部刷新，造成持续写放大。
         radar_session.project_dir <> excluded.project_dir
         OR (radar_session.title = '' AND excluded.title <> '')
+        OR (radar_session.original_title = '' AND excluded.title <> '')
+        OR (radar_session.title_source NOT IN ('ai', 'manual') AND excluded.title <> ''
+            AND excluded.title_source <> '' AND radar_session.title_source <> excluded.title_source)
         OR radar_session.message_count < excluded.message_count
         OR radar_session.source_updated_at < excluded.source_updated_at
         OR (radar_session.source_created_at = 0 AND excluded.source_created_at <> 0)
@@ -468,7 +492,8 @@ export class RadarDb {
     let n = 0;
     this.withTx(() => {
       for (const r of rows) {
-        n += Number(stmt.run(r.tool, r.sessionId, RadarDb.normProject(r.projectDir), r.title || '', r.messageCount || 0,
+        n += Number(stmt.run(r.tool, r.sessionId, RadarDb.normProject(r.projectDir), r.title || '',
+          r.title || '', r.titleSource || '', r.messageCount || 0,
           r.sourceUpdatedAt || now, r.sourceCreatedAt || 0, now, now).changes);
       }
     });
@@ -481,7 +506,7 @@ export class RadarDb {
    * 但不再先删整会话——源头自己压缩/撤回后少掉的消息，本地已有的（seq 超出 last_synced_seq 的尾部）一律保留。
    * 代价：源头重排序号后，尾部会留下一些源头已经没有的旧消息；源头继续增长、序号重新用到时会逐条被覆盖。
    */
-  applyMessages(u: { tool: string; sessionId: string; projectDir: string; title: string; mode: 'delta'|'full';
+  applyMessages(u: { tool: string; sessionId: string; projectDir: string; title: string; titleSource?: string; mode: 'delta'|'full';
       lastSyncedSeq: number; messageCount: number; sourceUpdatedAt: number; sourceCreatedAt: number;
       messages: { seq: number; role: string; content: string; thinking: string; toolsJson: string; ts: number }[] }): void {
     const now = Date.now();
@@ -499,12 +524,17 @@ export class RadarDb {
       const total = u.messageCount > 0 ? u.messageCount : (u.lastSyncedSeq > 0 ? u.lastSyncedSeq : 0);
       this.db.prepare(`
         INSERT INTO radar_session
-          (tool, session_id, project_dir, title, message_count, last_synced_seq,
+          (tool, session_id, project_dir, title, original_title, title_source, message_count, last_synced_seq,
            source_updated_at, source_created_at, captured_at, synced_at, missing_since)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
         ON CONFLICT(tool, session_id) DO UPDATE SET
           project_dir     = excluded.project_dir,
-          title           = CASE WHEN excluded.title <> '' THEN excluded.title ELSE title END,
+          title           = CASE WHEN radar_session.title_source IN ('ai', 'manual') THEN radar_session.title
+                                 WHEN excluded.title <> '' THEN excluded.title ELSE radar_session.title END,
+          original_title  = CASE WHEN radar_session.original_title = '' THEN excluded.title ELSE radar_session.original_title END,
+          title_source    = CASE WHEN radar_session.title_source IN ('ai', 'manual') THEN radar_session.title_source
+                                 WHEN excluded.title <> '' AND excluded.title_source <> '' THEN excluded.title_source
+                                 ELSE radar_session.title_source END,
           message_count   = CASE WHEN ${u.mode === 'full' ? '1' : '0'} = 1
                              THEN excluded.message_count ELSE MAX(message_count, excluded.message_count) END,
           last_synced_seq = CASE WHEN ${u.mode === 'full' ? '1' : '0'} = 1
@@ -513,8 +543,8 @@ export class RadarDb {
           source_created_at = CASE WHEN source_created_at = 0 THEN excluded.source_created_at ELSE source_created_at END,
           synced_at       = excluded.synced_at,
           missing_since   = 0
-      `).run(u.tool, u.sessionId, RadarDb.normProject(u.projectDir), u.title || '', total, u.lastSyncedSeq || 0,
-        u.sourceUpdatedAt || now, u.sourceCreatedAt || 0, now, now);
+      `).run(u.tool, u.sessionId, RadarDb.normProject(u.projectDir), u.title || '', u.title || '', u.titleSource || '',
+        total, u.lastSyncedSeq || 0, u.sourceUpdatedAt || now, u.sourceCreatedAt || 0, now, now);
     });
   }
 
@@ -967,6 +997,50 @@ export class RadarDb {
     return r ? rowToSession(r) : null;
   }
 
+  /** 会话首条用户消息（原始问题；摘要详情页展示用）。无消息返回空串 */
+  firstUserMessage(tool: string, sessionId: string): string {
+    try {
+      const r = this.db.prepare(
+        "SELECT content FROM radar_message WHERE tool = ? AND session_id = ? AND role = 'user' AND content <> '' ORDER BY seq ASC LIMIT 1",
+      ).get(tool, sessionId) as any;
+      return String((r && r.content) || '');
+    } catch { return ''; }
+  }
+
+  /** 用户提问条数（用户实际发出的消息数）。message_count 是原始记录数（claude-code 的思考/工具调用
+   *  各占一条），不等于对话轮数；界面用它标出「N 轮提问」 */
+  userMessageCount(tool: string, sessionId: string): number {
+    try {
+      const r = this.db.prepare(
+        "SELECT count(*) AS c FROM radar_message WHERE tool = ? AND session_id = ? AND role = 'user' AND content <> ''",
+      ).get(tool, sessionId) as any;
+      return Number(r && r.c) || 0;
+    } catch { return 0; }
+  }
+
+  /**
+   * 对话口径统计（2026-12-30）：只统计有正文的用户/AI 消息（content <> ''），
+   * 不含 thinking / 工具调用这类采集记录——摘要取材按 content 走，界面计数也用同一口径。
+   * coveredSeq = 摘要覆盖到的原始记录序号（summary_msg_count）：seq ≤ 它的对话算已并入摘要。
+   */
+  dialogueStats(tool: string, sessionId: string, coveredSeq: number): { total: number; covered: number; userTotal: number } {
+    try {
+      const seq = Number(coveredSeq) || 0;
+      const r = this.db.prepare(`
+        SELECT count(*) AS total,
+               SUM(CASE WHEN seq <= ? THEN 1 ELSE 0 END) AS covered,
+               SUM(CASE WHEN role = 'user' THEN 1 ELSE 0 END) AS userTotal
+        FROM radar_message WHERE tool = ? AND session_id = ? AND content <> ''
+      `).get(seq, tool, sessionId) as any;
+      const total = Number(r && r.total) || 0;
+      return {
+        total,
+        covered: Math.min(Number(r && r.covered) || 0, total),
+        userTotal: Number(r && r.userTotal) || 0,
+      };
+    } catch { return { total: 0, covered: 0, userTotal: 0 }; }
+  }
+
   /** 按 sessionId 查会话（知识库 MCP 用：search 结果的 ref 只带 sid）。
    *  同 id 在不同 tool 下可能有行，取源里最近更新的一条。 */
   getSessionById(sessionId: string): SessionRow | null {
@@ -1120,10 +1194,15 @@ export class RadarDb {
       .run(muted ? 1 : 0, tool, sessionId);
   }
 
-  /** 会话标题写回（worker 写入端专用；摘要驱动的低质标题升级，标题也参与会话级检索） */
-  updateTitle(tool: string, sessionId: string, title: string): void {
-    this.db.prepare(`UPDATE radar_session SET title = ? WHERE tool = ? AND session_id = ?`)
-      .run(String(title || ''), tool, sessionId);
+  /** 会话标题写回（worker 写入端专用；AI 摘要驱动的低质标题升级，标题也参与会话级检索）。
+   *  original_title 为空时先把旧标题存为原标题；title_source 默认记 ai（人工改名传 manual）。 */
+  updateTitle(tool: string, sessionId: string, title: string, source = 'ai'): void {
+    this.db.prepare(`
+      UPDATE radar_session
+         SET original_title = CASE WHEN original_title = '' THEN title ELSE original_title END,
+             title = ?, title_source = ?
+       WHERE tool = ? AND session_id = ?
+    `).run(String(title || ''), String(source || 'ai'), tool, sessionId);
   }
 
   /**
@@ -1176,11 +1255,12 @@ export class RadarDb {
       if (!row) {
         this.db.prepare(`
           INSERT INTO radar_session
-            (tool, session_id, project_dir, title, message_count, source_updated_at, source_created_at,
+            (tool, session_id, project_dir, title, original_title, title_source, message_count, source_updated_at, source_created_at,
              captured_at, synced_at, last_synced_seq, state, state_changed_at, summary, summary_msg_count,
              summary_at, summary_created_at, summary_updated_at, category, note_sync_mark, origin, missing_since)
-          VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, 0, 'file', ?, ?, 0, ?, ?, ?, ?, ?, 'file', 0)
+          VALUES (?, ?, ?, ?, ?, 'tool', 0, ?, ?, ?, ?, 0, 'file', ?, ?, 0, ?, ?, ?, ?, ?, 'file', 0)
         `).run(e.tool, e.sessionId, RadarDb.normProject(e.projectDir), e.title || '',
+          e.originalTitle || e.title || '',
           e.updatedTs || now, e.createdTs || e.updatedTs || now, now, now,
           e.updatedTs || now, e.summary || '', summaryAt, summaryCreatedAt, summaryUpdatedAt,
           e.category || '', e.mark || '');
@@ -1206,13 +1286,15 @@ export class RadarDb {
       } else {
         this.db.prepare(`
           UPDATE radar_session SET
-            project_dir = ?, title = ?, source_updated_at = ?,
+            project_dir = ?, title = ?,
+            original_title = CASE WHEN original_title = '' THEN ? ELSE original_title END,
+            source_updated_at = ?,
             source_created_at = CASE WHEN source_created_at = 0 THEN ? ELSE source_created_at END,
             summary = ?, summary_msg_count = 0, summary_at = ?, summary_created_at = ?, summary_updated_at = ?,
             category = ?, note_sync_mark = ?,
             state = 'file', state_changed_at = ?, shadow_missing_since = 0
           WHERE tool = ? AND session_id = ? AND origin = 'file'
-        `).run(RadarDb.normProject(e.projectDir), e.title || '', e.updatedTs || now,
+        `).run(RadarDb.normProject(e.projectDir), e.title || '', e.originalTitle || e.title || '', e.updatedTs || now,
           e.createdTs || e.updatedTs || now, e.summary || '', summaryAt, summaryCreatedAt, summaryUpdatedAt,
           e.category || '', e.mark || '', e.updatedTs || now, e.tool, e.sessionId);
         result = 'updated';
@@ -1294,6 +1376,28 @@ export class RadarDb {
              OR summary_msg_count > message_count)
       ORDER BY source_updated_at DESC LIMIT ?
     `).all(staleCutoff, recentCutoff, minScore, Math.min(limit, 500)) as any[];
+    return rows.map(rowToSession);
+  }
+
+  /**
+   * 活跃会话的暂存稿补刷新候选（定时巡检用，2026-12-30）：
+   * 持续 running 的会话几乎不出现「静默 3 分钟」的 idle 事件，实时摘要因此长期不触发；
+   * 巡检扫 state=running、有新增消息（message_count > summary_msg_count）、未冻结、未静音、
+   * 价值分达标，且距上次摘要已过冷却期（无摘要或 summary_updated_at ≤ now - minAgeMs）的会话。
+   */
+  sessionsNeedingRollingRefresh(minScore: number, minAgeMs: number, limit = 200): SessionRow[] {
+    const cutoff = Date.now() - minAgeMs;
+    const rows = this.db.prepare(`
+      SELECT *, ${this.stateExpr()} AS effective_state
+      FROM radar_session
+      WHERE state = 'running'
+        AND message_count > summary_msg_count
+        AND frozen = 0
+        AND muted = 0
+        AND value_score >= ?
+        AND (summary = '' OR summary_updated_at = 0 OR summary_updated_at <= ?)
+      ORDER BY source_updated_at DESC LIMIT ?
+    `).all(minScore, cutoff, Math.min(limit, 500)) as any[];
     return rows.map(rowToSession);
   }
 
@@ -1485,9 +1589,9 @@ export class RadarDb {
     if (cat) { conds.push('category LIKE ?'); params.push(`%${this.likeEscape(cat)}%`); }
     const q = String(opts.q || '').trim();
     if (q) {
-      conds.push('(summary LIKE ? OR title LIKE ?)');
+      conds.push('(summary LIKE ? OR title LIKE ? OR original_title LIKE ?)');
       const p = `%${this.likeEscape(q)}%`;
-      params.push(p, p);
+      params.push(p, p, p);
     }
     const where = `WHERE ${conds.join(' AND ')}`;
     const total = (this.db.prepare(`SELECT count(*) c FROM radar_session ${where}`).get(...params) as any).c;
@@ -1987,6 +2091,7 @@ export class RadarDb {
 function rowToSession(r: any): SessionRow {
   return {
     tool: r.tool, sessionId: r.session_id, projectDir: r.project_dir, title: r.title,
+    originalTitle: r.original_title || '', titleSource: r.title_source || '',
     messageCount: r.message_count, sourceUpdatedAt: r.source_updated_at, sourceCreatedAt: r.source_created_at,
     capturedAt: r.captured_at, syncedAt: r.synced_at, lastSyncedSeq: r.last_synced_seq,
     // 读路径带出防僵尸投影（effective_state）；worker 内部写入路径无该列，回退原始 state

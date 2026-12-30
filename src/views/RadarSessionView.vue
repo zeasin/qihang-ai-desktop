@@ -14,13 +14,14 @@
           <h1 class="sh-title">{{ title }}</h1>
           <div class="sh-sub text-muted">
             <span class="tool-tag">{{ toolLabel(tool) }}</span>
+            <span v-if="originalTitleText" class="sh-orig" :title="`原标题：${originalTitleText}`">原标题：{{ originalTitleText }}</span>
             <span class="badge" :class="state === 'running' ? 'badge-primary' : 'badge-gray'">
               {{ state === 'running' ? '活跃' : '历史' }}
             </span>
             <span v-if="info?.frozen" class="badge badge-gray">冻结</span>
             <span v-if="info?.muted" class="badge badge-gray">无价值</span>
             <span v-if="projectDir" class="sh-dir" :title="projectDir">{{ projectDir }}</span>
-            <span>{{ messages.length }} 条消息</span>
+            <span v-if="dialogueTotal" :title="'对话条数 = 用户消息 + AI 正文回复（不含思考过程与工具调用记录）'">{{ dialogueTotal }} 条对话<template v-if="userMsgCount"> · {{ userMsgCount }} 轮提问</template></span>
           </div>
         </div>
       </div>
@@ -68,10 +69,36 @@
       </div>
 
       <div v-else-if="tab === 'messages'" class="msg-col">
-        <!-- AI 会话摘要（存档后提炼一次；价值分达标的会话才有，雷达页通知/日报共用这一层） -->
+        <!-- AI 会话摘要（实时暂存稿 + 闭合定稿；状态行显示覆盖到第几条、还有多少新消息未并入） -->
         <div v-if="info?.summary" class="summary-card">
-          <div class="sum-title"><i class="bar"></i>会话摘要</div>
+          <div class="sum-title">
+            <i class="bar"></i>会话摘要
+            <span v-if="pendingCount > 0" class="sum-pending">
+              已并入 {{ dialogueCovered }} / {{ dialogueTotal }} 条对话 · 还有 {{ pendingCount }} 条对话未并入
+            </span>
+            <span v-else-if="dialogueTotal > 0" class="sum-fresh">已是最新（覆盖全部 {{ dialogueTotal }} 条对话）</span>
+            <button
+              v-if="pendingCount > 0 && !info.frozen"
+              class="btn btn-secondary btn-sm sum-refresh"
+              :disabled="refreshing"
+              title="把新消息滚动并入当前摘要（不闭合轮次、不写定稿）"
+              @click="refreshSummary"
+            >
+              {{ refreshing ? '更新中…' : '立即更新摘要' }}
+            </button>
+          </div>
+          <div v-if="refreshTip" class="sum-tip">{{ refreshTip }}</div>
           <div class="sum-body markdown-body" v-html="summaryHtml"></div>
+        </div>
+        <div v-else-if="info && !info.summary" class="summary-card summary-empty">
+          <div class="sum-title">
+            <i class="bar"></i>会话摘要
+            <span class="sum-pending">{{ summaryEmptyText }}</span>
+            <button v-if="!info.frozen" class="btn btn-secondary btn-sm sum-refresh" :disabled="refreshing" @click="refreshSummary">
+              {{ refreshing ? '生成中…' : '立即生成摘要' }}
+            </button>
+          </div>
+          <div v-if="refreshTip" class="sum-tip">{{ refreshTip }}</div>
         </div>
         <div v-for="m in mergedMessages" :key="m.seq" class="msg" :class="m.role">
           <div class="msg-role">
@@ -175,6 +202,60 @@ const summaryHtml = computed(() => {
   try { return marked(s, { async: false }) as string; } catch { return s; }
 });
 
+// ========== 摘要覆盖范围 / 新旧状态 / 立即更新摘要（2026-12-30） ==========
+/** 原标题（首次采集的源标题/用户命名）与当前标题不同时展示 */
+const originalTitleText = computed(() => {
+  const o = String(info.value?.originalTitle || '').trim();
+  const t = String(info.value?.title || '').trim();
+  return o && o !== t ? o : '';
+});
+// 对话口径（2026-12-30）：只算用户消息 + AI 正文回复（不含思考/工具调用记录），与摘要取材一致
+const dialogueTotal = computed(() => Number(info.value?.dialogueStats?.total) || 0);
+const dialogueCovered = computed(() => Number(info.value?.dialogueStats?.covered) || 0);
+const pendingCount = computed(() => Math.max(0, dialogueTotal.value - dialogueCovered.value));
+/** 用户提问轮数（用户实际发出的消息数） */
+const userMsgCount = computed(() => Number(info.value?.dialogueStats?.userTotal ?? info.value?.userMsgCount) || 0);
+const summaryEmptyText = computed(() => {
+  if (state.value === 'running') return '会话进行中，回合结束后自动生成摘要';
+  const score = Number(info.value?.valueScore) || 0;
+  if (score < 3) return `会话较短（价值分 ${score}/3），达到 3 分后自动生成摘要`;
+  return '待收口后自动生成摘要';
+});
+
+const refreshing = ref(false);
+const refreshTip = ref('');
+/** 立即更新/生成摘要：实时滚动修订（旧摘要 + 新增片段），不闭合轮次；提交后轮询等待结果 */
+async function refreshSummary() {
+  if (refreshing.value) return;
+  refreshing.value = true;
+  refreshTip.value = '';
+  const prevCount = Number(info.value?.summaryMsgCount) || 0;
+  const prevSummary = String(info.value?.summary || '');
+  try {
+    const r = await API.radar.summaryRefresh(tool.value, sessionId.value);
+    if (!r?.ok) {
+      refreshTip.value = r?.error || '提交失败';
+      refreshing.value = false;
+      return;
+    }
+    for (let i = 0; i < 30; i++) {
+      await new Promise((res) => setTimeout(res, 3000));
+      const res = await API.radar.sessionInfo(tool.value, sessionId.value);
+      const ni = res?.info;
+      if (ni && ((Number(ni.summaryMsgCount) || 0) > prevCount || String(ni.summary || '') !== prevSummary)) {
+        info.value = ni;
+        refreshing.value = false;
+        return;
+      }
+    }
+    refreshTip.value = '仍在提炼中，稍后再重新打开本页查看';
+  } catch (e: any) {
+    refreshTip.value = e?.message || String(e);
+  } finally {
+    refreshing.value = false;
+  }
+}
+
 function goBack() {
   // 从哪来回哪去：今天页雷达区进入则回今天页，会话档案进入则回会话列表
   if (window.history.length > 1) router.back();
@@ -191,6 +272,48 @@ function reload() {
   void loadInfo();
   void loadMessages();
   void loadStateEvents();
+}
+
+// ========== 手动强制重摘（免门槛全文重摘 + 闭合一轮）/ 无价值标记 ==========
+const regening = ref(false);
+async function regenSummary() {
+  if (regening.value) return;
+  regening.value = true;
+  refreshTip.value = '';
+  const prevSummary = String(info.value?.summary || '');
+  try {
+    const r = await API.radar.summaryRegen(tool.value, sessionId.value);
+    if (!r?.ok) {
+      refreshTip.value = r?.error || '提交失败';
+      regening.value = false;
+      return;
+    }
+    for (let i = 0; i < 30; i++) {
+      await new Promise((res) => setTimeout(res, 3000));
+      const res = await API.radar.sessionInfo(tool.value, sessionId.value);
+      const ni = res?.info;
+      if (ni && String(ni.summary || '') !== prevSummary) break;
+    }
+    await loadInfo();
+  } catch (e: any) {
+    refreshTip.value = e?.message || String(e);
+  } finally {
+    regening.value = false;
+  }
+}
+const muting = ref(false);
+async function toggleMute() {
+  if (muting.value) return;
+  muting.value = true;
+  try {
+    const r = await API.radar.setMuted(tool.value, sessionId.value, !info.value?.muted);
+    if (r?.ok) await loadInfo();
+    else refreshTip.value = r?.error || '标记失败';
+  } catch (e: any) {
+    refreshTip.value = e?.message || String(e);
+  } finally {
+    muting.value = false;
+  }
 }
 
 // ========== 手动存档（冻结）：存档后自动生成 AI 摘要 ==========
@@ -418,6 +541,7 @@ onUnmounted(() => {
   text-overflow: ellipsis;
 }
 .sh-sub { display: flex; align-items: center; gap: 10px; margin-top: 4px; font-size: 11.5px; flex-wrap: wrap; }
+.sh-orig { font-size: 11.5px; color: var(--text-secondary); max-width: 260px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sh-dir { font-family: var(--font-mono); font-size: 11px; max-width: 320px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .header-actions { display: flex; align-items: center; flex-shrink: 0; }
 /* 分段式 Tab（胶囊） */
@@ -482,6 +606,7 @@ onUnmounted(() => {
 .sum-title {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   font-size: 13px;
   font-weight: 600;
@@ -489,6 +614,11 @@ onUnmounted(() => {
   margin-bottom: 8px;
 }
 .sum-title .bar { width: 3px; height: 12px; background: var(--primary); border-radius: 2px; }
+.sum-pending { font-size: 11.5px; font-weight: 500; color: var(--primary); }
+.sum-fresh { font-size: 11.5px; font-weight: 500; color: var(--text-muted); }
+.sum-refresh { margin-left: auto; flex-shrink: 0; }
+.sum-tip { font-size: 11.5px; color: var(--text-muted); margin-bottom: 6px; }
+.summary-empty .sum-body { display: none; }
 .sum-body { font-size: 12.5px; line-height: 1.7; color: var(--text-secondary, var(--text-muted)); }
 .sum-body p { margin: 0 0 4px; }
 .sum-body p:last-child { margin-bottom: 0; }

@@ -41,6 +41,8 @@ export interface SummaryNoteRow {
   tool: string;
   sessionId: string;
   title: string;
+  /** 原标题（frontmatter.originalTitle；AI 升级标题后仍保留用户原始命名） */
+  originalTitle: string;
   projectDir: string;
   summary: string;
   category: string;
@@ -103,6 +105,7 @@ export function parseSummaryNoteFile(abs: string): SummaryNoteRow | null {
     tool,
     sessionId,
     title: String(fm.title || '').trim(),
+    originalTitle: String(fm.originalTitle || '').trim(),
     projectDir: String(fm.project || '').trim(),
     summary,
     category: categoryOf(summary),
@@ -159,7 +162,7 @@ export function summariesFromNotes(opts: { tool?: string; q?: string; category?:
   if (tool) rows = rows.filter((r) => r.tool === tool);
   if (cat) rows = rows.filter((r) => r.category.toLowerCase().includes(cat));
   if (date) rows = rows.filter((r) => bjDate(r.summaryAt || r.updatedTs) === date);
-  if (q) rows = rows.filter((r) => `${r.title}\n${r.summary}`.toLowerCase().includes(q));
+  if (q) rows = rows.filter((r) => `${r.title}\n${r.originalTitle}\n${r.summary}`.toLowerCase().includes(q));
   rows.sort((a, b) => (b.summaryAt - a.summaryAt) || (b.summaryCreatedAt - a.summaryCreatedAt) || (b.updatedTs - a.updatedTs));
   const total = rows.length;
   const start = (page - 1) * pageSize;

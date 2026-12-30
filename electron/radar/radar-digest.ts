@@ -28,6 +28,9 @@ const PROCESS_DELAY_MS = 20_000;  // 收口后延迟：给 ingest 一轮时间�
 const BACKFILL_STARTUP_DELAY_MS = 90_000;  // 启动补摘延迟：等 worker 首轮采集写完最新会话
 const BACKFILL_INTERVAL_MS = 6 * 3_600_000;  // 兜底补摘间隔
 const REALTIME_MIN_INTERVAL_MS = 30 * 60_000; // 实时滚动摘要的会话级最小间隔（冷却期内新增攒着，下次一起刷）
+/** 活跃会话巡检间隔（2026-12-30）：持续 running 的会话几乎不出现 idle 事件，
+ *  每 5 分钟扫一遍达标且有新增的活跃会话，保证暂存稿最多约「冷却 30 分钟 + 巡检 5 分钟」落后 */
+const ROLLING_PATROL_INTERVAL_MS = 5 * 60_000;
 const DIGEST_FAILURE_LIMIT = 3;
 const DIGEST_FAILURE_COOLDOWN_MS = 30 * 60_000;
 const ROUND_WINDOW_MS = 7 * 86_400_000;      // 常规轮次回溯窗（非冻结会话）
@@ -64,7 +67,7 @@ export function parseCategory(summary: string): string {
   return c.slice(0, 20);
 }
 
-interface DigestTask { tool: string; sessionId: string; at: number; mode: DigestMode; force?: boolean; }
+interface DigestTask { tool: string; sessionId: string; at: number; mode: DigestMode; force?: boolean; refresh?: boolean; }
 
 /**
  * 摘要触发分两种（相结合）：
@@ -98,8 +101,53 @@ export function startRadarDigest(): void {
   });
   setTimeout(() => runBackfill('启动'), BACKFILL_STARTUP_DELAY_MS);
   setInterval(() => runBackfill('定时'), BACKFILL_INTERVAL_MS);
-  logger.info('[RadarDigest] 摘要编排器已启动（实时：收口滚动暂存稿；闭合：存档立即/日界/补摘扫描；补摘：启动%ss 后 + 每 %sh）',
-    BACKFILL_STARTUP_DELAY_MS / 1000, BACKFILL_INTERVAL_MS / 3_600_000);
+  // 活跃会话巡检：持续 running 的会话等不到 idle 事件，靠它定期补刷暂存稿
+  setTimeout(() => patrolActiveSessions(), 60_000);
+  setInterval(() => patrolActiveSessions(), ROLLING_PATROL_INTERVAL_MS);
+  logger.info('[RadarDigest] 摘要编排器已启动（实时：收口滚动暂存稿 + 活跃会话每 %s 分钟巡检；闭合：存档立即/日界/补摘扫描；补摘：启动%ss 后 + 每 %sh）',
+    ROLLING_PATROL_INTERVAL_MS / 60_000, BACKFILL_STARTUP_DELAY_MS / 1000, BACKFILL_INTERVAL_MS / 3_600_000);
+}
+
+/**
+ * 活跃会话巡检（2026-12-30）：扫 state=running、有新增消息、未冻结未静音、价值分达标、
+ * 距上次摘要已过冷却期的会话，直接入队实时滚动（免 20s 延迟，数据已采集在库）。
+ * 解决「连续活跃的会话永远等不到 3 分钟静默 → 暂存稿长期不刷新」的缺口。
+ * 返回本次入队的会话数。
+ */
+export function patrolActiveSessions(): number {
+  if (!agentRadar.isEnabled()) return 0;
+  let rows: any[] = [];
+  try {
+    rows = agentRadar.sessionsNeedingRollingRefresh(MIN_SCORE, REALTIME_MIN_INTERVAL_MS, 200);
+  } catch { return 0; }
+  let n = 0;
+  for (const r of rows) {
+    if (!r?.tool || !r?.sessionId) continue;
+    enqueue(r.tool, r.sessionId, true, 'realtime');
+    n++;
+  }
+  if (n) logger.info('[RadarDigest] 活跃会话巡检：入队 %s 个暂存稿刷新', n);
+  return n;
+}
+
+/** 其他智能体（审批层）的回合收口事件 → 雷达工具名映射 */
+const APPROVER_AGENT_TOOL: Record<string, string> = {
+  claude: 'claude-code', dsh: 'dsh', opencode: 'opencode', pi: 'pi',
+};
+
+/**
+ * 审批层回合收口（精确信号）接入摘要（2026-12-30）：claude-code 等外部会话在 Stop hook
+ * 上报 task-done 时立即按 realtime 入队（仍有 20 秒采集收尾延迟），不再等 3 分钟静默。
+ * 冷却期内的入队会由 digestOne 挂定时器，到期补一次。
+ */
+export function notifyAgentTurnDone(agent: string, sessionId: string): void {
+  const tool = APPROVER_AGENT_TOOL[String(agent || '').trim()];
+  const sid = String(sessionId || '').trim();
+  if (!tool || !sid || !agentRadar.isEnabled()) return;
+  // 托管会话 / 未采集的会话（雷达库里没有这一行）直接跳过，不占队列
+  if (!agentRadar.sessionInfo(tool, sid)) return;
+  enqueue(tool, sid, false, 'realtime');
+  void pump();
 }
 
 function runBackfill(reason: string): void {
@@ -141,13 +189,14 @@ function scheduleRealtimeRetry(tool: string, sessionId: string, delayMs: number)
   realtimeRetryTimers.set(key, t);
 }
 
-/** 入队（按模式去重 + 唤醒队列）；immediate=true 免 20s 延迟（补摘时数据早已采完，没必要等） */
-function enqueue(tool: string, sessionId: string, immediate: boolean, mode: DigestMode, force = false): void {
-  if (!force && Date.now() < digestCircuitOpenUntil) return;
+/** 入队（按模式去重 + 唤醒队列）；immediate=true 免 20s 延迟（补摘时数据早已采完，没必要等）
+ *  refresh=true = 用户手动「立即更新摘要」：实时滚动语义，只绕过冷却与价值分门槛，不闭合轮次 */
+function enqueue(tool: string, sessionId: string, immediate: boolean, mode: DigestMode, force = false, refresh = false): void {
+  if (!force && !refresh && Date.now() < digestCircuitOpenUntil) return;
   const key = `${mode}/${tool}/${sessionId}`;
   if (queued.has(key)) return;
   queued.add(key);
-  queue.push({ tool, sessionId, at: Date.now() - (immediate ? PROCESS_DELAY_MS : 0), mode, force });
+  queue.push({ tool, sessionId, at: Date.now() - (immediate ? PROCESS_DELAY_MS : 0), mode, force, refresh });
 }
 
 /**
@@ -217,6 +266,17 @@ export function requestDigestForce(tool: string, sessionId: string): void {
 }
 
 /**
+ * 手动「立即更新摘要」（摘要页/会话页按钮，2026-12-30）：只做实时滚动修订
+ * （旧摘要 + 新增片段），绕过 30 分钟冷却与价值分门槛；不闭合轮次、不写 round。
+ * 与 requestDigestForce 的区别：后者是全文重摘 + 闭合一轮（不可变定稿），语义偏重、用于纠错。
+ */
+export function requestDigestRefresh(tool: string, sessionId: string): void {
+  if (!agentRadar.isEnabled()) return;
+  enqueue(String(tool || ''), String(sessionId || ''), true, 'realtime', false, true);
+  void pump();
+}
+
+/**
  * 批量强制重摘（摘要视图按筛选范围「批量重摘」）：对当前筛选命中的摘要会话逐条免门槛全文重摘。
  * 走同一串行队列（单次 AI 调用逐条消化）；单批最多 200 条（与摘要分页上限一致，超出部分不重复入队）。
  * 返回本次实际入队的条数（UI 据此提示，必然等于真正排队的数量）。
@@ -253,7 +313,7 @@ async function processNext(): Promise<void> {
   for (;;) {
     const task = queue.shift();
     if (!task) { queued.clear(); return; }
-    if (!task.force && Date.now() < digestCircuitOpenUntil) {
+    if (!task.force && !task.refresh && Date.now() < digestCircuitOpenUntil) {
       queued.delete(`${task.tool}/${task.sessionId}`);
       continue;
     }
@@ -263,7 +323,7 @@ async function processNext(): Promise<void> {
       // 延迟到 ingest 把末尾消息采完再读数据（补摘要的场景也顺延 20s，无伤大雅）
       const wait = PROCESS_DELAY_MS - (Date.now() - task.at);
       if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-      await digestOne(task.tool, task.sessionId, task.mode, task.force === true);
+      await digestOne(task.tool, task.sessionId, task.mode, task.force === true, task.refresh === true);
       consecutiveDigestFailures = 0;
     } catch (e: any) {
       consecutiveDigestFailures++;
@@ -338,8 +398,9 @@ export function buildTranscript(msgs: any[]): string[] {
   return out;
 }
 
-/** 单会话摘要提炼（幂等门槛在函数内自行判断；mode 决定触发面，force=true 免全部门槛；见 DigestMode 注释） */
-export async function digestOne(tool: string, sessionId: string, mode: DigestMode = 'finalize', force = false): Promise<void> {
+/** 单会话摘要提炼（幂等门槛在函数内自行判断；mode 决定触发面，force=true 免全部门槛；
+ *  refresh=true = 手动「立即更新摘要」：实时滚动语义，只绕过冷却与价值分门槛，不闭合轮次；见 DigestMode 注释） */
+export async function digestOne(tool: string, sessionId: string, mode: DigestMode = 'finalize', force = false, refresh = false): Promise<void> {
   const info: any = agentRadar.sessionInfo(tool, sessionId);
   if (!info) return;
   const msgCount = Number(info.messageCount) || 0;
@@ -356,11 +417,14 @@ export async function digestOne(tool: string, sessionId: string, mode: DigestMod
       // 连续干活时回合几分钟收口一次，不限频就是每个回合一次 AI 调用（实测全天几十次）；
       // 冷却期内的新增不丢——滚动更新覆盖 delta>0 的全部新增，攒到冷却结束后一次刷掉；
       // 会话停下不再收口时由 scheduleRealtimeRetry 兜底补最后一次。
-      const lastAt = Number(info.summaryUpdatedAt) || 0;
-      const since = Date.now() - lastAt;
-      if (lastAt > 0 && since < REALTIME_MIN_INTERVAL_MS) {
-        scheduleRealtimeRetry(tool, sessionId, REALTIME_MIN_INTERVAL_MS - since);
-        return;
+      // 手动「立即更新摘要」（refresh）不受冷却限制。
+      if (!refresh) {
+        const lastAt = Number(info.summaryUpdatedAt) || 0;
+        const since = Date.now() - lastAt;
+        if (lastAt > 0 && since < REALTIME_MIN_INTERVAL_MS) {
+          scheduleRealtimeRetry(tool, sessionId, REALTIME_MIN_INTERVAL_MS - since);
+          return;
+        }
       }
     } else {
       // 轮次闭合门槛：轮次游标之后还有未定稿内容（或存档缺终稿快照）才提炼。
@@ -374,7 +438,8 @@ export async function digestOne(tool: string, sessionId: string, mode: DigestMod
     }
     // 人工标记无价值的会话不进摘要（详情页手动重摘走 force，不受此限）
     if (Number(info.muted) === 1) return;
-    if ((info.valueScore ?? 0) < MIN_SCORE) return;
+    // 价值分门槛：手动「立即更新摘要」绕过（refresh 只绕冷却与门槛，不闭合轮次）
+    if (!refresh && (info.valueScore ?? 0) < MIN_SCORE) return;
   }
 
   const msgs: any[] = agentRadar.getMessages(tool, sessionId) || [];
@@ -455,12 +520,14 @@ export async function digestOne(tool: string, sessionId: string, mode: DigestMod
   // summary_at = 摘要对应的会话时间（会话最近活动时刻）：补摘/重摘老会话时不会把摘要时间写成今天
   const summaryAt = Number(info.sourceUpdatedAt) || Date.now();
   agentRadar.saveSummary(tool, sessionId, finalText, msgCount, parseCategory(summary), summaryAt);
-  const title = upgradeTitle(tool, sessionId, summary, info.title || '');
+  // 原标题（首次采集的源标题/用户命名）单独保留：AI 升级标题不会把它冲掉，落盘写进 originalTitle
+  const origTitle = String(info.originalTitle || (String(info.titleSource || '') === 'ai' ? '' : info.title || '')).trim();
+  const title = upgradeTitle(tool, sessionId, summary, info.title || '', String(info.titleSource || ''));
   if (mode === 'realtime') {
     // 实时模式：滚动暂存稿 + 暂存稿落盘（draft：只刷文件顶部摘要卡，不闭合轮次、不追加时间线；
     // 人工改过的文件自动跳过）。时间线里的 R 轮仍只有闭合定稿才产生。
     reportSummaryNote(
-      { tool, sessionId, title, projectDir: info.projectDir || '', sourceUpdatedAt: info.sourceUpdatedAt || 0 },
+      { tool, sessionId, title, originalTitle: origTitle, projectDir: info.projectDir || '', sourceUpdatedAt: info.sourceUpdatedAt || 0 },
       summary,
       false,
       true,
@@ -476,7 +543,7 @@ export async function digestOne(tool: string, sessionId: string, mode: DigestMod
   }
   // 落盘导出正本（默认笔记库 qihang-work/会话/）：只有闭合定稿才落盘
   reportSummaryNote(
-    { tool, sessionId, title, projectDir: info.projectDir || '', sourceUpdatedAt: info.sourceUpdatedAt || 0 },
+    { tool, sessionId, title, originalTitle: origTitle, projectDir: info.projectDir || '', sourceUpdatedAt: info.sourceUpdatedAt || 0 },
     summary,
   );
   logger.info('[RadarDigest] 轮次闭合（%s）: %s/%s %s字', closeReason, tool, sessionId.slice(0, 24), summary.length);
@@ -494,13 +561,17 @@ export function buildTitleFromSummary(summary: string): string {
 }
 
 /** 低质标题升级：空/占位/过短的标题用摘要生成的新标题写回（标题同时参与会话级检索，升级即检索面变好）。
+ *  规则（2026-12-30）：用户自命名（custom）与人工改名（manual）永不覆盖，多短都不覆盖；
+ *  原标题由 radar_session.original_title 保留（updateTitle 写入 ai 来源时不会丢原标题）。
  *  返回生效标题（升级成功为新标题，否则原标题），供落盘文件使用统一口径。 */
-function upgradeTitle(tool: string, sessionId: string, summary: string, oldTitle: string): string {
+function upgradeTitle(tool: string, sessionId: string, summary: string, oldTitle: string, source = ''): string {
   const t = String(oldTitle || '').trim();
-  if (t.length >= MIN_TITLE_CHARS && !/^(?:（无标题）|\(无标题\))$/.test(t)) return t;
+  if (source === 'custom' || source === 'manual') return t;
+  const placeholder = !t || /^(?:（无标题）|\(无标题\))$/.test(t);
+  if (!placeholder && t.length >= MIN_TITLE_CHARS) return t;
   const next = buildTitleFromSummary(summary);
-  if (next.length < 4) return t;
+  if (next.length < 4 || next === t) return t;
   agentRadar.updateTitle(tool, sessionId, next);
-  logger.info('[RadarDigest] 标题升级: %s/%s 「%s」→「%s」', tool, sessionId.slice(0, 16), t, next);
+  logger.info('[RadarDigest] 标题升级: %s/%s 「%s」→「%s」（原标题保留）', tool, sessionId.slice(0, 16), t, next);
   return next;
 }

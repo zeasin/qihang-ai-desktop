@@ -123,7 +123,7 @@
         <span v-if="s.summary || s.firstUser" class="sm-summary text-muted" :title="s.summary || s.firstUser">
           <template v-for="(seg, i) in hlSegments((s.summary || s.firstUser || '').split('\n')[0].replace(/\*\*/g, ''))" :key="i"><mark v-if="seg.hit" class="hl">{{ seg.t }}</mark><template v-else>{{ seg.t }}</template></template>
         </span>
-        <span class="sm-count text-muted">{{ s.actual_count || s.messageCount || 0 }} 消息</span>
+        <span class="sm-count text-muted" title="原始记录条数（思考、工具调用各占一条），不等于对话轮数">{{ s.actual_count || s.messageCount || 0 }} 条记录</span>
       </div>
       <div v-if="!rows.length && !loading" class="row-empty text-muted">{{ keyword.trim() ? '无匹配结果' : '暂无会话' }}</div>
       <div v-if="loading" class="row-empty text-muted">加载中…</div>
@@ -138,6 +138,7 @@
           <span class="sc-title">
             <template v-for="(seg, i) in hlSegments(s.title || '（无标题）')" :key="i"><mark v-if="seg.hit" class="hl">{{ seg.t }}</mark><template v-else>{{ seg.t }}</template></template>
           </span>
+          <span v-if="s.originalTitle && s.originalTitle !== s.title" class="sc-orig text-muted" :title="`原标题：${s.originalTitle}`">原标题：{{ s.originalTitle }}</span>
           <span class="sc-ts text-muted" title="AI 对话时间（原始 AI 会话时间；列表按它排序）">{{ fmtClock(s.summaryAt) }}</span>
         </div>
         <div class="sc-body text-muted">
@@ -536,6 +537,7 @@ onMounted(() => {
 .sc-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
 .sc-badge { flex-shrink: 0; font-size: 10px; padding: 1px 6px; }
 .sc-title { flex: 1; min-width: 0; font-weight: 600; color: var(--text-primary); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sc-orig { font-size: 11px; max-width: 200px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 0; }
 .sc-ts { font-family: var(--font-mono); font-size: 11px; flex-shrink: 0; }
 .sc-body { font-size: 12px; line-height: 1.7; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
 .sc-line { white-space: pre-wrap; word-break: break-word; }
@@ -561,7 +563,9 @@ onMounted(() => {
 .session-row:last-child { border-bottom: none; }
 .session-row:hover { background: var(--primary-soft); }
 .sm-time { font-family: var(--font-mono); font-size: 11.5px; color: var(--text-muted); width: 108px; flex-shrink: 0; }
-.sm-tool { font-weight: 600; color: var(--text-primary); width: 92px; flex-shrink: 0; display: inline-flex; align-items: center; gap: 6px; }
+.sm-tool { font-weight: 600; color: var(--text-primary); min-width: 92px; flex-shrink: 0; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+/* 摘要卡片头部工具名按内容宽度，不占固定列宽也不换行（mac 字体较宽时 Claude Code 会被 92px 挤成两行） */
+.sc-head .sm-tool { min-width: 0; }
 .sm-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; background: var(--text-muted); opacity: 0.4; }
 .sm-dot.run { background: var(--primary); opacity: 1; }
 .sm-title { flex: 1; min-width: 0; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
