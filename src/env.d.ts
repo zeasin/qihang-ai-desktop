@@ -505,6 +505,8 @@ interface ElectronAPI {
   approver: {
     status: () => Promise<{
       enabled: boolean;
+      externalHooksEnabled?: boolean;
+      externalAgents?: { claude: boolean; dsh: boolean; pi: boolean; opencode: boolean };
       running: boolean;
       port: number;
       pending: number;
@@ -522,7 +524,13 @@ interface ElectronAPI {
         targetDir: string;
         file: string;
         installed: boolean;
-        action: 'skipped' | 'installed' | 'updated' | 'failed' | 'none';
+        action: 'skipped' | 'installed' | 'updated' | 'removed' | 'failed' | 'none';
+        target: string;
+        error?: string;
+      };
+      claudeGate?: {
+        installed: boolean;
+        action: 'skipped' | 'installed' | 'updated' | 'removed' | 'failed' | 'none';
         target: string;
         error?: string;
       };
@@ -550,6 +558,7 @@ interface ElectronAPI {
       error?: string;
       piGate: { installed: boolean; action: string; target: string; error?: string };
       opencodeGate?: { installed: boolean; action: string; target: string; error?: string };
+      claudeGate?: { installed: boolean; action: string; target: string; error?: string };
     }>;
   };
   frpc: {

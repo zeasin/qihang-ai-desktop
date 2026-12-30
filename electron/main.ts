@@ -2809,7 +2809,17 @@ ipcMain.handle('config:get', () => {
     emailImapMaxMessages: appConfig.getConfig('emailImapMaxMessages') || '20',
 
     approverEnabled: appConfig.getConfig('approverEnabled') || '0',
-    externalSessionHooksEnabled: appConfig.getConfig('externalSessionHooksEnabled') || '0',
+    // 外部智能体接入：各智能体独立开关（未写过自己的键时沿用旧总开关 / 默认开启）
+    ...(() => {
+      const a = approver.externalAgentsEnabled();
+      return {
+        externalSessionHooksEnabled: a.claude || a.dsh || a.pi || a.opencode ? '1' : '0',
+        externalHooksClaudeEnabled: a.claude ? '1' : '0',
+        externalHooksDshEnabled: a.dsh ? '1' : '0',
+        externalHooksPiEnabled: a.pi ? '1' : '0',
+        externalHooksOpenCodeEnabled: a.opencode ? '1' : '0',
+      };
+    })(),
     approverPort: appConfig.getConfig('approverPort') || '8790',
     dshPath: appConfig.getConfig('dshPath') || '',
     claudePath: appConfig.getConfig('claudePath') || '',
@@ -2859,7 +2869,7 @@ app.whenReady().then(async () => {
     logger.error('DB init error: %s', e);
   }
   startupElapsed('db loaded');
-  // 外部会话接入开关（默认关闭）：启动即同步磁盘上的 hooks/插件，关闭时移除之前自动部署的条目
+  // 外部会话接入开关（默认开启，显式配 '0' 才关闭）：启动即同步磁盘上的 hooks/插件，关闭时移除之前自动部署的条目
   try { approver.applyExternalHooksSetting(); } catch (e: any) { logger.warn('[Approver] 同步外部会话接入开关失败: %s', e?.message || e); }
   // Agent 偏好记忆：确保笔记库根目录有 Agent偏好.md（首次自动建模板；无笔记库则跳过）
   try { agentPrefs.ensurePrefsFile(); } catch (e: any) { logger.warn('[AgentPrefs] 初始化失败: %s', e?.message || e); }

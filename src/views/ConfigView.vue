@@ -560,15 +560,25 @@
           </label>
         </div>
 
-        <div class="form-row" style="gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px;">
+        <div class="form-row" style="gap:8px 14px;flex-wrap:wrap;align-items:center;margin-top:8px;">
+          <span style="font-size:13px;">外部会话接入：</span>
           <label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer;">
-            <input v-model="externalSessionHooksEnabled" type="checkbox"> 外部会话接入（Claude Code hooks / DSH / pi / OpenCode 插件）
+            <input v-model="externalHooksClaudeEnabled" type="checkbox"> Claude Code hooks
+          </label>
+          <label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer;">
+            <input v-model="externalHooksDshEnabled" type="checkbox"> DSH
+          </label>
+          <label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer;">
+            <input v-model="externalHooksPiEnabled" type="checkbox"> pi 扩展
+          </label>
+          <label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer;">
+            <input v-model="externalHooksOpenCodeEnabled" type="checkbox"> OpenCode 插件
           </label>
         </div>
         <div class="text-muted" style="font-size:12px;margin-top:4px;line-height:1.6;">
-          默认关闭。关闭时不会往 <code>~/.claude/settings.json</code>、<code>~/.pi/agent/extensions/</code>、<code>~/.config/opencode/plugins/</code> 写入任何 hook/插件，之前自动部署的 Claude hooks / pi 扩展 / OpenCode 插件会被移除；
-          DSH 的 dsh-approver 插件由 DSH 自带、不由本应用部署，但外部 DSH 会话发来的审批/上报请求同样会被忽略。
-          你在终端 / Claude Code app / DSH / pi / opencode 里自己跑的会话不再把审批和完成通知发到飞书。飞书 <code>/开发</code>、桌面 Coding 工作区页派发、运行窗口等受管会话不受影响。
+          各智能体分开开关，默认都开启。Claude Code / pi / OpenCode 开启时自动把对应 hooks / 插件部署到 <code>~/.claude/settings.json</code>、<code>~/.pi/agent/extensions/</code>、<code>~/.config/opencode/plugins/</code>，关闭时移除之前自动部署的条目；
+          DSH 的 dsh-approver 插件由 DSH 自带、不由本应用部署，这里的 DSH 开关只控制是否受理外部 DSH 会话发来的审批/上报请求。关闭某个智能体后，它在终端 / Claude Code app / pi / opencode 里自己跑的会话不再把审批和完成通知送到这里和飞书。
+          飞书 <code>/开发</code>、桌面 Coding 工作区页派发、运行窗口等受管会话不受这些开关影响。
         </div>
 
         <div class="form-row" style="gap:8px;flex-wrap:wrap;align-items:end;margin-top:10px;">
@@ -597,6 +607,33 @@
           <template v-if="approverStatus.lastError"> ｜ 错误：{{ approverStatus.lastError }}</template>
         </div>
 
+        <!-- Claude Code hooks 自动部署 -->
+        <div style="margin-top:14px;padding:12px;border:1px solid var(--border);border-radius:8px;background:var(--card-bg);">
+          <div style="font-size:13px;font-weight:600;margin-bottom:4px;">Claude Code hooks</div>
+          <div class="text-muted" style="font-size:12px;margin-bottom:8px;">
+            外部 Claude Code 会话（终端 / Claude Code app）的权限审批与回合完成/失败通知依赖 hook：<code>PermissionRequest</code>（审批）、<code>Stop</code>（回合收口 + 「接着问」快速通道）、<code>StopFailure</code>（失败通知）。hooks 随审批通道启动自动合并进
+            <code>~/.claude/settings.json</code>，只增改指向本工作台的条目，保留其它 hooks 与字段；改动前自动留 <code>.bak-qihang</code> 备份，无需手动复制。
+          </div>
+          <div v-if="claudeGateStatus" class="text-muted" style="font-size:12px;margin-bottom:8px;">
+            状态：
+            <template v-if="claudeGateStatus.installed">
+              <span style="color:var(--green);">● 已部署</span>（{{ actionLabel(claudeGateStatus.action) }}）
+            </template>
+            <template v-else-if="claudeGateStatus.action === 'failed'">
+              <span style="color:var(--red);">● 部署失败</span>：{{ claudeGateStatus.error }}
+            </template>
+            <template v-else-if="claudeGateStatus.action === 'removed'">○ 已移除（该智能体开关已关闭）</template>
+            <template v-else>○ 未检测（审批通道未启动或未运行）</template>
+            <template v-if="claudeGateStatus.target"> ｜ 路径：<code>{{ claudeGateStatus.target }}</code></template>
+          </div>
+          <div class="flex" style="gap:8px;flex-wrap:wrap;align-items:center;">
+            <button class="btn btn-secondary" style="font-size:12px;padding:4px 10px;"
+                    @click="redeployGate" :disabled="gateDeploying">
+              {{ gateDeploying ? '部署中…' : '重新部署' }}
+            </button>
+          </div>
+        </div>
+
         <!-- pi CLI 终端上报扩展自动部署 -->
         <div style="margin-top:14px;padding:12px;border:1px solid var(--border);border-radius:8px;background:var(--card-bg);">
           <div style="font-size:13px;font-weight:600;margin-bottom:4px;">pi CLI 终端上报扩展</div>
@@ -612,7 +649,7 @@
             <template v-else-if="piGateStatus.action === 'failed'">
               <span style="color:var(--red);">● 部署失败</span>：{{ piGateStatus.error }}
             </template>
-            <template v-else-if="piGateStatus.action === 'removed'">○ 已移除（外部会话接入关闭）</template>
+            <template v-else-if="piGateStatus.action === 'removed'">○ 已移除（该智能体开关已关闭）</template>
             <template v-else>○ 未检测（审批通道未启动或未运行）</template>
             <template v-if="piGateStatus.target"> ｜ 路径：<code>{{ piGateStatus.target }}</code></template>
           </div>
@@ -648,7 +685,7 @@
             <template v-else-if="openCodeGateStatus.action === 'failed'">
               <span style="color:var(--red);">● 部署失败</span>：{{ openCodeGateStatus.error }}
             </template>
-            <template v-else-if="openCodeGateStatus.action === 'removed'">○ 已移除（外部会话接入关闭）</template>
+            <template v-else-if="openCodeGateStatus.action === 'removed'">○ 已移除（该智能体开关已关闭）</template>
             <template v-else>○ 未检测（审批通道未启动或未运行）</template>
             <template v-if="openCodeGateStatus.target"> ｜ 路径：<code>{{ openCodeGateStatus.target }}</code></template>
           </div>
@@ -1092,7 +1129,10 @@ const frpcMsg = ref('');
 // 智能体审批与雷达通知
 const feishuChatId = ref('');
 const approverEnabled = ref(false);
-const externalSessionHooksEnabled = ref(false);
+const externalHooksClaudeEnabled = ref(true);
+const externalHooksDshEnabled = ref(true);
+const externalHooksPiEnabled = ref(true);
+const externalHooksOpenCodeEnabled = ref(true);
 const approverPort = ref('8790');
 const dshPath = ref('');
 const claudePath = ref('');
@@ -1102,9 +1142,10 @@ const chatListLoading = ref(false);
 const approverStatus = ref<any>(null);
 const approverStatusText = ref('');
 
-// pi CLI 终端审批扩展部署
+// pi CLI 终端审批扩展 / OpenCode 插件 / Claude Code hooks 部署
 const piGateStatus = ref<any>(null);
 const openCodeGateStatus = ref<any>(null);
+const claudeGateStatus = ref<any>(null);
 const gateDeploying = ref(false);
 const gateStatusText = ref('');
 
@@ -1730,7 +1771,10 @@ async function loadConfig() {
     feishuModel.value = cfg.feishuModel || '';
     feishuChatId.value = cfg.feishuChatId || '';
     approverEnabled.value = cfg.approverEnabled === '1';
-    externalSessionHooksEnabled.value = cfg.externalSessionHooksEnabled === '1';
+    externalHooksClaudeEnabled.value = cfg.externalHooksClaudeEnabled !== '0';
+    externalHooksDshEnabled.value = cfg.externalHooksDshEnabled !== '0';
+    externalHooksPiEnabled.value = cfg.externalHooksPiEnabled !== '0';
+    externalHooksOpenCodeEnabled.value = cfg.externalHooksOpenCodeEnabled !== '0';
     approverPort.value = cfg.approverPort || '8790';
     dshPath.value = cfg.dshPath || '';
     claudePath.value = cfg.claudePath || '';
@@ -1754,7 +1798,12 @@ async function saveApproverConfig() {
     await API.config.set({
       feishuChatId: feishuChatId.value.trim(),
       approverEnabled: approverEnabled.value ? '1' : '0',
-      externalSessionHooksEnabled: externalSessionHooksEnabled.value ? '1' : '0',
+      externalHooksClaudeEnabled: externalHooksClaudeEnabled.value ? '1' : '0',
+      externalHooksDshEnabled: externalHooksDshEnabled.value ? '1' : '0',
+      externalHooksPiEnabled: externalHooksPiEnabled.value ? '1' : '0',
+      externalHooksOpenCodeEnabled: externalHooksOpenCodeEnabled.value ? '1' : '0',
+      // 旧总开关：保留写回（旧版本只认它），任一智能体开启即为开启
+      externalSessionHooksEnabled: (externalHooksClaudeEnabled.value || externalHooksDshEnabled.value || externalHooksPiEnabled.value || externalHooksOpenCodeEnabled.value) ? '1' : '0',
       approverPort: approverPort.value.trim() || '8790',
       dshPath: dshPath.value.trim(),
       claudePath: claudePath.value.trim(),
@@ -1792,6 +1841,7 @@ async function queryApproverStatus() {
     approverStatus.value = await API.approver.status();
     if (approverStatus.value?.piGate) piGateStatus.value = approverStatus.value.piGate;
     if (approverStatus.value?.opencodeGate) openCodeGateStatus.value = approverStatus.value.opencodeGate;
+    if (approverStatus.value?.claudeGate) claudeGateStatus.value = approverStatus.value.claudeGate;
   } catch { approverStatus.value = null; }
 }
 
@@ -1800,7 +1850,7 @@ function actionLabel(action: string): string {
     case 'installed': return '本次安装';
     case 'updated': return '已更新到新版';
     case 'skipped': return '已是最新（跳过）';
-    case 'removed': return '移除（外部会话接入已关闭）';
+    case 'removed': return '移除（该智能体开关已关闭）';
     case 'failed': return '失败';
     default: return '未检测';
   }
@@ -1814,6 +1864,7 @@ async function redeployGate() {
     if (approverStatus.value) approverStatus.value = { ...approverStatus.value, ...res };
     if (res.piGate) piGateStatus.value = res.piGate;
     if (res.opencodeGate) openCodeGateStatus.value = res.opencodeGate;
+    if (res.claudeGate) claudeGateStatus.value = res.claudeGate;
     gateStatusText.value = res.ok
       ? `✅ 已${actionLabel(res.piGate?.action || 'installed')}`
       : `❌ 部署失败：${res.error || '未知错误'}`;

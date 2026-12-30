@@ -49,7 +49,7 @@ import { deployPiGate, removePiGate, piGateTargetDir, PI_GATE_FILENAME } from '.
 import type { PiGateDeployResult } from './pi-gate-deploy';
 import { deployOpenCodeGate, removeOpenCodeGate, openCodeGateTargetDir, OPENCODE_GATE_FILENAME } from './opencode-gate-deploy';
 import type { OpenCodeGateDeployResult } from './opencode-gate-deploy';
-import { deployClaudeHooks, removeClaudeHooks } from './claude-hook-deploy';
+import { deployClaudeHooks, removeClaudeHooks, claudeSettingsPath } from './claude-hook-deploy';
 import type { ClaudeHookDeployResult } from './claude-hook-deploy';
 import * as feishu from '../services/feishu';
 import * as appConfig from '../services/app-config';
@@ -632,41 +632,80 @@ class ApproverService {
     return String(appConfig.getConfig('approverEnabled') || '') === '1';
   }
 
-  /** 外部会话接入开关（claude hooks / pi / opencode 插件自动部署与 hook 端点）；默认关闭 */
-  externalHooksEnabled(): boolean {
-    return String(appConfig.getConfig('externalSessionHooksEnabled') || '') === '1';
+  /**
+   * 外部智能体独立开关的配置键。各智能体分开开关（默认都开启）：
+   * - claude   → Claude Code hooks（~/.claude/settings.json）
+   * - dsh      → DSH 外部会话审批/追问/上报端点（插件由 DSH 自带，无部署文件）
+   * - pi       → pi 终端扩展（~/.pi/agent/extensions/pi-approver-gate.ts）
+   * - opencode → OpenCode 插件（~/.config/opencode/plugins/qihang-gate.ts）
+   */
+  private static readonly EXTERNAL_AGENT_KEYS = {
+    claude: 'externalHooksClaudeEnabled',
+    dsh: 'externalHooksDshEnabled',
+    pi: 'externalHooksPiEnabled',
+    opencode: 'externalHooksOpenCodeEnabled',
+  } as const;
+
+  /**
+   * 单个外部智能体是否接入；默认开启。
+   * 兼容旧的总开关 externalSessionHooksEnabled：没写过该智能体自己的键时沿用它（再缺省按开启）。
+   */
+  externalAgentEnabled(agent: 'claude' | 'dsh' | 'pi' | 'opencode'): boolean {
+    const key = ApproverService.EXTERNAL_AGENT_KEYS[agent];
+    if (appConfig.hasConfigKey(key)) return String(appConfig.getConfig(key) || '') !== '0';
+    if (appConfig.hasConfigKey('externalSessionHooksEnabled')) {
+      return String(appConfig.getConfig('externalSessionHooksEnabled') || '') !== '0';
+    }
+    return true;
   }
 
-  /** 关闭外部会话接入：撤掉之前部署的 hooks/插件，并清掉部署状态 */
-  private disableExternalHooks(): void {
-    this.lastPiGateDeploy = removePiGate();
-    this.lastOpenCodeGateDeploy = removeOpenCodeGate();
-    this.lastClaudeHookDeploy = removeClaudeHooks();
+  /** 各外部智能体接入开关快照 */
+  externalAgentsEnabled(): { claude: boolean; dsh: boolean; pi: boolean; opencode: boolean } {
+    return {
+      claude: this.externalAgentEnabled('claude'),
+      dsh: this.externalAgentEnabled('dsh'),
+      pi: this.externalAgentEnabled('pi'),
+      opencode: this.externalAgentEnabled('opencode'),
+    };
+  }
+
+  /** 是否开启了至少一个外部智能体接入（兼容旧总开关语义） */
+  externalHooksEnabled(): boolean {
+    const a = this.externalAgentsEnabled();
+    return a.claude || a.dsh || a.pi || a.opencode;
   }
 
   /**
-   * 按当前「外部会话接入」开关同步已部署的 hooks/插件：
+   * 按各智能体的独立开关同步已部署的 hooks/插件：
    * 关闭 → 立即移除（不依赖审批通道是否启动）；开启且审批通道运行中 → 立即部署。
    * 应用启动与保存配置时都会调用，保证开关与实际磁盘状态一致。
    */
   applyExternalHooksSetting(): void {
-    if (!this.externalHooksEnabled()) {
-      this.disableExternalHooks();
-      return;
+    const port = Number(appConfig.getConfig('approverPort')) || 8790;
+    if (this.externalAgentEnabled('claude')) {
+      if (this.runningFlag) this.lastClaudeHookDeploy = deployClaudeHooks(port, quickWindowSec());
+    } else {
+      this.lastClaudeHookDeploy = removeClaudeHooks();
     }
-    if (this.runningFlag) {
-      const port = Number(appConfig.getConfig('approverPort')) || 8790;
-      this.lastPiGateDeploy = deployPiGate(port);
-      this.lastOpenCodeGateDeploy = deployOpenCodeGate(port);
-      this.lastClaudeHookDeploy = deployClaudeHooks(port, quickWindowSec());
+    if (this.externalAgentEnabled('pi')) {
+      if (this.runningFlag) this.lastPiGateDeploy = deployPiGate(port);
+    } else {
+      this.lastPiGateDeploy = removePiGate();
+    }
+    if (this.externalAgentEnabled('opencode')) {
+      if (this.runningFlag) this.lastOpenCodeGateDeploy = deployOpenCodeGate(port);
+    } else {
+      this.lastOpenCodeGateDeploy = removeOpenCodeGate();
     }
   }
 
   status(): any {
     const port = Number(appConfig.getConfig('approverPort')) || 8790;
+    const agents = this.externalAgentsEnabled();
     return {
       enabled: this.isEnabled(),
       externalHooksEnabled: this.externalHooksEnabled(),
+      externalAgents: agents,
       running: this.runningFlag,
       port,
       pending: this.center ? this.center.pendingCount() : 0,
@@ -689,19 +728,22 @@ class ApproverService {
         target: this.lastOpenCodeGateDeploy?.target || path.join(openCodeGateTargetDir(), OPENCODE_GATE_FILENAME),
         error: this.lastOpenCodeGateDeploy?.error,
       },
+      claudeGate: {
+        // 未启动时 lastClaudeHookDeploy 为 null：UI 据此提示"未检测"
+        installed: !!this.lastClaudeHookDeploy && this.lastClaudeHookDeploy.ok,
+        action: this.lastClaudeHookDeploy?.action || 'none',
+        target: this.lastClaudeHookDeploy?.target || claudeSettingsPath(),
+        error: this.lastClaudeHookDeploy?.error,
+      },
     };
   }
 
-  /** 手动重新部署（或关闭时移除）pi 扩展 + OpenCode 插件 + Claude hooks；按外部会话接入开关执行 */
+  /** 手动重新部署：按各智能体独立开关执行——开启的部署，关闭的移除 */
   deployGate(): PiGateDeployResult & { opencode: OpenCodeGateDeployResult; claude: ClaudeHookDeployResult } {
-    if (!this.externalHooksEnabled()) {
-      this.disableExternalHooks();
-      return { ...(this.lastPiGateDeploy as PiGateDeployResult), opencode: this.lastOpenCodeGateDeploy!, claude: this.lastClaudeHookDeploy! };
-    }
     const port = Number(appConfig.getConfig('approverPort')) || 8790;
-    this.lastPiGateDeploy = deployPiGate(port);
-    this.lastOpenCodeGateDeploy = deployOpenCodeGate(port);
-    this.lastClaudeHookDeploy = deployClaudeHooks(port, quickWindowSec());
+    this.lastPiGateDeploy = this.externalAgentEnabled('pi') ? deployPiGate(port) : removePiGate();
+    this.lastOpenCodeGateDeploy = this.externalAgentEnabled('opencode') ? deployOpenCodeGate(port) : removeOpenCodeGate();
+    this.lastClaudeHookDeploy = this.externalAgentEnabled('claude') ? deployClaudeHooks(port, quickWindowSec()) : removeClaudeHooks();
     return { ...this.lastPiGateDeploy, opencode: this.lastOpenCodeGateDeploy, claude: this.lastClaudeHookDeploy };
   }
 
@@ -957,15 +999,10 @@ class ApproverService {
     });
 
     const port = Number(appConfig.getConfig('approverPort')) || 8790;
-    if (this.externalHooksEnabled()) {
-      // 外部会话接入开启：自动部署 pi / opencode 插件与 Claude hooks（失败不阻断启动，下次重试）
-      this.lastPiGateDeploy = deployPiGate(port);
-      this.lastOpenCodeGateDeploy = deployOpenCodeGate(port);
-      this.lastClaudeHookDeploy = deployClaudeHooks(port, quickWindowSec());
-    } else {
-      // 默认关闭：不部署，并撤掉以前自动装进用户配置里的 hooks/插件（外部会话不再回传审批/通知）
-      this.disableExternalHooks();
-    }
+    // 按各智能体独立开关部署/清理 hooks 与插件（开启→部署，关闭→移除之前自动装进用户配置里的条目）
+    this.lastPiGateDeploy = this.externalAgentEnabled('pi') ? deployPiGate(port) : removePiGate();
+    this.lastOpenCodeGateDeploy = this.externalAgentEnabled('opencode') ? deployOpenCodeGate(port) : removeOpenCodeGate();
+    this.lastClaudeHookDeploy = this.externalAgentEnabled('claude') ? deployClaudeHooks(port, quickWindowSec()) : removeClaudeHooks();
     this.server = await startApproverServer({
       port,
       health: () => ({
@@ -996,7 +1033,7 @@ class ApproverService {
       listLocalSessions: () => scanLocalSessions(),
       localTranscript: (id) => readLocalTranscript(id),
       hookPermissionRequest: async (body) => {
-        if (!this.externalHooksEnabled()) return {};
+        if (!this.externalAgentEnabled('claude')) return {};
         // 非法/不完整输入：返回空对象（2xx 无决策），Claude Code 回落正常权限提示
         const toolName = body?.tool_name;
         if (!body || typeof toolName !== 'string' || !toolName) return {};
@@ -1023,7 +1060,7 @@ class ApproverService {
         return out;
       },
       dshApprovalRequest: async (body) => {
-        if (!this.externalHooksEnabled()) return {};
+        if (!this.externalAgentEnabled('dsh')) return {};
         // 非法/不完整输入：返回空对象（2xx 无决策），DSH 插件回落原生 terminal 审批
         const toolName = body?.toolName;
         if (!body || typeof toolName !== 'string' || !toolName) return {};
@@ -1043,7 +1080,7 @@ class ApproverService {
         return { decision };
       },
       opencodePolicy: () => {
-        if (!this.externalHooksEnabled()) return { escalate: [] };
+        if (!this.externalAgentEnabled('opencode')) return { escalate: [] };
         // 额外加严的动作名（逗号分隔，如 shell,edit）。
         // 默认空 = 不加严：只有 opencode 自己判为 ask 的动作才进飞书审批。
         return {
@@ -1054,7 +1091,7 @@ class ApproverService {
         };
       },
       opencodeApprovalRequest: async (body) => {
-        if (!this.externalHooksEnabled()) return {};
+        if (!this.externalAgentEnabled('opencode')) return {};
         // 只处理 opencode 真的发起权限请求（permission.asked）的镜像。
         // 非法/不完整输入：返回空对象（无决策），opencode 终端照常弹原生提示。
         const tool = String(body?.tool || '');
@@ -1097,7 +1134,7 @@ class ApproverService {
         return { approvalId };
       },
       opencodeDecisionPoll: async (body) => {
-        if (!this.externalHooksEnabled()) return {};
+        if (!this.externalAgentEnabled('opencode')) return {};
         // 插件轮询取决策：最多等 waitMs（超过就返回空，插件下一轮再来）
         const sessionId = String(body?.sessionId || '');
         const requestId = String(body?.requestId || '');
@@ -1116,7 +1153,7 @@ class ApproverService {
         return { decision };
       },
       opencodeApprovalCancel: async (body) => {
-        if (!this.externalHooksEnabled()) return { ok: true };
+        if (!this.externalAgentEnabled('opencode')) return { ok: true };
         // opencode 终端自己答复了 → 把飞书那张镜像卡撤掉（避免重复决策）
         const sessionId = String(body?.sessionId || '');
         const requestId = String(body?.requestId || '');
@@ -1131,7 +1168,15 @@ class ApproverService {
         return { ok: true };
       },
       taskDone: async (body) => {
-        if (!this.externalHooksEnabled()) return;
+        // 按上报来源归属到对应智能体，再按它的独立开关决定是否受理
+        const src = String(body?.source || '').toLowerCase();
+        const hookEvent = String(body?.hook_event_name || '');
+        const srcAgent: 'claude' | 'dsh' | 'pi' | 'opencode' | '' =
+          src === 'dsh' ? 'dsh'
+            : src === 'pi' ? 'pi'
+              : src === 'opencode' ? 'opencode'
+                : (hookEvent === 'Stop' || hookEvent === 'StopFailure') ? 'claude' : '';
+        if (srcAgent && !this.externalAgentEnabled(srcAgent)) return;
         try {
           notifyTask(await normalizeTaskDone(body));
         } catch (e: any) {
@@ -1139,23 +1184,23 @@ class ApproverService {
         }
       },
       claudeStop: async (body) => {
-        if (!this.externalHooksEnabled()) return {};
+        if (!this.externalAgentEnabled('claude')) return {};
         return claudeTurnEnded(body, 'claude-stop');
       },
       claudeStopFailure: async (body) => {
-        if (!this.externalHooksEnabled()) return {};
+        if (!this.externalAgentEnabled('claude')) return {};
         // 回合异常终止：只通知，立即返回。详见 claudeStopFailureNotifyOnly 的注释。
         return claudeStopFailureNotifyOnly(body);
       },
-      dshFollowupPoll: async (sessionId) => {
-        if (!this.externalHooksEnabled()) return {};
+      dshFollowupPoll: async (sessionId, agent = 'dsh') => {
+        if (!this.externalAgentEnabled(agent)) return {};
         const text = await takeFollowup(sessionId, 25_000);
         // 取走留痕：排查「追问提交了但终端没收到」时的关键证据（扩展侧是否还在轮询）
         if (text) logger.info('[Approver] 追问已取走: session=%s %s字', String(sessionId || '').slice(0, 24), text.length);
         return text ? { text } : {};
       },
       stashDshFollowup: (sessionId, text) => {
-        if (this.externalHooksEnabled()) stashFollowup(sessionId, text);
+        if (this.externalAgentEnabled('dsh')) stashFollowup(sessionId, text);
       },
       subscribe: (fn) => bus.subscribe(fn),
     });

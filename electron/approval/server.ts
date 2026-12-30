@@ -45,8 +45,8 @@ export interface ApproverServerDeps {
   claudeStop(body: any): Promise<any>;
   /** Claude Code StopFailure（回合异常终止）：只上报失败通知，立即返回，不挂起不接管 */
   claudeStopFailure(body: any): Promise<any>;
-  /** DSH 插件长轮询「接着问」追问：无追问等 waitMs 后返回 {} */
-  dshFollowupPoll(sessionId: string): Promise<{ text?: string }>;
+  /** 长轮询「接着问」追问（pi / OpenCode / DSH 共用）：按调用方 agent 判断该智能体接入开关；无追问等 waitMs 后返回 {} */
+  dshFollowupPoll(sessionId: string, agent?: 'dsh' | 'pi' | 'opencode'): Promise<{ text?: string }>;
   /** OpenCode qihang-gate 插件审批镜像：登记一张飞书审批卡，立刻返回 { approvalId } */
   opencodeApprovalRequest(body: any): Promise<any>;
   /** OpenCode 插件轮询取决策：等 waitMs 毫秒，有人拍板返回 { decision }，否则返回 {} */
@@ -225,7 +225,7 @@ export function startApproverServer(deps: ApproverServerDeps): Promise<http.Serv
       // pi 扩展长轮询「接着问」追问：与 dsh-followup 共用同一暂存 Map（takeFollowup），语义一致
       if (pathname === '/api/hooks/pi-followup' && req.method === 'GET') {
         const sessionId = url.searchParams.get('sessionId') || '';
-        const out = await deps.dshFollowupPoll(sessionId);
+        const out = await deps.dshFollowupPoll(sessionId, 'pi');
         return sendJson(res, 200, out);
       }
 
@@ -252,7 +252,7 @@ export function startApproverServer(deps: ApproverServerDeps): Promise<http.Serv
       // OpenCode qihang-gate 插件长轮询「接着问」追问：与 dsh-followup 共用暂存 Map
       if (pathname === '/api/hooks/opencode-followup' && req.method === 'GET') {
         const sessionId = url.searchParams.get('sessionId') || '';
-        const out = await deps.dshFollowupPoll(sessionId);
+        const out = await deps.dshFollowupPoll(sessionId, 'opencode');
         return sendJson(res, 200, out);
       }
 
@@ -265,7 +265,7 @@ export function startApproverServer(deps: ApproverServerDeps): Promise<http.Serv
       if (pathname === '/api/hooks/dsh-followup') {
         if (req.method === 'GET') {
           const sessionId = url.searchParams.get('sessionId') || '';
-          const out = await deps.dshFollowupPoll(sessionId);
+          const out = await deps.dshFollowupPoll(sessionId, 'dsh');
           return sendJson(res, 200, out);
         }
         if (req.method === 'POST') {
