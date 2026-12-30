@@ -1401,6 +1401,30 @@ export class RadarDb {
     return rows.map(rowToSession);
   }
 
+  /**
+   * 近期有新增、但已经不在 running 的会话（实时摘要兜底，2026-12-30）：
+   * 应用启动前就收口的会话（桌面端 / 终端都算）收口时没有 idle 事件、state 也不是 running，
+   * 补摘扫描又只收「搁置 ≥2 天/冻结」的会话 → 这中间的会话一直等不到摘要。
+   * 取最近 sinceMs 内更新过、message_count 有超过已摘条数的新增、未冻结未静音、价值分达标、
+   * 且没有摘要或距上次摘要已过冷却期（minAgeMs）的会话；不含过老的历史积压（由补摘扫描负责）。
+   */
+  sessionsNeedingRecentRealtime(minScore: number, sinceMs: number, minAgeMs: number, limit = 200): SessionRow[] {
+    const cutoff = Date.now() - minAgeMs;
+    const since = Date.now() - sinceMs;
+    const rows = this.db.prepare(`
+      SELECT *, ${this.stateExpr()} AS effective_state
+      FROM radar_session
+      WHERE message_count > summary_msg_count
+        AND frozen = 0
+        AND muted = 0
+        AND value_score >= ?
+        AND source_updated_at >= ?
+        AND (summary = '' OR summary_updated_at = 0 OR summary_updated_at <= ?)
+      ORDER BY source_updated_at DESC LIMIT ?
+    `).all(minScore, since, cutoff, Math.min(limit, 500)) as any[];
+    return rows.map(rowToSession);
+  }
+
   /** 会话分页列表（按工具筛选 + 最近更新排序） */
   listSessions(opts: { tool?: string; limit?: number; offset?: number }): { total: number; rows: SessionRow[] } {
     const limit = Math.min(Math.max(opts.limit || 50, 1), 200);

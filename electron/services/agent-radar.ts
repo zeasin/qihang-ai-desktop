@@ -601,6 +601,12 @@ class AgentRadarService {
     return db ? db.sessionsNeedingRollingRefresh(minScore, minAgeMs, limit) : [];
   }
 
+  /** 近期有新增但已不在 running 的会话（实时摘要兜底：应用启动前已收口、等不到 idle 事件的会话） */
+  sessionsNeedingRecentRealtime(minScore = 3, sinceMs = 86_400_000, minAgeMs = 30 * 60_000, limit = 200): SessionRow[] {
+    const db = this.queryDb();
+    return db ? db.sessionsNeedingRecentRealtime(minScore, sinceMs, minAgeMs, limit) : [];
+  }
+
   /** 未闭合轮次的会话（补摘扫描用；windowMs 传超大值可全量回溯历史积压，见 radar-digest 引导机制） */
   sessionsWithUnclosedRounds(minScore = 3, limit = 200, windowMs = 7 * 86_400_000): SessionRow[] {
     const db = this.queryDb();

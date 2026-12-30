@@ -42,6 +42,8 @@ export interface ToolStat {
   listed: number;
   excluded: number;
   written: number;
+  /** 本轮有新内容写库的会话 id（主进程摘要编排器据此即时触发实时滚动摘要） */
+  writtenIds: string[];
   missing: number;
   autoFrozen: number;
   error: string;
@@ -173,7 +175,7 @@ export class RadarIngestLoop {
 
     for (const collector of this.collectors) {
       const stat: ToolStat = {
-        tool: collector.tool, listed: 0, excluded: 0, written: 0, missing: 0, autoFrozen: 0, error: '',
+        tool: collector.tool, listed: 0, excluded: 0, written: 0, writtenIds: [], missing: 0, autoFrozen: 0, error: '',
         installed: true, sourcePath: '',
       };
       stats.push(stat);
@@ -231,7 +233,12 @@ export class RadarIngestLoop {
           if (s.excluded || staleFrozen.has(`${collector.tool}/${s.info.id}`)) continue;
           try {
             const outcome = await this.syncSession(collector, s.info, s.updatedAtMs);
-            if (outcome === 'written') stat.written += 1;
+            if (outcome === 'written') {
+              stat.written += 1;
+              stat.writtenIds.push(s.info.id);
+              // 写完立刻重算价值分：主进程摘要编排器收到本轮回报就按最新分过门槛，不用等 idle 才打分
+              try { this.db.saveValueScore(collector.tool, s.info.id, this.db.computeValueScore(collector.tool, s.info.id)); } catch { /* 打分失败不影响采集 */ }
+            }
           } catch (e: any) {
             writeErrors += 1;
             if (!firstError) firstError = `${s.info.id.slice(0, 24)}: ${String(e?.message || e).slice(0, 160)}`;

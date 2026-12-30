@@ -31,6 +31,10 @@ const REALTIME_MIN_INTERVAL_MS = 30 * 60_000; // 实时滚动摘要的会话级�
 /** 活跃会话巡检间隔（2026-12-30）：持续 running 的会话几乎不出现 idle 事件，
  *  每 5 分钟扫一遍达标且有新增的活跃会话，保证暂存稿最多约「冷却 30 分钟 + 巡检 5 分钟」落后 */
 const ROLLING_PATROL_INTERVAL_MS = 5 * 60_000;
+/** 采集轮写入新消息后的实时摘要合并窗口：一次采集轮里写进来的会话先攒 20 秒一起入队（连续写入合并同批） */
+const INGEST_DIGEST_DEBOUNCE_MS = 20_000;
+/** 巡检兜底的回溯窗口：只捞 24 小时内更新的会话（更老的积压由补摘扫描负责，避免一次扫全部历史） */
+const RECENT_DIGEST_WINDOW_MS = 24 * 3_600_000;
 const DIGEST_FAILURE_LIMIT = 3;
 const DIGEST_FAILURE_COOLDOWN_MS = 30 * 60_000;
 const ROUND_WINDOW_MS = 7 * 86_400_000;      // 常规轮次回溯窗（非冻结会话）
@@ -99,19 +103,47 @@ export function startRadarDigest(): void {
     }
     if (queue.length) void pump();
   });
+  // 采集轮一写入新消息就排实时摘要：雷达探到对话有新动态（新消息入库）时不等 3 分钟静默的 idle 事件，
+  // 攒 INGEST_DIGEST_DEBOUNCE_MS 后入队滚动修订暂存稿；冷却/价值分/静音等门槛仍由 digestOne 统一把关。
+  agentRadar.onRound((stat) => {
+    if (!agentRadar.isEnabled()) return;
+    const hits: { tool: string; sessionId: string }[] = [];
+    for (const t of stat?.tools || []) {
+      for (const id of t.writtenIds || []) hits.push({ tool: t.tool, sessionId: id });
+    }
+    if (hits.length) scheduleIngestDigest(hits);
+  });
   setTimeout(() => runBackfill('启动'), BACKFILL_STARTUP_DELAY_MS);
   setInterval(() => runBackfill('定时'), BACKFILL_INTERVAL_MS);
   // 活跃会话巡检：持续 running 的会话等不到 idle 事件，靠它定期补刷暂存稿
   setTimeout(() => patrolActiveSessions(), 60_000);
   setInterval(() => patrolActiveSessions(), ROLLING_PATROL_INTERVAL_MS);
-  logger.info('[RadarDigest] 摘要编排器已启动（实时：收口滚动暂存稿 + 活跃会话每 %s 分钟巡检；闭合：存档立即/日界/补摘扫描；补摘：启动%ss 后 + 每 %sh）',
+  logger.info('[RadarDigest] 摘要编排器已启动（实时：收口滚动暂存稿 + 活跃会话每 %s 分钟巡检 + 采集写入即触发；闭合：存档立即/日界/补摘扫描；补摘：启动%ss 后 + 每 %sh）',
     ROLLING_PATROL_INTERVAL_MS / 60_000, BACKFILL_STARTUP_DELAY_MS / 1000, BACKFILL_INTERVAL_MS / 3_600_000);
+}
+
+/** 采集写入触发的实时摘要待办（攒 20 秒一起入队；从首次写入起算，不因连续写入一直往后拖） */
+const ingestDigestPending = new Map<string, { tool: string; sessionId: string }>();
+let ingestDigestTimer: NodeJS.Timeout | null = null;
+
+function scheduleIngestDigest(hits: { tool: string; sessionId: string }[]): void {
+  for (const h of hits) ingestDigestPending.set(`${h.tool}/${h.sessionId}`, h);
+  if (ingestDigestTimer) return;
+  ingestDigestTimer = setTimeout(() => {
+    ingestDigestTimer = null;
+    const batch = [...ingestDigestPending.values()];
+    ingestDigestPending.clear();
+    for (const h of batch) enqueue(h.tool, h.sessionId, true, 'realtime');
+    if (batch.length) void pump();
+  }, INGEST_DIGEST_DEBOUNCE_MS);
 }
 
 /**
  * 活跃会话巡检（2026-12-30）：扫 state=running、有新增消息、未冻结未静音、价值分达标、
  * 距上次摘要已过冷却期的会话，直接入队实时滚动（免 20s 延迟，数据已采集在库）。
  * 解决「连续活跃的会话永远等不到 3 分钟静默 → 暂存稿长期不刷新」的缺口。
+ * 另补一路「近期新增但已不在 running」的会话（启动前已收口、桌面端收口等无 idle 事件的情形），
+ * 窗口 24 小时，抬眼就能看到今天那些刚采到还没来得及摘要的会话。
  * 返回本次入队的会话数。
  */
 export function patrolActiveSessions(): number {
@@ -119,10 +151,15 @@ export function patrolActiveSessions(): number {
   let rows: any[] = [];
   try {
     rows = agentRadar.sessionsNeedingRollingRefresh(MIN_SCORE, REALTIME_MIN_INTERVAL_MS, 200);
+    rows = rows.concat(agentRadar.sessionsNeedingRecentRealtime(MIN_SCORE, RECENT_DIGEST_WINDOW_MS, REALTIME_MIN_INTERVAL_MS, 200) || []);
   } catch { return 0; }
+  const seen = new Set<string>();
   let n = 0;
   for (const r of rows) {
     if (!r?.tool || !r?.sessionId) continue;
+    const key = `${r.tool}/${r.sessionId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
     enqueue(r.tool, r.sessionId, true, 'realtime');
     n++;
   }
