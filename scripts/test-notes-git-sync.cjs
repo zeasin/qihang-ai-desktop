@@ -51,11 +51,14 @@ function check(name, cond, extra) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'git-sync-test-'));
   try {
     const remote = path.join(root, 'remote.git');
+    const remote2 = path.join(root, 'remote2.git');
     const seed = path.join(root, 'seed');
     const notes = path.join(root, 'notes');
     const dev2 = path.join(root, 'dev2');
     fs.mkdirSync(remote);
+    fs.mkdirSync(remote2);
     git(remote, ['init', '--bare', '-b', 'master']);
+    git(remote2, ['init', '--bare', '-b', 'master']);
     fs.mkdirSync(seed);
     git(seed, ['init', '-b', 'master']);
     git(seed, ['config', 'user.name', 'Test']);
@@ -65,13 +68,16 @@ function check(name, cond, extra) {
     git(seed, ['add', '-A']);
     git(seed, ['commit', '-m', 'init']);
     git(seed, ['remote', 'add', 'origin', remote]);
+    git(seed, ['remote', 'add', 'github', remote2]);
     git(seed, ['push', '-u', 'origin', 'master']);
+    git(seed, ['push', 'github', 'master']);
 
     git(root, ['-c', 'core.autocrlf=false', 'clone', remote, notes]);
     git(root, ['-c', 'core.autocrlf=false', 'clone', remote, dev2]);
     for (const d of [notes, dev2]) {
       git(d, ['config', 'user.name', 'Test']);
       git(d, ['config', 'user.email', 'test@local']);
+      git(d, ['remote', 'add', 'github', remote2]);
     }
     // 防止测试环境全局 autocrlf 干扰
     for (const d of [notes, dev2]) git(d, ['config', 'core.autocrlf', 'false']);
@@ -80,11 +86,18 @@ function check(name, cond, extra) {
     state.config = {};
 
     // 1) 只提交 qihang-work/，不碰用户其他文件
-    write(path.join(notes, 'qihang-work', '会话', '2026-12-30-新摘要-s1.md'), '摘要一\n');
+    write(
+      path.join(notes, 'qihang-work', '会话', '2026-12-30-新摘要-s1.md'),
+      '---\ntitle: 新摘要\n---\n\n摘要一\n',
+    );
     write(path.join(notes, '05-个人', '日记.md'), '用户自己的日记\n');
     let st = await gitSync.syncNow('test', true);
     check('首次同步成功', st.state === 'ok', JSON.stringify({ state: st.state, error: st.lastError }));
     check('结果含提交文件数', /提交 2 个文件/.test(st.lastResult), st.lastResult);
+    const subject = git(notes, ['show', '-s', '--format=%s', 'HEAD']);
+    const body = git(notes, ['show', '-s', '--format=%b', 'HEAD']);
+    check('提交标题写具体内容（不是笼统自动同步）', subject === 'sync(ai): 新增会话摘要「新摘要」（2 个文件）', subject);
+    check('提交正文逐条列出动作与路径', body.includes('- 新增会话摘要「新摘要」：qihang-work/会话/2026-12-30-新摘要-s1.md') && body.includes('- 新增同步配置：qihang-work/.gitattributes'), body);
     const remoteFiles = git(remote, ['ls-tree', '-r', '--name-only', 'master']).split(/\r?\n/);
     check('远端有 AI 摘要文件', remoteFiles.includes('qihang-work/会话/2026-12-30-新摘要-s1.md'));
     check('远端自动带 .gitattributes', remoteFiles.includes('qihang-work/.gitattributes'));
@@ -92,32 +105,41 @@ function check(name, cond, extra) {
     const localStatus = git(notes, ['status', '--porcelain']);
     check('用户文件仍留在本地未提交', localStatus.includes('05-个人/'), localStatus);
     check('提交只含 qihang-work 路径', git(notes, ['show', '--name-only', '--format=', 'HEAD']).split(/\r?\n/).every((f) => f === '' || f.startsWith('qihang-work/')));
+    check('两个远端都收到提交', git(remote2, ['rev-parse', 'master']) === git(notes, ['rev-parse', 'HEAD']));
 
     // 2) 无改动同步 → 已是最新（且不重复提交）
     st = await gitSync.syncNow('test', true);
     check('无改动时结果正常', st.state === 'ok' && st.lastResult === '已是最新', st.lastResult);
 
-    // 3) 拉取别台设备推送的新摘要
+    // 3) 拉取别台设备只推到第二远端（github）的新摘要：拉取全部远端，不只拉 origin
     git(dev2, ['pull', '--rebase']);
-    write(path.join(dev2, 'qihang-work', '会话', '2026-12-30-他机摘要-s2.md'), '来自设备二\n');
+    write(path.join(dev2, 'qihang-work', '会话', '2026-12-30-他机摘要-s2.md'), '---\ntitle: 他机摘要\n---\n\n来自设备二\n');
     git(dev2, ['add', '-A', '--', 'qihang-work']);
     git(dev2, ['commit', '-m', 'dev2 summary']);
-    git(dev2, ['push']);
+    git(dev2, ['push', 'github', 'master']);
     st = await gitSync.syncNow('test', true);
-    check('拉取他机摘要成功', st.state === 'ok' && /拉取 1 个提交/.test(st.lastResult), JSON.stringify({ state: st.state, result: st.lastResult, err: st.lastError }));
+    check('拉取他机摘要（github 远端）成功', st.state === 'ok' && /拉取 1 个提交/.test(st.lastResult), JSON.stringify({ state: st.state, result: st.lastResult, err: st.lastError }));
     check('他机摘要已出现在本地', fs.existsSync(path.join(notes, 'qihang-work', '会话', '2026-12-30-他机摘要-s2.md')));
+    check('拉到后同步推到 origin', git(remote, ['rev-parse', 'master']) === git(notes, ['rev-parse', 'HEAD']));
+
+    // 3b) 修改已有摘要 → 提交标题写「更新…」
+    write(path.join(notes, 'qihang-work', '会话', '2026-12-30-新摘要-s1.md'), '---\ntitle: 新摘要\n---\n\n摘要一（更新）\n');
+    st = await gitSync.syncNow('test', true);
+    const subject2 = git(notes, ['show', '-s', '--format=%s', 'HEAD']);
+    check('更新摘要的提交标题具体', st.state === 'ok' && subject2 === 'sync(ai): 更新会话摘要「新摘要」', JSON.stringify({ state: st.state, subject2, err: st.lastError }));
 
     // 4) 冲突：两台设备同时改同一文件
+    git(dev2, ['pull', '--rebase', 'github', 'master']);
     const sameFile = path.join(dev2, 'qihang-work', '会话', '2026-12-30-新摘要-s1.md');
-    write(sameFile, '设备二改写\n');
+    write(sameFile, '---\ntitle: 新摘要\n---\n\n设备二改写\n');
     git(dev2, ['add', '-A', '--', 'qihang-work']);
     git(dev2, ['commit', '-m', 'dev2 conflict']);
     git(dev2, ['push']);
-    write(path.join(notes, 'qihang-work', '会话', '2026-12-30-新摘要-s1.md'), '本机改写\n');
+    write(path.join(notes, 'qihang-work', '会话', '2026-12-30-新摘要-s1.md'), '---\ntitle: 新摘要\n---\n\n本机改写\n');
     st = await gitSync.syncNow('test', true);
     check('冲突状态为 conflict', st.state === 'conflict', JSON.stringify({ state: st.state, err: st.lastError }));
     check('返回冲突文件列表', st.conflictFiles.some((f) => f.includes('2026-12-30-新摘要-s1.md')), JSON.stringify(st.conflictFiles));
-    check('本地提交被保留', git(notes, ['log', '-1', '--format=%s']).startsWith('sync(ai):'));
+    check('本地提交被保留', git(notes, ['log', '-1', '--format=%s']).startsWith('sync(ai): 更新会话摘要'));
     const notesStatus = git(notes, ['status', '--porcelain']);
     check('没有残留 rebase 状态', !notesStatus.includes('rebase') && !fs.existsSync(path.join(notes, '.git', 'rebase-merge')) && !fs.existsSync(path.join(notes, '.git', 'rebase-apply')), notesStatus);
     check('本地内容未被覆盖', fs.readFileSync(path.join(notes, 'qihang-work', '会话', '2026-12-30-新摘要-s1.md'), 'utf-8').includes('本机改写'));

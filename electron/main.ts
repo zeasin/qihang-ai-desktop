@@ -2977,6 +2977,8 @@ app.whenReady().then(async () => {
     try { startNoteImport(); } catch (e: any) { logger.warn('[NoteImport] 启动失败: %s', e?.message || e); }
     // 笔记库 Git 自动同步：监听 qihang-work/ 变更 + 定时轮询，自动提交/拉取/推送（AI 摘要跨设备无需手动）
     try { notesGitSync.start(); } catch (e: any) { logger.warn('[GitSync] 启动失败: %s', e?.message || e); }
+    // 窗口重新获得焦点时尽快拉取他机推送的新摘要（防抖 2s；不打断用户，后台静默跑）
+    app.on('browser-window-focus', () => { try { notesGitSync.schedule(2_000); } catch { /* ignore */ } });
     // 知识库 MCP + 笔记索引：MCP SDK 冷加载（实测 0.9~7.2s）与索引同步（曾达 3.5s）都是主线程重活，
     // 放在窗口显示之后做，绝不占启动关键路径——否则窗口迟迟不显示、渲染层 IPC 排队，
     // 用户看到的就是「打开就卡住」（2026-12-18 实测启动耗时 1.7s~13s）。
@@ -3069,6 +3071,7 @@ app.whenReady().then(async () => {
 
 app.on('before-quit', () => {
   (app as any).isQuitting = true;
+  try { notesGitSync.stop(); } catch { /* ignore */ }
   backup.stopAutoBackup();
   stopAllServices();
   db.close();

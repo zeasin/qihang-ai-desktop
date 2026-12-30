@@ -256,8 +256,151 @@ async function pushRemote(repoRoot: string, remote: string, branch: string): Pro
     ahead = c.ok ? (parseInt(c.stdout.trim(), 10) || 0) : 0;
     known = true;
   }
+  // 已 fetch 过且不领先 → 没什么可推的，不发无谓的网络请求（避免远端抖动把干净轮次也标成失败）
+  if (known && ahead === 0) return { ok: true, error: '', output: '', ahead: 0, known: true };
   const res = await runGit(repoRoot, ['push', '--porcelain', remote, `HEAD:refs/heads/${branch}`], NET_TIMEOUT_MS);
   return { ok: res.ok, error: res.error, output: `${res.stdout}\n${res.stderr}`, ahead, known };
+}
+
+// ========== 具体化的提交说明（不写笼统的「AI 摘要自动同步」） ==========
+
+interface FileChange {
+  code: string;      // A/M/D/R/C/...
+  path: string;      // 仓库相对路径（posix）
+  oldPath?: string;
+}
+
+/** 解析 `git diff --name-status -z` 输出 */
+function parseNameStatusZ(out: string): FileChange[] {
+  const parts = String(out || '').split('\0');
+  const res: FileChange[] = [];
+  for (let i = 0; i < parts.length; ) {
+    const code = parts[i++];
+    if (!code) continue;
+    const c = code[0];
+    if (c === 'R' || c === 'C') {
+      const oldPath = parts[i++] || '';
+      const newPath = parts[i++] || '';
+      if (newPath) res.push({ code: c, path: newPath, oldPath });
+    } else {
+      const p = parts[i++] || '';
+      if (p) res.push({ code: c, path: p });
+    }
+  }
+  return res;
+}
+
+const DIR_CATEGORY_LABELS: Array<[string, string]> = [
+  ['会话/', '会话摘要'],
+  ['AI对话/', 'AI 对话摘要'],
+  ['简报/', '简报'],
+  ['周报/', '周报'],
+  ['项目/', '项目档案'],
+  ['项目记忆/', '项目记忆'],
+  ['过程记忆/', '过程记忆'],
+  ['工作项/', '工作项'],
+  ['工单/', '工单'],
+  ['工作区/', '工作区'],
+];
+const ROOT_FILE_LABELS: Record<string, string> = {
+  '待办状态.md': '待办状态',
+  '待办.md': '待办',
+  '用户记忆.md': '用户记忆',
+  'README.md': '目录说明',
+  'AGENTS.md': '目录说明',
+  '.gitattributes': '同步配置',
+};
+
+/** 读 md 的标题：frontmatter title/name/标题 → 首个 `# 标题` */
+function readMdTitle(abs: string): string {
+  try {
+    const raw = fs.readFileSync(abs, 'utf-8').slice(0, 4096);
+    const fm = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+    if (fm) {
+      const line = fm[1].split(/\r?\n/).find((l) => /^(title|name|标题)\s*:/.test(l.trim()));
+      if (line) {
+        const v = line.trim().replace(/^[^:]+:\s*/, '').replace(/^["']|["']$/g, '').trim();
+        if (v) return v;
+      }
+    }
+    const h = raw.match(/^#\s+(.+)$/m);
+    if (h) return h[1].trim();
+  } catch { /* 读不到就用文件名 */ }
+  return '';
+}
+
+function titleFromFilename(relPath: string): string {
+  const base = path.basename(relPath).replace(/\.md$/i, '');
+  return base
+    .replace(/^\d{4}-\d{2}-\d{2}-/, '')
+    .replace(/-[0-9a-fA-F]{8}$/, '')
+    .replace(/-/g, ' ')
+    .trim() || base;
+}
+
+function actionLabel(code: string): string {
+  switch (code) {
+    case 'A': return '新增';
+    case 'M': return '更新';
+    case 'D': return '删除';
+    case 'R': return '重命名';
+    case 'C': return '复制';
+    default: return '修改';
+  }
+}
+
+interface ChangeDesc {
+  item: string;      // 例：新增会话摘要「AI摘要自动同步到git方案」
+  path: string;
+  noisy: boolean;    // .gitattributes 等配置类改动：有别的改动时不放进提交标题
+}
+
+function describeChange(repoRoot: string, relPathspec: string, ch: FileChange): ChangeDesc {
+  const posixPath = toPosix(ch.path);
+  const sub = posixPath.startsWith(relPathspec + '/') ? posixPath.slice(relPathspec.length + 1) : posixPath;
+  let category = '';
+  for (const [prefix, label] of DIR_CATEGORY_LABELS) {
+    if (sub.startsWith(prefix)) { category = label; break; }
+  }
+  if (!category) category = ROOT_FILE_LABELS[sub] || (sub.includes('/') ? sub.split('/')[0] : sub.replace(/\.md$/i, ''));
+  const abs = path.join(repoRoot, ...posixPath.split('/'));
+  let title = ch.code === 'D' ? '' : readMdTitle(abs);
+  if (!title && /\.md$/i.test(posixPath)) title = titleFromFilename(posixPath);
+  // 标题本身和分类同名时（如 项目记忆 下的「项目记忆」）不重复写引号标题
+  if (title && title === category) title = '';
+  const action = actionLabel(ch.code);
+  const item = title ? `${action}${category}「${title}」` : `${action}${category}`;
+  return { item, path: posixPath, noisy: sub === '.gitattributes' };
+}
+
+/** 生成提交说明：标题概括具体改了什么，正文逐条列出动作 + 标题 + 文件路径 */
+function buildCommitMessage(repoRoot: string, relPathspec: string, changes: FileChange[]): string {
+  const descs = changes.map((ch) => describeChange(repoRoot, relPathspec, ch));
+  const notable = descs.filter((d) => !d.noisy);
+  const subjectDescs = (notable.length ? notable : descs).map((d) => d.item);
+  const uniq = Array.from(new Set(subjectDescs));
+
+  let core = '';
+  if (descs.length === 1) {
+    core = subjectDescs[0] || '更新笔记';
+  } else if (uniq.length === 1) {
+    core = `${uniq[0]}（${descs.length} 个文件）`;
+  } else {
+    const picked: string[] = [];
+    let len = 0;
+    for (const it of uniq) {
+      if (picked.length && len + it.length + 1 > 60) break;
+      picked.push(it);
+      len += it.length + 1;
+    }
+    const isAll = picked.length === uniq.length;
+    const total = notable.length ? notable.length : descs.length;
+    const rest = total - picked.length;
+    core = picked.join('、') + (isAll ? `（${descs.length} 个文件）` : `等 ${Math.max(rest, 1)} 项`);
+  }
+  if (core.length > 72) core = core.slice(0, 70) + '…';
+  const body = descs.map((d) => `- ${d.item}：${d.path}`).join('\n');
+  return `sync(ai): ${core}\n\n${body}\n同步时间：${fmtLocal(new Date())}`;
 }
 
 function isNonFastForward(text: string): boolean {
@@ -368,7 +511,11 @@ async function performSync(reason: string): Promise<GitSyncStatus> {
       const hasStaged = !diff.ok && diff.code === 1;
       if (hasStaged) {
         const idArgs = await identityArgs(repoRoot);
-        const msg = `sync(ai): AI 摘要自动同步 ${fmtLocal(new Date())}（${changedLines.length} 个文件）`;
+        const ns = await runGit(repoRoot, ['-c', 'core.quotepath=false', 'diff', '--cached', '--name-status', '-z', '--', relPathspec], LOCAL_TIMEOUT_MS);
+        const changes = ns.ok ? parseNameStatusZ(ns.stdout) : [];
+        const msg = changes.length
+          ? buildCommitMessage(repoRoot, relPathspec, changes)
+          : `sync(ai): 更新 ${relPathspec}（${changedLines.length} 个文件）\n\n同步时间：${fmtLocal(new Date())}`;
         const commit = await runGit(
           repoRoot,
           [...idArgs, '-c', 'commit.gpgsign=false', 'commit', '--no-verify', '-m', msg, '--', relPathspec],
@@ -378,34 +525,47 @@ async function performSync(reason: string): Promise<GitSyncStatus> {
         committedFiles = changedLines.length;
         commitHint = (await shortHead(repoRoot)) || '';
         status.lastCommit = commitHint;
+        logger.info('[GitSync] 已提交 %s：%s', commitHint, msg.split('\n')[0]);
       }
       status.pendingFiles = 0;
     }
 
-    // 5) 拉取远端 → 变基（主远端：有 origin 用 origin，否则第一个）
+    // 5) 拉取全部远端（任意一台设备推到任一远端都能拉到）→ 以领先本地的远端为源变基
     const primary = remotes.includes('origin') ? 'origin' : remotes[0];
-    const fetched = await runGit(repoRoot, ['fetch', '--prune', '--no-tags', primary], NET_TIMEOUT_MS);
-    if (!fetched.ok) throw new Error(`git fetch ${primary} 失败：${shortErr(fetched.error)}`);
+    const orderedRemotes = [primary, ...remotes.filter((r) => r !== primary)];
+    const fetchedRemotes: string[] = [];
+    const fetchErrors: string[] = [];
+    for (const remote of orderedRemotes) {
+      const f = await runGit(repoRoot, ['fetch', '--prune', '--no-tags', remote], NET_TIMEOUT_MS);
+      if (f.ok) fetchedRemotes.push(remote);
+      else fetchErrors.push(`${remote}：${shortErr(f.error)}`);
+    }
+    if (!fetchedRemotes.length) throw new Error(`git fetch 失败：${fetchErrors.join('；')}`);
 
     let pulled = 0;
-    const primaryRef = `refs/remotes/${primary}/${branch}`;
-    const refExists = await runGit(repoRoot, ['rev-parse', '--verify', '--quiet', primaryRef], LOCAL_TIMEOUT_MS);
-    if (refExists.ok && refExists.stdout.trim()) {
-      const rb = await rebaseOnto(repoRoot, primaryRef);
+    for (const remote of fetchedRemotes) {
+      const remoteRef = `refs/remotes/${remote}/${branch}`;
+      const refCheck = await runGit(repoRoot, ['rev-parse', '--verify', '--quiet', remoteRef], LOCAL_TIMEOUT_MS);
+      if (!refCheck.ok || !refCheck.stdout.trim()) continue;
+      const cnt = await runGit(repoRoot, ['rev-list', '--count', `HEAD..${remoteRef}`], LOCAL_TIMEOUT_MS);
+      const behind = cnt.ok ? (parseInt(cnt.stdout.trim(), 10) || 0) : 0;
+      if (behind <= 0) continue;
+      const rb = await rebaseOnto(repoRoot, remoteRef);
       if (!rb.ok) {
         fail(rb.conflictFiles?.length ? 'conflict' : 'error', rb.error || 'git rebase 失败', { conflictFiles: rb.conflictFiles || [] });
         failed = true;
         return snapshot();
       }
-      pulled = rb.pulled;
+      pulled += rb.pulled;
     }
 
-    // 6) 推送全部远端；若某个远端在 fetch 后又前进（推送被拒），单独拉取该远端变基后再推一次
+    // 6) 只推有领先提交的远端；若某个远端在 fetch 后又前进（推送被拒），单独拉取该远端变基后再推一次
     let pushedCommits = 0;
     let pushedUnknown = false;
     const pushedTo: string[] = [];
     const pushErrors: string[] = [];
-    for (const remote of remotes) {
+    for (const remote of orderedRemotes) {
+      if (fetchErrors.some((e) => e.startsWith(remote + '：'))) continue; // 该远端本轮不可达，不尝试推送
       let p = await pushRemote(repoRoot, remote, branch);
       if (!p.ok && isNonFastForward(p.output + ' ' + p.error)) {
         const f2 = await runGit(repoRoot, ['fetch', '--prune', '--no-tags', remote], NET_TIMEOUT_MS);
@@ -423,9 +583,11 @@ async function performSync(reason: string): Promise<GitSyncStatus> {
         }
       }
       if (p.ok) {
-        pushedTo.push(remote);
-        if (p.known) pushedCommits += Math.max(0, p.ahead);
-        else pushedUnknown = true;
+        if (!p.known || p.ahead > 0) {
+          pushedTo.push(remote);
+          if (p.known) pushedCommits += Math.max(0, p.ahead);
+          else pushedUnknown = true;
+        }
       } else {
         pushErrors.push(`${remote}：${shortErr(p.error || p.output)}`);
       }
