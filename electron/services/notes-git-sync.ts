@@ -635,8 +635,8 @@ async function performSync(reason: string): Promise<GitSyncStatus> {
     status.lastResult = parts.join('，');
     status.lastError = '';
     status.pendingFiles = 0;
-    // 节流日志：无变化时不逐轮刷屏（只每 30 分钟记一次心跳）
-    if (parts.length > 1 || parts[0] !== '已是最新' || Date.now() - lastIdleLogAt > 30 * 60_000) {
+    // 节流日志：无变化时不逐轮刷屏（只每 30 分钟记一次心跳；启动首轮始终记一条，方便确认启动拉取）
+    if (parts.length > 1 || parts[0] !== '已是最新' || reason === 'startup' || Date.now() - lastIdleLogAt > 30 * 60_000) {
       if (parts[0] === '已是最新') lastIdleLogAt = Date.now();
       logger.info('[GitSync] 同步完成（%s）：%s', reason, status.lastResult);
     }
@@ -791,9 +791,11 @@ let started = false;
 let watchHandle: fs.FSWatcher | null = null;
 let debounceTimer: NodeJS.Timeout | null = null;
 let tickTimer: NodeJS.Timeout | null = null;
+let scheduledReason = 'change';
 
-export function schedule(delayMs = DEBOUNCE_MS): void {
+export function schedule(delayMs = DEBOUNCE_MS, reason = 'change'): void {
   if (!started || !isEnabled()) return;
+  scheduledReason = reason;
   if (debounceTimer) clearTimeout(debounceTimer);
   debounceTimer = setTimeout(fireDebounced, Math.max(0, delayMs));
 }
@@ -806,7 +808,9 @@ function fireDebounced(): void {
     debounceTimer = setTimeout(fireDebounced, wait);
     return;
   }
-  void syncNow('change', false);
+  const reason = scheduledReason;
+  scheduledReason = 'change';
+  void syncNow(reason, false);
 }
 
 function onTick(): void {
@@ -854,7 +858,8 @@ export function start(): void {
   lastInspectAt = 0;
   restartWatcher();
   void getStatusAsync();
-  schedule(STARTUP_DELAY_MS);
+  // 启动首轮：不只是推本地，也拉取他机推到远端的新笔记（哪怕本地没有改动）
+  schedule(STARTUP_DELAY_MS, 'startup');
 }
 
 export function stop(): void {
