@@ -592,7 +592,7 @@
   }
   .notes-handle.show { display: flex; }
 
-  /* ===== 2.0 新增：通用布局 / Coding 工作区 / 远程开发 / 事项 / 审批 / 速查 ===== */
+  /* ===== 2.0 新增：通用布局 / 工作区 / 远程开发 / 事项 / 审批 / 速查 ===== */
   .scroll-body {
     flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch;
     padding: 12px 14px calc(var(--tab-h) + env(safe-area-inset-bottom) + 18px);
@@ -665,7 +665,7 @@
     font-size: 10px; line-height: 16px; text-align: center; font-weight: 600;
   }
 
-  /* Coding 工作区列表 / 详情 */
+  /* 工作区列表 / 详情 */
   .pj-card { background: var(--surface); border-radius: 14px; padding: 13px 14px; box-shadow: 0 2px 10px rgba(28, 34, 26, .06); margin-bottom: 10px; }
   .pj-card:active { background: var(--surface-2); }
   .pj-head-row { display: flex; align-items: center; gap: 6px; }
@@ -2378,7 +2378,7 @@
   </div>
 </div>
 
-<!-- 新建对话（独立页面）：默认以笔记库为上下文；可选「Coding 工作区」页已认领 / 登记的工作区（只读查工作区历史与线索）+ 选模型 -->
+<!-- 新建对话（独立页面）：默认以笔记库为上下文；可选「工作区」页已认领 / 登记的工作区（只读查工作区历史与线索）+ 选模型 -->
 <div id="composeView" class="screen">
   <div class="topbar">
     <button id="composeBackBtn" class="icon-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
@@ -2669,10 +2669,10 @@
   <div id="kbStatsBody" class="scroll-body no-tab"></div>
 </div>
 
-<!-- Coding 工作区：工作区 + 远程开发（Claude Code） -->
+<!-- 工作区：工作区 + 远程开发（Claude Code） -->
 <div id="projectsView" class="screen">
   <div class="topbar">
-    <div class="title">Coding 工作区</div>
+    <div class="title">工作区</div>
     <button class="top-home" type="button" data-go-home title="返回首页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg><span>首页</span></button>
     <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 工作区 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
     <button class="icon-btn" type="button" data-toggle-theme title="切换主题"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></svg></button>
@@ -2690,7 +2690,7 @@
 <div id="wsDetailView" class="screen">
   <div class="topbar">
     <button id="wsBackBtn" class="icon-btn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
-    <div class="title" id="wsTitle">Coding 工作区</div>
+    <div class="title" id="wsTitle">工作区</div>
     <button class="top-home" type="button" data-go-home title="返回首页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg><span>首页</span></button>
     <button class="top-entry" type="button" data-open-palette title="全部入口：页面 / 笔记 / 会话 / 工作区 / 问 AI"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.34-4.34"/></svg><span>全部入口</span></button>
   </div>
@@ -2971,7 +2971,7 @@
     live: null,
     reconnectTimer: null,
     stopped: false,
-    // 2.0：Coding 工作区 / 远程开发 / 事项 / 审批 / 速查 状态
+    // 2.0：工作区 / 远程开发 / 事项 / 审批 / 速查 状态
     projectsTab: 'ws',
     workspaces: [],
     workspacesLoaded: false,
@@ -3999,7 +3999,7 @@
   modelCancel.addEventListener('click', closeModelSheet);
   modelSheet.addEventListener('click', function (e) { if (e.target === modelSheet) closeModelSheet(); });
 
-  // 新建对话页：默认笔记库上下文；可选「Coding 工作区」页已认领 / 登记且本机有代码目录的工作区（这里只选不新增）
+  // 新建对话页：默认笔记库上下文；可选「工作区」页已认领 / 登记且本机有代码目录的工作区（这里只选不新增）
   var composeWorkspaces = [];
   var composeModels = [];
   var composeProjectId = '';
@@ -4061,7 +4061,7 @@
     if (composeWorkspaces.length) {
       var cap = document.createElement('div');
       cap.className = 'pick-cap';
-      cap.textContent = 'Coding 工作区 · 只读查工作区历史与线索';
+      cap.textContent = '工作区 · 只读查工作区历史与线索';
       composePickList.appendChild(cap);
       composeWorkspaces.forEach(function (w) {
         composePickList.appendChild(composePickRow({
@@ -4073,12 +4073,12 @@
     } else {
       var none = document.createElement('div');
       none.className = 'pick-empty';
-      none.textContent = '还没有登记的工作区，到桌面端「Coding 工作区」页从雷达采集的会话里认领或手动登记。';
+      none.textContent = '还没有登记的工作区，到桌面端「工作区」页从雷达采集的会话里认领或手动登记。';
       composePickList.appendChild(none);
     }
     var foot = document.createElement('div');
     foot.className = 'pick-foot';
-    foot.textContent = '工作区只在「Coding 工作区」页认领 / 登记，这里只做选择。';
+    foot.textContent = '工作区只在「工作区」页认领 / 登记，这里只做选择。';
     composePickList.appendChild(foot);
     composePickSheet.classList.add('show');
   }
@@ -5123,7 +5123,7 @@
       if (!todayDevWorkspaces.length) {
         todayDevHint.classList.remove('hidden');
         todayDevHint.classList.add('warn');
-        todayDevHint.textContent = '还没有本机可用的代码工作区，请先到「Coding 工作区」页登记';
+        todayDevHint.textContent = '还没有本机可用的代码工作区，请先到「工作区」页登记';
       } else if (todayDevProjectFirst && dp && dp.state === 'unknown') {
         todayDevHint.classList.remove('hidden');
         todayDevHint.classList.add('warn');
@@ -5621,7 +5621,7 @@
       if (todayDevWorkspaces.length) {
         var cap = document.createElement('div');
         cap.className = 'pick-cap';
-        cap.textContent = 'Coding 工作区 · 只读查工作区历史与线索';
+        cap.textContent = '工作区 · 只读查工作区历史与线索';
         composePickList.appendChild(cap);
         todayDevWorkspaces.forEach(function (w) {
           composePickList.appendChild(composePickRow({
@@ -5633,12 +5633,12 @@
       } else {
         var none = document.createElement('div');
         none.className = 'pick-empty';
-        none.textContent = '还没有登记的工作区，到桌面端「Coding 工作区」页从雷达采集的会话里认领或手动登记。';
+        none.textContent = '还没有登记的工作区，到桌面端「工作区」页从雷达采集的会话里认领或手动登记。';
         composePickList.appendChild(none);
       }
       var foot = document.createElement('div');
       foot.className = 'pick-foot';
-      foot.textContent = '工作区只在「Coding 工作区」页认领 / 登记，这里只做选择。';
+      foot.textContent = '工作区只在「工作区」页认领 / 登记，这里只做选择。';
       composePickList.appendChild(foot);
       composePickSheet.classList.add('show');
     });
@@ -5906,7 +5906,7 @@
       prompt = pickDevProjectFromText(rawPrompt);
       if (prompt !== rawPrompt) { askInput.value = prompt; updateTodayAskUi(); }
     }
-    if (!todayDevWsId) { setTodayNotice('请先选择工作区（还没有本机可用的代码工作区就到「Coding 工作区」页登记）', true); return; }
+    if (!todayDevWsId) { setTodayNotice('请先选择工作区（还没有本机可用的代码工作区就到「工作区」页登记）', true); return; }
     if (!prompt) { setTodayNotice('请输入要开发的任务正文', true); askInput.focus(); return; }
     todayAsk.loading = true;
     setTodayNotice('');
@@ -6747,8 +6747,8 @@
     { key: 'notes', label: '笔记', sub: '浏览全部笔记 · 快速记笔记', icon: 'library', run: function () { enterNotes(); } },
     { key: 'quicknote', label: '快速记笔记', sub: '追加到今日收件箱', icon: 'edit', run: function () { openQuickNoteSheet(); } },
     { key: 'kb', label: '雷达', sub: '本机 AI 工具动态与用量', icon: 'cpu', run: function () { openKbStats('home'); } },
-    { key: 'projects', label: 'Coding 工作区', sub: '本地代码目录 · AI 开发', icon: 'folder', run: function () { enterProjects('ws'); } },
-    { key: 'dev', label: '远程开发', sub: 'Coding 工作区 · 派 Claude Code 干活', icon: 'rocket', run: function () { enterProjects('dev'); } },
+    { key: 'projects', label: '工作区', sub: '本地代码目录 · AI 开发', icon: 'folder', run: function () { enterProjects('ws'); } },
+    { key: 'dev', label: '远程开发', sub: '工作区 · 派 Claude Code 干活', icon: 'rocket', run: function () { enterProjects('dev'); } },
     { key: 'search', label: '完整速查', sub: '完整检索与 AI 问答', icon: 'search', run: function () { openSearchView(''); } },
     { key: 'today', label: '首页', sub: '统一输入 · 速查 / 新对话 / 记笔记 / 记待办 / 建工单 / coding / 找资料', icon: 'home', run: function () { enterHome(); } },
     { key: 'brief', label: '昨日简报', sub: '昨天干了什么', icon: 'history', run: function () { enterHome(); openBriefSheet(); } },
@@ -6895,7 +6895,7 @@
             run: function () { enterProjects('ws'); openWorkspace(w.id); }
           };
         });
-        addSection('Coding 工作区', 'folder', projectHits);
+        addSection('工作区', 'folder', projectHits);
         var notesHits = (res.notes || []).slice(0, 5).map(function (n) {
           return {
             kind: 'note', icon: 'library', labelHtml: paletteHl(n.title || String(n.rel || '').split(/[\\/]/).pop() || '笔记', q),
@@ -7056,7 +7056,7 @@
       if (!todayDevWorkspaces.length) {
         var none = document.createElement('div');
         none.className = 'pick-empty';
-        none.textContent = '还没有本机可用的代码工作区，请先到「Coding 工作区」页登记。';
+        none.textContent = '还没有本机可用的代码工作区，请先到「工作区」页登记。';
         composePickList.appendChild(none);
       } else {
         todayDevWorkspaces.forEach(function (w) {
@@ -7073,7 +7073,7 @@
         });
         var foot = document.createElement('div');
         foot.className = 'pick-foot';
-        foot.textContent = '工作区只在「Coding 工作区」页认领 / 登记，这里只做选择；默认记住上次使用的工作区。';
+        foot.textContent = '工作区只在「工作区」页认领 / 登记，这里只做选择；默认记住上次使用的工作区。';
         composePickList.appendChild(foot);
       }
       composePickSheet.classList.add('show');
@@ -7966,8 +7966,8 @@
   notesHandle.addEventListener('click', toggleNotesPane);
 
   // =====================================================================
-  // 2.0 新场景：Coding 工作区 / 远程开发（Claude Code）/ 事项（待办·工单·提醒·审批）
-  // 与桌面端「Coding 工作区 / 事项 / 审批中心」及飞书 /开发 远程开发对齐
+  // 2.0 新场景：工作区 / 远程开发（Claude Code）/ 事项（待办·工单·提醒·审批）
+  // 与桌面端「工作区 / 事项 / 审批中心」及飞书 /开发 远程开发对齐
   // =====================================================================
   var projectsTabWsBtn = document.getElementById('projectsTabWs');
   var projectsTabDevBtn = document.getElementById('projectsTabDev');
@@ -8200,7 +8200,7 @@
     }
   }
 
-  // ---------- Coding 工作区：工作区列表 ----------
+  // ---------- 工作区：工作区列表 ----------
   function enterProjects(tab) {
     var wasActive = projectsView.classList.contains('active');
     show(projectsView);
@@ -8239,7 +8239,7 @@
     wsPane.innerHTML = '';
     var list = state.workspaces || [];
     if (!list.length) {
-      wsPane.appendChild(emptyNode('还没有登记工作区\n请到桌面端「Coding 工作区」页从雷达采集的会话里认领，或手动登记代码目录'));
+      wsPane.appendChild(emptyNode('还没有登记工作区\n请到桌面端「工作区」页从雷达采集的会话里认领，或手动登记代码目录'));
       return;
     }
     list.forEach(function (w) {

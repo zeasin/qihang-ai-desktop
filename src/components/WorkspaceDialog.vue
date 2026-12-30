@@ -1,5 +1,5 @@
 <!--
-  WorkspaceDialog —— 登记 / 编辑工作区的弹窗，「Coding 工作区」列表页与详情页共用。
+  WorkspaceDialog —— 登记 / 编辑工作区的弹窗，「工作区」列表页与详情页共用。
   - workspace：传了 = 编辑这个工作区；不传 = 新登记
   - preset：从雷达候选项「认领」时带入的名称与目录（只在新登记时生效）
   保存只走 API.project.saveWorkspace（不带 id = 登记，带 id = 修改）。目录每行一个，第一行是主目录。
@@ -22,13 +22,13 @@
         >
         <label class="ws-label">别名<span class="ws-hint">可选，用逗号分开；笔记库里的记忆按名字匹配这个工作区</span></label>
         <input v-model="aliases" class="ws-input" placeholder="ERP, 启航ERP" @keydown.enter="submit">
-        <label class="ws-label">代码目录<span class="ws-hint">每行一个；工作区随笔记库跨电脑同步，各电脑上的路径都可以写进来</span></label>
-        <textarea v-model="dirs" class="ws-input ws-area" rows="3" placeholder="D:\projects\xxx" spellcheck="false"></textarea>
+        <label class="ws-label">代码目录<span class="ws-hint">可选；每行一个，工作区随笔记库跨电脑同步，各电脑上的路径都可以写进来</span></label>
+        <textarea v-model="dirs" class="ws-input ws-area" rows="3" placeholder="D:\projects\xxx（没有代码目录可以留空）" spellcheck="false"></textarea>
         <div class="ws-row">
           <button class="btn btn-secondary btn-sm" :disabled="busy" @click="pickDir">
             <AppIcon name="folder-open" :size="13" />选择目录…
           </button>
-          <span class="ws-hint">目录及其子目录里的 AI 对话都算这个工作区</span>
+          <span class="ws-hint">目录及其子目录里的 AI 对话都算这个工作区；留空 = 事项 / 笔记型工作区（只挂工作项与笔记，不能发起代码开发对话）</span>
         </div>
         <label class="ws-label">说明<span class="ws-hint">可选</span></label>
         <input v-model="description" class="ws-input" placeholder="一句话说明这个工作区是做什么的" @keydown.enter="submit">

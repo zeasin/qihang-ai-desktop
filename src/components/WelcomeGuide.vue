@@ -77,7 +77,7 @@ const kbDirLoading = ref(false);
 const llmReady = ref(false);
 
 const pages = [
-  { path: '/chat', icon: '🧭', label: '对话' },
+  { path: '/project', icon: '🗂️', label: '工作区' },
   { path: '/query', icon: '🏠', label: '首页' },
   { path: '/work', icon: '🔗', label: '工作项' },
   { path: '/config', icon: '⚙️', label: '设置' },

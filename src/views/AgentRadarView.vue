@@ -349,7 +349,7 @@ function pushNotice(n: Notice) {
       notices.value = notices.value.filter((x) => x.id !== oldest.id);
     }
   }
-  if (n.kind === 'task' && n.ok !== false) {
+  if (n.kind === 'task') {
     setTimeout(() => dismiss(n.id), 30_000);
   }
 }

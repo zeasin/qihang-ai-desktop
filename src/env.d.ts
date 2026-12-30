@@ -172,6 +172,8 @@ interface WorkspaceOverview extends Workspace, WorkspaceKnowledge {
 interface WorkspaceSession {
   tool: string;
   sessionId: string;
+  /** 应用内对话的智能体：pi（MengTide）/ claude / dsh */
+  agent?: string;
   projectDir: string;
   title: string;
   messageCount: number;
@@ -232,8 +234,10 @@ interface WorkItem {
   id: number;
   title: string;
   goal: string;
-  status: 'active' | 'waiting' | 'review' | 'done' | 'paused';
+  status: 'active' | 'planning' | 'waiting' | 'review' | 'done' | 'paused';
   nextAction: string;
+  /** 计划正文（工作项 md 的「## 计划」小节，出计划对话每轮回复自动保存） */
+  plan?: string;
   workspaceId: number | null;
   projectName: string;
   owner: string;
@@ -247,6 +251,7 @@ interface WorkItemInput {
   goal: string;
   status: WorkItem['status'];
   nextAction: string;
+  plan?: string;
   workspaceId: number | null;
   projectName: string;
   owner: string;
@@ -370,7 +375,8 @@ interface ElectronAPI {
     setEnabled: (enabled: boolean) => Promise<any>;
   };
   chat: {
-    send: (question: string, sessionId?: string, projectDir?: string, images?: any[], agent?: string, modelName?: string, mcpServerId?: string, outputTarget?: string) => Promise<void>;
+    send: (question: string, sessionId?: string, projectDir?: string, images?: any[], agent?: string, modelName?: string, mcpServerId?: string, outputTarget?: string, purpose?: 'plan' | 'query' | 'exec') => Promise<void>;
+    abort: (sessionId: string) => Promise<{ ok: boolean; error?: string }>;
     createSession: (sessionId?: string, projectId?: number, title?: string, mode?: string, agent?: string, source?: string) => Promise<any>;
     getSessions: (projectId?: number) => Promise<any[]>;
     getSessionsBySource: (source: string, projectId?: number) => Promise<any[]>;
@@ -380,6 +386,9 @@ interface ElectronAPI {
     updateAgent: (sessionId: string, agent: string) => Promise<void>;
     updateProject: (sessionId: string, projectId: number | null) => Promise<{ ok: boolean; error?: string }>;
     digest: (sessionId: string) => Promise<{ ok: boolean; rel?: string; skipped?: string; updated?: boolean; error?: string }>;
+    /** 统一 AI 对话的 Claude Code 形式：在工作区目录启动受管 Claude Code 会话（默认配置） */
+    startClaude: (payload: { workspaceId: number; prompt: string; title?: string; images?: Array<{ data: string; mimeType: string }> }) =>
+      Promise<{ ok: boolean; sessionId?: string; session?: any; error?: string }>;
   };
   radar: {
     status: () => Promise<any>;
@@ -476,7 +485,10 @@ interface ElectronAPI {
     unlink: (workItemId: number, linkId: number) => Promise<WorkItemDetail>;
     byEntity: (entityType: string, entityRef: string) => Promise<WorkItem[]>;
     fromNote: (entityRef: string, title?: string) => Promise<WorkItemDetail>;
-    context: (id: number) => Promise<{ ok: boolean; text: string; counts: { links: number; runs: number; notes: number }; error?: string }>;
+    context: (id: number, forPlan?: boolean) => Promise<{ ok: boolean; text: string; counts: { links: number; runs: number; notes: number }; error?: string }>;
+    /** 启动出计划对话：新建 AI 对话（MengTide 工作区问答 / Claude Code 出计划对话）并自动跳转 */
+    planStart: (payload: { workItemId: number; workspaceId?: number | null; contextText?: string; planner?: 'mengtide' | 'claude'; modelPattern?: string }) =>
+      Promise<{ ok: boolean; planner?: 'mengtide' | 'claude'; workspaceId?: number; sessionId?: string; prompt?: string; title?: string; error?: string }>;
     image: {
       upload: (dataUrl: string) => Promise<{ ok: boolean; relPath?: string; dataUrl?: string; error?: string }>;
     };

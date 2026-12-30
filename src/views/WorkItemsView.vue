@@ -157,12 +157,57 @@
             <!-- 开发 -->
             <template v-else>
               <button v-if="!dispatchOpen" class="wk-dispatch-open" type="button" @click="openDispatch">
-                <span><b>把这件交出去做</b><i>带着目标、关联单据和上次结果，直接在工作区里开工</i></span>
+                <span><b>交给智能体出计划</b><i>只读代码出计划、不改代码；计划在新建的 AI 对话里生成和确认</i></span>
                 <AppIcon name="arrow-right" :size="14" />
               </button>
 
-              <div v-else class="wk-dispatch">
-                <div v-if="!workspaces.length" class="wk-warn">还没有登记代码工作区，请先到「Coding 工作区」登记。</div>
+              <!-- 已生成的计划：只读展示；批准并交给智能体执行在计划对话里完成（打开计划对话） -->
+              <div v-if="current.plan && !dispatchOpen" class="wk-plan-card">
+                <div class="wk-plan-card-head">
+                  <b><AppIcon name="workflow" :size="13" /> 当前计划</b>
+                  <span class="wk-plan-state" :class="{ pending: current.status === 'planning' }">{{ current.status === 'planning' ? '待确认' : '已生成' }}</span>
+                  <button v-if="planChatLink" class="btn btn-primary btn-sm" type="button" title="打开计划对话：继续修改计划，或在对话里批准并交给智能体执行" @click="openPlanChat(planChatLink)">打开计划对话</button>
+                  <button v-else-if="planRunLink" class="btn btn-primary btn-sm" type="button" title="打开 Claude Code 出计划对话：继续追问修改，或在对话里批准并交给智能体执行" @click="openPlanRunLink(planRunLink)">打开计划对话</button>
+                  <button class="btn btn-secondary btn-sm" type="button" @click="openDispatch">重新出计划</button>
+                </div>
+                <div class="markdown-body wk-plan-preview" v-html="renderPlanMd(current.plan)"></div>
+                <div class="wk-context-meta">批准计划在 AI 对话里进行：打开计划对话和 AI 继续讨论修改，满意后在对话里点「批准计划并交给智能体执行」。</div>
+              </div>
+
+              <!-- 出计划（交给智能体只负责出计划 / 重新出计划；批准与执行在 AI 对话里） -->
+              <div v-if="dispatchOpen" class="wk-dispatch">
+                <div v-if="!workspaces.length" class="wk-warn">还没有登记代码工作区，请先到「工作区」登记。</div>
+
+                <label class="wk-label">出计划方 <span>第一步只出计划、不改代码；会新建一条 AI 对话，可在对话里继续修改计划</span></label>
+                <div class="wk-modes">
+                  <label class="wk-mode" :class="{ on: planPlanner === 'mengtide' }">
+                    <input v-model="planPlanner" type="radio" value="mengtide" :disabled="dispatching" />
+                    <div>
+                      <b>MengTide 自己 <em>默认</em></b>
+                      <span>新建一条工作区问答对话（可选模型）只读浏览仓库代码出计划，不改任何文件</span>
+                    </div>
+                  </label>
+                  <label class="wk-mode" :class="{ on: planPlanner === 'claude' }">
+                    <input v-model="planPlanner" type="radio" value="claude" :disabled="dispatching" />
+                    <div>
+                      <b>Claude Code</b>
+                      <span>新建一条 Claude Code 出计划对话（计划模式，只读不改代码），可继续追问 / 停止</span>
+                    </div>
+                  </label>
+                </div>
+
+                <template v-if="planPlanner === 'mengtide'">
+                  <label class="wk-label">计划模型 <span>MengTide 出计划用哪个模型；可在对话里再切换</span></label>
+                  <ModelPicker
+                    v-model="planModel"
+                    :models="piModels"
+                    :default-label="piDefaultLabel"
+                    :loading="modelsLoading"
+                    :disabled="dispatching"
+                    size="sm"
+                  />
+                </template>
+
                 <label class="wk-label">在哪个工作区做</label>
                 <select v-model="dispatchWorkspaceId" class="wk-input" :disabled="dispatching">
                   <option :value="null">选择工作区…</option>
@@ -170,26 +215,28 @@
                 </select>
                 <label class="wk-label">任务标题</label>
                 <input v-model="dispatchTitle" class="wk-input" type="text" maxlength="80" :disabled="dispatching" />
-                <label class="wk-label">交给智能体的上下文 <span>可直接改；不会带上整段聊天记录</span></label>
-                <textarea v-model="dispatchPrompt" class="wk-textarea wk-prompt" rows="10" :disabled="dispatching" spellcheck="false"></textarea>
+                <label class="wk-label">
+                  {{ planPlanner === 'claude' ? '交给 Claude Code 的上下文' : '交给 MengTide 的上下文' }}
+                  <span>可直接改；出计划阶段只读，不会改代码</span>
+                </label>
+                <textarea v-model="dispatchPrompt" class="wk-textarea wk-prompt" :rows="10" :disabled="dispatching" spellcheck="false"></textarea>
                 <div v-if="contextCounts" class="wk-context-meta">
                   已带入 {{ contextCounts.links }} 个关联、{{ contextCounts.notes }} 份资料、{{ contextCounts.runs }} 次开发结果
                 </div>
-                <div class="wk-dispatch-row">
-                  <select v-model="dispatchAgent" class="wk-input" :disabled="dispatching">
-                    <option value="claude">Claude Code</option>
-                    <option value="dsh">DSH</option>
-                  </select>
-                  <select v-model="dispatchPermission" class="wk-input" :disabled="dispatching || dispatchAgent !== 'claude'">
-                    <option v-for="m in CLAUDE_PERMISSION_MODES" :key="m.value" :value="m.value">{{ m.label }}</option>
-                  </select>
+
+                <div class="wk-dispatch-row wk-dispatch-row-single">
                   <button class="btn btn-secondary btn-sm" type="button" :disabled="dispatching" @click="refreshContext">重新生成上下文</button>
                 </div>
+                <div class="wk-context-meta">
+                  点「生成计划」会新建一条 {{ planPlanner === 'claude' ? 'Claude Code 出计划对话（开发对话）' : 'MengTide 工作区问答对话' }} 并自动跳过去：
+                  只读浏览代码、不改任何文件；你可以在对话里继续追问修改计划，AI 回复会随时保存为工作项计划，满意后在对话里批准并交给智能体执行。
+                </div>
+
                 <div v-if="dispatchError" class="wk-warn">{{ dispatchError }}</div>
                 <div class="wk-form-foot">
-                  <button class="btn btn-secondary btn-sm" type="button" :disabled="dispatching" @click="dispatchOpen = false">取消</button>
-                  <button class="btn btn-primary btn-sm" type="button" :disabled="dispatching || !dispatchPrompt.trim() || !dispatchWorkspaceId" @click="startDispatch">
-                    <AppIcon :name="dispatching ? 'loader' : 'terminal'" :size="13" :class="{ spin: dispatching }" />{{ dispatching ? '正在启动…' : '开始开发' }}
+                  <button class="btn btn-secondary btn-sm" type="button" :disabled="dispatching" @click="closeDispatch">取消</button>
+                  <button class="btn btn-primary btn-sm" type="button" :disabled="dispatching || !dispatchPrompt.trim() || !dispatchWorkspaceId" @click="startPlan">
+                    <AppIcon :name="dispatching ? 'loader' : 'workflow'" :size="13" :class="{ spin: dispatching }" />{{ dispatching ? '正在打开对话…' : '生成计划' }}
                   </button>
                 </div>
               </div>
@@ -221,8 +268,8 @@ import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import AppIcon from '@/components/AppIcon.vue';
 import MarkdownEditor from '@/components/MarkdownEditor.vue';
-import { CLAUDE_PERMISSION_MODES, loadDevPermissionMode } from '@/composables/dev-permission';
-import type { ClaudePermissionMode } from '@/composables/dev-permission';
+import ModelPicker from '@/components/ModelPicker.vue';
+import { renderMarkdown } from '@/utils/md-render';
 
 const API = window.electronAPI;
 const route = useRoute();
@@ -230,6 +277,7 @@ const router = useRouter();
 
 const STATUS_OPTIONS = [
   { value: 'active', label: '推进中' },
+  { value: 'planning', label: '计划中' },
   { value: 'waiting', label: '等待' },
   { value: 'review', label: '待验收' },
   { value: 'paused', label: '搁置' },
@@ -285,13 +333,44 @@ const canLink = computed(() => linkType.value === 'note' ? !!notePath.value.trim
 
 const dispatchOpen = ref(false);
 const dispatching = ref(false);
+/** 第一步·出计划方：mengtide（默认，内置 pi 只读读代码）| claude（Claude Code 计划模式只读出计划）；DSH 不参与出计划 */
+const planPlanner = ref<'mengtide' | 'claude'>('mengtide');
 const dispatchWorkspaceId = ref<number | null>(null);
 const dispatchTitle = ref('');
 const dispatchPrompt = ref('');
-const dispatchAgent = ref<'claude' | 'dsh'>('claude');
-const dispatchPermission = ref<ClaudePermissionMode>(loadDevPermissionMode());
 const dispatchError = ref('');
 const contextCounts = ref<{ links: number; notes: number; runs: number } | null>(null);
+// MengTide 出计划：模型选择（与首页对话共用同一个「模型」偏好）
+const PLAN_MODEL_KEY = 'chat_home_model_pi';
+const piModels = ref<{ provider: string; providerLabel: string; id: string; name: string; pattern: string; configured: boolean }[]>([]);
+const piDefaultLabel = ref('');
+const modelsLoading = ref(false);
+const planModel = ref('');
+const planChatLink = computed<any>(() => {
+  const links = current.value?.links || [];
+  for (let i = links.length - 1; i >= 0; i--) {
+    const l = links[i];
+    if (l.entityType === 'chat' && l.role === 'discussion') return l;
+  }
+  return null;
+});
+/** Claude Code 出计划对话（受管会话，关联类型 run + role=discussion） */
+const planRunLink = computed<any>(() => {
+  const links = current.value?.links || [];
+  for (let i = links.length - 1; i >= 0; i--) {
+    const l = links[i];
+    if (l.entityType === 'run' && l.role === 'discussion') return l;
+  }
+  return null;
+});
+function openPlanRunLink(link: any) {
+  if (!current.value || !link?.entityRef) return;
+  const wsId = current.value.workspaceId || dispatchWorkspaceId.value || '';
+  router.push({
+    path: '/project',
+    query: { id: String(wsId), run: String(link.entityRef), workItem: String(current.value.id) },
+  });
+}
 
 function statusLabel(s: string): string {
   return STATUS_OPTIONS.find((x) => x.value === s)?.label || '推进中';
@@ -357,6 +436,24 @@ async function loadWorkspaces() {
     const res = await API.project.workspaces();
     workspaces.value = Array.isArray(res) ? res : (res?.workspaces || []);
   } catch { workspaces.value = []; }
+}
+async function loadPiModels() {
+  modelsLoading.value = true;
+  try {
+    const res = await API.pi.models();
+    piModels.value = (res?.models || []).filter((m: any) => m.pattern);
+    const dp = String(res?.defaultPattern || '');
+    const dm = piModels.value.find((m) => m.pattern === dp);
+    piDefaultLabel.value = dp ? (dm ? `${dm.providerLabel} · ${dm.name}` : dp) : '';
+    const saved = localStorage.getItem(PLAN_MODEL_KEY);
+    if (saved && piModels.value.some((m) => m.pattern === saved)) {
+      planModel.value = saved;
+    } else if (!planModel.value && piModels.value.some((m) => m.configured)) {
+      const first = piModels.value.find((m) => m.configured);
+      if (first) planModel.value = first.pattern;
+    }
+  } catch { piModels.value = []; }
+  finally { modelsLoading.value = false; }
 }
 async function loadLinkOptions() {
   try {
@@ -542,6 +639,7 @@ async function openDispatch() {
   dispatchOpen.value = true;
   dispatchError.value = '';
   dispatchTitle.value = current.value.title;
+  planPlanner.value = 'mengtide';
   if (dispatchWorkspaceId.value == null) {
     const first = workspaces.value.find((w) => w.localDirs && w.localDirs.length);
     dispatchWorkspaceId.value = current.value.workspaceId || first?.id || null;
@@ -549,11 +647,18 @@ async function openDispatch() {
   await refreshContext();
 }
 
+function closeDispatch() {
+  if (dispatching.value) return;
+  dispatchOpen.value = false;
+  dispatchError.value = '';
+}
+
 async function refreshContext() {
   if (!current.value) return;
   dispatchError.value = '';
   try {
-    const res = await API.work.context(current.value.id);
+    // 第一步永远只出计划：上下文带「只读只出计划」要求
+    const res = await API.work.context(current.value.id, true);
     if (!res.ok) {
       dispatchError.value = res.error || '生成上下文失败';
       return;
@@ -565,30 +670,64 @@ async function refreshContext() {
   }
 }
 
-async function startDispatch() {
-  if (!current.value || dispatching.value || !dispatchWorkspaceId.value || !dispatchPrompt.value.trim()) return;
+function renderPlanMd(text: string): string {
+  try { return renderMarkdown(String(text || '')); } catch { return ''; }
+}
+
+/** 第一步出计划：新建一条 AI 对话（MengTide 工作区问答 / Claude Code 出计划对话）并自动跳过去 */
+async function startPlan() {
+  if (!current.value || dispatching.value) return;
+  if (!dispatchWorkspaceId.value) { dispatchError.value = '请先选择工作区'; return; }
+  if (!dispatchPrompt.value.trim()) { dispatchError.value = '上下文不能为空'; return; }
   dispatching.value = true;
   dispatchError.value = '';
   try {
-    const res = await API.work.dispatchStart({
+    const res = await API.work.planStart({
       workItemId: current.value.id,
       workspaceId: dispatchWorkspaceId.value,
-      agent: dispatchAgent.value,
-      title: dispatchTitle.value || current.value.title,
-      prompt: dispatchPrompt.value,
-      permissionMode: dispatchAgent.value === 'claude' ? dispatchPermission.value : undefined,
+      contextText: dispatchPrompt.value,
+      planner: planPlanner.value,
+      modelPattern: planPlanner.value === 'mengtide' ? (planModel.value || undefined) : undefined,
     });
-    if (!res?.ok) {
-      dispatchError.value = res?.error || '启动开发失败';
+    if (!res?.ok || !res.sessionId) {
+      dispatchError.value = res?.error || '启动出计划对话失败';
       return;
     }
-    dispatchOpen.value = false;
-    current.value = await API.work.get(current.value.id);
+    const wsId = Number(res.workspaceId) || Number(dispatchWorkspaceId.value) || 0;
+    const itemId = current.value.id;
+    if (res.planner === 'mengtide') {
+      // 交接首轮提示词 / 模型给工作区页的对话面板（它负责发送首条消息）
+      try {
+        sessionStorage.setItem('plan_chat_start:' + res.sessionId, JSON.stringify({
+          prompt: res.prompt || '', modelPattern: planModel.value || '', workItemId: itemId, title: res.title || '',
+        }));
+      } catch { /* ignore */ }
+      if (planModel.value) { try { localStorage.setItem(PLAN_MODEL_KEY, planModel.value); } catch { /* ignore */ } }
+      dispatchOpen.value = false;
+      await router.push({ path: '/project', query: { id: String(wsId), chat: res.sessionId, workItem: String(itemId) } });
+    } else {
+      dispatchOpen.value = false;
+      await router.push({ path: '/project', query: { id: String(wsId), run: res.sessionId, workItem: String(itemId) } });
+    }
   } catch (e: any) {
     dispatchError.value = e?.message || String(e);
   } finally {
     dispatching.value = false;
   }
+}
+
+/** 打开这条工作项的出计划对话，继续让 AI 修改计划 */
+function openPlanChat(link: any) {
+  if (!current.value || !link?.entityRef) return;
+  const wsId = current.value.workspaceId || dispatchWorkspaceId.value || '';
+  router.push({
+    path: '/project',
+    query: {
+      id: String(wsId),
+      chat: String(link.entityRef),
+      workItem: String(current.value.id),
+    },
+  });
 }
 
 function openRun(run: any) {
@@ -620,6 +759,8 @@ watch(currentId, async (id) => {
   if (creating.value) flushNewDraft();
   creating.value = false;
   sidePanel.value = '';
+  dispatchOpen.value = false;
+  dispatchError.value = '';
   if (id) await loadCurrent(id);
   else {
     current.value = null;
@@ -628,7 +769,7 @@ watch(currentId, async (id) => {
 });
 
 onMounted(async () => {
-  await Promise.all([loadWorkspaces(), loadLinkOptions()]);
+  await Promise.all([loadWorkspaces(), loadLinkOptions(), loadPiModels()]);
   if (String(route.query.new || '') === '1') {
     startNew();
     const wid = Number(route.query.workspaceId);
@@ -741,8 +882,38 @@ onUnmounted(() => {
 .wk-dispatch-open i { color: var(--text-secondary); font-size: 11px; font-style: normal; line-height: 1.5; }
 .wk-dispatch { display: flex; flex-direction: column; gap: 7px; margin-bottom: 12px; }
 .wk-dispatch-row { display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px; }
+.wk-dispatch-row-single { grid-template-columns: auto; justify-content: start; }
 .wk-prompt { font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 11.5px; }
 .wk-context-meta { color: var(--text-muted); font-size: 11px; line-height: 1.5; }
+.wk-modes { display: flex; flex-direction: column; gap: 6px; }
+.wk-mode { display: flex; align-items: flex-start; gap: 7px; padding: 8px 9px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-input, var(--bg)); cursor: pointer; transition: border-color .15s, background .15s; }
+.wk-mode.on { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 6%, transparent); }
+.wk-mode input { margin: 2px 0 0; flex-shrink: 0; }
+.wk-mode div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.wk-mode b { font-size: 12px; color: var(--text-primary); }
+.wk-mode b em { margin-left: 4px; padding: 0 5px; border-radius: 4px; background: color-mix(in srgb, var(--primary) 12%, transparent); color: var(--primary); font-size: 10px; font-style: normal; font-weight: 500; }
+.wk-mode span { font-size: 11px; line-height: 1.5; color: var(--text-secondary); }
+.wk-plan-loading { display: flex; align-items: flex-start; gap: 8px; padding: 10px; border: 1px dashed color-mix(in srgb, var(--primary) 40%, var(--border)); border-radius: 8px; background: color-mix(in srgb, var(--primary) 4%, transparent); color: var(--text-secondary); font-size: 11.5px; line-height: 1.5; }
+.wk-plan-loading b { display: block; font-size: 12px; color: var(--text-primary); }
+.wk-plan-loading span { display: block; margin-top: 3px; font-family: var(--font-mono, ui-monospace, monospace); font-size: 11px; word-break: break-all; }
+.wk-plan-loading em { display: block; margin-top: 4px; font-style: normal; color: var(--text-muted); font-size: 10.5px; }
+.wk-plan-text { min-height: 220px; }
+.wk-plan-card { display: flex; flex-direction: column; gap: 6px; padding: 10px 11px; margin-bottom: 10px; border: 1px solid color-mix(in srgb, var(--primary) 40%, var(--border)); border-radius: 10px; background: color-mix(in srgb, var(--primary) 3%, transparent); }
+.wk-plan-card-head { display: flex; align-items: center; gap: 7px; }
+.wk-plan-card-head b { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
+.wk-plan-card-head .btn { margin-left: auto; }
+.wk-plan-state { padding: 1px 6px; border-radius: 5px; font-size: 10.5px; color: var(--text-secondary); background: var(--bg-soft, rgba(127, 127, 127, .1)); }
+.wk-plan-state.pending { color: var(--warning, #b45309); background: color-mix(in srgb, var(--warning, #f59e0b) 12%, transparent); }
+.wk-plan-preview { max-height: 220px; overflow-y: auto; padding: 8px 10px; border-radius: 7px; background: var(--surface); font-size: 11.5px; line-height: 1.6; }
+.wk-plan-preview :deep(*:first-child) { margin-top: 0; }
+.wk-plan-preview :deep(*:last-child) { margin-bottom: 0; }
+.wk-plan-preview :deep(h1), .wk-plan-preview :deep(h2), .wk-plan-preview :deep(h3), .wk-plan-preview :deep(h4) { margin: 10px 0 5px; padding-bottom: 0; border-bottom: 0; font-size: 12.5px; }
+.wk-plan-preview :deep(p) { margin-bottom: 6px; }
+.wk-plan-preview :deep(ul), .wk-plan-preview :deep(ol) { padding-left: 18px; margin-bottom: 6px; }
+.wk-plan-preview :deep(li) { margin-bottom: 2px; }
+.wk-plan-preview :deep(pre) { padding: 8px 10px; margin-bottom: 6px; font-size: 11px; }
+.wk-plan-preview :deep(table) { font-size: 11px; margin-bottom: 6px; }
+.wk-plan-preview :deep(th), .wk-plan-preview :deep(td) { padding: 4px 7px; }
 .wk-run-list { display: flex; flex-direction: column; gap: 7px; }
 .wk-run { padding: 10px 11px; border: 1px solid var(--border); border-radius: 9px; }
 .wk-run-top { display: flex; align-items: center; gap: 7px; min-width: 0; }
@@ -757,6 +928,7 @@ onUnmounted(() => {
 
 .wk-status { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 20px; background: var(--bg-soft, rgba(127, 127, 127, .1)); color: var(--text-secondary); font-size: 10.5px; white-space: nowrap; }
 .wk-status.st-active { color: var(--primary); background: color-mix(in srgb, var(--primary) 10%, transparent); }
+.wk-status.st-planning { color: var(--primary); background: color-mix(in srgb, var(--primary) 14%, transparent); border: 1px dashed color-mix(in srgb, var(--primary) 45%, transparent); }
 .wk-status.st-review { color: var(--warning, #b45309); background: color-mix(in srgb, var(--warning, #f59e0b) 12%, transparent); }
 .wk-status.st-done { color: var(--success, #15803d); background: color-mix(in srgb, var(--success, #22c55e) 10%, transparent); }
 .wk-status.st-waiting { color: var(--text-secondary); }

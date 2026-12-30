@@ -7,10 +7,10 @@ const routes = [
     redirect: '/overview'
   },
   {
-    // 对话中心：纯对话 / 回答存为笔记 / 工作区问答（按工作区分组）/ 自动任务
+    // 旧「对话中心」地址：对话已收编进工作区页，/chat 只做跳转（按 ?session= 解析归属工作区）
     path: '/chat',
     name: 'Chat',
-    component: () => import('@/views/ChatView.vue')
+    component: () => import('@/views/ChatRedirect.vue')
   },
   {
     // 旧运行页地址兼容：/runs/:id 并入项目页（?run=id），在右侧详情区展示开发对话
@@ -18,9 +18,9 @@ const routes = [
     redirect: (to) => ({ path: '/project', query: { run: String(to.params.id || '') } })
   },
   {
-    // 旧对话历史路径兼容
+    // 旧对话历史路径兼容：去工作区页的笔记库工作区
     path: '/chat/history',
-    redirect: (to) => ({ path: '/chat', query: to.query })
+    redirect: { path: '/project', query: { id: 'notes' } }
   },
   {
     // 速查页：快速查知识库 + AI 汇总答案与来源（不新建任务；原「问雷达」已并入此处）
@@ -29,16 +29,27 @@ const routes = [
     component: () => import('@/views/QueryView.vue')
   },
   {
+    // 旧「新建对话」页：去工作区页的笔记库工作区（在底部输入框直接开始对话）
     path: '/new',
     name: 'NewChat',
-    component: () => import('@/views/NewChatView.vue')
+    redirect: { path: '/project', query: { id: 'notes' } }
   },
   {
-    // 项目（工作区 = 真实项目的代码目录）：登记簿；每个项目的真实对话时间线在详情页。
-    // 知识库负责「记得」，项目负责「动手」——在工作区目录里跑 pi 的项目对话与飞书路由在后续阶段接入。
+    // 自动任务独立页：按周期运行的 AI 任务（原挂在对话中心里）
+    path: '/tasks',
+    name: 'AutoTasks',
+    component: () => import('@/views/AutoTasksView.vue')
+  },
+  {
+    // 工作区页（原「工作区」）：笔记库内置工作区 + 已登记代码工作区
     path: '/project',
     name: 'Project',
     component: () => import('@/views/ProjectListView.vue')
+  },
+  {
+    // 别名：/workspace 同工作区页
+    path: '/workspace',
+    redirect: (to) => ({ path: '/project', query: to.query })
   },
   {
     path: '/project/:id',
@@ -46,7 +57,7 @@ const routes = [
     component: () => import('@/views/ProjectDetailView.vue')
   },
   {
-    // 旧「远程开发」路径重定向到 Coding 工作区页（派发与直接开发统一在工作区里）
+    // 旧「远程开发」路径重定向到 工作区页（派发与直接开发统一在工作区里）
     path: '/dev',
     redirect: '/project'
   },
@@ -130,9 +141,9 @@ const routes = [
   },
 
   {
-    // 任务中心已并入「对话」（/chat）：任务会话出现在对话列表，定时任务在对话里管理
+    // 旧任务中心路径：自动任务已独立成 /tasks
     path: '/planner',
-    redirect: '/chat'
+    redirect: '/tasks'
   },
   {
     // 审批页：只保留智能体审批（待办在独立待办清单页 /todos；工单体系已下线，由工作项替代）

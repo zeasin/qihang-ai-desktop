@@ -1,5 +1,5 @@
 <!--
-  AgentRunPanel —— Coding 工作区页内嵌的智能体开发对话面板（右侧详情区）
+  AgentRunPanel —— 工作区页内嵌的智能体开发对话面板（右侧详情区）
   派发给 Claude Code / DSH 的托管会话在主进程里跑，这里按 approver:event 实时呈现：
   - 顶部：状态（启动中/执行中/等待审批/已完成/失败/已中止）、标题、Agent、耗时、工作目录
   - 会话切换：同时派发过多个任务时，在标签条里切换（切换即更新 /project?run=id）
@@ -8,7 +8,7 @@
   - 底部：停止任务 / 返回工作区；支持粘贴截图与复制图片
 -->
 <template>
-  <div class="run-panel">
+  <div class="run-panel" :class="{ 'plan-expanded': !!expandedPlanId }">
       <div class="as-head">
         <div class="as-head-main">
           <span class="as-status" :class="statusKey">{{ statusText }}</span>
@@ -17,8 +17,8 @@
           <span v-if="durationText" class="as-dur" title="从启动到结束的耗时">⏱ {{ durationText }}</span>
         </div>
         <div class="as-head-actions">
-          <button class="as-new" title="新建开发对话任务" @click="$emit('new')">
-            <AppIcon name="plus" :size="12" />新建开发对话
+          <button v-if="runs.currentRunning" class="as-back" type="button" :disabled="aborting" @click="stopTask">
+            {{ aborting ? '停止中…' : '停止任务' }}
           </button>
           <button class="as-back" title="返回工作区时间线" @click="$emit('close')">
             <AppIcon name="chevron-left" :size="14" />返回项目
@@ -45,6 +45,25 @@
           <span class="as-tab-title">{{ s.title || '工作区派发任务' }}</span>
           <span class="as-tab-agent">{{ s.agent === 'dsh' ? 'DSH' : 'Claude' }}</span>
         </button>
+      </div>
+
+      <!-- 出计划对话（Claude Code）：计划已保存到工作项；在对话里批准后才交给智能体按计划执行（执行阶段才会改代码） -->
+      <div v-if="workItemId && workPlanText && hasPlanReply && !currentRunning" class="as-plan-approve">
+        <span class="as-plan-approve-tip">计划已生成并保存到工作项。可以继续和 Claude Code 讨论修改，或交给智能体按计划执行（执行阶段才会改代码）：</span>
+        <div class="as-plan-approve-row">
+          <select v-model="execAgent" class="as-plan-select" :disabled="approving">
+            <option value="claude">Claude Code 执行</option>
+            <option value="dsh">DSH 执行</option>
+          </select>
+          <select v-if="execAgent === 'claude'" v-model="execPermission" class="as-plan-select" :disabled="approving">
+            <option v-for="m in CLAUDE_PERMISSION_MODES" :key="m.value" :value="m.value">{{ m.label }}</option>
+          </select>
+          <button class="btn btn-primary btn-sm" type="button" :disabled="approving || !workPlanText.trim()" @click="approvePlanDispatch">
+            {{ approving ? '正在启动…' : `批准计划并交给${execAgent === 'dsh' ? ' DSH' : ' Claude Code'} 执行` }}
+          </button>
+          <button class="btn btn-secondary btn-sm" type="button" :disabled="approving" @click="openWorkItem">打开工作项</button>
+        </div>
+        <div v-if="approveError" class="as-plan-approve-err">{{ approveError }}</div>
       </div>
 
       <div ref="scrollEl" class="as-body" @scroll="onScroll">
@@ -107,16 +126,31 @@
       </div>
 
       <!-- 挂起交互：计划审批 / 提问 / 权限审批内联在窗口里，无需切去手机 / 飞书 / 通知 -->
-      <div v-if="runs.currentPlans.length || runs.currentQuestions.length || runs.currentApprovals.length" class="as-approvals">
+      <div v-if="runs.currentPlans.length || runs.currentQuestions.length || runs.currentApprovals.length" ref="approvalsEl" class="as-approvals" :class="{ 'has-expanded-plan': !!expandedPlanId }">
         <!-- ExitPlanMode：计划审批 -->
-        <div v-for="p in runs.currentPlans" :key="'plan-' + p.pid" class="as-approval as-plan">
-          <div class="as-approval-head">
-            <b>📋 Claude 提交了执行计划 · 待确认</b>
+        <div v-for="p in runs.currentPlans" :key="'plan-' + p.pid" class="as-approval as-plan" :class="{ expanded: expandedPlanId === p.pid }">
+          <div class="as-plan-head">
+            <div class="as-plan-title">
+              <span class="as-plan-ic">📋</span>
+              <div class="as-plan-title-text">
+                <b>Claude 提交了执行计划</b>
+                <span class="as-plan-sub">请审阅计划后决定：批准后 Claude 会按此计划开始执行</span>
+              </div>
+            </div>
+            <button
+              v-if="isLongPlan(p.plan)"
+              type="button"
+              class="as-plan-toggle"
+              :title="expandedPlanId === p.pid ? '收起计划，恢复滚动查看' : '展开显示完整计划'"
+              @click="togglePlanExpand(p.pid)"
+            >
+              {{ expandedPlanId === p.pid ? '收起' : '展开全文' }}
+            </button>
           </div>
           <div class="as-plan-body markdown-body" v-html="renderMd(p.plan || '（计划内容见上方输出）')"></div>
-          <div class="as-approval-actions">
-            <button class="btn btn-primary btn-sm" :disabled="!!decidingId" @click="planAction(p, true)">批准并执行</button>
-            <button class="btn btn-secondary btn-sm" :disabled="!!decidingId" @click="planAction(p, false)">不批准，继续完善</button>
+          <div class="as-plan-foot">
+            <button class="btn btn-primary" :disabled="!!decidingId" @click="planAction(p, true)">批准并执行</button>
+            <button class="btn btn-secondary" :disabled="!!decidingId" @click="planAction(p, false)">不批准，继续完善</button>
           </div>
         </div>
 
@@ -205,42 +239,105 @@
             </button>
             <input ref="fileInputEl" type="file" accept="image/*" multiple style="display:none" @change="onFilePick" />
             <span class="as-composer-tip">支持 Ctrl+V 粘贴截图或复制图片</span>
-            <button class="btn btn-primary btn-sm" :disabled="currentRunning || sending || (!followText.trim() && !pendingImages.length)" @click="sendFollow">
-              {{ sending ? '发送中…' : '继续追问' }}
+            <button
+              class="as-send-round"
+              type="button"
+              :disabled="currentRunning || sending || (!followText.trim() && !pendingImages.length)"
+              :title="currentRunning ? '当前任务执行中…' : '发送'"
+              @click="sendFollow"
+            >
+              <AppIcon :name="sending || currentRunning ? 'loader' : 'arrow-up'" :size="16" :class="{ 'as-spin': sending || currentRunning }" />
             </button>
           </div>
         </div>
       </div>
-      <div v-else-if="current" class="as-history-note">
-        <span>历史会话（应用重启前的运行记录，仅可回看，不能继续追问）</span>
-        <button class="btn btn-primary btn-sm" type="button" :disabled="restarting || !(current.agent === 'claude' && current.externalId)" :title="restartTip" @click="restartSession">
-          {{ restarting ? '重启中…' : '重启会话' }}
-        </button>
-      </div>
-
-      <div class="as-foot">
-        <span class="as-foot-hint">返回工作区不会中止智能体，它会继续在后台执行；完成或失败后会发飞书结果卡片和桌面通知。</span>
-        <button v-if="runs.currentRunning" class="btn btn-secondary btn-sm" :disabled="aborting" @click="stopTask">
-          {{ aborting ? '停止中…' : '停止任务' }}
-        </button>
-        <button class="btn btn-primary btn-sm" @click="$emit('close')">返回工作区</button>
+      <div v-else-if="current" class="as-composer">
+        <div class="as-history-note">
+          <span>历史会话（应用重启前的运行记录，仅可回看，不能继续追问）</span>
+          <button class="btn btn-primary btn-sm" type="button" :disabled="restarting || !(current.agent === 'claude' && current.externalId)" :title="restartTip" @click="restartSession">
+            {{ restarting ? '重启中…' : '重启会话' }}
+          </button>
+        </div>
       </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import AppIcon from '@/components/AppIcon.vue';
 import { renderMarkdown } from '@/utils/md-render';
 import { isLiveAgentStatus, useAgentRunsStore } from '@/stores/agent-runs';
 import type { AgentRunEntry, AgentRunImage, AgentRunPlan, AgentRunQuestion, AgentRunSession } from '@/stores/agent-runs';
+import { CLAUDE_PERMISSION_MODES, loadDevPermissionMode, saveDevPermissionMode } from '@/composables/dev-permission';
+import type { ClaudePermissionMode } from '@/composables/dev-permission';
+import { buildPlanExecPrompt } from '@/utils/plan-exec';
 
 const API: any = (window as any).electronAPI;
-const props = defineProps<{ sessionId: string }>();
-const emit = defineEmits<{ (e: 'close'): void; (e: 'new'): void }>();
+const props = defineProps<{ sessionId: string; workItemId?: number | null }>();
+const emit = defineEmits<{ (e: 'close'): void }>();
 const runs = useAgentRunsStore();
+const route = useRoute();
+const router = useRouter();
+
+// ========== 出计划对话（Claude Code）：计划保存在工作项里，批准在对话里做 ==========
+const workPlanText = ref('');
+const execAgent = ref<'claude' | 'dsh'>('claude');
+const execPermission = ref<ClaudePermissionMode>(loadDevPermissionMode());
+const approving = ref(false);
+const approveError = ref('');
+watch(execPermission, (v) => saveDevPermissionMode(v));
+async function loadWorkPlan() {
+  const wi = Number(props.workItemId || 0);
+  if (!wi) { workPlanText.value = ''; return; }
+  try {
+    const item = await API.work.get(wi);
+    workPlanText.value = String(item?.plan || '');
+  } catch { /* ignore */ }
+}
+watch(() => props.workItemId, () => { void loadWorkPlan(); }, { immediate: true });
+watch(() => runs.currentRunning, (v) => { if (!v) void loadWorkPlan(); });
+/** 本对话已经产出过正文（计划）才展示「执行计划」栏，避免对话刚开始就拿工作项里的旧计划出来 */
+const hasPlanReply = computed(() =>
+  (runs.currentEntries || []).some((e: any) => e.kind === 'text' && String(e.text || '').trim().length > 20),
+);
+function openWorkItem() {
+  if (props.workItemId) void router.push('/work/' + props.workItemId);
+}
+/** 批准计划：按工作项里保存的当前计划交给外部智能体执行，然后跳到执行对话 */
+async function approvePlanDispatch() {
+  const wi = Number(props.workItemId || 0);
+  if (!wi || approving.value || currentRunning.value) return;
+  approving.value = true;
+  approveError.value = '';
+  try {
+    const item = await API.work.get(wi);
+    const plan = String(item?.plan || workPlanText.value || '').trim();
+    if (!plan) { approveError.value = '计划内容为空，请先在对话里让 AI 生成计划'; return; }
+    const wsId = Number(item?.workspaceId || route.query.id) || 0;
+    const res = await API.work.dispatchStart({
+      workItemId: wi,
+      workspaceId: wsId,
+      agent: execAgent.value,
+      title: item?.title || current.value?.title || '开发任务',
+      prompt: buildPlanExecPrompt(plan),
+      permissionMode: execAgent.value === 'claude' ? execPermission.value : undefined,
+    });
+    if (!res?.ok || !res?.sessionId) {
+      approveError.value = res?.error || '启动执行失败';
+      return;
+    }
+    await router.push({ path: '/project', query: { id: String(wsId), run: res.sessionId } });
+  } catch (e: any) {
+    approveError.value = e?.message || String(e);
+  } finally {
+    approving.value = false;
+  }
+}
 
 const scrollEl = ref<HTMLElement | null>(null);
+const approvalsEl = ref<HTMLElement | null>(null);
+const expandedPlanId = ref('');
 const stickBottom = ref(true);
 const decidingId = ref('');
 const aborting = ref(false);
@@ -263,6 +360,22 @@ const restartTip = computed(() =>
     : '该会话缺少可恢复的会话 ID，无法重启',
 );
 
+/** 进入 / 切换会话时先把详情默认拉到底部：等转录首批内容渲染完成后再强制滚一次 */
+let initBottom = true;
+function forceBottom() {
+  initBottom = true;
+  stickBottom.value = true;
+  const apply = () => {
+    const el = scrollEl.value;
+    if (el) el.scrollTop = el.scrollHeight;
+  };
+  nextTick(() => {
+    apply();
+    requestAnimationFrame(apply);
+    window.setTimeout(apply, 80);
+  });
+}
+
 // 传入的会话变化（进入面板 / 标签切换）→ 聚焦并加载对应转录
 watch(
   () => props.sessionId,
@@ -271,7 +384,7 @@ watch(
     if (runs.openId !== id) runs.openSession(id, undefined, { navigate: false });
     actionError.value = '';
     followText.value = '';
-    nextTick(() => scrollDown(true));
+    forceBottom();
   },
   { immediate: true },
 );
@@ -360,7 +473,7 @@ function dotClass(s: AgentRunSession): string {
 
 function onScroll() {
   const el = scrollEl.value;
-  if (!el) return;
+  if (!el || initBottom) return;
   stickBottom.value = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
 }
 
@@ -389,9 +502,25 @@ watch(
       runs.current?.status || '',
     ].join('|');
   },
-  () => scrollDown(),
+  () => {
+    // 首次加载转录：强制滚到底部并结束初始化；之后按用户是否在底部决定是否跟随
+    if (initBottom && runs.currentEntries.length) {
+      initBottom = false;
+      scrollDown(true);
+      requestAnimationFrame(() => scrollDown(true));
+      return;
+    }
+    scrollDown();
+  },
 );
-watch(() => runs.openId, () => { actionError.value = ''; scrollDown(true); });
+watch(() => runs.openId, () => { actionError.value = ''; expandedPlanId.value = ''; forceBottom(); });
+// 计划被批准 / 取消后收起展开状态
+watch(
+  () => runs.currentPlans.map((p) => p.pid).join(','),
+  (ids) => {
+    if (expandedPlanId.value && !ids.split(',').includes(expandedPlanId.value)) expandedPlanId.value = '';
+  },
+);
 
 async function decide(id: string, decision: 'allow_once' | 'allow_session' | 'deny') {
   if (!id || decidingId.value) return;
@@ -418,6 +547,24 @@ async function runDevAction(key: string, value: Record<string, any>) {
 }
 function planAction(p: AgentRunPlan, allow: boolean) {
   return runDevAction(p.pid, { act: allow ? 'dev_plan_ok' : 'dev_plan_no', pid: p.pid, sid: p.sessionId });
+}
+/** 计划较长时提供「展开全文 / 收起」切换，默认在卡片内滚动查看 */
+function isLongPlan(text?: string): boolean {
+  return String(text || '').length > 400;
+}
+function togglePlanExpand(pid: string) {
+  expandedPlanId.value = expandedPlanId.value === pid ? '' : pid;
+  nextTick(() => {
+    const box = approvalsEl.value;
+    if (!box) return;
+    const card = box.querySelector('.as-plan.expanded') as HTMLElement | null;
+    if (card) {
+      const delta = card.getBoundingClientRect().top - box.getBoundingClientRect().top;
+      box.scrollTop += delta - 4;
+    } else {
+      box.scrollTop = 0;
+    }
+  });
 }
 function questionSelected(q: AgentRunQuestion, qi: number): string[] {
   return (q.selected && q.selected[qi]) || [];
@@ -618,12 +765,11 @@ onUnmounted(() => {
 }
 .as-head {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
-  padding: 10px 20px 6px; flex-shrink: 0;
+  padding: 12px 20px 10px; flex-shrink: 0;
   background: var(--surface); border-bottom: 1px solid var(--border);
-  padding-bottom: 8px;
 }
-.as-head-main { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap; }
-.as-title { font-size: 13.5px; font-weight: 600; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 720px; }
+.as-head-main { display: flex; align-items: center; gap: 9px; min-width: 0; flex-wrap: wrap; }
+.as-title { font-size: 15px; font-weight: 700; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 720px; }
 .as-head-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .as-new {
   display: inline-flex; align-items: center; gap: 3px; flex-shrink: 0;
@@ -639,31 +785,51 @@ onUnmounted(() => {
   transition: all 0.15s;
 }
 .as-back:hover { border-color: var(--primary); color: var(--primary); background: var(--primary-soft); }
-.as-status { font-size: 11px; padding: 2px 8px; border-radius: 999px; font-weight: 600; flex-shrink: 0; }
+.as-status { font-size: 11.5px; padding: 3px 9px; border-radius: 999px; font-weight: 600; flex-shrink: 0; }
 .as-status.run { color: var(--primary); background: var(--primary-soft); }
 .as-status.ok { color: var(--success); background: var(--success-soft); }
 .as-status.err { color: var(--danger); background: var(--danger-soft); }
 .as-status.warn { color: var(--warning); background: var(--warning-soft); }
 .as-status.wait { color: var(--warning); background: var(--warning-soft); }
 .as-tag {
-  font-size: 11px; padding: 1px 6px; border-radius: 4px;
-  background: var(--bg-main); border: 1px solid var(--border); color: var(--text-secondary);
+  font-size: 11px; padding: 2px 7px; border-radius: 5px;
+  background: var(--surface-2, var(--bg-main)); border: 1px solid var(--border); color: var(--text-secondary);
 }
-.as-dur { font-size: 11.5px; color: var(--text-muted); }
-.as-sub { display: flex; align-items: center; gap: 12px; padding: 0 16px 8px; flex-shrink: 0; flex-wrap: wrap; }
-.as-cwd { font-size: 11.5px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
-.as-cwd code { font-family: var(--font-mono); font-size: 11px; }
+.as-dur { font-size: 11.5px; color: var(--text-secondary); }
+.as-sub { display: flex; align-items: center; gap: 12px; padding: 8px 20px 10px; flex-shrink: 0; flex-wrap: wrap; background: var(--surface); border-bottom: 1px solid var(--border); }
+.as-cwd { font-size: 12px; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.as-cwd code {
+  font-family: var(--font-mono); font-size: 11.5px; color: var(--text-primary);
+  padding: 1px 6px; border-radius: 5px; background: var(--bg-main); border: 1px solid var(--border);
+}
 .as-err-inline { font-size: 11.5px; color: var(--danger); }
 
-.as-tabs { display: flex; gap: 6px; padding: 0 16px 8px; flex-shrink: 0; overflow-x: auto; }
+.as-tabs { display: flex; gap: 6px; padding: 10px 20px 0; flex-shrink: 0; overflow-x: auto; }
+.as-plan-approve {
+  flex-shrink: 0; display: flex; flex-direction: column; gap: 8px;
+  margin: 12px 20px 0; padding: 10px 14px;
+  border: 1px solid color-mix(in srgb, var(--primary) 35%, var(--border)); border-radius: 14px;
+  background: var(--surface); box-shadow: var(--shadow-md);
+}
+.as-plan-approve-tip { font-size: 12px; color: var(--text-secondary); }
+.as-plan-approve-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.as-plan-select {
+  border: 1px solid var(--border); border-radius: 7px; background: var(--bg-main); color: var(--text-primary);
+  font: inherit; font-size: 12px; padding: 4px 8px; outline: none;
+}
+.as-plan-select:focus { border-color: var(--primary); }
+.as-plan-approve-err { font-size: 12px; color: var(--danger); }
+.run-panel.plan-expanded .as-plan-approve { display: none; }
 .as-tab {
   display: flex; align-items: center; gap: 6px; max-width: 240px;
-  border: 1px solid var(--border); background: var(--bg-main); color: var(--text-secondary);
-  border-radius: 7px; padding: 4px 8px; font-size: 11.5px; cursor: pointer; flex-shrink: 0;
+  border: 1px solid var(--border); background: var(--surface); color: var(--text-secondary);
+  border-radius: 8px; padding: 5px 10px; font-size: 12px; cursor: pointer; flex-shrink: 0;
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
 }
-.as-tab.on { border-color: var(--primary); background: var(--primary-soft); color: var(--text-primary); }
+.as-tab:hover { border-color: var(--primary); color: var(--text-primary); }
+.as-tab.on { border-color: var(--primary); background: var(--primary-soft); color: var(--text-primary); font-weight: 600; box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary) 25%, transparent); }
 .as-tab-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.as-tab-agent { font-size: 10px; color: var(--text-muted); flex-shrink: 0; }
+.as-tab-agent { font-size: 10px; color: var(--text-secondary); flex-shrink: 0; }
 .as-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; background: var(--text-muted); }
 .as-dot.run { background: var(--warning); animation: as-pulse 1.4s ease-in-out infinite; }
 .as-dot.wait { background: var(--warning); }
@@ -674,20 +840,63 @@ onUnmounted(() => {
 
 .as-body {
   flex: 1; min-height: 0; overflow-y: auto;
-  margin: 0 16px; padding: 10px 12px;
-  border: 1px solid var(--border); border-radius: 9px; background: var(--bg-main);
-  display: flex; flex-direction: column; gap: 8px;
+  margin: 12px 20px 0; padding: 16px 20px;
+  border: 1px solid var(--border); border-radius: 12px; background: var(--surface);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+  display: flex; flex-direction: column; gap: 12px;
 }
-.as-empty { color: var(--text-muted); font-size: 12px; padding: 18px 2px; }
-.as-text { font-size: 12.5px; line-height: 1.65; color: var(--text-primary); word-break: break-word; }
-.as-thinking details summary { cursor: pointer; font-size: 11.5px; color: var(--text-muted); }
+.as-empty { color: var(--text-secondary); font-size: 13px; padding: 18px 2px; }
+.as-text { font-size: 13.5px; line-height: 1.75; color: var(--text-primary); word-break: break-word; }
+/* 转录正文（Markdown）层次：标题加深加粗 + 主色竖条，列表 / 行内代码 / 引用更易分辨 */
+.as-text :deep(h1), .as-text :deep(h2), .as-text :deep(h3), .as-text :deep(h4) {
+  color: var(--text-primary); font-weight: 700; line-height: 1.4;
+  margin: 16px 0 8px; padding-left: 10px; border-left: 3px solid var(--primary);
+}
+.as-text :deep(h1) { font-size: 17px; }
+.as-text :deep(h2) { font-size: 16px; }
+.as-text :deep(h3) { font-size: 14.5px; }
+.as-text :deep(h4) { font-size: 13.5px; }
+.as-text :deep(:first-child) { margin-top: 0; }
+.as-text :deep(p) { margin: 0 0 8px; color: var(--text-primary); }
+.as-text :deep(ul), .as-text :deep(ol) { margin: 4px 0 10px; padding-left: 22px; }
+.as-text :deep(li) { margin: 3px 0; color: var(--text-primary); }
+.as-text :deep(li::marker) { color: var(--primary); font-weight: 600; }
+.as-text :deep(strong) { color: var(--text-primary); font-weight: 700; }
+.as-text :deep(code) {
+  font-family: var(--font-mono); font-size: 12px; color: var(--primary);
+  background: var(--primary-soft); border-radius: 4px; padding: 1px 5px;
+}
+.as-text :deep(pre) {
+  background: var(--bg-main); border: 1px solid var(--border); border-radius: 8px;
+  padding: 10px 12px; overflow-x: auto; margin: 8px 0;
+}
+.as-text :deep(pre code) { background: transparent; padding: 0; color: var(--text-primary); }
+.as-text :deep(blockquote) {
+  margin: 10px 0; padding: 8px 14px; border-left: 3px solid var(--primary);
+  background: var(--primary-soft); border-radius: 0 8px 8px 0; color: var(--text-secondary);
+}
+.as-text :deep(table) { border-collapse: collapse; margin: 10px 0; font-size: 12.5px; }
+.as-text :deep(th), .as-text :deep(td) { border: 1px solid var(--border); padding: 6px 10px; text-align: left; }
+.as-text :deep(th) { background: var(--bg-main); color: var(--text-primary); font-weight: 600; }
+.as-text :deep(a) { color: var(--primary); text-decoration: underline; }
+.as-thinking details summary { cursor: pointer; font-size: 12px; color: var(--text-secondary); padding: 2px 0; }
+.as-thinking details summary:hover { color: var(--primary); }
 .as-thinking pre {
-  margin: 6px 0 0; white-space: pre-wrap; word-break: break-word;
-  font-family: var(--font-mono); font-size: 11.5px; line-height: 1.55; color: var(--text-secondary);
+  margin: 6px 0 0; padding: 10px 12px; border-radius: 8px; background: var(--surface-2, var(--bg-main)); border: 1px solid var(--border);
+  white-space: pre-wrap; word-break: break-word;
+  font-family: var(--font-mono); font-size: 11.5px; line-height: 1.6; color: var(--text-secondary);
 }
-.as-system { font-size: 11.5px; color: var(--text-muted); line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
-.as-system details summary { cursor: pointer; }
-.as-system pre { margin: 4px 0 0; white-space: pre-wrap; word-break: break-word; font-family: var(--font-mono); font-size: 11px; }
+/* 用户发言（任务 / 追问 / 出计划）：做成主色浅底气泡，和 AI 输出区分开 */
+.as-system {
+  align-self: stretch; font-size: 13px; color: var(--text-primary); line-height: 1.65; white-space: pre-wrap; word-break: break-word;
+  background: var(--primary-soft); border: 1px solid color-mix(in srgb, var(--primary) 28%, var(--border));
+  border-left: 3px solid var(--primary); border-radius: 10px; padding: 9px 14px;
+}
+.as-system details summary { cursor: pointer; color: var(--text-primary); font-weight: 500; }
+.as-system pre {
+  margin: 6px 0 0; white-space: pre-wrap; word-break: break-word;
+  font-family: var(--font-mono); font-size: 12px; line-height: 1.6; color: var(--text-primary);
+}
 
 .as-tool {
   border: 1px solid var(--border); border-radius: 8px; background: var(--surface);
@@ -713,16 +922,75 @@ onUnmounted(() => {
 .as-spin { animation: as-rotate 1s linear infinite; }
 @keyframes as-rotate { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 
-.as-approvals { display: flex; flex-direction: column; gap: 8px; padding: 10px 16px 0; flex-shrink: 0; max-height: 46vh; overflow-y: auto; }
+.as-approvals { display: flex; flex-direction: column; gap: 8px; padding: 10px 16px 0; flex-shrink: 0; max-height: 62vh; overflow-y: auto; overscroll-behavior: contain; }
+.as-approvals.has-expanded-plan { max-height: 82vh; }
+.as-approvals > * { flex-shrink: 0; }
+/* 展开计划全文时：隐藏转录区和输入区，让审批区占满剩余高度并自己滚动，保证超长计划也能看完整 */
+.run-panel.plan-expanded .as-body,
+.run-panel.plan-expanded .as-composer,
+.run-panel.plan-expanded .as-history-note { display: none; }
+.run-panel.plan-expanded .as-approvals,
+.run-panel.plan-expanded .as-approvals.has-expanded-plan {
+  flex: 1 1 auto; min-height: 0; max-height: none; padding-bottom: 12px;
+}
 .as-approval {
   border: 1px solid var(--warning); border-radius: 9px;
   background: var(--warning-soft); padding: 8px 10px; display: flex; flex-direction: column; gap: 6px;
 }
-.as-approval.as-plan, .as-approval.as-question { border-color: var(--primary); background: var(--primary-soft); }
-.as-plan-body {
-  max-height: 200px; overflow-y: auto; background: var(--surface); border-radius: 6px;
-  padding: 6px 8px; font-size: 12px; line-height: 1.6;
+.as-approval.as-question { border-color: var(--primary); background: var(--primary-soft); }
+
+/* ExitPlanMode：计划审阅卡片 —— 占据主要阅读区域，标题 / 正文滚动区 / 操作栏三段式 */
+.as-approval.as-plan {
+  padding: 0; gap: 0; overflow: hidden;
+  border-color: var(--primary); background: var(--surface);
+  box-shadow: 0 2px 12px rgba(var(--primary-rgb), 0.12);
 }
+.as-plan-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 12px 18px; background: var(--primary-soft);
+  border-bottom: 1px solid var(--border);
+}
+.as-plan-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.as-plan-ic { font-size: 17px; line-height: 1; flex-shrink: 0; }
+.as-plan-title-text { min-width: 0; }
+.as-plan-title-text b { display: block; font-size: 14px; font-weight: 600; color: var(--text-primary); }
+.as-plan-sub { display: block; margin-top: 2px; font-size: 11.5px; color: var(--text-secondary); }
+.as-plan-toggle {
+  flex-shrink: 0; border: 1px solid var(--border); border-radius: 7px;
+  background: var(--surface); color: var(--text-secondary);
+  padding: 4px 10px; font: inherit; font-size: 12px; cursor: pointer; transition: all 0.15s;
+}
+.as-plan-toggle:hover { border-color: var(--primary); color: var(--primary); }
+.as-plan-body {
+  padding: 16px 22px 18px; background: var(--surface);
+  font-size: 13.5px; line-height: 1.75;
+  max-height: clamp(240px, 36vh, 480px); overflow-y: auto; overscroll-behavior: contain;
+  scrollbar-width: thin; scrollbar-color: var(--border) transparent;
+}
+.as-approval.as-plan.expanded .as-plan-body { max-height: none; overflow: visible; }
+.as-plan-body::-webkit-scrollbar { width: 8px; }
+.as-plan-body::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+.as-plan-body::-webkit-scrollbar-thumb:hover { background: var(--text-muted); }
+.as-plan-body :deep(*:first-child) { margin-top: 0; }
+.as-plan-body :deep(*:last-child) { margin-bottom: 0; }
+.as-plan-body :deep(h1), .as-plan-body :deep(h2), .as-plan-body :deep(h3), .as-plan-body :deep(h4) { margin: 16px 0 8px; }
+.as-plan-body :deep(h1) { font-size: 1.25em; }
+.as-plan-body :deep(h2) { font-size: 1.15em; }
+.as-plan-body :deep(h3) { font-size: 1.05em; }
+.as-plan-body :deep(p) { margin-bottom: 9px; }
+.as-plan-body :deep(ul), .as-plan-body :deep(ol) { padding-left: 22px; margin-bottom: 9px; }
+.as-plan-body :deep(li) { margin-bottom: 3px; }
+.as-plan-body :deep(li > ul), .as-plan-body :deep(li > ol) { margin-top: 3px; margin-bottom: 3px; }
+.as-plan-body :deep(blockquote) { padding: 6px 14px; margin: 10px 0; }
+.as-plan-body :deep(pre) { padding: 10px 14px; margin-bottom: 10px; font-size: 12px; }
+.as-plan-body :deep(table) { font-size: 12.5px; margin-bottom: 10px; }
+.as-plan-body :deep(th), .as-plan-body :deep(td) { padding: 6px 10px; }
+.as-plan-body :deep(hr) { margin: 14px 0; }
+.as-plan-foot {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 12px 18px; border-top: 1px solid var(--border); background: var(--surface-2, var(--bg-main));
+}
+.as-plan-foot .btn { padding: 7px 16px; font-size: 13px; }
 .as-question-text { font-size: 12.5px; font-weight: 600; color: var(--text-primary); line-height: 1.5; }
 .as-q-options { display: flex; flex-direction: column; gap: 5px; }
 .as-q-option {
@@ -746,22 +1014,32 @@ onUnmounted(() => {
 .as-approval-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 
 .as-error { padding: 6px 16px 0; font-size: 12px; color: var(--danger); flex-shrink: 0; }
-.as-composer { flex-shrink: 0; padding: 10px 20px 0; }
+/* 继续追问输入框：与工作区「AI 对话」新建对话输入框保持同一套样式（圆角卡片 + 底部工具条 + 圆形发送键） */
+.as-composer { flex-shrink: 0; padding: 12px 20px 0; }
 .as-composer-box {
-  display: flex; flex-direction: column; gap: 6px;
-  padding: 8px 10px 7px; border: 1px solid var(--border); border-radius: 10px;
-  background: var(--surface); transition: border-color 0.15s, box-shadow 0.15s;
+  display: flex; flex-direction: column;
+  border: 1px solid var(--border); border-radius: 14px;
+  background: var(--surface); box-shadow: var(--shadow-md);
+  transition: border-color 0.15s;
 }
-.as-composer-box.focus { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); }
+.as-composer-box.focus { border-color: var(--primary); }
 .as-composer-box.disabled { opacity: 0.75; }
 .as-composer-input {
-  width: 100%; box-sizing: border-box; flex: none; resize: vertical; max-height: 140px;
+  width: 100%; box-sizing: border-box; flex: none; resize: vertical; max-height: 160px;
   border: none; background: transparent; color: var(--text-primary);
-  font: inherit; font-size: 12.5px; line-height: 1.6; padding: 2px; outline: none;
+  font: inherit; font-size: 14px; line-height: 1.7; padding: 10px 16px 4px; outline: none;
+  min-height: 62px; border-radius: 14px 14px 0 0;
 }
 .as-composer-input::placeholder { color: var(--text-muted); }
 .as-composer-input:disabled { cursor: not-allowed; }
-.as-composer-bar { display: flex; align-items: center; gap: 8px; }
+.as-composer-bar { display: flex; align-items: center; gap: 8px; padding: 6px 12px 10px; }
+.as-send-round {
+  width: 34px; height: 34px; border: none; border-radius: 50%; background: var(--primary); color: #fff;
+  display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0;
+  transition: all 0.15s;
+}
+.as-send-round:hover:not(:disabled) { background: var(--primary-dark); }
+.as-send-round:disabled { opacity: 0.4; cursor: not-allowed; }
 .as-tool-btn {
   display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 8px;
   border: 1px solid var(--border); border-radius: 7px; background: var(--bg-main);
@@ -796,10 +1074,10 @@ onUnmounted(() => {
 }
 .as-copy-img:hover { color: var(--primary); }
 .as-text :deep(img) { max-width: 100%; border-radius: 8px; cursor: pointer; }
-.as-history-note { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 20px 0; font-size: 11.5px; color: var(--text-muted); flex-shrink: 0; }
-.as-foot {
-  display: flex; align-items: center; justify-content: flex-end; gap: 8px;
-  padding: 10px 20px 12px; flex-shrink: 0;
+.as-history-note {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 12px 16px; font-size: 13px; color: var(--text-secondary); min-height: 62px; box-sizing: border-box;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+  box-shadow: var(--shadow-md);
 }
-.as-foot-hint { margin-right: auto; font-size: 11.5px; color: var(--text-muted); line-height: 1.45; }
 </style>

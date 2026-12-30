@@ -604,7 +604,7 @@
         <div class="text-muted" style="font-size:12px;margin-top:4px;line-height:1.6;">
           各智能体分开开关，默认都开启。Claude Code / pi / OpenCode 开启时自动把对应 hooks / 插件部署到 <code>~/.claude/settings.json</code>、<code>~/.pi/agent/extensions/</code>、<code>~/.config/opencode/plugins/</code>，关闭时移除之前自动部署的条目；
           DSH 的 dsh-approver 插件由 DSH 自带、不由本应用部署，这里的 DSH 开关只控制是否受理外部 DSH 会话发来的审批/上报请求。关闭某个智能体后，它在终端 / Claude Code app / pi / opencode 里自己跑的会话不再把审批和完成通知送到这里和飞书。
-          飞书 <code>/开发</code>、桌面 Coding 工作区页派发、运行窗口等受管会话不受这些开关影响。
+          飞书 <code>/开发</code>、桌面 工作区页派发、运行窗口等受管会话不受这些开关影响。
         </div>
 
         <div class="form-row" style="gap:8px;flex-wrap:wrap;align-items:end;margin-top:10px;">

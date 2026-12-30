@@ -76,7 +76,7 @@
           <template v-else-if="n.kind === 'question'">
             <button class="btn btn-primary btn-sm" @click="openKnownSession(n.sid)">前往回答</button>
           </template>
-          <button class="gn-link gn-open" title="在 Coding 工作区打开该开发对话" @click="openKnownSession(n.sid)">打开对话 ›</button>
+          <button class="gn-link gn-open" title="在工作区打开该开发对话" @click="openKnownSession(n.sid)">打开对话 ›</button>
         </div>
         <div v-if="pendingErrors[n.key]" class="gn-error">{{ pendingErrors[n.key] }}</div>
       </div>
@@ -259,7 +259,7 @@ function onGlobalKeydown(e: KeyboardEvent) {
   }
   if (e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey && (e.key === 'n' || e.key === 'N')) {
     e.preventDefault();
-    router.push('/new');
+    router.push({ path: '/project', query: { id: 'notes' } });
   }
 }
 

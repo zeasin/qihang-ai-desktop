@@ -335,9 +335,8 @@ export const useAgentRunsStore = defineStore('agent-runs', () => {
       ts: Date.now(),
     };
     taskNotices.value = [notice, ...taskNotices.value].slice(0, 5);
-    if (ok) {
-      setTimeout(() => dismissTaskNotice(notice.id), 15_000);
-    }
+    // 完成 / 失败都自动消失（失败稍久一点，方便看清原因；可随时手动关闭）
+    setTimeout(() => dismissTaskNotice(notice.id), ok ? 15_000 : 20_000);
   }
 
   function dismissTaskNotice(id: string): void {
