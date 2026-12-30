@@ -15,6 +15,7 @@
  */
 import * as fs from 'fs';
 import * as path from 'path';
+import * as crypto from 'crypto';
 import * as db from './database';
 import logger from './logger';
 import type { SessionRow } from '../radar/radar-db';
@@ -150,6 +151,277 @@ function dirExists(d: string): boolean {
   try { return fs.statSync(d).isDirectory(); } catch { return false; }
 }
 
+// ========== 笔记库正本：qihang-work/工作区/<名称>.md（跨设备同步） ==========
+// 工作区登记的正本是笔记库 md（随笔记库跨设备同步），本机 prj_projects 行只是投影：
+//   - 登记 / 修改 / 解除登记先改 md，再同步回本机表；
+//   - 本地旧登记（没有 sync_key）首次同步时自动导出为 md 并回填 key；
+//   - 他机改了名字 / 别名 / 目录 / 说明，本机同步后按 key 更新对应行；
+//   - 他机解除登记（md 被删），本机同步后移除该行（不动任何会话）。
+
+export interface WorkspaceNote {
+  key: string;
+  name: string;
+  aliases: string[];
+  dirs: string[];
+  description: string;
+  created: string;
+  modified: string;
+}
+
+function workspacesLayout(): { dir: string; rel: string } | null {
+  const root = noteRoot();
+  if (!root) return null;
+  let rel = 'qihang-work/工作区';
+  try {
+    const layout: any = require('../radar/note-layout');
+    if (layout && layout.WORKSPACES_DIR) rel = String(layout.WORKSPACES_DIR);
+  } catch { /* 用默认目录 */ }
+  const abs = path.resolve(root, rel);
+  if (!abs.startsWith(root)) return null;
+  return { dir: abs, rel };
+}
+
+function yq(v: unknown): string { return JSON.stringify(String(v ?? '')); }
+function yunq(raw: unknown): string {
+  const s = String(raw ?? '').trim();
+  if (s.startsWith('"')) { try { const p = JSON.parse(s); if (typeof p === 'string') return p; } catch { /* 按原文 */ } }
+  if (s.length >= 2 && s.startsWith("'") && s.endsWith("'")) return s.slice(1, -1);
+  return s;
+}
+function yList(raw: unknown): string[] {
+  const s = String(raw ?? '').trim();
+  if (!s) return [];
+  try {
+    const a = JSON.parse(s);
+    if (Array.isArray(a)) return a.map((x) => String(x ?? '').trim()).filter(Boolean);
+  } catch { /* 非法 JSON 按空处理 */ }
+  return [];
+}
+
+function workspaceFileName(name: string): string {
+  const s = String(name || '')
+    .replace(/[\\/:*?"<>|\r\n\t]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^[.\- ]+|[.\- ]+$/g, '')
+    .slice(0, 60);
+  return (s || '未命名工作区') + '.md';
+}
+
+function serializeWorkspaceNote(n: WorkspaceNote): string {
+  return [
+    '---',
+    'app: qihang-work',
+    'type: workspace',
+    `key: ${yq(n.key)}`,
+    `name: ${yq(n.name)}`,
+    `aliases: ${JSON.stringify(n.aliases || [])}`,
+    `dirs: ${JSON.stringify(n.dirs || [])}`,
+    `description: ${yq(n.description || '')}`,
+    `created: ${yq(n.created || '')}`,
+    `modified: ${yq(n.modified || '')}`,
+    '---',
+    '',
+    `# ${n.name}`,
+    '',
+  ].join('\n');
+}
+
+function parseWorkspaceNote(raw: string): WorkspaceNote | null {
+  const s = String(raw || '').replace(/^﻿/, '').replace(/\r\n/g, '\n');
+  if (!s.startsWith('---\n')) return null;
+  const end = s.indexOf('\n---', 4);
+  if (end < 0) return null;
+  const fm: Record<string, string> = {};
+  for (const line of s.slice(4, end).split('\n')) {
+    const i = line.indexOf(':');
+    if (i < 0) continue;
+    fm[line.slice(0, i).trim()] = line.slice(i + 1).trim();
+  }
+  if (yunq(fm.type) !== 'workspace') return null;
+  const name = yunq(fm.name).trim();
+  if (!name) return null;
+  return {
+    key: yunq(fm.key).trim(),
+    name,
+    aliases: yList(fm.aliases),
+    dirs: yList(fm.dirs),
+    description: yunq(fm.description).trim(),
+    created: yunq(fm.created).trim(),
+    modified: yunq(fm.modified).trim(),
+  };
+}
+
+/** 扫描笔记库工作区目录，返回解析出的每条工作区正本（缺 key 的旧文件补一个 key 并回写） */
+function scanWorkspaceNotes(): Array<{ abs: string; note: WorkspaceNote }> {
+  const lay = workspacesLayout();
+  if (!lay || !fs.existsSync(lay.dir)) return [];
+  const out: Array<{ abs: string; note: WorkspaceNote }> = [];
+  let names: string[] = [];
+  try { names = fs.readdirSync(lay.dir).filter((f) => f.toLowerCase().endsWith('.md')); } catch { return []; }
+  for (const f of names) {
+    const abs = path.join(lay.dir, f);
+    try { if (!fs.statSync(abs).isFile()) continue; } catch { continue; }
+    let raw = '';
+    try { raw = fs.readFileSync(abs, 'utf-8'); } catch { continue; }
+    const note = parseWorkspaceNote(raw);
+    if (!note) continue;
+    if (!note.key) {
+      note.key = crypto.randomUUID();
+      try { fs.writeFileSync(abs, serializeWorkspaceNote(note), 'utf-8'); } catch { /* 只读也能用 */ }
+    }
+    out.push({ abs, note });
+  }
+  return out;
+}
+
+/** 写一条工作区正本 md（按 key 找旧文件：改名后写新文件名并删掉旧文件） */
+function writeWorkspaceNote(note: WorkspaceNote): { ok: boolean; error?: string } {
+  const lay = workspacesLayout();
+  if (!lay) return { ok: false, error: '没有可用的笔记库' };
+  try {
+    fs.mkdirSync(lay.dir, { recursive: true });
+    const existing = scanWorkspaceNotes().filter((x) => x.note.key === note.key);
+    let target = path.resolve(lay.dir, workspaceFileName(note.name));
+    if (!target.startsWith(lay.dir)) return { ok: false, error: '非法路径' };
+    // 目标文件名被别的工作区占用：加 key 短码避免覆盖
+    if (existing.some((x) => x.abs !== target) && fs.existsSync(target)) {
+      const ext = target.slice(0, -3);
+      target = `${ext}-${note.key.slice(0, 6)}.md`;
+    }
+    fs.writeFileSync(target, serializeWorkspaceNote(note), 'utf-8');
+    for (const x of existing) {
+      if (x.abs !== target) { try { fs.unlinkSync(x.abs); } catch { /* 旧文件删不掉不影响 */ } }
+    }
+    return { ok: true };
+  } catch (e: any) {
+    return { ok: false, error: e?.message || String(e) };
+  }
+}
+
+function removeWorkspaceNote(key: string): void {
+  if (!key) return;
+  for (const x of scanWorkspaceNotes()) {
+    if (x.note.key !== key) continue;
+    try { fs.unlinkSync(x.abs); } catch { /* 忽略 */ }
+  }
+}
+
+function nowStamp(): string {
+  try { return require('./time-util').nowLocal(); } catch { /* 兜底 */ }
+  return new Date().toISOString().slice(0, 19).replace('T', ' ');
+}
+
+let workspacesSyncAt = 0;
+let workspacesSyncRoot = '';
+let workspacesSyncing = false;
+
+export interface WorkspaceSyncResult { imported: number; updated: number; exported: number; removed: number }
+
+/**
+ * 把笔记库「工作区/」正本同步进本机 prj_projects（type='code'）：
+ *   - 按 sync_key 匹配本地行；本地还没 key 的旧登记先按名称匹配，再兜底导出为 md；
+ *   - 本机有 key 但 md 已不存在 → 视为他机已解除登记，移除本机行（不动会话）。
+ * 默认 2 秒节流（列表读取时自动触发），force=true 立即执行。
+ */
+export function syncWorkspacesFromNotes(force = false): WorkspaceSyncResult {
+  const res: WorkspaceSyncResult = { imported: 0, updated: 0, exported: 0, removed: 0 };
+  const root = noteRoot();
+  const lay = workspacesLayout();
+  if (!root || !lay) return res;
+  if (!force && workspacesSyncing) return res;
+  if (!force && workspacesSyncRoot === root && Date.now() - workspacesSyncAt < 2000) return res;
+  workspacesSyncing = true;
+  try {
+    try { fs.mkdirSync(lay.dir, { recursive: true }); } catch { /* 不存在也能继续 */ }
+    const notes = scanWorkspaceNotes();
+    const noteByKey = new Map(notes.map((x) => [x.note.key, x.note]));
+    const rows = db.project.list('code') as any[];
+    const usedKeys = new Set<string>();
+    for (const row of rows) {
+      const key = String(row.sync_key || '').trim();
+      const current = toWorkspace(row);
+      let note = key ? noteByKey.get(key) : undefined;
+      if (note) {
+        usedKeys.add(note.key);
+        // 内容有差异（他机改名/改别名/改目录/改说明）→ 更新本机行
+        const same = note.name === current.name
+          && JSON.stringify(note.aliases) === JSON.stringify(current.aliases)
+          && JSON.stringify(note.dirs) === JSON.stringify(current.dirs)
+          && String(note.description || '') === current.description;
+        if (!same) {
+          db.project.update(Number(row.id), {
+            name: note.name,
+            dir: note.dirs[0] || '',
+            dirs: JSON.stringify(note.dirs),
+            aliases: JSON.stringify(note.aliases),
+            description: note.description,
+          });
+          res.updated++;
+        }
+        continue;
+      }
+      if (key) {
+        // 本地有 key 但 md 已消失 = 被其他设备解除登记（或手工删掉了正本）
+        db.project.removeWorkspace(Number(row.id));
+        res.removed++;
+        continue;
+      }
+      // 本地旧登记还没有 key：先按名称/别名匹配已有正本（他机已导出过），否则导出为本机正本
+      const byName = notes.find((x) => !usedKeys.has(x.note.key) && normName(x.note.name) === normName(current.name))
+        || notes.find((x) => !usedKeys.has(x.note.key) && x.note.aliases.some((a) => normName(a) === normName(current.name)));
+      if (byName) {
+        usedKeys.add(byName.note.key);
+        const n = byName.note;
+        db.project.update(Number(row.id), {
+          name: n.name,
+          dir: n.dirs[0] || '',
+          dirs: JSON.stringify(n.dirs),
+          aliases: JSON.stringify(n.aliases),
+          description: n.description,
+          sync_key: n.key,
+        });
+        res.updated++;
+        continue;
+      }
+      const newKey = crypto.randomUUID();
+      const written = writeWorkspaceNote({
+        key: newKey, name: current.name, aliases: current.aliases, dirs: current.dirs,
+        description: current.description, created: current.createdAt || nowStamp(), modified: current.updatedAt || nowStamp(),
+      });
+      if (written.ok) {
+        db.project.update(Number(row.id), { sync_key: newKey });
+        usedKeys.add(newKey);
+        res.exported++;
+      }
+    }
+    // 他机新建的工作区正本 → 本机登记行
+    for (const { note } of notes) {
+      if (usedKeys.has(note.key)) continue;
+      const dup = (db.project.list('code') as any[]).some((r) => normName(r.name) === normName(note.name));
+      if (dup) continue; // 同名本地行已在上面按名称认领过
+      const added = db.project.add(note.name, 'code', note.dirs[0] || '', note.description, '');
+      db.project.update(Number(added.id), {
+        dirs: JSON.stringify(note.dirs),
+        aliases: JSON.stringify(note.aliases),
+        sync_key: note.key,
+      });
+      usedKeys.add(note.key);
+      res.imported++;
+    }
+    if (res.imported || res.updated || res.exported || res.removed) {
+      logger.info('[Workspace] 笔记库工作区同步：新增 %d / 更新 %d / 导出 %d / 移除 %d', res.imported, res.updated, res.exported, res.removed);
+    }
+  } catch (e: any) {
+    logger.warn('[Workspace] 同步笔记库工作区失败: %s', e?.message || e);
+  } finally {
+    workspacesSyncing = false;
+    workspacesSyncAt = Date.now();
+    workspacesSyncRoot = root;
+  }
+  return res;
+}
+
 // ========== 登记行 ⇄ 视图模型 ==========
 
 function toWorkspace(row: any): Workspace {
@@ -174,6 +446,8 @@ function toWorkspace(row: any): Workspace {
 }
 
 export function listWorkspaces(): Workspace[] {
+  // 懒同步：把笔记库「工作区/」正本（含他机同步过来的）并进本机登记表，2 秒节流
+  try { syncWorkspacesFromNotes(); } catch { /* 同步失败不阻断列表 */ }
   return (db.project.list('code') as any[]).map(toWorkspace);
 }
 
@@ -1050,21 +1324,58 @@ export function saveWorkspace(input: WorkspaceInput, id?: number):
     aliases: JSON.stringify(c.aliases),
   };
   let target = wid;
+  const beforeRow: any = wid ? db.project.get(wid) : null;
+  const before = beforeRow ? toWorkspace(beforeRow) : null;
   if (target) {
-    if (!db.project.get(target)) return { ok: false, error: '项目不存在或已解除登记' };
+    if (!beforeRow) return { ok: false, error: '项目不存在或已解除登记' };
     db.project.update(target, data);
   } else {
     target = Number(db.project.add(c.name, 'code', c.dirs[0], c.description, '').id);
     db.project.update(target, data);
   }
+  // 工作区正本落笔记库（跨设备同步）：没有 key 的补一个，再写 md（改名会同步改文件名）
+  try {
+    const row: any = db.project.get(target);
+    const key = String(row?.sync_key || '').trim() || crypto.randomUUID();
+    if (!String(row?.sync_key || '').trim()) db.project.update(target, { sync_key: key });
+    const written = writeWorkspaceNote({
+      key,
+      name: c.name,
+      aliases: c.aliases,
+      dirs: c.dirs,
+      description: c.description,
+      created: String(row?.created_at || nowStamp()),
+      modified: nowStamp(),
+    });
+    if (!written.ok && written.error && !/没有可用的笔记库/.test(written.error)) {
+      logger.warn('[Workspace] 写笔记库工作区正本失败: %s', written.error);
+    }
+  } catch (e: any) {
+    logger.warn('[Workspace] 写笔记库工作区正本异常: %s', e?.message || e);
+  }
+  // 改名：把挂在这个工作区下的工作项 project 字段一并改成新名字（跨设备靠项目名认领）
+  if (before && normName(before.name) !== normName(c.name)) {
+    try {
+      const wi: any = require('./work-items');
+      const oldKeys = new Set([before.name, ...before.aliases].map(normName));
+      for (const item of wi.list() || []) {
+        if (oldKeys.has(normName(item.projectName)) && normName(item.projectName) !== normName(c.name)) {
+          try { wi.update(item.id, { workspaceId: target }); } catch { /* 单条失败不影响改名 */ }
+        }
+      }
+    } catch (e: any) {
+      logger.warn('[Workspace] 改名同步工作项失败: %s', e?.message || e);
+    }
+  }
   logger.info('[Workspace] %s「%s」: %s', wid ? '已更新' : '已登记', c.name, c.dirs.join(' | '));
   return { ok: true, workspace: toWorkspace(db.project.get(target)) };
 }
 
-/** 解除登记：只删登记行，雷达里的对话、笔记库里的记忆都不动 */
+/** 解除登记：删本机登记行 + 笔记库正本 md（随笔记库同步到其他设备），雷达对话与项目记忆不动 */
 export function unregisterWorkspace(id: number): { ok: boolean; error?: string } {
   const row = db.project.get(Number(id));
   if (!row || row.type !== 'code') return { ok: false, error: '项目不存在或已解除登记' };
+  try { removeWorkspaceNote(String(row.sync_key || '').trim()); } catch (e: any) { logger.warn('[Workspace] 删除工作区正本失败: %s', e?.message || e); }
   db.project.removeWorkspace(Number(id));
   logger.info('[Workspace] 已解除登记「%s」(id=%s)', row.name, id);
   return { ok: true };

@@ -2294,6 +2294,7 @@ ipcMain.handle('pi:config:test', async (_, { baseUrl, apiKey, modelName }) => {
 // 笔记库已脱离 prj_projects（单笔记库的唯一正身是 config.notesDir）；prj_projects 只登记工作区（type='code'）。
 // 旧前端按「项目 = 笔记库」取列表/详情时，返回合成的单笔记库对象以保持兼容。
 ipcMain.handle('project:list', (_, { type } = {}) => {
+  if (type === 'code') { try { workspace.syncWorkspacesFromNotes(); } catch { /* 忽略 */ } }
   if (type) return db.project.list(type);
   const lib = getNoteLibrary();
   return lib ? [{ ...lib, is_default: 1, isDefault: true }] : [];
@@ -2943,6 +2944,8 @@ app.whenReady().then(async () => {
     // 笔记库布局初始化契约：建 qihang-work/ 目录树 + README/AGENTS 初始文件（已有不覆盖）
     // + 旧位置（AI活动/、日报/AI活动/）存量 .md 一次性幂等迁入
     try { ensureNoteLayout(); } catch (e: any) { logger.warn('[NoteLayout] 初始化失败: %s', e?.message || e); }
+    // Coding 工作区跨设备同步：笔记库「工作区/」正本 ↔ 本机登记表（本地旧登记自动导出为 md）
+    try { workspace.syncWorkspacesFromNotes(true); } catch (e: any) { logger.warn('[Workspace] 同步工作区正本失败: %s', e?.message || e); }
     // 工作项正本在笔记库：把旧版 SQLite 里的工作项一次性导出为 md（幂等；旧表保留作备份）
     try {
       const wr = workItems.initWorkItemNotes();

@@ -458,12 +458,30 @@ function idOfScanned(f: ScannedFile): number {
   return m ? Number(m[1]) || 0 : 0;
 }
 
-function detailFromScanned(f: ScannedFile, id: number): WorkItemDetail {
+/** 跨设备解析工作项所属工作区：优先按项目名（工作区名 / 别名）匹配本机工作区，其次才信本机自增 id */
+function resolveWorkItemWorkspaceId(projectName: string, storedWsId: number | null, wsList?: Array<{ id: number; name: string; aliases?: string[] }>): number | null {
+  let list = wsList;
+  if (!list) {
+    try { list = workspace.listWorkspaces(); } catch { list = []; }
+  }
+  const key = String(projectName || '').trim().toLowerCase();
+  if (key) {
+    const hit = list.find((w) => [w.name, ...(w.aliases || [])].map((x) => String(x || '').trim().toLowerCase()).includes(key));
+    if (hit) return Number(hit.id) || null;
+  }
+  if (storedWsId != null && list.some((w) => Number(w.id) === storedWsId)) return storedWsId;
+  return null;
+}
+
+function detailFromScanned(f: ScannedFile, id: number, wsList?: Array<{ id: number; name: string; aliases?: string[] }>): WorkItemDetail {
   const { fm } = f.parsed;
   const parsed = f.parsed;
   const title = cleanTitle(unquote(fm['title'] || '')) || cleanTitle(parsed.heading) || cleanTitle(path.basename(f.fileName, '.md').replace(/^\d+-/, '')) || '未命名工作项';
   const wsRaw = unquote(fm['workspace_id'] || '').trim();
-  const workspaceId = wsRaw !== '' && Number.isFinite(Number(wsRaw)) ? Number(wsRaw) : null;
+  const storedWsId = wsRaw !== '' && Number.isFinite(Number(wsRaw)) ? Number(wsRaw) : null;
+  const projectName = unquote(fm['project'] || '');
+  // 跨设备：workspace_id 是本机自增 id，换电脑后对不上；优先按项目名（工作区名/别名）解析本机工作区 id
+  const workspaceId: number | null = resolveWorkItemWorkspaceId(projectName, storedWsId, wsList);
   const createdFull = fullStamp(unquote(fm['created'] || ''));
   const modifiedFull = fullStamp(unquote(fm['modified'] || ''));
   const createdAt = createdFull || modifiedFull || f.mtime;
@@ -505,7 +523,7 @@ function detailFromScanned(f: ScannedFile, id: number): WorkItemDetail {
     status: normalStatus(unquote(fm['status'] || '')),
     nextAction: parsed.nextAction,
     workspaceId,
-    projectName: unquote(fm['project'] || ''),
+    projectName,
     owner: unquote(fm['owner'] || ''),
     due: unquote(fm['due'] || ''),
     noteRel: f.rel,
@@ -555,12 +573,16 @@ function scanAll(opts: { normalize?: boolean } = {}): WorkItemDetail[] {
   // 人工新建/改名后 frontmatter 缺编号的文件：分配新号并归一成标准正本
   let maxId = maxLegacyId();
   for (const f of scanned) maxId = Math.max(maxId, idOfScanned(f));
+  let wsList: Array<{ id: number; name: string; aliases?: string[] }> | undefined;
+  if (scanned.length) {
+    try { wsList = workspace.listWorkspaces(); } catch { wsList = []; }
+  }
   const items: WorkItemDetail[] = [];
   for (const f of scanned) {
     let id = idOfScanned(f);
     if (!id) {
       id = ++maxId;
-      const detail = detailFromScanned(f, id);
+      const detail = detailFromScanned(f, id, wsList);
       try {
         writeWorkItemFile(detail);
         if (path.resolve(f.abs) !== path.resolve(root, detail.noteRel)) {
@@ -570,7 +592,7 @@ function scanAll(opts: { normalize?: boolean } = {}): WorkItemDetail[] {
       if (opts.normalize !== false) items.push(detail);
       continue;
     }
-    items.push(detailFromScanned(f, id));
+    items.push(detailFromScanned(f, id, wsList));
   }
   return items;
 }

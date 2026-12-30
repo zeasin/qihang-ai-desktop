@@ -91,6 +91,7 @@ function initSchema() {
       dir_settings TEXT,
       ignore_dirs TEXT,
       ignore_files TEXT,
+      sync_key TEXT DEFAULT '',
       created_at TEXT DEFAULT (datetime('now', '+8 hours')),
       updated_at TEXT DEFAULT (datetime('now', '+8 hours'))
     );
@@ -278,6 +279,9 @@ function initSchema() {
   // 工作区（「项目」一级模块，2026-12-19）：别名与目录列表，均为 JSON 数组。只增不删，幂等补列
   try { getDb().exec("ALTER TABLE prj_projects ADD COLUMN aliases TEXT DEFAULT ''"); } catch (e) {}
   try { getDb().exec("ALTER TABLE prj_projects ADD COLUMN dirs TEXT DEFAULT ''"); } catch (e) {}
+  // 工作区跨设备同步锚点（2026-12-30）：对应笔记库 qihang-work/工作区/<名称>.md 的 frontmatter key，
+  // 重命名后仍能按 key 找回本机登记行；空串 = 尚未导出到笔记库（同步时自动补写并回填）
+  try { getDb().exec("ALTER TABLE prj_projects ADD COLUMN sync_key TEXT DEFAULT ''"); } catch (e) {}
   // 索引路线已整体下线：向量索引表（kb_documents / kb_chunks）连同 rag.ts、indexer.ts 一并删除。
   // 项目库的检索与读写改由 pi agent 用原生 read/bash/write 直接做；概览看板改为实时扫盘统计。
   try { getDb().exec('DROP TABLE IF EXISTS kb_chunks'); } catch (e) {}
@@ -484,6 +488,7 @@ const project = {
     // 工作区（type='code'）：别名 / 目录列表，均为 JSON 数组字符串（见 services/workspace.ts）
     if (data.aliases !== undefined) { fields.push('aliases = ?'); params.push(data.aliases); }
     if (data.dirs !== undefined) { fields.push('dirs = ?'); params.push(data.dirs); }
+    if (data.sync_key !== undefined) { fields.push('sync_key = ?'); params.push(data.sync_key); }
     if (fields.length) {
       fields.push("updated_at = datetime('now', '+8 hours')");
       params.push(id);
