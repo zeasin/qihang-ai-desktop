@@ -387,6 +387,65 @@ if (import.meta.env.DEV && !(window as any).electronAPI) {
         defaultPattern: 'openai/gpt-4o',
       }),
     },
+    // 工作项示例数据（dev:web 浏览器预览用）：一件事的卷宗（目标 / 下一步 / 计划 / 关联 / 开发）
+    work: (() => {
+      const items: any[] = [
+        {
+          id: 2, title: '工单系统测试反馈跟进', goal: '工单系统测试反馈跟进', status: 'review', nextAction: '验收开发结果', plan: '', workspaceId: null, projectName: '',
+          owner: '', due: '', noteRel: 'qihang-work/工作项/2-工单系统测试反馈跟进.md', createdAt: iso(1), updatedAt: isoH(2), links: [], runs: [],
+        },
+        {
+          id: 1, title: '合并订单的功能', goal: '## 合并订单的功能\n\n支持手动合并与按规则合并。', status: 'active', nextAction: '联调合并后的发货回传', plan: '### 目标与范围\n\n- 阶段 A：入口恢复（纯前端）', workspaceId: 9, projectName: 'qihang-erp-pro',
+          owner: '', due: '', noteRel: 'qihang-work/工作项/1-合并订单的功能.md', createdAt: iso(2), updatedAt: isoH(5), links: [], runs: [],
+        },
+        {
+          id: 3, title: '拆分订单还原', goal: '还要支持拆分订单还原成拆分前', status: 'active', nextAction: '', plan: '', workspaceId: 9, projectName: 'qihang-erp-pro',
+          owner: '', due: '', noteRel: 'qihang-work/工作项/3-拆分订单还原.md', createdAt: iso(3), updatedAt: iso(30), links: [], runs: [],
+        },
+      ];
+      return {
+        list: async (opts: any = {}) => items.filter((it) => (opts.status ? it.status === opts.status : true) && (opts.workspaceId == null ? true : it.workspaceId === Number(opts.workspaceId))),
+        get: async (id: number) => items.find((it) => it.id === Number(id)) || null,
+        create: async (input: any) => {
+          const id = Math.max(0, ...items.map((it) => it.id)) + 1;
+          const item = {
+            id, title: input.title || '', goal: input.goal || '', status: input.status || 'active', nextAction: input.nextAction || '', plan: input.plan || '',
+            workspaceId: input.workspaceId ?? null, projectName: input.projectName || '', owner: input.owner || '', due: input.due || '', noteRel: '',
+            createdAt: iso(0), updatedAt: iso(0), links: [], runs: [],
+          };
+          items.unshift(item);
+          return item;
+        },
+        update: async (id: number, patch: any) => {
+          const it = items.find((x) => x.id === Number(id));
+          if (!it) return null;
+          Object.assign(it, patch, { updatedAt: iso(0) });
+          return it;
+        },
+        link: async (payload: any) => {
+          const it = items.find((x) => x.id === Number(payload.workItemId));
+          if (it) it.links.push({ id: it.links.length + 1, workItemId: it.id, entityType: payload.entityType, entityRef: String(payload.entityRef), role: payload.role || 'related', title: payload.title || '', createdAt: iso(0) });
+          return it || null;
+        },
+        unlink: async (id: number, linkId: number) => {
+          const it = items.find((x) => x.id === Number(id));
+          if (it) it.links = it.links.filter((l: any) => l.id !== Number(linkId));
+          return it || null;
+        },
+        byEntity: async (entityType: string, entityRef: string) => items.filter((it) => it.links.some((l: any) => l.entityType === entityType && l.entityRef === String(entityRef))),
+        fromNote: async (entityRef: string, title?: string) => {
+          const t = title || String(entityRef || '').split('/').pop()?.replace(/\.md$/i, '') || '未命名工作项';
+          const id = Math.max(0, ...items.map((it) => it.id)) + 1;
+          const item = { id, title: t, goal: '', status: 'active', nextAction: '', plan: '', workspaceId: null, projectName: '', owner: '', due: '', noteRel: '', createdAt: iso(0), updatedAt: iso(0), links: [{ id: 1, workItemId: id, entityType: 'note', entityRef, role: 'source', title: t, createdAt: iso(0) }], runs: [] };
+          items.unshift(item);
+          return item;
+        },
+        context: async () => ({ ok: true, text: '（浏览器预览模式）工作项上下文', counts: { links: 0, notes: 0, runs: 0 } }),
+        planStart: async () => ({ ok: false, error: '（浏览器预览模式）不启动真实的出计划对话' }),
+        dispatchStart: async () => ({ ok: false, error: '（浏览器预览模式）不启动真实开发' }),
+        readAssets: async () => ({}),
+      };
+    })(),
     // 审批示例数据（dev:web 浏览器预览用）
     approver: {
       status: async () => ({ enabled: false, running: false, port: 8790, pending: 0, sessions: 0, lastError: '', piGate: { targetDir: '', file: '', installed: false, action: 'none', target: '' } }),

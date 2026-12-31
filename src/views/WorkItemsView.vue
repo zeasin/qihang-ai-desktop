@@ -96,12 +96,25 @@
           </select>
           <input v-model="draft.owner" class="wk-cf-field wk-cf-owner" type="text" title="负责人" placeholder="负责人（可选）" />
           <input v-model="draft.due" class="wk-cf-field wk-cf-due" type="text" title="时间要求" placeholder="时间要求，如 2026-12-31" />
-          <input v-model="draft.nextAction" class="wk-cf-field wk-cf-next" type="text" title="下一步" placeholder="下一步：现在最需要推进什么" />
+          <span class="wk-cf-next-wrap">
+            <input v-model="draft.nextAction" class="wk-cf-field wk-cf-next" type="text" title="下一步" placeholder="下一步：现在最需要推进什么" />
+            <button
+              v-if="draft.nextAction.trim() && draft.status !== 'done'"
+              class="wk-cf-mini"
+              type="button"
+              :disabled="todoBusy"
+              :title="todoSaved ? '已写入笔记库待办清单（qihang-work/待办.md）' : '把「下一步」写进笔记库待办清单（qihang-work/待办.md），首页待办数和待办清单里就能看到'"
+              @click="nextActionToTodo"
+            >{{ todoSaved ? '已记入待办' : '记为待办' }}</button>
+          </span>
           <button class="btn btn-secondary btn-sm wk-cf-btn wk-cf-toggle" :class="{ on: sidePanel === 'links' }" type="button" title="这件事里的东西：关联的单据、资料、会话" @click="toggleSide('links')">
             <AppIcon name="link" :size="13" />关联 {{ current.links.length }}
           </button>
           <button class="btn btn-secondary btn-sm wk-cf-btn wk-cf-toggle" :class="{ on: sidePanel === 'runs' }" type="button" title="交给智能体：开发记录与派发" @click="toggleSide('runs')">
             <AppIcon name="terminal" :size="13" />智能体 {{ current.runs.length }}
+          </button>
+          <button v-if="draft.status === 'review'" class="btn btn-primary btn-sm wk-cf-btn" type="button" :disabled="saving || !draft.title.trim()" title="验收通过：把工作项标记为已完成并保存（下一步「验收开发结果」会一并清掉）" @click="acceptItem">
+            <AppIcon name="circle-check" :size="13" />验收通过
           </button>
           <button class="btn btn-primary btn-sm wk-cf-btn" type="button" :disabled="saving || !draft.title.trim()" :title="'最近更新 ' + current.updatedAt + (current.noteRel ? ' · 卷宗 ' + current.noteRel : '')" @click="saveItem">
             {{ saving ? '保存中…' : '保存' }}
@@ -587,6 +600,40 @@ async function saveItem() {
   }
 }
 
+// ========== 验收通过：开发完成后（状态=待验收）一键标记已完成 ==========
+async function acceptItem() {
+  if (!current.value || saving.value) return;
+  draft.status = 'done';
+  // 开发结束时自动写入的下一步「验收开发结果」在验收通过后不再保留
+  if (String(draft.nextAction || '').trim() === '验收开发结果') draft.nextAction = '';
+  await saveItem();
+}
+
+// ========== 下一步 → 待办清单：写入笔记库 qihang-work/待办.md 的 - [ ] 行 ==========
+const todoBusy = ref(false);
+const todoSaved = ref(false);
+let todoSavedTimer: ReturnType<typeof setTimeout> | null = null;
+async function nextActionToTodo() {
+  if (todoBusy.value) return;
+  const next = String(draft.nextAction || '').trim();
+  if (!next) return;
+  const title = String(draft.title || '').trim();
+  const text = title ? `${title}：${next}` : next;
+  todoBusy.value = true;
+  try {
+    const r = await API.noteTodo.add({ title: text });
+    if (!r?.ok) { alert(r?.error || '记为待办失败'); return; }
+    todoSaved.value = true;
+    if (todoSavedTimer) clearTimeout(todoSavedTimer);
+    todoSavedTimer = setTimeout(() => { todoSaved.value = false; todoSavedTimer = null; }, 2600);
+  } catch (e: any) {
+    alert('记为待办失败: ' + (e?.message || e));
+  } finally {
+    todoBusy.value = false;
+  }
+}
+watch(() => draft.nextAction, () => { if (todoSaved.value) todoSaved.value = false; });
+
 async function addLink() {
   if (!current.value || !canLink.value || linking.value) return;
   linking.value = true;
@@ -784,6 +831,7 @@ onMounted(async () => {
 onUnmounted(() => {
   if (creating.value) flushNewDraft();
   if (draftTimer) clearTimeout(draftTimer);
+  if (todoSavedTimer) clearTimeout(todoSavedTimer);
   if (offEvent) offEvent();
   if (eventTimer) clearTimeout(eventTimer);
 });
@@ -802,6 +850,17 @@ onUnmounted(() => {
 .wk-cf-owner { flex: 0 0 112px; }
 .wk-cf-due { flex: 0 0 140px; }
 .wk-cf-next { flex: 1 1 180px; }
+.wk-cf-next-wrap { display: flex; align-items: stretch; flex: 1 1 240px; min-width: 180px; }
+.wk-cf-next-wrap .wk-cf-next { flex: 1 1 auto; min-width: 0; border-radius: 8px 0 0 8px; }
+.wk-cf-next-wrap .wk-cf-next:last-child { border-radius: 8px; }
+.wk-cf-mini {
+  flex-shrink: 0; height: 34px; padding: 0 10px; margin-left: -1px; white-space: nowrap;
+  border: 1px solid var(--border); border-radius: 0 8px 8px 0;
+  background: var(--surface-2); color: var(--text-secondary); font: inherit; font-size: 12px; cursor: pointer;
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
+}
+.wk-cf-mini:hover:not(:disabled) { color: var(--primary); border-color: var(--primary); background: var(--primary-soft); }
+.wk-cf-mini:disabled { opacity: 0.6; cursor: default; }
 .wk-cf-title:focus, .wk-cf-field:focus { border-color: var(--primary); box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 12%, transparent); }
 .wk-cf-btn { flex-shrink: 0; }
 .wk-cf-draft { flex-shrink: 0; color: var(--text-muted); font-size: 11px; white-space: nowrap; }

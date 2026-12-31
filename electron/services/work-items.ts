@@ -1113,7 +1113,7 @@ export function handleApproverEvent(e: any): void {
     run.error = error;
     run.endedAt = now;
     run.updatedAt = now;
-    if (item.status === 'active' && ok) item.status = 'review';
+    if (ok && (item.status === 'active' || item.status === 'planning')) item.status = 'review';
     if (!String(item.nextAction || '').trim()) item.nextAction = ok ? '验收开发结果' : '处理开发失败';
     saveItem(item);
   } catch (err: any) {

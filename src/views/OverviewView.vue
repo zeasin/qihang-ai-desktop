@@ -382,6 +382,11 @@
           <span class="ts-label">审批</span>
           <span class="ts-num" :class="{ zero: !approvalsPending.length, danger: approvalsPending.length }">{{ approvalsPending.length }}</span>
         </button>
+        <button class="ts-chip" type="button" :title="workChipTitle" @click="goWork">
+          <span class="ts-ic" :class="{ warn: reviewWorkCount }"><AppIcon name="workflow" :size="15" /></span>
+          <span class="ts-label">工作项</span>
+          <span class="ts-num" :class="{ zero: !openWorkItems.length, warn: reviewWorkCount }">{{ openWorkItems.length }}</span>
+        </button>
         <button class="ts-chip" type="button" :title="'笔记库：' + (stats.notesFileCount || 0) + ' 个文件' + (stats.todayModified ? ' · 今日更新 ' + stats.todayModified : '')" @click="openNotes">
           <span class="ts-ic"><AppIcon name="book-open" :size="15" /></span>
           <span class="ts-label">笔记</span>
@@ -399,12 +404,40 @@
         </button>
       </div>
 
+      <!-- ========== 在推进的工作项：一件事的卷宗（待验收优先） ========== -->
+      <section v-if="visibleWorkItems.length" class="today-work" aria-label="在推进的工作项">
+        <div class="tw-head">
+          <span class="tw-title"><AppIcon name="workflow" :size="13" />在推进的工作项</span>
+          <span v-if="reviewWorkCount" class="tw-review"><i></i>{{ reviewWorkCount }} 个待验收</span>
+          <span class="tw-sp"></span>
+          <button class="tw-all" type="button" @click="goWork">全部 {{ openWorkItems.length }} 个<AppIcon name="chevron-right" :size="12" /></button>
+        </div>
+        <div class="tw-list">
+          <button
+            v-for="it in visibleWorkItems"
+            :key="it.id"
+            class="tw-row"
+            type="button"
+            :title="'打开工作项：' + it.title"
+            @click="openWorkItem(it)"
+          >
+            <span class="tw-status" :class="'st-' + it.status">{{ workStatusLabel(it.status) }}</span>
+            <span class="tw-row-main">
+              <b>{{ it.title }}</b>
+              <em v-if="it.nextAction">下一步：{{ it.nextAction }}</em>
+              <em v-else class="tw-none">还没定下一步</em>
+            </span>
+            <AppIcon name="chevron-right" :size="12" class="tw-arrow" />
+          </button>
+        </div>
+        <div v-if="moreWorkCount > 0" class="tw-more">还有 {{ moreWorkCount }} 个，点「全部」查看</div>
+      </section>
+
       <!-- ========== 需要时再打开 ========== -->
       <footer class="today-more">
         <span class="tm-label">需要时再打开</span>
         <button class="tm-link" type="button" @click="goTasks"><AppIcon name="clock" :size="13" />自动任务</button>
         <button class="tm-link" type="button" @click="goTodos"><AppIcon name="list-checks" :size="13" />待办清单</button>
-        <button class="tm-link" type="button" @click="goWork"><AppIcon name="link" :size="13" />工作项</button>
         <button class="tm-link" type="button" @click="openNotes"><AppIcon name="book-open" :size="13" />笔记</button>
         <button class="tm-link" type="button" @click="goSessions"><AppIcon name="archive" :size="13" />档案</button>
         <button class="tm-link" type="button" @click="goKnowledge"><AppIcon name="radar" :size="13" />雷达</button>
@@ -763,8 +796,42 @@ const focusSummary = computed(() => {
   if (approvalsPending.value.length) parts.push(`${approvalsPending.value.length} 个审批待处理`);
   if (agentRuns.runningCount) parts.push(`${agentRuns.runningCount} 个智能体在跑`);
   if (todoStats.value.total) parts.push(`${todoStats.value.total} 项待办`);
+  if (reviewWorkCount.value) parts.push(`${reviewWorkCount.value} 个工作项待验收`);
   return parts.length ? parts.join(' · ') : '暂无紧要事项';
 });
+
+// ========== 在推进的工作项（一件事的卷宗：待验收 / 计划中 / 推进中） ==========
+const workItems = ref<any[]>([]);
+const WORK_STATUS_LABEL: Record<string, string> = { active: '推进中', planning: '计划中', waiting: '等待', review: '待验收', paused: '搁置', done: '已完成' };
+const workStatusLabel = (s: string) => WORK_STATUS_LABEL[s] || '推进中';
+/** 未完成的工作项：待验收最靠前，其余按最近更新排序 */
+const openWorkItems = computed(() => {
+  const rank: Record<string, number> = { review: 0, planning: 1, active: 2, waiting: 3 };
+  return (workItems.value || [])
+    .filter((it: any) => it && it.status !== 'done' && it.status !== 'paused')
+    .sort((a: any, b: any) => {
+      const ra = rank[a.status] ?? 9;
+      const rb = rank[b.status] ?? 9;
+      if (ra !== rb) return ra - rb;
+      return String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')) || (Number(b.id) - Number(a.id));
+    });
+});
+const reviewWorkCount = computed(() => openWorkItems.value.filter((it: any) => it.status === 'review').length);
+const visibleWorkItems = computed(() => openWorkItems.value.slice(0, 4));
+const moreWorkCount = computed(() => Math.max(0, openWorkItems.value.length - visibleWorkItems.value.length));
+const workChipTitle = computed(() => {
+  if (!openWorkItems.value.length) return '工作项：暂无在推进的事；点开可新建，或在笔记 / 待办里「记为工作项」';
+  const parts = [`工作项：${openWorkItems.value.length} 个在推进`];
+  if (reviewWorkCount.value) parts.push(`${reviewWorkCount.value} 个待验收`);
+  return parts.join(' · ');
+});
+const openWorkItem = (it: any) => router.push('/work/' + it.id);
+async function loadWorkItems() {
+  try {
+    const rows = await API.work.list();
+    workItems.value = Array.isArray(rows) ? rows : [];
+  } catch { workItems.value = []; }
+}
 
 // ========== 统一输入：速查 / 新对话 / 记待办 / coding / 找资料（笔记 / 工作项走「快速记录」弹窗） ==========
 type AskMode = 'ask' | 'chat' | 'todo' | 'dev' | 'find';
@@ -1679,6 +1746,7 @@ async function refreshToday() {
       loadOverviewData(),
       loadApprovals(),
       loadBriefCounts(true),
+      loadWorkItems(),
       briefModalOpen.value ? loadBrief(false) : Promise.resolve(),
     ]);
   } finally {
@@ -1690,7 +1758,7 @@ async function onGateReady() {
   await loadKbCount();
   await loadOverviewData();
   void loadTodoStatsSilent();
-  await Promise.all([loadApprovals(), loadBriefCounts()]);
+  await Promise.all([loadApprovals(), loadBriefCounts(), loadWorkItems()]);
 }
 
 let offApprovalEvent: (() => void) | undefined;
@@ -1699,6 +1767,7 @@ function onVisibility() {
   if (document.hidden) return;
   void loadApprovals();
   void loadBriefCounts();
+  void loadWorkItems();
 }
 function onHomeKeydown(e: KeyboardEvent) {
   if (e.key !== 'Escape') return;
@@ -1735,6 +1804,7 @@ onMounted(() => {
   loadKbCount();
   loadApprovals();
   loadBriefCounts();
+  void loadWorkItems();
   applyRouteOpen();
   offApprovalEvent = API?.on?.('approver:event', onApprovalEvent);
   offBriefEvent = API?.on?.('radar:brief:event', onBriefEvent);
@@ -2298,6 +2368,61 @@ onUnmounted(() => {
 }
 .ts-num.zero { background: var(--surface-2); color: var(--text-muted); font-weight: 500; }
 .ts-num.danger { background: var(--danger-soft, rgba(239, 68, 68, 0.12)); color: var(--danger); }
+.ts-ic.warn { background: var(--warning-soft); color: var(--warning); }
+.ts-num.warn { background: var(--warning-soft); color: var(--warning); }
+
+/* ========== 首页：在推进的工作项（待验收优先） ========== */
+.today-work {
+  border: 1px solid var(--border); border-radius: 12px; background: var(--surface);
+  box-shadow: var(--shadow-sm); overflow: hidden;
+}
+.tw-head {
+  display: flex; align-items: center; gap: 8px; padding: 8px 12px;
+  border-bottom: 1px solid var(--border); background: var(--surface-2);
+}
+.tw-title { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; color: var(--text-secondary); }
+.tw-review {
+  display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px; border-radius: 999px;
+  font-size: 11px; font-weight: 600; color: var(--warning); background: var(--warning-soft); white-space: nowrap;
+}
+.tw-review i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.tw-sp { flex: 1; }
+.tw-all {
+  display: inline-flex; align-items: center; gap: 2px; padding: 0; border: 0; background: none;
+  font: inherit; font-size: 11.5px; color: var(--text-muted); cursor: pointer;
+}
+.tw-all:hover { color: var(--primary); }
+.tw-list { display: flex; flex-direction: column; }
+.tw-row {
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 12px;
+  border: 0; border-top: 1px solid var(--border); background: transparent; color: inherit;
+  font: inherit; text-align: left; cursor: pointer; transition: background 0.12s;
+}
+.tw-row:first-child { border-top: 0; }
+.tw-row:hover { background: var(--primary-soft); }
+.tw-status {
+  flex-shrink: 0; padding: 2px 8px; border-radius: 999px; white-space: nowrap;
+  font-size: 10.5px; color: var(--text-secondary); background: var(--hover);
+}
+.tw-status.st-review { color: var(--warning); background: var(--warning-soft); font-weight: 600; }
+.tw-status.st-active { color: var(--primary); background: var(--primary-soft); }
+.tw-status.st-planning {
+  color: var(--primary); background: var(--primary-soft);
+  border: 1px dashed color-mix(in srgb, var(--primary) 45%, transparent);
+}
+.tw-row-main { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
+.tw-row-main b {
+  flex: 0 1 auto; max-width: 55%; min-width: 0; font-size: 12.5px; font-weight: 600; color: var(--text-primary);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.tw-row-main em {
+  flex: 1 1 auto; min-width: 0; font-style: normal; font-size: 11.5px; color: var(--text-secondary);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.tw-row-main em.tw-none { color: var(--text-muted); }
+.tw-arrow { flex-shrink: 0; color: var(--text-muted); }
+.tw-row:hover .tw-arrow { color: var(--primary); }
+.tw-more { padding: 7px 12px; border-top: 1px solid var(--border); background: var(--surface-2); text-align: center; font-size: 11px; color: var(--text-muted); }
 
 /* ========== 首页弹层（今日重点 / 昨日简报） ========== */
 .home-modal-mask {

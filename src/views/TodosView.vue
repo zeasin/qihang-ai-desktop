@@ -112,6 +112,13 @@
                   <template v-if="!t.recurring">
                     <button class="todo-act" type="button" title="编辑待办 / 设置行内提醒" @click.stop="openEditTodo(t)">编辑</button>
                     <button class="todo-act" type="button" title="从笔记库删除这一行" @click.stop="removeTodo(t)">删除</button>
+                    <button
+                      class="todo-act todo-act-work"
+                      type="button"
+                      :disabled="promotingKey === t.file + ':' + t.line"
+                      title="以这条待办新建工作项（这条待办保留）；已有同名工作项时直接打开它"
+                      @click.stop="promoteTodo(t)"
+                    >{{ promotingKey === t.file + ':' + t.line ? '创建中…' : '记为工作项' }}</button>
                   </template>
                   <button class="todo-act" type="button" title="稍后：明天 09:00 再提醒" @click.stop="snoozeDigestTodo(t)">稍后</button>
                   <button class="todo-act" type="button" title="忽略：不再出现在待办（可从下方折叠区恢复）" @click.stop="ignoreDigestTodo(t)">忽略</button>
@@ -197,6 +204,36 @@ async function removeTodo(t: any): Promise<void> {
     if (!r?.ok) { alert(r?.error || '删除失败'); return; }
     await loadNoteDigest(true);
   } catch (e: any) { alert('删除失败: ' + (e?.message || e)); }
+}
+
+// ========== 记为工作项：以这条待办新建工作项（待办保留），然后打开工作项继续出计划 / 交智能体 ==========
+const promotingKey = ref('');
+async function promoteTodo(t: any): Promise<void> {
+  const key = `${t.file}:${t.line}`;
+  if (promotingKey.value) return;
+  const title = String(t.text || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+  if (!title) return;
+  promotingKey.value = key;
+  try {
+    // 已有同名且未完成的工作项：直接打开，不重复创建
+    let itemId = 0;
+    try {
+      const rows = await API.work.list();
+      const existing = (Array.isArray(rows) ? rows : []).find((w: any) => String(w.title || '').trim() === title && w.status !== 'done');
+      if (existing?.id) itemId = Number(existing.id) || 0;
+    } catch { /* 查重失败时直接新建 */ }
+    if (!itemId) {
+      const goal = `来自待办（${t.file}${t.line ? ':' + t.line : ''}）：\n\n${t.text}`;
+      const item = await API.work.create({ title, goal });
+      itemId = Number(item?.id) || 0;
+    }
+    if (!itemId) { alert('创建或打开工作项失败'); return; }
+    router.push(`/work/${itemId}`);
+  } catch (e: any) {
+    alert('记为工作项失败: ' + (e?.message || e));
+  } finally {
+    promotingKey.value = '';
+  }
 }
 function isNoteReminderActive(r: any): boolean {
   if (!r || !r.type) return false;
@@ -551,6 +588,7 @@ onMounted(async () => {
   font-size: 11px; line-height: 1.5; padding: 2px 8px; cursor: pointer; flex-shrink: 0; transition: all 0.15s;
 }
 .todo-act:hover { color: var(--primary); background: var(--surface); border-color: var(--border); }
+.todo-act:disabled { opacity: 0.6; cursor: default; }
 .hidden-toggle {
   display: flex; align-items: center; justify-content: center; gap: 5px;
   font-size: 11.5px; color: var(--text-muted); padding: 9px 14px; border-top: 1px solid var(--border);
