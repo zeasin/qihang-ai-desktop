@@ -37,6 +37,12 @@
         <button class="btn btn-secondary btn-sm" :disabled="openingNote" title="在笔记中打开这份摘要的正本文件（人工修改会被保留）" @click="openNoteFile">
           <AppIcon name="file-text" :size="13" />{{ openingNote ? '定位中…' : '打开摘要文件' }}
         </button>
+        <button class="btn btn-secondary btn-sm" :disabled="!!acting" title="把这份 AI 会话摘要记为待办（写入笔记库待办清单）" @click="makeTodo">
+          <AppIcon name="check-square" :size="13" />{{ acting === 'todo' ? '记录中…' : '记为待办' }}
+        </button>
+        <button class="btn btn-primary btn-sm" :disabled="!!acting" title="以这份摘要新建工作项（已归入过会直接打开），继续出计划 / 交智能体推进" @click="makeWorkItem">
+          <AppIcon name="workflow" :size="13" />{{ acting === 'work' ? '处理中…' : '归入工作项' }}
+        </button>
         <button class="btn btn-secondary btn-sm" @click="openSession">
           <AppIcon name="chevron-right" :size="13" style="transform: rotate(180deg);" />
           查看对话原文
@@ -100,6 +106,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { marked } from 'marked';
 import AppIcon from '../components/AppIcon.vue';
 import { cleanSummaryText } from '../utils/summary-text';
+import { summaryToTodo, summaryToWorkItem } from '../composables/summary-actions';
 
 // 与 ChatView 同款 markdown 渲染（GFM + 换行）
 marked.setOptions({ breaks: true, gfm: true });
@@ -255,6 +262,51 @@ async function openNoteFile() {
     noteTip.value = e?.message || String(e);
   } finally {
     openingNote.value = false;
+  }
+}
+
+// ========== 记为待办 / 归入工作项：把 AI 会话摘要接进「待办 → 工作项 → 智能体推进」闭环 ==========
+const acting = ref<'' | 'todo' | 'work'>('');
+function setSummaryTip(msg: string, err = false) {
+  noteTip.value = msg;
+  noteTipErr.value = err;
+  if (noteTipTimer) window.clearTimeout(noteTipTimer);
+  noteTipTimer = window.setTimeout(() => { noteTip.value = ''; noteTipErr.value = false; }, 4000);
+}
+async function makeTodo() {
+  if (acting.value) return;
+  acting.value = 'todo';
+  try {
+    const r = await summaryToTodo({
+      tool: tool.value,
+      sessionId: sessionId.value,
+      title: info.value?.title,
+      summary: info.value?.summary,
+      firstUser: info.value?.firstUser,
+      projectDir: info.value?.projectDir,
+    });
+    if (r.ok) setSummaryTip('已写入笔记库待办清单（qihang-work/待办.md），可在「待办」页查看');
+    else setSummaryTip(r.error || '记为待办失败', true);
+  } finally {
+    acting.value = '';
+  }
+}
+async function makeWorkItem() {
+  if (acting.value) return;
+  acting.value = 'work';
+  try {
+    const r = await summaryToWorkItem({
+      tool: tool.value,
+      sessionId: sessionId.value,
+      title: info.value?.title,
+      summary: info.value?.summary,
+      firstUser: info.value?.firstUser,
+      projectDir: info.value?.projectDir,
+    });
+    if (r.ok && r.id) router.push(`/work/${r.id}`);
+    else setSummaryTip(r.error || '归入工作项失败', true);
+  } finally {
+    acting.value = '';
   }
 }
 

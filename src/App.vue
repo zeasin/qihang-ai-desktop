@@ -56,7 +56,7 @@
     <WelcomeGuide v-if="showWelcome" @close="showWelcome = false" />
     <PromptDialog />
     <!-- 全局通知：待审批 / 计划待确认 / 等你回答 / 任务完成，用户不在对应开发对话里时也在任意页面可见 -->
-    <div v-if="globalPending.length || globalTaskNotices.length" class="gnotice-stack">
+    <div v-if="globalPending.length || globalTaskNotices.length || agentRuns.reviewNotices.length" class="gnotice-stack">
       <div v-for="n in globalPending" :key="n.key" class="gnotice" :class="'is-' + n.kind">
         <div class="gn-head">
           <span class="gn-tag">{{ n.tag }}</span>
@@ -88,6 +88,19 @@
         <div v-if="n.brief" class="gn-brief" :title="n.brief">{{ n.brief }}</div>
         <div v-if="agentRuns.sessions[n.sessionId]" class="gn-actions">
           <button class="btn btn-secondary btn-sm" @click="openKnownSession(n.sessionId)">打开对话</button>
+        </div>
+      </div>
+      <!-- 待验收工作项：开发执行成功后自动提醒，点「去验收」直达工作项详情 -->
+      <div v-for="n in agentRuns.reviewNotices" :key="n.id" class="gnotice is-review">
+        <div class="gn-head">
+          <span class="gn-tag gn-tag-review">待验收</span>
+          <span class="gn-title" :title="n.title">{{ n.title }}</span>
+          <button class="gn-close" title="关闭" @click="agentRuns.dismissReviewNotice(n.id)">×</button>
+        </div>
+        <div class="gn-brief">开发任务已完成，工作项已自动转为「待验收」<template v-if="n.projectName"> · {{ n.projectName }}</template></div>
+        <div class="gn-actions">
+          <button class="btn btn-primary btn-sm" @click="agentRuns.openWorkItem(n.workItemId)">去验收</button>
+          <button class="gn-link" @click="agentRuns.dismissReviewNotice(n.id)">稍后处理</button>
         </div>
       </div>
     </div>
@@ -521,6 +534,8 @@ onUnmounted(() => {
 .gnotice.is-plan, .gnotice.is-question { border-left-color: #7c3aed; }
 .gnotice.is-task { border-left-color: var(--success); }
 .gnotice.is-task.fail { border-left-color: var(--danger); }
+.gnotice.is-review { border-left-color: var(--primary); }
+.gnotice.is-review .gn-tag-review { background: color-mix(in srgb, var(--primary) 14%, transparent); color: var(--primary); }
 .gn-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .gn-tag {
   flex-shrink: 0; font-size: 10.5px; font-weight: 600; line-height: 1;

@@ -96,6 +96,15 @@ export interface AgentRunTaskNotice {
   ts: number;
 }
 
+/** 工作项「待验收」提醒（开发执行成功、工作项自动转为待验收时主进程推送） */
+export interface AgentRunReviewNotice {
+  id: string;
+  workItemId: number;
+  title: string;
+  projectName: string;
+  ts: number;
+}
+
 const TERMINAL_STATUSES: AgentRunStatus[] = ['idle', 'failed', 'aborted'];
 const TRANSCRIPT_MEMORY_CAP = 1200;
 
@@ -112,6 +121,8 @@ export const useAgentRunsStore = defineStore('agent-runs', () => {
   const questions = ref<Record<string, AgentRunQuestion[]>>({});
   /** 回合完成 / 失败通知：任何页面都能看到（成功 15 秒自动消退，失败保留到手动关闭） */
   const taskNotices = ref<AgentRunTaskNotice[]>([]);
+  /** 待验收工作项提醒：任何页面都能看到，点「去验收」直达工作项 */
+  const reviewNotices = ref<AgentRunReviewNotice[]>([]);
   /** 会话进入终态的时刻：用于在窗口里定格显示耗时 */
   const endedAt = ref<Record<string, number>>({});
   /** 当前打开的会话（项目页内嵌开发对话 /project?run=<会话 id> 读取） */
@@ -344,6 +355,33 @@ export const useAgentRunsStore = defineStore('agent-runs', () => {
     taskNotices.value = taskNotices.value.filter((n) => n.id !== id);
   }
 
+  function addReviewNotice(e: any): void {
+    const workItemId = Number(e?.workItemId) || 0;
+    if (!workItemId) return;
+    const notice: AgentRunReviewNotice = {
+      id: `review-${workItemId}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      workItemId,
+      title: String(e?.title || `工作项 #${workItemId}`),
+      projectName: String(e?.projectName || ''),
+      ts: Date.now(),
+    };
+    reviewNotices.value = [notice, ...reviewNotices.value.filter((n) => n.workItemId !== workItemId)].slice(0, 5);
+    // 提醒保留 60 秒后自动消退；用户可随时手动关闭或点「去验收」
+    setTimeout(() => dismissReviewNotice(notice.id), 60_000);
+  }
+
+  function dismissReviewNotice(id: string): void {
+    if (!id) return;
+    reviewNotices.value = reviewNotices.value.filter((n) => n.id !== id);
+  }
+
+  function openWorkItem(workItemId: number): void {
+    const id = Number(workItemId) || 0;
+    if (!id) return;
+    reviewNotices.value = reviewNotices.value.filter((n) => n.workItemId !== id);
+    void router.push(`/work/${id}`).catch(() => {});
+  }
+
   function handleEvent(e: any): void {
     if (!e || !e.type) return;
     switch (e.type) {
@@ -386,6 +424,16 @@ export const useAgentRunsStore = defineStore('agent-runs', () => {
         if (!sid) break;
         if (sessions.value[sid]) openSession(sid);
         else void hydrate().then(() => { if (sessions.value[sid]) openSession(sid); });
+        break;
+      }
+      case 'work-review':
+        // 开发完成、工作项自动转「待验收」：全局弹出去验收提醒
+        addReviewNotice(e);
+        break;
+      case 'open-work-item': {
+        // 点击桌面待验收通知：直达工作项页验收
+        const wi = Number(e.workItemId) || 0;
+        if (wi) void router.push(`/work/${wi}`).catch(() => {});
         break;
       }
       default:
@@ -573,8 +621,9 @@ export const useAgentRunsStore = defineStore('agent-runs', () => {
   }
 
   return {
-    sessions, transcripts, approvals, plans, questions, taskNotices, endedAt, openId, hydrated,
+    sessions, transcripts, approvals, plans, questions, taskNotices, reviewNotices, endedAt, openId, hydrated,
     list, runningIds, runningCount, current, currentEntries, currentApprovals, currentPlans, currentQuestions, currentRunning,
     hasPendingAction, bind, hydrate, loadTranscript, loadInteractions, openSession, openLatestRunning, abort, decide, devAction, restartSession, sendPrompt, endedAtOf, dismissTaskNotice,
+    dismissReviewNotice, openWorkItem,
   };
 });

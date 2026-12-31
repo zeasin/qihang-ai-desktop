@@ -30,7 +30,13 @@
           <button class="seg-btn" :class="{ on: tab === 'messages' }" @click="tab = 'messages'">对话记录</button>
           <button v-if="!isMengTide" class="seg-btn" :class="{ on: tab === 'timeline' }" @click="tab = 'timeline'">状态时间线</button>
         </div>
-        <button v-if="info" class="btn btn-secondary btn-sm" :disabled="regening" title="免门槛重新全文提炼 AI 摘要，完成后自动更新" @click="regenSummary">
+        <button v-if="info" class="btn btn-secondary btn-sm rs-act" :disabled="!!acting" title="把这份 AI 会话摘要记为待办（写入笔记库待办清单）" @click="makeTodo">
+          {{ acting === 'todo' ? '记录中…' : '记为待办' }}
+        </button>
+        <button v-if="info" class="btn btn-primary btn-sm rs-act" :disabled="!!acting" title="以这份摘要新建工作项（已归入过会直接打开），继续出计划 / 交智能体推进" @click="makeWorkItem">
+          {{ acting === 'work' ? '处理中…' : '归入工作项' }}
+        </button>
+        <button v-if="info" class="btn btn-secondary btn-sm rs-act" :disabled="regening" title="免门槛重新全文提炼 AI 摘要，完成后自动更新" @click="regenSummary">
           {{ regening ? '重摘中…' : '重新生成摘要' }}
         </button>
         <button v-if="info && !isMengTide" class="btn btn-secondary btn-sm" :title="info.muted ? '取消标记，恢复参与摘要与检索' : '标记为无价值：退出 AI 摘要与检索（问雷达/MCP），可随时取消'" @click="toggleMute">
@@ -44,6 +50,7 @@
 
     <!-- 正文：居中阅读列 -->
     <div ref="bodyRef" class="rsession-body">
+      <div v-if="actionTip" class="rs-act-tip" :class="{ err: actionErr }">{{ actionTip }}</div>
       <!-- 状态说明 / 空态 -->
       <div v-if="tab === 'messages' && !messages.length && !loading" class="msg-col">
         <div v-if="!info" class="state-note">
@@ -170,6 +177,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { marked } from 'marked';
 import AppIcon from '../components/AppIcon.vue';
 import { cleanSummaryText } from '../utils/summary-text';
+import { summaryToTodo, summaryToWorkItem } from '../composables/summary-actions';
 
 // 与 ChatView 同款 markdown 渲染（GFM + 换行）
 marked.setOptions({ breaks: true, gfm: true });
@@ -275,6 +283,54 @@ function reload() {
   void loadInfo();
   void loadMessages();
   void loadStateEvents();
+}
+
+// ========== 记为待办 / 归入工作项：把 AI 会话摘要接进「待办 → 工作项 → 智能体推进」闭环 ==========
+const acting = ref<'' | 'todo' | 'work'>('');
+const actionTip = ref('');
+const actionErr = ref(false);
+let actionTipTimer: number | undefined;
+function showActionTip(msg: string, err = false) {
+  actionTip.value = msg;
+  actionErr.value = err;
+  if (actionTipTimer) window.clearTimeout(actionTipTimer);
+  actionTipTimer = window.setTimeout(() => { actionTip.value = ''; actionErr.value = false; }, 4000);
+}
+async function makeTodo() {
+  if (!info.value || acting.value) return;
+  acting.value = 'todo';
+  try {
+    const r = await summaryToTodo({
+      tool: tool.value,
+      sessionId: sessionId.value,
+      title: info.value.title,
+      summary: info.value.summary,
+      firstUser: info.value.firstUser,
+      projectDir: info.value.projectDir,
+    });
+    if (r.ok) showActionTip('已写入笔记库待办清单（qihang-work/待办.md），可在「待办」页查看');
+    else showActionTip(r.error || '记为待办失败', true);
+  } finally {
+    acting.value = '';
+  }
+}
+async function makeWorkItem() {
+  if (!info.value || acting.value) return;
+  acting.value = 'work';
+  try {
+    const r = await summaryToWorkItem({
+      tool: tool.value,
+      sessionId: sessionId.value,
+      title: info.value.title,
+      summary: info.value.summary,
+      firstUser: info.value.firstUser,
+      projectDir: info.value.projectDir,
+    });
+    if (r.ok && r.id) router.push(`/work/${r.id}`);
+    else showActionTip(r.error || '归入工作项失败', true);
+  } finally {
+    acting.value = '';
+  }
 }
 
 // ========== 手动强制重摘（免门槛全文重摘 + 闭合一轮）/ 无价值标记 ==========
@@ -503,6 +559,7 @@ onMounted(async () => {
 onUnmounted(() => {
   offRadarEvent?.();
   if (eventTimer) window.clearTimeout(eventTimer);
+  if (actionTipTimer) window.clearTimeout(actionTipTimer);
 });
 </script>
 
@@ -547,6 +604,12 @@ onUnmounted(() => {
 .sh-orig { font-size: 11.5px; color: var(--text-secondary); max-width: 260px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sh-dir { font-family: var(--font-mono); font-size: 11px; max-width: 320px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .header-actions { display: flex; align-items: center; flex-shrink: 0; }
+.rs-act { margin-left: 6px; }
+.rs-act-tip {
+  max-width: 900px; margin: 0 auto; padding: 7px 12px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--surface); font-size: 12px; color: var(--text-secondary);
+}
+.rs-act-tip.err { border-color: var(--danger); color: var(--danger); }
 /* 分段式 Tab（胶囊） */
 .seg {
   display: flex;

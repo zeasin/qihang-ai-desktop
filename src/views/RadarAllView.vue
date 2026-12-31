@@ -146,6 +146,14 @@
             <template v-for="(seg, j) in hlSegments(line)" :key="j"><mark v-if="seg.hit" class="hl">{{ seg.t }}</mark><template v-else>{{ seg.t }}</template></template>
           </div>
         </div>
+        <div class="sc-acts">
+          <button class="sc-act" type="button" :disabled="!!actBusy" :title="'把这份 AI 会话摘要记为待办（写入笔记库待办清单）'" @click.stop="actTodo(s)">
+            {{ actBusy === keyOf(s) + ':todo' ? '记录中…' : todoDoneKey === keyOf(s) ? '已记入待办' : '记为待办' }}
+          </button>
+          <button class="sc-act sc-act-primary" type="button" :disabled="!!actBusy" :title="'以这份摘要新建工作项（已归入过会直接打开），继续出计划 / 交智能体推进'" @click.stop="actWorkItem(s)">
+            {{ actBusy === keyOf(s) + ':work' ? '处理中…' : '归入工作项' }}
+          </button>
+        </div>
       </div>
       <div v-if="!rows.length && !loading" class="row-empty text-muted">{{ keyword.trim() ? '无匹配摘要' : '还没有任何摘要（会话存档后自动提炼）' }}</div>
       <div v-if="loading" class="row-empty text-muted">加载中…</div>
@@ -165,6 +173,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import AppIcon from '../components/AppIcon.vue';
 import { cleanSummaryText } from '../utils/summary-text';
+import { summaryToTodo, summaryToWorkItem } from '../composables/summary-actions';
 
 const API: any = (window as any).electronAPI;
 const router = useRouter();
@@ -363,6 +372,39 @@ function openSummary(s: any) {
   router.push({ path: `/radar/summary/${encodeURIComponent(s.tool)}/${encodeURIComponent(s.sessionId)}` });
 }
 
+// ========== 摘要卡片快捷动作：记为待办 / 归入工作项 ==========
+const actBusy = ref('');
+const todoDoneKey = ref('');
+let todoDoneTimer: number | undefined;
+function keyOf(s: any): string {
+  return `${s.tool}/${s.sessionId}`;
+}
+async function actTodo(s: any) {
+  if (actBusy.value) return;
+  const key = keyOf(s);
+  actBusy.value = key + ':todo';
+  try {
+    const r = await summaryToTodo({ tool: s.tool, sessionId: s.sessionId, title: s.title, summary: s.summary, firstUser: s.firstUser, projectDir: s.projectDir });
+    if (!r.ok) { alert('记为待办失败：' + (r.error || '未知错误')); return; }
+    todoDoneKey.value = key;
+    if (todoDoneTimer) window.clearTimeout(todoDoneTimer);
+    todoDoneTimer = window.setTimeout(() => { todoDoneKey.value = ''; todoDoneTimer = undefined; }, 2600);
+  } finally {
+    actBusy.value = '';
+  }
+}
+async function actWorkItem(s: any) {
+  if (actBusy.value) return;
+  actBusy.value = keyOf(s) + ':work';
+  try {
+    const r = await summaryToWorkItem({ tool: s.tool, sessionId: s.sessionId, title: s.title, summary: s.summary, firstUser: s.firstUser, projectDir: s.projectDir });
+    if (r.ok && r.id) router.push(`/work/${r.id}`);
+    else alert('归入工作项失败：' + (r.error || '未知错误'));
+  } finally {
+    actBusy.value = '';
+  }
+}
+
 // ========== 批量重摘（按当前筛选范围，免门槛全文重摘） ==========
 const regenning = ref(false);
 const regenTip = ref('');
@@ -477,6 +519,7 @@ onMounted(() => {
 onUnmounted(() => {
   offDigestUpdated?.();
   if (digestReloadTimer) window.clearTimeout(digestReloadTimer);
+  if (todoDoneTimer) window.clearTimeout(todoDoneTimer);
 });
 </script>
 
@@ -557,6 +600,14 @@ onUnmounted(() => {
 .sc-ts { font-family: var(--font-mono); font-size: 11px; flex-shrink: 0; }
 .sc-body { font-size: 12px; line-height: 1.7; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
 .sc-line { white-space: pre-wrap; word-break: break-word; }
+.sc-acts { display: flex; align-items: center; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--border); }
+.sc-act {
+  padding: 2px 9px; border: 1px solid var(--border); border-radius: 6px; background: transparent;
+  color: var(--text-secondary); font: inherit; font-size: 11.5px; cursor: pointer; transition: all 0.15s;
+}
+.sc-act:hover:not(:disabled) { color: var(--primary); border-color: var(--primary); background: var(--primary-soft); }
+.sc-act:disabled { opacity: 0.6; cursor: default; }
+.sc-act-primary:hover:not(:disabled) { color: var(--primary); border-color: var(--primary); background: var(--primary-soft); }
 
 .session-table {
   flex: 1;
