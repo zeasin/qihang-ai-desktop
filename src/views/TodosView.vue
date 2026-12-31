@@ -223,9 +223,24 @@ async function promoteTodo(t: any): Promise<void> {
       if (existing?.id) itemId = Number(existing.id) || 0;
     } catch { /* 查重失败时直接新建 */ }
     if (!itemId) {
-      const goal = `来自待办（${t.file}${t.line ? ':' + t.line : ''}）：\n\n${t.text}`;
-      const item = await API.work.create({ title, goal });
-      itemId = Number(item?.id) || 0;
+      // 新模型：先在笔记库保存一篇普通笔记（默认根目录），再建工作项索引指向它；原待办保留
+      const body = `来自待办（${t.file}${t.line ? ':' + t.line : ''}）：\n\n${t.text}`;
+      let noteRel = '';
+      try {
+        const dir = String(await API.kb.getDir() || '');
+        if (dir) {
+          const saved = await API.notes.quickCapture(dir, { mode: 'note', title, content: body, folder: '' });
+          if (saved?.ok && saved.relPath) noteRel = String(saved.relPath);
+        }
+      } catch { noteRel = ''; }
+      if (noteRel) {
+        const item = await API.work.fromNote(noteRel, title);
+        itemId = Number(item?.id) || 0;
+      } else {
+        // 笔记库不可用时退回旧方式（直接建工作项，目标正文来自待办）
+        const item = await API.work.create({ title, goal: body });
+        itemId = Number(item?.id) || 0;
+      }
     }
     if (!itemId) { alert('创建或打开工作项失败'); return; }
     router.push(`/work/${itemId}`);

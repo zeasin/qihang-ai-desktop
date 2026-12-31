@@ -110,9 +110,12 @@
               <div class="preview-path">{{ selectedFile.path }}</div>
             </div>
             <div class="preview-actions">
+              <span v-if="!editing && selectedReadOnly" class="nt-ro" title="qihang-work 由 MengTide 自动维护（工作项索引、会话摘要等），笔记库里只能查看不能编辑">只读</span>
               <button v-if="!editing && canEdit" class="btn-action" @click="startEdit">编辑</button>
-              <button v-if="!editing && !draftMode && canEdit" class="btn-action" title="以此新建或打开工作项" :disabled="workBusy" @click="openAsWorkItem"><AppIcon name="link" :size="13" />{{ workBusy ? '处理中…' : '工作项' }}</button>
-              <template v-if="!editing">
+              <button v-if="!editing && !draftMode && canEdit" class="btn-action" :title="linkedWorkItem ? '打开这篇笔记对应的工作项' : '把这篇笔记设为工作项（新建一份工作项索引指向它，不改动原笔记）'" :disabled="workBusy" @click="openAsWorkItem"><AppIcon name="link" :size="13" />{{ workBusy ? '处理中…' : (linkedWorkItem ? '打开工作项' : '设为工作项') }}</button>
+              <button v-if="!editing && !draftMode && canEdit && linkedWorkItem" class="btn-action" title="取消设为工作项：只删除工作项索引，原笔记原样保留" :disabled="workBusy" @click="unsetWorkItem">取消工作项</button>
+              <template v-if="!editing && !selectedReadOnly">
+                <button v-if="selectedNodeForAction && selectedNodeForAction.type === 'file'" class="btn-action" title="把这篇笔记移动到另一个文件夹（附件一并搬走，工作项关联同步更新）" @click="openMove(selectedNodeForAction)">移动到…</button>
                 <button v-if="selectedNodeForAction" class="btn-action" @click="openRename(selectedNodeForAction)">重命名</button>
                 <button v-if="selectedNodeForAction" class="btn-action danger" @click="askDelete(selectedNodeForAction)">删除</button>
               </template>
@@ -137,7 +140,7 @@
 
     <!-- 文件树操作菜单（由 ⋯ 按钮触发） -->
     <div
-      v-if="ctxMenu"
+      v-if="ctxMenu && ctxMenuEditable"
       class="notes-ctx"
       :style="{ left: ctxMenu.x + 'px', top: ctxMenu.y + 'px' }"
       @mousedown.stop
@@ -147,8 +150,22 @@
         <button type="button" class="ctx-item" @click="menuCreate('folder', ctxMenu.node)">新建文件夹</button>
         <div class="ctx-sep"></div>
       </template>
+      <button v-if="ctxMenu.node.type === 'file'" type="button" class="ctx-item" @click="menuMove(ctxMenu.node)">移动到…</button>
       <button type="button" class="ctx-item" @click="menuRename(ctxMenu.node)">重命名</button>
       <button type="button" class="ctx-item danger" @click="menuDelete(ctxMenu.node)">删除</button>
+    </div>
+
+    <!-- 移动文件到文件夹弹窗 -->
+    <div v-if="moveDialog" class="nt-mask" @mousedown.self="moveDialog = null">
+      <div class="nt-dialog nt-move-dialog" role="dialog" aria-modal="true">
+        <div class="nt-head">
+          <b>移动「{{ moveDialog.name }}」</b>
+          <button class="btn-icon" type="button" title="关闭" @click="moveDialog = null"><AppIcon name="x" :size="14" /></button>
+        </div>
+        <div class="nt-loc">当前位置：{{ parentOfRel(moveDialog.rel) || '笔记库根目录' }}（附件会一起搬到新目录 <code>_附件/</code>，关联的工作项索引同步更新）</div>
+        <NoteFolderPicker :dir="notesDir" :model="parentOfRel(moveDialog.rel)" title="选择目标文件夹" @select="confirmMove" @close="moveDialog = null" />
+        <div v-if="moveDialog.error" class="nt-error">{{ moveDialog.error }}</div>
+      </div>
     </div>
 
     <!-- 新建笔记 / 文件夹弹窗 -->
@@ -264,6 +281,7 @@ import AppIcon from '@/components/AppIcon.vue';
 import TreeNode from '@/components/TreeNode.vue';
 import NotesGate from '@/components/NotesGate.vue';
 import MarkdownEditor from '@/components/MarkdownEditor.vue';
+import NoteFolderPicker from '@/components/NoteFolderPicker.vue';
 import { renderMarkdown } from '@/utils/md-render';
 import { openQuickNote, quickNoteSaved } from '@/composables/quick-note';
 
@@ -308,15 +326,32 @@ const saveDraftDialog = ref<{ name: string; error: string; saving: boolean } | n
 const draftFilePath = computed(() => draftFolderRel.value ? `${draftFolderRel.value}/__draft__.md` : '__draft__.md');
 const hasUnsaved = computed(() => draftMode.value ? draftContent.value !== draftInitial.value : editDirty.value);
 
+/** qihang-work/ 是 MengTide 自动维护的系统目录（工作项索引、会话摘要等）：笔记库里只读 */
+function isQihangWorkRel(rel: string): boolean {
+  const r = String(rel || '').replace(/\\/g, '/').replace(/^\/+/, '');
+  return r === 'qihang-work' || r.startsWith('qihang-work/');
+}
+const selectedReadOnly = computed(() => isQihangWorkRel(selectedRel.value));
+const ctxMenuEditable = computed(() => !!ctxMenu.value && !isQihangWorkRel(relOf(ctxMenu.value.node.path)));
+
 const fileName = computed(() => String(selectedFile.value?.name || ''));
 const isMarkdown = computed(() => /\.(md|markdown)$/i.test(fileName.value));
-/** 可编辑：Markdown / 纯文本 */
-const canEdit = computed(() => /\.(md|markdown|txt)$/i.test(fileName.value));
+/** 可编辑：Markdown / 纯文本，且不在 qihang-work 只读目录里 */
+const canEdit = computed(() => /\.(md|markdown|txt)$/i.test(fileName.value) && !selectedReadOnly.value);
 const editDirty = computed(() => editing.value && editContent.value !== editInitial.value);
 
 const workBusy = ref(false);
+const linkedWorkItem = ref<any>(null);
+async function loadLinkedWorkItem(rel: string) {
+  linkedWorkItem.value = null;
+  if (!rel || isQihangWorkRel(rel)) return;
+  try {
+    const rows = await API.work.byEntity('note', rel);
+    if (selectedRel.value === rel) linkedWorkItem.value = Array.isArray(rows) && rows.length ? rows[0] : null;
+  } catch { linkedWorkItem.value = null; }
+}
 
-/** 以当前笔记新建工作项：已有归属就打开原工作项，否则创建一个并关联这篇笔记。 */
+/** 设为工作项：已有归属就打开原工作项，否则新建一份工作项索引（不改原笔记、不复制正文）。 */
 async function openAsWorkItem() {
   if (!selectedRel.value || workBusy.value) return;
   workBusy.value = true;
@@ -327,6 +362,23 @@ async function openAsWorkItem() {
       ? existing[0]
       : await API.work.fromNote(selectedRel.value, title);
     await router.push(`/work/${item.id}`);
+  } catch (e: any) {
+    window.alert(e?.message || String(e));
+  } finally {
+    workBusy.value = false;
+  }
+}
+
+/** 取消设为工作项：只删工作项索引，原笔记原样保留 */
+async function unsetWorkItem() {
+  if (!linkedWorkItem.value || workBusy.value) return;
+  const title = String(linkedWorkItem.value.title || selectedFile.value?.name || '').trim();
+  if (!window.confirm(`取消「${title}」的工作项吗？\n\n只会删除工作项索引，原笔记原样保留。`)) return;
+  workBusy.value = true;
+  try {
+    const r = await API.work.remove(Number(linkedWorkItem.value.id));
+    if (!r?.ok) { window.alert(r?.error || '取消失败'); return; }
+    linkedWorkItem.value = null;
   } catch (e: any) {
     window.alert(e?.message || String(e));
   } finally {
@@ -406,6 +458,7 @@ async function loadFileTree(force = false) {
 function clearSelection() {
   selectedFile.value = null;
   selectedRel.value = '';
+  linkedWorkItem.value = null;
   fileContent.value = '';
   fileAssets.value = {};
   fileMtimeMs.value = 0;
@@ -461,6 +514,8 @@ function openNewNoteDraft(node?: TreeNode | null) {
     const rel = relOf(anchor.path);
     folderRel = anchor.type === 'folder' ? rel : parentOfRel(rel);
   }
+  // qihang-work 只读：不能让草稿落到这里，改存到笔记库根目录
+  if (isQihangWorkRel(folderRel)) folderRel = '';
   cancelEditSilent();
   selectedFile.value = null;
   selectedRel.value = '';
@@ -544,6 +599,8 @@ async function selectFile(item: TreeNode): Promise<boolean> {
   selectedFile.value = { name: item.name, path: rel || item.path, type: 'file' };
   selectedRel.value = rel;
   activeNode.value = item;
+  linkedWorkItem.value = null;
+  void loadLinkedWorkItem(rel);
   try {
     const result = await API.notes.read(notesDir.value, rel || item.path);
     if (result.ok) {
@@ -642,6 +699,46 @@ function menuDelete(node: TreeNode) {
   askDelete(node);
 }
 
+// 移动文件到另一个文件夹：附件同步搬到新目录 _附件，工作项关联（source_note + 笔记关联）由主进程同步更新
+const moveDialog = ref<{ node: TreeNode; rel: string; name: string; error: string } | null>(null);
+const moving = ref(false);
+function openMove(node: TreeNode) {
+  ctxMenu.value = null;
+  const rel = relOf(node.path);
+  if (isQihangWorkRel(rel)) { alert('qihang-work 由 MengTide 自动维护，笔记库里只能查看不能移动'); return; }
+  if (node.type !== 'file') { alert('目前只支持把文件移动到文件夹；文件夹请逐个移动里面的文件'); return; }
+  if (editDirty.value && (selectedRel.value === rel || selectedRel.value.startsWith(rel + '/'))) {
+    if (!confirmDiscardIfDirty()) return;
+    cancelEditSilent();
+  }
+  moveDialog.value = { node, rel, name: node.name, error: '' };
+}
+function menuMove(node: TreeNode) {
+  openMove(node);
+}
+async function confirmMove(folder: string) {
+  const d = moveDialog.value;
+  if (!d || moving.value) return;
+  d.error = '';
+  moving.value = true;
+  try {
+    const r = await API.notes.move(notesDir.value, d.rel, String(folder || ''));
+    if (!r?.ok) { d.error = r?.error || '移动失败'; return; }
+    const outRel = String(r.relPath || '');
+    const wasSelected = selectedRel.value === d.rel;
+    moveDialog.value = null;
+    activeNode.value = null;
+    await loadFileTree(true);
+    if (wasSelected && outRel) {
+      await selectFile({ name: d.name, path: outRel, type: 'file' });
+    }
+  } catch (e: any) {
+    d.error = e?.message || '移动失败';
+  } finally {
+    moving.value = false;
+  }
+}
+
 function openCreate(type: 'note' | 'folder', node?: TreeNode | null) {
   if (type === 'note') { openNewNoteDraft(node); return; }
   let parentRel = '';
@@ -650,6 +747,7 @@ function openCreate(type: 'note' | 'folder', node?: TreeNode | null) {
     const rel = relOf(anchor.path);
     parentRel = anchor.type === 'folder' ? rel : parentOfRel(rel);
   }
+  if (isQihangWorkRel(parentRel)) { alert('qihang-work 由 MengTide 自动维护，笔记库里只能查看不能新建 / 编辑'); return; }
   createDialog.value = { type, parentRel, name: '', error: '' };
   nextTick(() => dialogInput.value?.focus());
 }
@@ -689,6 +787,7 @@ async function confirmCreate() {
 
 function openRename(node: TreeNode) {
   const rel = relOf(node.path);
+  if (isQihangWorkRel(rel)) { alert('qihang-work 由 MengTide 自动维护，笔记库里只能查看不能重命名 / 编辑'); return; }
   if (editDirty.value && (selectedRel.value === rel || selectedRel.value.startsWith(rel + '/'))) {
     if (!confirmDiscardIfDirty()) return;
     cancelEditSilent();
@@ -716,9 +815,23 @@ async function confirmRename() {
   if (newRel === d.rel) { renameDialog.value = null; return; }
   renaming.value = true;
   try {
+    // 笔记改名后，指向它的工作项索引（source_note + 关联笔记）也跟着改成新路径
+    let linkedItems: any[] = [];
+    if (d.node.type === 'file') {
+      try { linkedItems = (await API.work.byEntity('note', d.rel)) || []; } catch { linkedItems = []; }
+    }
     const r = await API.notes.rename(notesDir.value, d.rel, newRel);
     if (!r?.ok) { d.error = r?.error || '重命名失败'; return; }
     const outRel = String(r.relPath || newRel);
+    for (const it of linkedItems) {
+      try {
+        const full = await API.work.get(Number(it.id));
+        const oldLink = (full?.links || []).find((l: any) => l.entityType === 'note' && l.entityRef === d.rel);
+        if (oldLink) await API.work.unlink(Number(it.id), oldLink.id);
+        await API.work.link({ workItemId: Number(it.id), entityType: 'note', entityRef: outRel, role: 'source', title: name.replace(/\.(md|markdown|txt)$/i, '') });
+        await API.work.update(Number(it.id), { sourceNoteRel: outRel });
+      } catch { /* 单个索引更新失败不影响改名 */ }
+    }
     const wasSelected = selectedRel.value === d.rel || selectedRel.value.startsWith(d.rel + '/');
     renameDialog.value = null;
     activeNode.value = null;
@@ -737,6 +850,7 @@ async function confirmRename() {
 
 function askDelete(node: TreeNode) {
   const rel = relOf(node.path);
+  if (isQihangWorkRel(rel)) { alert('qihang-work 由 MengTide 自动维护，笔记库里只能查看不能删除'); return; }
   if (editDirty.value && (selectedRel.value === rel || selectedRel.value.startsWith(rel + '/'))) {
     if (!confirmDiscardIfDirty()) return;
     cancelEditSilent();
@@ -1098,6 +1212,11 @@ onUnmounted(() => {
 .btn-action.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
 .btn-action.primary:hover { background: var(--primary-dark); color: #fff; }
 .btn-action.danger:hover { border-color: #dc2626; color: #dc2626; }
+.nt-ro {
+  display: inline-flex; align-items: center; padding: 3px 8px; border-radius: 6px;
+  background: var(--surface-2, var(--hover)); border: 1px solid var(--border);
+  color: var(--text-muted); font-size: 11.5px; white-space: nowrap;
+}
 
 .preview-content {
   flex: 1;

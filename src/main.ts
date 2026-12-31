@@ -19,7 +19,25 @@ if (import.meta.env.DEV && !(window as any).electronAPI) {
         { id: 2, name: '供应链', dir: 'C:/demo/supply', is_default: 0 },
       ],
       getDefault: async () => ({ id: 1, name: '旗舰店运营', dir: 'C:/demo/notes' }),
+      getDir: async () => 'C:/demo/notes',
       setDefault: async () => ({}),
+    },
+    notes: {
+      read: async (_dir: string, rel: string) => ({
+        ok: true,
+        content: String(rel).includes('合并订单')
+          ? '# 合并订单与拆分方案\n\n支持手动合并与按规则合并，正文只保存在原笔记里。\n'
+          : `# ${String(rel || '').split('/').pop()?.replace(/\.md$/i, '') || '笔记'}\n\n（浏览器预览模式）示例笔记正文。\n`,
+        assets: {},
+      }),
+      move: async (_dir: string, filePath: string, folder: string) => {
+        const name = String(filePath || '').split('/').pop() || '';
+        return { ok: true, relPath: (folder ? String(folder).replace(/^\/+|\/+$/g, '') + '/' : '') + name, fromRel: filePath };
+      },
+      listMarkdown: async () => [
+        { rel: 'qihang-work/收件箱/2026-12-31.md', name: '2026-12-31.md', mtime: Date.now() },
+        { rel: '笔记/合并订单与拆分方案.md', name: '合并订单与拆分方案.md', mtime: Date.now() - 86400000 },
+      ],
     },
     service: { status: async () => ({ feishu: true, scheduler: true, radar: true }) },
     radar: (() => {
@@ -436,11 +454,49 @@ if (import.meta.env.DEV && !(window as any).electronAPI) {
         fromNote: async (entityRef: string, title?: string) => {
           const t = title || String(entityRef || '').split('/').pop()?.replace(/\.md$/i, '') || '未命名工作项';
           const id = Math.max(0, ...items.map((it) => it.id)) + 1;
-          const item = { id, title: t, goal: '', status: 'active', nextAction: '', plan: '', workspaceId: null, projectName: '', owner: '', due: '', noteRel: '', createdAt: iso(0), updatedAt: iso(0), links: [{ id: 1, workItemId: id, entityType: 'note', entityRef, role: 'source', title: t, createdAt: iso(0) }], runs: [] };
+          const item = { id, title: t, goal: '', status: 'active', nextAction: '交给智能体调研并出计划', plan: '', workspaceId: null, projectName: '', owner: '', due: '', noteRel: '', sourceNoteRel: entityRef, createdAt: iso(0), updatedAt: iso(0), links: [{ id: 1, workItemId: id, entityType: 'note', entityRef, role: 'source', title: t, createdAt: iso(0) }], runs: [] };
           items.unshift(item);
           return item;
         },
+        fromSummary: async (payload: any) => {
+          const sessionRef = `radar:${payload?.tool || ''}:${payload?.sessionId || ''}`;
+          const existing = items.find((it) => it.links.some((l: any) => l.entityType === 'session' && l.entityRef === sessionRef));
+          if (existing) return existing;
+          const t = String(payload?.title || 'AI 会话摘要').slice(0, 60);
+          const id = Math.max(0, ...items.map((it) => it.id)) + 1;
+          const item = {
+            id, title: t, goal: `## 会话摘要\n\n${payload?.summary || ''}`, status: 'active', nextAction: payload?.nextAction || '交给智能体调研并出计划', plan: '',
+            workspaceId: null, projectName: '', owner: '', due: '', noteRel: '', createdAt: iso(0), updatedAt: iso(0),
+            links: [{ id: 1, workItemId: id, entityType: 'session', entityRef: sessionRef, role: 'source', title: t, createdAt: iso(0) }], runs: [],
+          };
+          items.unshift(item);
+          return item;
+        },
+        migrateToNote: async (payload: any) => {
+          const it = items.find((x) => x.id === Number(payload?.id));
+          if (!it) throw new Error('工作项不存在');
+          const folder = String(payload?.folder || '').replace(/^\/+|\/+$/g, '');
+          const rel = (folder ? folder + '/' : '') + String(it.title || '工作项').replace(/[\\/:*?"<>|]/g, ' ').trim() + '.md';
+          const updated = { ...it, goal: '', sourceNoteRel: rel };
+          Object.assign(it, updated);
+          return it;
+        },
+        relocateNote: async (payload: any) => {
+          const it = items.find((x) => x.id === Number(payload?.id));
+          if (!it) throw new Error('工作项不存在');
+          if (!it.sourceNoteRel) throw new Error('这个工作项还没有来源笔记，无法更改位置');
+          const folder = String(payload?.folder || '').replace(/^\/+|\/+$/g, '');
+          const name = String(it.sourceNoteRel || '').split('/').pop() || '笔记.md';
+          it.sourceNoteRel = folder ? folder + '/' + name : name;
+          return it;
+        },
         context: async () => ({ ok: true, text: '（浏览器预览模式）工作项上下文', counts: { links: 0, notes: 0, runs: 0 } }),
+        remove: async (id: number) => {
+          const i = items.findIndex((it) => it.id === Number(id));
+          if (i < 0) return { ok: false, error: '工作项不存在' };
+          items.splice(i, 1);
+          return { ok: true };
+        },
         planStart: async () => ({ ok: false, error: '（浏览器预览模式）不启动真实的出计划对话' }),
         dispatchStart: async () => ({ ok: false, error: '（浏览器预览模式）不启动真实开发' }),
         readAssets: async () => ({}),

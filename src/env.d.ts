@@ -243,6 +243,8 @@ interface WorkItem {
   owner: string;
   due: string;
   noteRel: string;
+  /** 来源笔记（相对笔记库的 posix 路径，跨设备可用）；有值时工作项只是索引，正文读原笔记 */
+  sourceNoteRel?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -256,6 +258,7 @@ interface WorkItemInput {
   projectName: string;
   owner: string;
   due: string;
+  sourceNoteRel?: string;
 }
 interface WorkItemLink {
   id: number;
@@ -314,6 +317,8 @@ interface ElectronAPI {
   notes: {
     tree: (dir: string) => Promise<TreeNode[]>;
     treeChildren: (dirPath: string) => Promise<TreeNode[]>;
+    /** 默认笔记库里的全部 Markdown 笔记（相对路径，按修改时间倒序） */
+    listMarkdown: () => Promise<Array<{ rel: string; name: string; mtime: number }>>;
     read: (dir: string, filePath: string) => Promise<{ ok: boolean; content?: string; error?: string; filePath?: string; mtimeMs?: number; assets?: Record<string, string> }>;
     write: (dir: string, filePath: string, content: string, baseMtimeMs?: number) =>
       Promise<{ ok: boolean; error?: string; mtimeMs?: number; currentMtimeMs?: number }>;
@@ -323,6 +328,8 @@ interface ElectronAPI {
       Promise<{ ok: boolean; error?: string; relPath?: string }>;
     rename: (dir: string, fromPath: string, toPath: string) =>
       Promise<{ ok: boolean; error?: string; relPath?: string }>;
+    move: (dir: string, filePath: string, folder: string) =>
+      Promise<{ ok: boolean; error?: string; relPath?: string; fromRel?: string; movedAttachments?: number; copiedAttachments?: number }>;
     remove: (dir: string, filePath: string) =>
       Promise<{ ok: boolean; error?: string; relPath?: string }>;
     quickCapture: (
@@ -485,6 +492,14 @@ interface ElectronAPI {
     unlink: (workItemId: number, linkId: number) => Promise<WorkItemDetail>;
     byEntity: (entityType: string, entityRef: string) => Promise<WorkItem[]>;
     fromNote: (entityRef: string, title?: string) => Promise<WorkItemDetail>;
+    /** 删除工作项（卷宗 md 进回收站；关联笔记与会话保留） */
+    remove: (id: number) => Promise<{ ok: boolean; error?: string }>;
+    /** AI 会话摘要 → 工作项（已归入过返回原工作项） */
+    fromSummary: (payload: { tool: string; sessionId: string; title?: string; summary?: string; firstUser?: string; projectDir?: string; sourceNoteRel?: string; nextAction?: string }) => Promise<WorkItemDetail>;
+    /** 旧版工作项正文 → 笔记库笔记（folder 为相对笔记库的保存目录，空 = 根目录） */
+    migrateToNote: (payload: { id: number; folder?: string }) => Promise<WorkItemDetail>;
+    /** 更改工作项来源笔记的位置（移动到所选目录，图片复制到新目录 _附件 并改写引用） */
+    relocateNote: (payload: { id: number; folder?: string }) => Promise<WorkItemDetail>;
     context: (id: number, forPlan?: boolean) => Promise<{ ok: boolean; text: string; counts: { links: number; runs: number; notes: number }; error?: string }>;
     /** 启动出计划对话：新建 AI 对话（MengTide 工作区问答 / Claude Code 出计划对话）并自动跳转 */
     planStart: (payload: { workItemId: number; workspaceId?: number | null; contextText?: string; planner?: 'mengtide' | 'claude'; modelPattern?: string }) =>

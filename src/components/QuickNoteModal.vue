@@ -60,70 +60,28 @@
               </button>
             </div>
             <div class="qn-actions">
-              <!-- 记笔记：另存为（选笔记目录） -->
-              <template v-if="kind === 'note'">
+              <!-- 记笔记 / 记工作项：另存为（选笔记目录；工作项会先在所选目录存一篇笔记，再建索引） -->
+              <template v-if="kind === 'note' || kind === 'work'">
                 <button
                   class="btn btn-secondary btn-sm qn-folder-btn"
                   type="button"
-                  :title="'当前保存目录：' + noteFolderEffective + '（点击选择笔记目录）'"
+                  :title="'当前保存目录：' + folderDisplay + '（点击选择笔记目录）'"
                   @click="toggleFolderPicker"
                 >
                   <AppIcon name="folder" :size="12" />
-                  <span>{{ noteFolder ? '另存为：' + noteFolder : '另存为…' }}</span>
+                  <span>{{ noteFolder ? '另存为：' + noteFolder : '存到：笔记库根目录' }}</span>
                 </button>
                 <div v-if="folderPickerOpen" class="qn-folder-panel" @mousedown.stop>
-                  <div class="qn-picker-head">
-                    <span>选择笔记保存目录</span>
-                    <button type="button" class="qn-picker-close" title="关闭" @click="folderPickerOpen = false"><AppIcon name="x" :size="12" /></button>
-                  </div>
-                  <input
-                    v-model="folderQuery"
-                    class="qn-folder-search"
-                    type="text"
-                    placeholder="筛选目录，或直接输入相对路径，如 工作/灵感"
-                    spellcheck="false"
-                  >
-                  <div class="qn-folder-list">
-                    <div v-if="foldersLoading" class="qn-folder-empty">读取笔记库目录…</div>
-                    <template v-else>
-                      <button
-                        type="button"
-                        class="qn-folder-item"
-                        :class="{ on: !noteFolder }"
-                        title="qihang-work/收件箱（默认）"
-                        @click="chooseFolder('')"
-                      >
-                        <span class="qn-folder-name"><AppIcon name="folder" :size="12" /> qihang-work/收件箱（默认）</span>
-                        <AppIcon v-if="!noteFolder" name="check" :size="13" />
-                      </button>
-                      <button
-                        v-for="f in filteredFolders"
-                        :key="f"
-                        type="button"
-                        class="qn-folder-item"
-                        :class="{ on: noteFolder === f }"
-                        :title="f"
-                        :style="{ paddingLeft: folderIndent(f) + 'px' }"
-                        @click="chooseFolder(f)"
-                      >
-                        <span class="qn-folder-name">{{ folderName(f) }}</span>
-                        <AppIcon v-if="noteFolder === f" name="check" :size="13" />
-                      </button>
-                      <button
-                        v-if="customFolder"
-                        type="button"
-                        class="qn-folder-item qn-folder-custom"
-                        @click="chooseFolder(customFolder)"
-                      >
-                        <span class="qn-folder-name">使用目录：{{ customFolder }}</span>
-                      </button>
-                      <div v-if="folderQuery.trim() && !filteredFolders.length && !customFolder" class="qn-folder-empty">没有匹配的目录</div>
-                    </template>
-                  </div>
+                  <NoteFolderPicker
+                    :dir="noteDir"
+                    :model="noteFolder"
+                    @select="chooseFolder"
+                    @close="folderPickerOpen = false"
+                  />
                 </div>
               </template>
               <!-- 记工作项：关联项目 -->
-              <template v-else-if="kind === 'work'">
+              <template v-if="kind === 'work'">
                 <span class="qn-inline-label">关联项目</span>
                 <button
                   class="btn btn-secondary btn-sm qn-picker-btn"
@@ -185,15 +143,16 @@
 import { computed, nextTick, ref, watch } from 'vue';
 import AppIcon from '@/components/AppIcon.vue';
 import MarkdownEditor from '@/components/MarkdownEditor.vue';
+import NoteFolderPicker from '@/components/NoteFolderPicker.vue';
 import { closeQuickNote, notifyQuickNoteSaved, quickNoteKind, quickNoteOpen, quickNoteSeed } from '@/composables/quick-note';
 
 const API: any = (window as any).electronAPI;
 
 type CreateKind = 'note' | 'todo' | 'work';
 const KINDS: { key: CreateKind; label: string; icon: string; title: string }[] = [
-  { key: 'note', label: '笔记', icon: 'square-pen', title: '首行当标题，存为 qihang-work/收件箱 下的新笔记' },
+  { key: 'note', label: '笔记', icon: 'square-pen', title: '首行当标题，存为笔记库里的一篇新笔记（默认笔记库根目录）' },
   { key: 'todo', label: '待办', icon: 'check-square', title: '每行一条待办，写入笔记库待办清单，可写 @到期日期 / @时间' },
-  { key: 'work', label: '工作项', icon: 'workflow', title: '首行当工作项标题，其余当目标内容' },
+  { key: 'work', label: '工作项', icon: 'workflow', title: '首行当标题：先在所选目录保存一篇笔记，再建工作项索引指向它（不改原笔记）' },
 ];
 const content = ref('');
 const manualKind = ref<CreateKind | null>(null);
@@ -203,14 +162,10 @@ const saving = ref(false);
 const loadingDir = ref(false);
 const noteDir = ref('');
 const todoFile = ref('');
-// 笔记「另存为」：保存目录（相对笔记库；空 = 默认收件箱）
-const DEFAULT_NOTE_FOLDER = 'qihang-work/收件箱';
+// 笔记「另存为」：保存目录（相对笔记库；空 = 笔记库根目录）
+const DEFAULT_NOTE_FOLDER = '';
 const noteFolder = ref('');
 const folderPickerOpen = ref(false);
-const folderQuery = ref('');
-const folders = ref<string[]>([]);
-const foldersLoaded = ref(false);
-const foldersLoading = ref(false);
 // 工作项：关联项目（工作区）
 const workspaces = ref<any[]>([]);
 const workWorkspaceId = ref<number | null>(null);
@@ -346,15 +301,17 @@ const workParsed = computed(() => {
   const first = firstNonEmptyLine(stripped);
   const titleText = cleanTitleLine(first) || `工作项-${stamp()}`;
   let goal = cleanTitleLine(first) ? (bodyWithoutTitle(stripped) || stripped) : stripped;
-  // 粘贴的图片先落在收件箱 _附件/ 下：改写成相对 工作项/ 目录的路径，工作项里直接能看
-  goal = goal.replace(/\.\/_附件\//g, `${attachmentPrefix('qihang-work/工作项')}/`);
+  // 图片落在根目录 _附件/：存到别的目录时改写成相对路径（保存时再按目标目录统一改写）
+  goal = goal.trim();
   return { title: titleText, goal };
 });
+
+const folderDisplay = computed(() => noteFolderEffective.value || '笔记库根目录');
 
 const targetHint = computed(() => {
   switch (kind.value) {
     case 'note':
-      return `笔记 → ${noteFolderEffective.value}/${noteTitle.value || `笔记-${stamp()}`}.md`;
+      return `笔记 → ${noteFolderEffective.value ? noteFolderEffective.value + '/' : ''}${noteTitle.value || `笔记-${stamp()}`}.md`;
     case 'todo': {
       const n = parsedTodos.value.length;
       return n ? `${n} 条待办 → ${todoFile.value || '笔记库待办清单'}` : '每行写一条待办';
@@ -371,11 +328,11 @@ const hintText = computed(() => {
   const autoNote = manualKind.value ? '' : '（自动判断）';
   switch (kind.value) {
     case 'note':
-      return `笔记${autoNote}：多行内容默认记笔记，首行自动当标题，其余当 Markdown 正文，存到 qihang-work/收件箱；可粘贴截图并实时预览`;
+      return `笔记${autoNote}：多行内容默认记笔记，首行自动当标题，其余当 Markdown 正文，默认存到笔记库根目录；可粘贴截图并实时预览`;
     case 'todo':
       return `待办${autoNote}：只有一行（或每行都是 - / 复选框）默认记待办，可写 @2026-12-31 或 @09:00 带到期时间`;
     case 'work':
-      return `工作项${autoNote}：首行自动当标题，其余当目标 / 范围 / 下一步（Markdown），创建后可继续补充`;
+      return `工作项${autoNote}：先在所选目录保存一篇笔记，再建工作项索引指向它（不改动原笔记），可继续补充计划并交给智能体`;
   }
   return 'Ctrl+Enter 保存 · Esc 关闭 · 可粘贴 / 拖拽截图';
 });
@@ -394,70 +351,14 @@ function isValidFolder(f: string): boolean {
   return f.split('/').every((seg) => !!seg && seg !== '.' && seg !== '..');
 }
 const noteFolderEffective = computed(() => noteFolder.value || DEFAULT_NOTE_FOLDER);
-const filteredFolders = computed(() => {
-  const q = normFolder(folderQuery.value).toLowerCase();
-  // 默认收件箱已单独置顶展示，列表里不再重复
-  const list = (folders.value || []).filter((f) => f !== DEFAULT_NOTE_FOLDER);
-  if (!q) return list;
-  return list.filter((f) => f.toLowerCase().includes(q));
-});
-const customFolder = computed(() => {
-  const norm = normFolder(folderQuery.value);
-  if (!norm || !isValidFolder(norm)) return '';
-  if (norm === DEFAULT_NOTE_FOLDER || folders.value.includes(norm)) return '';
-  return norm;
-});
-
-async function loadFolders() {
-  if (!noteDir.value || foldersLoading.value || foldersLoaded.value) return;
-  foldersLoading.value = true;
-  try {
-    const out: string[] = [];
-    async function walk(abs: string, rel: string, depth: number) {
-      if (depth > 5 || out.length > 400) return;
-      let children: any[] = [];
-      try { children = (await API.notes.treeChildren(abs)) || []; } catch { children = []; }
-      for (const c of children) {
-        if (c && c.type === 'folder' && c.name && !String(c.name).startsWith('.')) {
-          const r = rel ? `${rel}/${c.name}` : String(c.name);
-          out.push(r);
-          await walk(String(c.path || ''), r, depth + 1);
-        }
-      }
-    }
-    await walk(noteDir.value, '', 0);
-    if (!out.includes(DEFAULT_NOTE_FOLDER)) out.unshift(DEFAULT_NOTE_FOLDER);
-    folders.value = out;
-    foldersLoaded.value = true;
-  } finally {
-    foldersLoading.value = false;
-  }
-}
-
 const selectedWorkspaceName = computed(() => {
   const ws = workspaces.value.find((w) => w.id === workWorkspaceId.value);
   return ws ? String(ws.name || '未命名项目') : '';
 });
 
-function folderDepth(f: string): number {
-  return Math.max(0, String(f || '').split('/').length - 1);
-}
-function folderName(f: string): string {
-  const parts = String(f || '').split('/');
-  return parts[parts.length - 1] || f;
-}
-/** 目录树缩进：每层 14px，最多缩进 6 层，太深的目录保持可读宽度 */
-function folderIndent(f: string): number {
-  return 8 + Math.min(folderDepth(f), 6) * 14;
-}
-
 function toggleFolderPicker() {
   folderPickerOpen.value = !folderPickerOpen.value;
   projectPickerOpen.value = false;
-  if (folderPickerOpen.value) {
-    folderQuery.value = '';
-    void loadFolders();
-  }
 }
 
 function toggleProjectPicker() {
@@ -475,7 +376,6 @@ function chooseFolder(f: string) {
   if (norm && !isValidFolder(norm)) { error.value = '保存目录无效'; return; }
   noteFolder.value = !norm || norm === DEFAULT_NOTE_FOLDER ? '' : norm;
   folderPickerOpen.value = false;
-  folderQuery.value = '';
   error.value = '';
 }
 
@@ -504,10 +404,10 @@ function attachmentPrefix(targetFolder: string): string {
   return rel.startsWith('..') ? rel : `./${rel}`;
 }
 
-// ========== 图片上传：统一定到收件箱 _附件/ ==========
+// ========== 图片上传：统一先落到笔记库根目录 _附件/（保存时再按目标目录改写引用） ==========
 function quickUploader(dataUrl: string) {
   if (!noteDir.value) return Promise.resolve({ ok: false, error: '还没有配置笔记库，请先在设置里添加笔记库目录' });
-  return API.notes.uploadImage(noteDir.value, 'qihang-work/收件箱/_draft.md', dataUrl);
+  return API.notes.uploadImage(noteDir.value, '__draft__.md', dataUrl);
 }
 
 // ========== 打开 / 关闭 ==========
@@ -543,10 +443,6 @@ watch(quickNoteOpen, async (open) => {
   noteFolder.value = '';
   folderPickerOpen.value = false;
   projectPickerOpen.value = false;
-  folderQuery.value = '';
-  folders.value = [];
-  foldersLoaded.value = false;
-  foldersLoading.value = false;
   workspaces.value = [];
   workWorkspaceId.value = null;
   loadingDir.value = true;
@@ -661,12 +557,40 @@ async function saveTodo() {
 }
 
 async function saveWork() {
+  if (!noteDir.value) throw new Error('还没有配置笔记库，请先在设置里添加笔记库目录');
   const { title, goal } = workParsed.value;
-  const item = await API.work.create({ title, goal, workspaceId: workWorkspaceId.value ?? null });
-  if (!item || !item.id) throw new Error('创建工作项失败');
-  savedMsg.value = `已创建工作项 #${item.id}：${title}`;
+  if (!title) throw new Error('缺少工作项标题');
+  // 新建的是一篇普通笔记（存到所选目录，默认笔记库根目录），再建一份工作项索引指向它
+  const folder = noteFolderEffective.value;
+  let body = goal;
+  const prefix = attachmentPrefix(folder);
+  if (prefix !== './_附件') body = body.replace(/\.\/_附件\//g, `${prefix}/`);
+  const saved = await API.notes.quickCapture(noteDir.value, {
+    mode: 'note',
+    title,
+    content: body,
+    folder,
+  });
+  if (!saved?.ok) throw new Error(saved?.error || '保存笔记失败');
+  const relPath = String(saved.relPath || '');
+  let item: any = null;
+  try {
+    item = await API.work.fromNote(relPath, title);
+    if (item?.id && workWorkspaceId.value != null) {
+      item = await API.work.update(item.id, { workspaceId: workWorkspaceId.value });
+    }
+  } catch (e: any) {
+    // 索引创建失败：笔记已经保存成功了，告诉用户笔记位置，避免误以为内容丢了
+    notifyQuickNoteSaved(relPath, 'modal');
+    throw new Error(`笔记已保存到 ${relPath}，但设为工作项失败：${e?.message || e}`);
+  }
+  if (!item?.id) throw new Error(`笔记已保存到 ${relPath}，但设为工作项失败`);
+  notifyQuickNoteSaved(relPath, 'modal');
+  savedMsg.value = `已保存笔记并设为工作项 #${item.id}：${title}`;
   content.value = '';
   manualKind.value = null;
+  noteFolder.value = '';
+  folderPickerOpen.value = false;
   workWorkspaceId.value = null;
   scheduleCloseAfterSaved();
 }
@@ -762,6 +686,15 @@ async function saveWork() {
   max-height: 240px; overflow-y: auto; display: flex; flex-direction: column; gap: 1px;
   padding-right: 2px;
 }
+.qn-folder-row { display: flex; align-items: center; gap: 2px; flex-shrink: 0; padding-right: 2px; box-sizing: border-box; }
+.qn-folder-caret {
+  flex-shrink: 0; width: 20px; height: 26px; padding: 0; border: none; border-radius: 5px;
+  background: transparent; color: var(--text-muted); cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.qn-folder-caret:hover { background: var(--hover); color: var(--text-primary); }
+.qn-folder-caret-gap { flex-shrink: 0; width: 20px; height: 26px; }
+.qn-folder-row .qn-folder-item { flex: 1; min-width: 0; padding-left: 4px; }
 .qn-folder-item {
   display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-shrink: 0;
   width: 100%; min-height: 30px; box-sizing: border-box;

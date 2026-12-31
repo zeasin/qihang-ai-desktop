@@ -4,8 +4,8 @@
   这里只建立关系，并在开发结束时把结果带回来。
 -->
 <template>
-  <div class="page wk-view" :class="{ 'wk-view-full': creating || !!currentId }">
-    <header v-if="!creating && !currentId" class="wk-head">
+  <div class="page wk-view" :class="{ 'wk-view-full': !!currentId }">
+    <header v-if="!currentId" class="wk-head">
       <div class="wk-head-main">
         <h1 class="wk-title"><span class="wk-title-ico"><AppIcon name="workflow" :size="18" /></span>工作项</h1>
         <p class="wk-sub">把同一件事的资料、笔记和开发收在一起；对象还是原来的对象，工作项只承接上下文和下一步。</p>
@@ -14,8 +14,8 @@
         <button class="btn btn-sm btn-secondary" type="button" @click="router.push('/overview')">
           <AppIcon name="home" :size="13" />首页
         </button>
-        <button class="btn btn-sm btn-primary" type="button" @click="startNew">
-          <AppIcon name="plus" :size="13" />新建工作项
+        <button class="btn btn-sm btn-primary" type="button" @click="composeNewWorkItem">
+          <AppIcon name="plus" :size="13" />新建笔记并设为工作项
         </button>
         <button class="btn btn-sm btn-secondary" type="button" :disabled="loading" @click="reload">
           <AppIcon name="refresh-cw" :size="13" :class="{ spin: loading }" />刷新
@@ -25,46 +25,14 @@
 
     <div v-if="error" class="wk-error"><AppIcon name="alert-triangle" :size="13" />{{ error }}</div>
 
-    <!-- ========== 新建：整屏 Markdown 工作台（标题与选项收进顶部条，正文铺满剩余空间） ========== -->
-    <section v-if="creating" class="wk-create-full">
-      <div class="wk-cf-bar">
-        <button class="wk-back wk-cf-back" type="button" :disabled="saving" @click="backToList"><AppIcon name="chevron-left" :size="13" />返回</button>
-        <input v-model="newForm.title" class="wk-cf-title" type="text" maxlength="80" placeholder="这件事叫什么（必填）" @keyup.enter="createItem" />
-        <select v-model="newForm.workspaceId" class="wk-cf-field" title="关联工作区（可选）">
-          <option :value="null">暂不关联工作区</option>
-          <option v-for="w in workspaces" :key="w.id" :value="w.id">{{ w.name }}</option>
-        </select>
-        <input v-model="newForm.nextAction" class="wk-cf-field" type="text" title="下一步（可选）" placeholder="下一步（可选），如：先确认影响范围" />
-        <span v-if="draftSavedAt" class="wk-cf-draft" title="草稿自动保存在本机；创建成功后自动清除">
-          草稿已自动保存 {{ draftSavedAt }}
-          <button type="button" class="wk-cf-draft-clear" @click="discardNewDraft">清空</button>
-        </span>
-        <button class="btn btn-secondary btn-sm wk-cf-btn" type="button" :disabled="saving" @click="backToList">取消</button>
-        <button class="btn btn-primary btn-sm wk-cf-btn" type="button" :disabled="saving || !newForm.title.trim()" @click="createItem">
-          {{ saving ? '创建中…' : '创建工作项' }}
-        </button>
-      </div>
-      <div class="wk-cf-editor">
-        <MarkdownEditor
-          :model-value="newForm.goal"
-          :assets="goalAssets"
-          :uploader="uploadWorkImage"
-          :show-actions="false"
-          placeholder="目标、范围、验收标准…（支持 Markdown，截图可直接 Ctrl+V 粘贴或拖入）"
-          @update:model-value="newForm.goal = $event"
-          @save="createItem"
-        />
-      </div>
-    </section>
-
     <!-- ========== 列表 ========== -->
-    <template v-else-if="!currentId">
+    <template v-if="!currentId">
       <div v-if="loading && !items.length" class="wk-empty">加载中…</div>
       <div v-else-if="!items.length" class="wk-empty">
         <div class="wk-empty-ico"><AppIcon name="workflow" :size="22" /></div>
         <b>还没有工作项</b>
         <p>从笔记或开发会话「归入工作项」，或者在这里新建一件需要持续推进的事。</p>
-        <button class="btn btn-primary btn-sm" type="button" @click="startNew"><AppIcon name="plus" :size="13" />新建工作项</button>
+        <button class="btn btn-primary btn-sm" type="button" @click="composeNewWorkItem"><AppIcon name="plus" :size="13" />新建笔记并设为工作项</button>
       </div>
       <div v-else class="wk-list">
         <button v-for="it in items" :key="it.id" class="wk-card" type="button" @click="open(it.id)">
@@ -73,7 +41,7 @@
             <span v-if="it.projectName" class="wk-project"><AppIcon name="folder" :size="11" />{{ it.projectName }}</span>
           </div>
           <b class="wk-card-title">{{ it.title }}</b>
-          <p class="wk-card-goal">{{ it.goal || '还没有填写目标' }}</p>
+          <p class="wk-card-goal">{{ it.goal || (it.sourceNoteRel ? '来源笔记：' + it.sourceNoteRel : '还没有填写目标') }}</p>
           <div class="wk-card-next">
             <span>下一步</span>{{ it.nextAction || '还没定' }}
           </div>
@@ -116,21 +84,59 @@
           <button v-if="draft.status === 'review'" class="btn btn-primary btn-sm wk-cf-btn" type="button" :disabled="saving || !draft.title.trim()" title="验收通过：把工作项标记为已完成并保存（下一步「验收开发结果」会一并清掉）" @click="acceptItem">
             <AppIcon name="circle-check" :size="13" />验收通过
           </button>
-          <button class="btn btn-primary btn-sm wk-cf-btn" type="button" :disabled="saving || !draft.title.trim()" :title="'最近更新 ' + current.updatedAt + (current.noteRel ? ' · 卷宗 ' + current.noteRel : '')" @click="saveItem">
+          <button v-else-if="!String(current.plan || '').trim() && draft.status !== 'done'" class="btn btn-primary btn-sm wk-cf-btn" type="button" :disabled="saving || quickPlanning || !draft.title.trim()" title="一句话交给 MengTide：在工作区里只读调研代码并自动生成执行计划（不改代码），随后在对话里批准即可交给智能体执行" @click="quickResearch">
+            <AppIcon :name="quickPlanning ? 'loader' : 'workflow'" :size="13" :class="{ spin: quickPlanning }" />{{ quickPlanning ? '正在打开调研…' : 'AI 调研出计划' }}
+          </button>
+          <button v-else-if="String(current.plan || '').trim() && draft.status !== 'done' && (planChatLink || planRunLink)" class="btn btn-secondary btn-sm wk-cf-btn" type="button" title="打开计划对话：继续修改计划，或在对话里批准并交给智能体执行" @click="openCurrentPlanChat">
+            <AppIcon name="workflow" :size="13" />计划对话
+          </button>
+          <button class="btn btn-primary btn-sm wk-cf-btn" type="button" :disabled="saving || !draft.title.trim()" :title="'保存标题 / 状态 / 下一步 / 工作区等索引信息（正文在来源笔记里编辑）；最近更新 ' + current.updatedAt + (current.noteRel ? ' · 卷宗 ' + current.noteRel : '')" @click="saveItem">
             {{ saving ? '保存中…' : '保存' }}
+          </button>
+          <button class="btn btn-secondary btn-sm wk-cf-btn wk-cf-del" type="button" :disabled="saving || deleting" title="删除这个工作项（只把工作项卷宗文件移入回收站；关联的笔记和开发会话不会被删除）" @click="deleteItem">
+            {{ deleting ? '删除中…' : '删除' }}
           </button>
         </div>
 
         <div class="wk-cf-editor">
-          <MarkdownEditor
-            :model-value="draft.goal"
-            :assets="goalAssets"
-            :uploader="uploadWorkImage"
-            :show-actions="false"
-            placeholder="目标、范围、验收标准…（支持 Markdown，截图可直接 Ctrl+V 粘贴或拖入）"
-            @update:model-value="draft.goal = $event"
-            @save="saveItem"
-          />
+          <!-- 工作项不编辑正文：正文永远在原笔记里，这里只读展示来源笔记或旧版残留正文 -->
+          <div class="wk-src-note">
+            <template v-if="current.sourceNoteRel">
+              <div class="wk-src-head">
+                <span class="wk-src-tag">来源笔记 · 只读</span>
+                <span class="wk-src-path" :title="current.sourceNoteRel">{{ current.sourceNoteRel }}</span>
+                <span class="wk-src-hint">工作项不提供正文编辑；要改内容请点「编辑原笔记」，这里实时同步</span>
+                <span class="wk-migrate-wrap">
+                  <button class="btn btn-secondary btn-sm" type="button" :disabled="relocating" title="把来源笔记移到笔记库里的另一个目录（图片一并复制到新目录 _附件），工作项索引跟着更新" @click="openRelocatePicker">
+                    {{ relocating ? '移动中…' : '更改位置' }}
+                  </button>
+                  <div v-if="relocatePickerOpen" class="wk-folder-panel" @mousedown.stop>
+                    <NoteFolderPicker :dir="noteDir" :model="sourceFolder" title="选择新的保存位置" @select="doRelocate" @close="relocatePickerOpen = false" />
+                  </div>
+                </span>
+                <button class="btn btn-secondary btn-sm" type="button" title="在笔记页打开并编辑这篇原笔记；工作项只读展示，不复制正文" @click="openSourceNote">编辑原笔记</button>
+              </div>
+              <div v-if="sourceNoteLoading" class="wk-src-state">读取来源笔记…</div>
+              <div v-else-if="sourceNoteError" class="wk-src-state err">{{ sourceNoteError }}</div>
+              <div v-else class="markdown-body wk-src-body" v-html="sourceNoteHtml"></div>
+            </template>
+            <template v-else>
+              <div class="wk-src-head">
+                <span class="wk-src-tag">旧版正文 · 只读</span>
+                <span class="wk-src-hint">工作项不再编辑正文：正文统一放在笔记里，工作项只做索引；旧正文可转成笔记（自选保存目录，图片一并搬过去）后再编辑</span>
+                <span v-if="String(current.goal || '').trim()" class="wk-migrate-wrap">
+                  <button class="btn btn-secondary btn-sm" type="button" :disabled="migrating" title="把这部分旧正文存成笔记库里的一篇笔记（先选择保存目录），图片一并搬到笔记的 _附件，并让工作项指向它；之后在笔记里编辑" @click="openMigratePicker">
+                    {{ migrating ? '转换中…' : '转为笔记…' }}
+                  </button>
+                  <div v-if="migratePickerOpen" class="wk-folder-panel" @mousedown.stop>
+                    <NoteFolderPicker :dir="noteDir" :model="''" title="选择笔记保存位置" @select="doMigrate" @close="migratePickerOpen = false" />
+                  </div>
+                </span>
+              </div>
+              <div v-if="String(current.goal || '').trim()" class="markdown-body wk-src-body" v-html="legacyGoalHtml"></div>
+              <div v-else class="wk-src-state">这个工作项还没有来源笔记。请到笔记页把内容写成笔记再「设为工作项」，或在右侧「关联」里挂上相关笔记。</div>
+            </template>
+          </div>
         </div>
 
         <!-- 右侧抽屉：关联 / 智能体（不占正文空间） -->
@@ -143,11 +149,17 @@
             <!-- 关联 -->
             <template v-if="sidePanel === 'links'">
               <div class="wk-add-link">
-                <select v-model="linkType" class="wk-input" @change="linkRef = ''">
+                <select v-model="linkType" class="wk-input" @change="onLinkTypeChange">
                   <option value="run">开发会话</option>
                   <option value="note">笔记</option>
                 </select>
-                <input v-if="linkType === 'note'" v-model="notePath" class="wk-input" type="text" placeholder="相对笔记库的路径，如 qihang-work/…md" />
+                <div v-if="linkType === 'note'" class="wk-note-pick">
+                  <input v-model="noteQuery" class="wk-input" type="text" placeholder="搜索笔记标题 / 路径…" spellcheck="false" />
+                  <select v-model="notePath" class="wk-input" :disabled="notesLoading">
+                    <option value="">{{ notesLoading ? '正在读取笔记库…' : (noteOptions.length ? '选择一篇笔记…' : '笔记库还没有 Markdown 笔记') }}</option>
+                    <option v-for="n in filteredNoteOptions" :key="n.rel" :value="n.rel">{{ n.rel }}</option>
+                  </select>
+                </div>
                 <select v-else v-model="linkRef" class="wk-input">
                   <option value="">选择一项…</option>
                   <option v-for="o in linkOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
@@ -280,9 +292,10 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import AppIcon from '@/components/AppIcon.vue';
-import MarkdownEditor from '@/components/MarkdownEditor.vue';
 import ModelPicker from '@/components/ModelPicker.vue';
+import NoteFolderPicker from '@/components/NoteFolderPicker.vue';
 import { renderMarkdown } from '@/utils/md-render';
+import { openQuickNote, quickNoteSaved } from '@/composables/quick-note';
 
 const API = window.electronAPI;
 const route = useRoute();
@@ -305,10 +318,13 @@ const saving = ref(false);
 const linking = ref(false);
 const error = ref('');
 
-const creating = ref(false);
 const sidePanel = ref<'' | 'links' | 'runs'>('');
-function toggleSide(p: 'links' | 'runs') { sidePanel.value = sidePanel.value === p ? '' : p; }
-const newForm = reactive({ title: '', goal: '', nextAction: '', workspaceId: null as number | null });
+function toggleSide(p: 'links' | 'runs') {
+  sidePanel.value = sidePanel.value === p ? '' : p;
+  if (sidePanel.value === 'links') {
+    if (linkType.value === 'note') void loadNoteOptions();
+  }
+}
 const draft = reactive({
   title: '', goal: '', status: 'active', nextAction: '', workspaceId: null as number | null,
   projectName: '', owner: '', due: '',
@@ -319,21 +335,141 @@ const currentId = computed(() => {
   return Number.isFinite(n) && n > 0 ? n : null;
 });
 
-/** 目标正文里引用的图片 → dataURL（预览用；新粘贴的图由编辑器自己缓存） */
 const goalAssets = ref<Record<string, string>>({});
-function uploadWorkImage(dataUrl: string) {
-  return API.work.image.upload(dataUrl);
-}
 async function loadGoalAssets(text: string): Promise<void> {
   const md = String(text || '');
   if (!md.includes('_附件/') && !md.includes('assets/')) { goalAssets.value = {}; return; }
   try { goalAssets.value = await API.work.readAssets(md); } catch { goalAssets.value = {}; }
 }
 
+// ========== 来源笔记：工作项只是索引，正文实时读原笔记（只读，不改原笔记） ==========
+const sourceNoteLoading = ref(false);
+const sourceNoteError = ref('');
+const sourceNoteContent = ref('');
+const sourceNoteAssets = ref<Record<string, string>>({});
+const sourceNoteHtml = computed(() => {
+  try { return renderMarkdown(sourceNoteContent.value || '', sourceNoteAssets.value); } catch { return ''; }
+});
+async function loadSourceNote(item: any) {
+  sourceNoteError.value = '';
+  sourceNoteContent.value = '';
+  sourceNoteAssets.value = {};
+  const rel = String(item?.sourceNoteRel || '').trim();
+  if (!rel) return;
+  sourceNoteLoading.value = true;
+  try {
+    let dir = '';
+    try { dir = String(await API.kb.getDir() || ''); } catch { dir = ''; }
+    if (!dir) { sourceNoteError.value = '还没有配置笔记库，无法读取来源笔记'; return; }
+    const res = await API.notes.read(dir, rel);
+    if (!res?.ok) { sourceNoteError.value = '来源笔记读取失败：' + (res?.error || '文件可能已被移动或删除'); return; }
+    sourceNoteContent.value = String(res.content || '').replace(/^---[\s\S]*?---\s*/, '').trim();
+    sourceNoteAssets.value = res.assets || {};
+    if (!sourceNoteContent.value) sourceNoteError.value = '来源笔记是空的';
+  } catch (e: any) {
+    sourceNoteError.value = '来源笔记读取失败：' + (e?.message || String(e));
+  } finally {
+    sourceNoteLoading.value = false;
+  }
+}
+function openSourceNote() {
+  const rel = String(current.value?.sourceNoteRel || '').trim();
+  if (!rel) return;
+  router.push({ path: '/notes', query: { file: rel, edit: '1' } });
+}
+
+// 旧版工作项（正文存在索引里）：只读展示；可一次性转成笔记并把工作项指向它
+const legacyGoalHtml = computed(() => {
+  try { return renderMarkdown(String(current.value?.goal || ''), goalAssets.value); } catch { return ''; }
+});
+const migrating = ref(false);
+const migratePickerOpen = ref(false);
+const noteDir = ref('');
+const sourceFolder = computed(() => {
+  const rel = String(current.value?.sourceNoteRel || '');
+  const i = rel.lastIndexOf('/');
+  return i > 0 ? rel.slice(0, i) : '';
+});
+const relocating = ref(false);
+const relocatePickerOpen = ref(false);
+async function openRelocatePicker() {
+  if (relocating.value) return;
+  error.value = '';
+  try { noteDir.value = String(await API.kb.getDir() || ''); } catch { noteDir.value = ''; }
+  relocatePickerOpen.value = !relocatePickerOpen.value;
+}
+async function doRelocate(folder: string) {
+  if (!current.value || relocating.value) return;
+  relocatePickerOpen.value = false;
+  relocating.value = true;
+  error.value = '';
+  try {
+    const updated = await API.work.relocateNote({ id: current.value.id, folder: String(folder || '') });
+    if (updated) {
+      current.value = updated;
+      applyDraft(updated);
+      await loadSourceNote(updated);
+    }
+  } catch (e: any) {
+    error.value = e?.message || String(e);
+  } finally {
+    relocating.value = false;
+  }
+}
+async function openMigratePicker() {
+  if (migrating.value) return;
+  error.value = '';
+  try { noteDir.value = String(await API.kb.getDir() || ''); } catch { noteDir.value = ''; }
+  relocatePickerOpen.value = false;
+  migratePickerOpen.value = !migratePickerOpen.value;
+}
+async function doMigrate(folder: string) {
+  if (!current.value || migrating.value) return;
+  migratePickerOpen.value = false;
+  migrating.value = true;
+  error.value = '';
+  try {
+    const updated = await API.work.migrateToNote({ id: current.value.id, folder: String(folder || '') });
+    if (updated) {
+      current.value = updated;
+      applyDraft(updated);
+      await loadSourceNote(updated);
+    }
+  } catch (e: any) {
+    error.value = e?.message || String(e);
+  } finally {
+    migrating.value = false;
+  }
+}
+
 const sessions = ref<any[]>([]);
 const linkType = ref<'run' | 'note'>('run');
 const linkRef = ref('');
 const notePath = ref('');
+const noteQuery = ref('');
+const noteOptions = ref<Array<{ rel: string; name: string; mtime: number }>>([]);
+const notesLoading = ref(false);
+const filteredNoteOptions = computed(() => {
+  const q = noteQuery.value.trim().toLowerCase();
+  const list = noteOptions.value;
+  const hit = q ? list.filter((n) => n.rel.toLowerCase().includes(q)) : list;
+  return hit.slice(0, 200);
+});
+async function loadNoteOptions() {
+  if (noteOptions.value.length || notesLoading.value) return;
+  notesLoading.value = true;
+  try {
+    const rows = await API.notes.listMarkdown();
+    noteOptions.value = Array.isArray(rows) ? rows : [];
+  } catch { noteOptions.value = []; }
+  finally { notesLoading.value = false; }
+}
+function onLinkTypeChange() {
+  linkRef.value = '';
+  notePath.value = '';
+  noteQuery.value = '';
+  if (linkType.value === 'note') void loadNoteOptions();
+}
 
 const linkOptions = computed(() => {
   if (linkType.value === 'run') {
@@ -425,6 +561,7 @@ async function loadCurrent(id: number) {
     }
     current.value = item;
     applyDraft(item);
+    void loadSourceNote(item);
   } catch (e: any) {
     error.value = e?.message || String(e);
   } finally {
@@ -479,108 +616,13 @@ function open(id: number) {
   router.push(`/work/${id}`);
 }
 
-// ========== 新建工作项草稿自动缓存（仅新建；编辑不缓存） ==========
-// 防止意外关闭窗口或跳转页面丢失正在写的内容；创建成功后清除，显式「取消 / 返回」保留草稿。
-const NEW_DRAFT_KEY = 'work_item_new_draft_v1';
-const draftSavedAt = ref('');
-let draftTimer: ReturnType<typeof setTimeout> | null = null;
-function fmtDraftTime(ts: number): string {
-  const d = new Date(Number(ts) || Date.now());
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${p(d.getHours())}:${p(d.getMinutes())}`;
+/** 新建 = 先在笔记库里写一篇笔记，保存后再建工作项索引指向它（不改原笔记、不复制正文） */
+function composeNewWorkItem() {
+  openQuickNote('', 'work');
 }
-function newDraftEmpty(): boolean {
-  // 只选了工作区不算有内容，避免出现「空草稿」
-  return !newForm.title.trim() && !newForm.goal.trim() && !newForm.nextAction.trim();
-}
-function saveNewDraft(): void {
-  if (!creating.value) return;
-  try {
-    if (newDraftEmpty()) { localStorage.removeItem(NEW_DRAFT_KEY); draftSavedAt.value = ''; return; }
-    localStorage.setItem(NEW_DRAFT_KEY, JSON.stringify({
-      form: { title: newForm.title, goal: newForm.goal, nextAction: newForm.nextAction, workspaceId: newForm.workspaceId },
-      savedAt: Date.now(),
-    }));
-    draftSavedAt.value = fmtDraftTime(Date.now());
-  } catch { /* localStorage 满等场景静默跳过，不打断编辑 */ }
-}
-function flushNewDraft(): void {
-  if (draftTimer) { clearTimeout(draftTimer); draftTimer = null; }
-  saveNewDraft();
-}
-function loadNewDraft(): { form: any; savedAt: number } | null {
-  try {
-    const raw = localStorage.getItem(NEW_DRAFT_KEY);
-    if (!raw) return null;
-    const d = JSON.parse(raw);
-    return d && d.form ? d : null;
-  } catch { return null; }
-}
-function clearNewDraft(): void {
-  if (draftTimer) { clearTimeout(draftTimer); draftTimer = null; }
-  try { localStorage.removeItem(NEW_DRAFT_KEY); } catch {}
-  draftSavedAt.value = '';
-}
-/** 清空当前新建草稿：回到空白表单 */
-function discardNewDraft(): void {
-  clearNewDraft();
-  newForm.title = '';
-  newForm.goal = '';
-  newForm.nextAction = '';
-  newForm.workspaceId = null;
-  goalAssets.value = {};
-}
-watch(newForm, () => {
-  if (!creating.value) return;
-  if (draftTimer) clearTimeout(draftTimer);
-  draftTimer = setTimeout(() => { draftTimer = null; saveNewDraft(); }, 400);   // 停止输入 400ms 后落盘
-}, { deep: true });
 
-function startNew() {
-  creating.value = true;
-  newForm.title = '';
-  newForm.goal = '';
-  newForm.nextAction = '';
-  newForm.workspaceId = null;
-  goalAssets.value = {};
-  draftSavedAt.value = '';
-  // 有未提交的草稿就恢复（含正文里引用的图片预览）
-  const d = loadNewDraft();
-  if (d && d.form) {
-    newForm.title = String(d.form.title || '');
-    newForm.goal = String(d.form.goal || '');
-    newForm.nextAction = String(d.form.nextAction || '');
-    newForm.workspaceId = d.form.workspaceId ?? null;
-    if (!newDraftEmpty()) {
-      draftSavedAt.value = fmtDraftTime(d.savedAt);
-      void loadGoalAssets(newForm.goal);
-    }
-  }
-}
 function backToList() {
-  if (creating.value) { flushNewDraft(); creating.value = false; return; }
   router.push('/work');
-}
-
-async function createItem() {
-  if (saving.value || !newForm.title.trim()) return;
-  saving.value = true;
-  error.value = '';
-  try {
-    const item = await API.work.create({
-      title: newForm.title,
-      goal: newForm.goal,
-      nextAction: newForm.nextAction,
-      workspaceId: newForm.workspaceId,
-    });
-    clearNewDraft();
-    creating.value = false;
-    router.push(`/work/${item.id}`);
-  } catch (e: any) {
-    error.value = e?.message || String(e);
-  } finally {
-    saving.value = false;
-  }
 }
 
 async function saveItem() {
@@ -597,6 +639,26 @@ async function saveItem() {
     error.value = e?.message || String(e);
   } finally {
     saving.value = false;
+  }
+}
+
+// ========== 删除工作项：只删工作项卷宗文件（进回收站），关联的笔记 / 会话保留 ==========
+const deleting = ref(false);
+async function deleteItem() {
+  if (!current.value || deleting.value) return;
+  const title = String(current.value.title || draft.title || '').trim();
+  if (!window.confirm(`确定删除工作项「${title}」吗？\n\n只会把工作项卷宗文件移入回收站（可恢复），关联的笔记和开发会话不会被删除。`)) return;
+  deleting.value = true;
+  error.value = '';
+  try {
+    const r = await API.work.remove(current.value.id);
+    if (!r?.ok) { error.value = r?.error || '删除工作项失败'; return; }
+    current.value = null;
+    await router.push('/work');
+  } catch (e: any) {
+    error.value = e?.message || String(e);
+  } finally {
+    deleting.value = false;
   }
 }
 
@@ -672,6 +734,15 @@ async function removeLink(link: any) {
 function openLink(link: any) {
   if (link.entityType === 'note' || link.entityType === 'file' || link.entityType === 'memory') {
     router.push({ path: '/notes', query: { file: link.entityRef } });
+    return;
+  }
+  if (link.entityType === 'session' && String(link.entityRef || '').startsWith('radar:')) {
+    // 关联的 AI 会话（雷达 / 档案）：打开摘要详情
+    const rest = String(link.entityRef).slice(6);
+    const i = rest.indexOf(':');
+    const tool = i > 0 ? rest.slice(0, i) : '';
+    const sid = i > 0 ? rest.slice(i + 1) : '';
+    if (tool && sid) router.push(`/radar/summary/${encodeURIComponent(tool)}/${encodeURIComponent(sid)}`);
     return;
   }
   if (link.entityType === 'run') {
@@ -777,6 +848,57 @@ function openPlanChat(link: any) {
   });
 }
 
+function openCurrentPlanChat() {
+  if (!current.value) return;
+  if (planChatLink.value) openPlanChat(planChatLink.value);
+  else if (planRunLink.value) openPlanRunLink(planRunLink.value);
+}
+
+// ========== 一句话推进：让 MengTide 自动只读调研代码并生成计划 ==========
+// 已关联工作区（或只有一个有代码的工作区）时一步直达调研对话，不用再打开抽屉逐项选择。
+const quickPlanning = ref(false);
+async function quickResearch() {
+  if (!current.value || quickPlanning.value || saving.value) return;
+  const title = String(draft.title || '').trim();
+  if (!title) { error.value = '请先填写标题'; return; }
+  // 先把当前编辑内容保存，保证出计划读到的是最新目标 / 下一步
+  await saveItem();
+  if (error.value) return;
+  let wsId: number | null = draft.workspaceId ?? current.value.workspaceId ?? null;
+  if (!wsId) {
+    const candidates = workspaces.value.filter((w) => w.localDirs && w.localDirs.length);
+    if (candidates.length === 1) wsId = Number(candidates[0].id) || null;
+  }
+  if (!wsId) {
+    // 没关联工作区或有多个可选：打开出计划面板手动选
+    openDispatch();
+    return;
+  }
+  quickPlanning.value = true;
+  error.value = '';
+  try {
+    const res = await API.work.planStart({
+      workItemId: current.value.id,
+      workspaceId: wsId,
+      planner: 'mengtide',
+      modelPattern: planModel.value || undefined,
+    });
+    if (!res?.ok || !res.sessionId) { error.value = res?.error || '启动调研对话失败'; return; }
+    const realWs = Number(res.workspaceId) || Number(wsId) || 0;
+    try {
+      sessionStorage.setItem('plan_chat_start:' + res.sessionId, JSON.stringify({
+        prompt: res.prompt || '', modelPattern: planModel.value || '', workItemId: current.value.id, title: res.title || '',
+      }));
+    } catch { /* ignore */ }
+    if (planModel.value) { try { localStorage.setItem(PLAN_MODEL_KEY, planModel.value); } catch { /* ignore */ } }
+    await router.push({ path: '/project', query: { id: String(realWs), chat: res.sessionId, workItem: String(current.value.id) } });
+  } catch (e: any) {
+    error.value = e?.message || String(e);
+  } finally {
+    quickPlanning.value = false;
+  }
+}
+
 function openRun(run: any) {
   router.push({ path: '/project', query: { run: run.runId } });
 }
@@ -803,11 +925,11 @@ async function reload() {
 }
 
 watch(currentId, async (id) => {
-  if (creating.value) flushNewDraft();
-  creating.value = false;
   sidePanel.value = '';
   dispatchOpen.value = false;
   dispatchError.value = '';
+  migratePickerOpen.value = false;
+  relocatePickerOpen.value = false;
   if (id) await loadCurrent(id);
   else {
     current.value = null;
@@ -815,12 +937,21 @@ watch(currentId, async (id) => {
   }
 });
 
+// 快速记录里「保存笔记并设为工作项」后：刷新列表并直接打开新工作项继续推进
+watch(quickNoteSaved, async (v) => {
+  if (!v?.relPath || currentId.value) return;
+  try {
+    const rows = await API.work.byEntity('note', v.relPath);
+    const item = Array.isArray(rows) && rows.length ? rows[0] : null;
+    if (item?.id) { await router.push(`/work/${item.id}`); return; }
+  } catch { /* 忽略，退回刷新列表 */ }
+  await loadList();
+});
+
 onMounted(async () => {
   await Promise.all([loadWorkspaces(), loadLinkOptions(), loadPiModels()]);
   if (String(route.query.new || '') === '1') {
-    startNew();
-    const wid = Number(route.query.workspaceId);
-    if (Number.isFinite(wid) && wid > 0) newForm.workspaceId = wid;
+    composeNewWorkItem();
     void router.replace({ path: '/work' });
   }
   if (currentId.value) await loadCurrent(currentId.value);
@@ -829,8 +960,6 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
-  if (creating.value) flushNewDraft();
-  if (draftTimer) clearTimeout(draftTimer);
   if (todoSavedTimer) clearTimeout(todoSavedTimer);
   if (offEvent) offEvent();
   if (eventTimer) clearTimeout(eventTimer);
@@ -867,7 +996,19 @@ onUnmounted(() => {
 .wk-cf-draft-clear { margin-left: 3px; padding: 0; border: 0; background: none; color: var(--text-secondary); font-size: 11px; text-decoration: underline; cursor: pointer; }
 .wk-cf-draft-clear:hover { color: var(--danger, #dc2626); }
 .wk-cf-toggle.on { border-color: var(--primary); color: var(--primary); background: color-mix(in srgb, var(--primary) 8%, transparent); }
+.wk-cf-del:hover:not(:disabled) { color: var(--danger, #b91c1c); border-color: var(--danger, #b91c1c); }
 .wk-cf-editor { flex: 1; min-height: 0; display: flex; }
+/* 来源笔记只读视图（工作项只是索引，正文实时读原笔记） */
+.wk-src-note { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg, var(--surface)); }
+.wk-src-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 16px; border-bottom: 1px solid var(--border); background: var(--surface); flex-shrink: 0; }
+.wk-src-tag { padding: 1px 7px; border-radius: 5px; background: color-mix(in srgb, var(--primary) 12%, transparent); color: var(--primary); font-size: 11px; font-weight: 600; white-space: nowrap; }
+.wk-src-path { font-family: var(--font-mono, ui-monospace, monospace); font-size: 11.5px; color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 320px; }
+.wk-src-hint { color: var(--text-muted); font-size: 11px; flex: 1; min-width: 160px; }
+.wk-src-state { padding: 24px 20px; color: var(--text-muted); font-size: 12.5px; }
+.wk-src-state.err { color: var(--danger, #b91c1c); }
+.wk-src-body { flex: 1; min-height: 0; overflow-y: auto; padding: 20px 28px 40px; max-width: 900px; width: 100%; margin: 0 auto; box-sizing: border-box; font-size: 13.5px; line-height: 1.75; }
+.wk-migrate-wrap { position: relative; display: inline-flex; }
+.wk-folder-panel { position: absolute; top: calc(100% + 6px); right: 0; z-index: 30; width: 360px; max-width: calc(100vw - 60px); background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 16px 40px -12px rgba(15, 23, 42, 0.35); padding: 8px; box-sizing: border-box; }
 .wk-view-full > .wk-error { margin: 8px 14px 0; flex-shrink: 0; }
 .wk-drawer { position: absolute; top: 0; right: 0; bottom: 0; z-index: 6; width: 420px; max-width: 92vw; display: flex; flex-direction: column; background: var(--bg-card, var(--surface)); border-left: 1px solid var(--border); box-shadow: -12px 0 32px rgba(0, 0, 0, .12); }
 .wk-drawer-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--border); flex-shrink: 0; }
@@ -923,7 +1064,9 @@ onUnmounted(() => {
 .wk-sec-head { display: flex; align-items: center; gap: 7px; margin-bottom: 12px; }
 .wk-sec-head h2 { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 13.5px; }
 .wk-sec-head em { padding: 1px 7px; border-radius: 20px; background: var(--bg-soft, rgba(127, 127, 127, .1)); color: var(--text-muted); font-size: 11px; font-style: normal; }
-.wk-add-link { display: grid; grid-template-columns: 96px minmax(0, 1fr) auto; gap: 6px; margin-bottom: 12px; }
+.wk-add-link { display: grid; grid-template-columns: 96px minmax(0, 1fr) auto; gap: 6px; margin-bottom: 12px; align-items: start; }
+.wk-note-pick { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.wk-note-pick .wk-input { min-width: 0; }
 .wk-hint { padding: 9px 0; color: var(--text-muted); font-size: 11.5px; line-height: 1.65; }
 .wk-link-list { display: flex; flex-direction: column; gap: 5px; }
 .wk-link-row { display: flex; align-items: center; gap: 7px; min-width: 0; padding: 7px 8px; border-radius: 8px; background: var(--bg-soft, rgba(127, 127, 127, .06)); }
