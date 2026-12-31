@@ -252,6 +252,7 @@ import AppIcon from '@/components/AppIcon.vue';
 import ProjectChatPanel from '@/components/ProjectChatPanel.vue';
 import ModelPicker from '@/components/ModelPicker.vue';
 import { fmtTime, firstLine, shortPath } from '@/utils/workspace';
+import { fetchWorkspaceBundle, fetchNotesDigest } from '@/composables/workspace-data';
 import '@/styles/project.css';
 
 defineProps<{ embedded?: boolean }>();
@@ -307,21 +308,6 @@ function taskTip(t: any): string {
   return '自动任务';
 }
 
-async function loadLib() {
-  try {
-    const list = await API.kb.list();
-    const arr = Array.isArray(list) ? list : [];
-    lib.value = arr.find((x: any) => x && x.isDefault) || arr[0] || null;
-  } catch { lib.value = null; }
-}
-
-async function loadWorkspaces() {
-  try {
-    const res = await API.project.workspaces();
-    workspaces.value = (res && res.workspaces) || [];
-  } catch { workspaces.value = []; }
-}
-
 /** 笔记库会话：不属于任何已登记代码工作区、且不是受管 Claude Code / DSH 会话 */
 function isNotesSession(s: any): boolean {
   const agent = String(s?.active_agent || 'pi').toLowerCase();
@@ -332,17 +318,19 @@ function isNotesSession(s: any): boolean {
   return !workspaces.value.some((w) => Number(w.id) === pid);
 }
 
-async function loadWorkItems() {
-  try {
-    const rows = await API.work.list();
-    workItems.value = (Array.isArray(rows) ? rows : []).filter((it: any) => it.workspaceId == null);
-  } catch { workItems.value = []; }
+/** 用共享数据层的一次并行结果填满面板（与左侧列表共享同一批 IPC，不再各取一遍） */
+function applyBundle(bundle: Awaited<ReturnType<typeof fetchWorkspaceBundle>>) {
+  lib.value = bundle.lib;
+  workspaces.value = bundle.workspaces;
+  workItems.value = bundle.workItems.filter((it: any) => it.workspaceId == null);
+  sessions.value = bundle.sessions.filter(isNotesSession).sort((a: any, b: any) => sessionTimeMs(b) - sessionTimeMs(a));
+  tasks.value = bundle.tasks;
 }
 
 async function loadTodos(force = false) {
   todosLoading.value = true;
   try {
-    const d = await API.noteDigest.extract(force === true);
+    const d = await fetchNotesDigest(force === true);
     todos.value = Array.isArray(d?.todayTodos) ? d.todayTodos : (d?.todos || []).filter((t: any) => !t.done);
   } catch { todos.value = []; }
   finally { todosLoading.value = false; }
@@ -350,24 +338,14 @@ async function loadTodos(force = false) {
 
 async function loadSessions() {
   try {
-    const [ui, feishu, mobile, taskList] = await Promise.all([
-      API.chat.getSessionsBySource('ui').catch(() => []),
-      API.chat.getSessionsBySource('feishu').catch(() => []),
-      API.chat.getSessionsBySource('mobile').catch(() => []),
-      API.task.list().catch(() => []),
-    ]);
-    const all = [...(ui || []), ...(feishu || []), ...(mobile || [])];
-    sessions.value = all.filter(isNotesSession).sort((a: any, b: any) => sessionTimeMs(b) - sessionTimeMs(a));
-    tasks.value = Array.isArray(taskList) ? taskList : [];
-  } catch { sessions.value = []; }
+    applyBundle(await fetchWorkspaceBundle({ force: true }));
+  } catch { /* 保留旧数据 */ }
 }
 
 async function loadAll() {
   loading.value = true;
   try {
-    await loadLib();
-    await loadWorkspaces();
-    await Promise.all([loadWorkItems(), loadSessions()]);
+    applyBundle(await fetchWorkspaceBundle());
     error.value = '';
   } catch (e: any) {
     error.value = '读取失败：' + (e?.message || e);
@@ -379,9 +357,7 @@ async function loadAll() {
 function setTab(t: NwsTab) {
   if (tab.value === t) return;
   tab.value = t;
-  if (t === 'todo') void loadTodos(false);
-  if (t === 'chat') void loadSessions();
-  if (t === 'work') void loadWorkItems();
+  // 数据已随共享数据层一次性取回：切分区即时展示，不再每次点击重新请求
 }
 
 function newWorkItem() {
@@ -406,11 +382,11 @@ async function checkTodo(t: any) {
   try {
     if (t.recurring) {
       const r = await API.noteDigest.recurringDone({ key: t.key, occurrence: t.occurrence, text: t.text });
-      if (r?.ok) await loadTodos(false);
+      if (r?.ok) await loadTodos(true);
       else alert(r?.error || '操作失败');
     } else {
       const r = await API.noteDigest.checkTodo(t.project_id, t.file, t.line, t.text, true);
-      if (r?.ok) await loadTodos(false);
+      if (r?.ok) await loadTodos(true);
       else alert(r?.error || '回写失败');
     }
   } catch (e: any) {
@@ -608,15 +584,18 @@ async function startChat() {
 
 const offEvents: Array<() => void> = [];
 let refreshTimer: number | undefined;
+let modelsTimer: number | undefined;
 function scheduleRefresh() {
   if (refreshTimer) return;
-  refreshTimer = window.setTimeout(() => { refreshTimer = undefined; void loadSessions(); void loadWorkItems(); emit('changed'); }, 500);
+  refreshTimer = window.setTimeout(() => { refreshTimer = undefined; void loadSessions(); emit('changed'); }, 500);
 }
 
 onMounted(async () => {
-  await loadAll();
-  void loadChatModels();
+  // 待办 digest（worker 扫盘）与会话 / 工作项并行取，不串行等待
   void loadTodos(false);
+  await loadAll();
+  // 模型列表首次要加载 pi SDK（~1s），等首屏渲染完再取，避免和上面那批 IPC 抢主进程
+  modelsTimer = window.setTimeout(() => { modelsTimer = undefined; void loadChatModels(); }, 200);
   // 首屏直接打开 ?chat= 指定的会话（等会话列表回来后再解析标题）
   openFromRouteQuery();
   for (const ch of ['chat:created', 'chat:done', 'chat:error', 'feishu:message', 'task:changed']) {
@@ -626,6 +605,7 @@ onMounted(async () => {
 onUnmounted(() => {
   offEvents.forEach((fn) => fn());
   if (refreshTimer) clearTimeout(refreshTimer);
+  if (modelsTimer) clearTimeout(modelsTimer);
 });
 </script>
 

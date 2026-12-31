@@ -358,7 +358,7 @@ class AgentRadarService {
   }
 
   /** 「项目」一级模块：某项目的真实对话（目录精确值由 services/workspace.ts 算好），最近活动倒序分页 */
-  projectSessions(projectDirs: string[], opts: { limit?: number; offset?: number; tool?: string } = {}): {
+  projectSessions(projectDirs: string[], opts: { limit?: number; offset?: number; tool?: string; excludeSessionIds?: string[] } = {}): {
     total: number; totalAll: number; running: number; lastAt: number; rows: SessionRow[];
     tools: Array<{ tool: string; count: number }>;
   } {

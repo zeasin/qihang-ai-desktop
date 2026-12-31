@@ -430,6 +430,7 @@ export function syncWorkspacesFromNotes(force = false): WorkspaceSyncResult {
       res.imported++;
     }
     if (res.imported || res.updated || res.exported || res.removed) {
+      invalidateWorkspaceOverview();
       logger.info('[Workspace] 笔记库工作区同步：新增 %d / 更新 %d / 导出 %d / 移除 %d', res.imported, res.updated, res.exported, res.removed);
     }
   } catch (e: any) {
@@ -556,48 +557,40 @@ function activityOf(ws: Workspace, index: ReturnType<RadarModule['agentRadar']['
 
   // 分区视图：工作区问答 / 其他智能体采集
   if (scope === 'chat' || scope === 'radar') {
-    const radarAll = radar().projectSessions(dirs, { limit: 1, offset: 0 });
-    // 拉全量雷达行（按 200 条分块，最多 20 块防极端情况）用来归类计数——工作区页按需分页，计数需要看全
-    const radarRows: SessionRow[] = [];
-    for (let i = 0, guard = 0; i < radarAll.totalAll && guard < 20; guard++) {
-      const chunk = radar().projectSessions(dirs, { limit: 200, offset: i });
-      if (!chunk.rows.length) break;
-      radarRows.push(...chunk.rows);
-      i += chunk.rows.length;
-      if (chunk.rows.length < 200) break;
-    }
-    // 受管派发的会话已经在左侧「开发对话」树里出现，雷达里的同一会话不再重复出现在其他智能体采集
-    const managed = managedRunsOf(ws.dirs);
-    const managedExt = new Set(managed.map(m => m.externalId).filter(Boolean));
-    const radarSorted = radarRows.filter(r => !managedExt.has(String(r.sessionId || ''))).sort(byTime0);
+    // 受管派发的会话已经在左侧「开发对话」树里出现，雷达里的同一会话不再重复出现在其他智能体采集。
+    // 排除走 SQL（excludeSessionIds）：计数与分页都在雷达库一次聚合里完成，不再把全部雷达行拉回内存逐条比对。
+    const managedExt = [...new Set(managedRunsOf(ws.dirs).map(m => m.externalId).filter(Boolean))];
+    const baseCount = radar().projectSessions(dirs, { limit: 1, offset: 0, excludeSessionIds: managedExt });
     const chatSorted = appAll.slice().sort(byTime0);
-    const toolCounts = (list: SessionRow[]) => {
-      const m = new Map<string, number>();
-      for (const r of list) m.set(r.tool, (m.get(r.tool) || 0) + 1);
-      return [...m.entries()].map(([t, count]) => ({ tool: t, count })).sort((a, b) => b.count - a.count);
-    };
+    const chatLast = chatSorted[0] ? rowTime0(chatSorted[0]) : 0;
     const scopes: WorkspaceScopes = {
       chat: appAll.length,
-      radar: radarSorted.length,
+      radar: baseCount.totalAll,
     };
-    let picked: SessionRow[];
-    let toolsOut: Array<{ tool: string; count: number }>;
     if (scope === 'chat') {
-      picked = tool && tool !== PROJECT_CHAT_TOOL ? [] : chatSorted;
-      toolsOut = appAll.length ? [{ tool: PROJECT_CHAT_TOOL, count: appAll.length }] : [];
-    } else {
-      toolsOut = toolCounts(radarSorted);
-      picked = tool ? radarSorted.filter(r => r.tool === tool) : radarSorted;
+      const picked = tool && tool !== PROJECT_CHAT_TOOL ? [] : chatSorted;
+      return {
+        total: picked.length,
+        totalAll: scopes.chat + scopes.radar,
+        running: 0,
+        lastAt: Math.max(baseCount.lastAt, chatLast),
+        rows: picked.slice(offset, offset + limit),
+        tools: appAll.length ? [{ tool: PROJECT_CHAT_TOOL, count: appAll.length }] : [],
+        scopes,
+        first: (picked[0] || null) as any,
+      };
     }
+    // scope === 'radar'：直接按分页口径取雷达行（已排除受管会话），工具分布与计数由同一聚合带回
+    const radarRes = radar().projectSessions(dirs, { limit, offset, tool: tool || undefined, excludeSessionIds: managedExt });
     return {
-      total: picked.length,
+      total: radarRes.total,
       totalAll: scopes.chat + scopes.radar,
-      running: picked.filter(r => String(r.state || '') === 'running').length,
-      lastAt: Math.max(radarAll.lastAt, chatSorted[0] ? rowTime0(chatSorted[0]) : 0),
-      rows: picked.slice(offset, offset + limit),
-      tools: toolsOut,
+      running: radarRes.running,
+      lastAt: Math.max(baseCount.lastAt, chatLast),
+      rows: radarRes.rows,
+      tools: radarRes.tools,
       scopes,
-      first: (picked[0] || null) as any,
+      first: (radarRes.rows[0] || null) as any,
     };
   }
 
@@ -631,20 +624,10 @@ function activityOf(ws: Workspace, index: ReturnType<RadarModule['agentRadar']['
   // 分区计数（工作区问答 / 其他智能体采集）在默认时间线请求里也要带回：
   // 受管派发的会话已在左侧「开发对话」树里，雷达里的同一会话不计入「其他智能体采集」
   let radarScoped = radarAll.totalAll;
-  const managedExtN = new Set(managedRunsOf(ws.dirs).map(m => m.externalId).filter(Boolean));
-  if (managedExtN.size && radarAll.totalAll > 0) {
-    const seen = new Set<string>();
-    for (let i = 0, guard = 0; i < radarAll.totalAll && guard < 20; guard++) {
-      const chunk = radar().projectSessions(dirs, { limit: 200, offset: i });
-      if (!chunk.rows.length) break;
-      for (const r of chunk.rows) {
-        const sid = String(r.sessionId || '');
-        if (managedExtN.has(sid)) seen.add(sid);
-      }
-      i += chunk.rows.length;
-      if (chunk.rows.length < 200) break;
-    }
-    radarScoped = Math.max(0, radarAll.totalAll - seen.size);
+  const managedExtN = [...new Set(managedRunsOf(ws.dirs).map(m => m.externalId).filter(Boolean))];
+  if (managedExtN.length && radarAll.totalAll > 0) {
+    // 排除受管会话后的计数直接走 SQL 聚合（原实现拉全量雷达行逐条比对，600+ 会话的工作区每次要点几秒）
+    radarScoped = Math.max(0, radar().projectSessions(dirs, { limit: 1, offset: 0, excludeSessionIds: managedExtN }).totalAll);
   }
   const scopesOut: WorkspaceScopes = { chat: appAll.length, radar: radarScoped };
   return {
@@ -1412,10 +1395,20 @@ export function listCandidates(): WorkspaceCandidate[] {
     .sort((a, b) => b.lastAt - a.lastAt);
 }
 
-export function workspaceOverview(): WorkspaceOverview[] {
+/**
+ * 工作区列表总览的短 TTL 缓存：工作区页左侧列表与右侧面板会同时取这份数据，
+ * 每次计算都要读项目记忆 + 雷达索引 + 每个工作区的会话聚合（百毫秒级，同步占用主进程）。
+ * 2.5 秒内的重复读取直接复用结果；登记 / 改登记 / 解除登记 / 笔记库同步有变更时立即失效。
+ */
+const OVERVIEW_TTL_MS = 2500;
+let overviewCache: { at: number; data: WorkspaceOverview[] } | null = null;
+export function invalidateWorkspaceOverview(): void { overviewCache = null; }
+
+export function workspaceOverview(force = false): WorkspaceOverview[] {
+  if (!force && overviewCache && Date.now() - overviewCache.at < OVERVIEW_TTL_MS) return overviewCache.data;
   const mem = memories();
   const index = radar().projectIndex();
-  return listWorkspaces()
+  const data = listWorkspaces()
     .map(ws => {
       const act = activityOf(ws, index, { limit: 1 });
       const last = act.first;
@@ -1431,6 +1424,8 @@ export function workspaceOverview(): WorkspaceOverview[] {
       };
     })
     .sort((a, b) => b.lastAt - a.lastAt || a.name.localeCompare(b.name));
+  overviewCache = { at: Date.now(), data };
+  return data;
 }
 
 export function workspaceDetail(id: number, opts: { limit?: number; offset?: number; tool?: string; scope?: string } = {}):
@@ -1539,6 +1534,7 @@ export function saveWorkspace(input: WorkspaceInput, id?: number):
     }
   }
   logger.info('[Workspace] %s「%s」: %s', wid ? '已更新' : '已登记', c.name, c.dirs.join(' | '));
+  invalidateWorkspaceOverview();
   return { ok: true, workspace: toWorkspace(db.project.get(target)) };
 }
 
@@ -1564,6 +1560,7 @@ export function unregisterWorkspace(id: number): { ok: boolean; error?: string }
     }
   } catch (e: any) { logger.warn('[Workspace] 删除工作区正本失败: %s', e?.message || e); }
   db.project.removeWorkspace(Number(id));
+  invalidateWorkspaceOverview();
   logger.info('[Workspace] 已解除登记「%s」(id=%s)', row.name, id);
   return { ok: true };
 }

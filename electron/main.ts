@@ -1115,14 +1115,13 @@ function applyNotesDir(dir: string): any {
 
 ipcMain.handle('kb:getDir', () => getDefaultNoteRoot() || appConfig.getNotesDir() || '');
 
-ipcMain.handle('kb:list', async () => {
+ipcMain.handle('kb:list', () => {
   const lib = getNoteLibrary();
   if (!lib) return [];
+  // 笔记文件数直接读本地索引表计数（毫秒级）；不再借道 page-data worker 扫盘——
+  // 那个 worker 是单线程队列，正在跑 digest 全量扫描时会把 kb:list 一起堵住，工作区页首屏就卡在它后面。
   let docCount = 0;
-  try {
-    const stats = await pageData.getPerProject();
-    docCount = Number(stats[0]?.docCount) || 0;
-  } catch { /* 统计失败不影响列表 */ }
+  try { docCount = Number((db.qOne('SELECT COUNT(*) AS c FROM kb_note_docs') || {}).c) || 0; } catch { /* 索引表尚未建好时按 0 */ }
   return [{ ...lib, docCount, isDefault: true }];
 });
 

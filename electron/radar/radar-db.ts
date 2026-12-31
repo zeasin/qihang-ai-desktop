@@ -684,7 +684,7 @@ export class RadarDb {
    * 与 browseSessions 同口径（只留有内容的会话：消息 ≥3 条或有摘要；人工标记无价值的除外），
    * 区别在排序键——项目页的时间线按「最近在聊什么」排，不是按创建时间。tool 只过滤 rows，分布仍按全量算。
    */
-  projectSessions(projectDirs: string[], opts: { limit?: number; offset?: number; tool?: string } = {}): {
+  projectSessions(projectDirs: string[], opts: { limit?: number; offset?: number; tool?: string; excludeSessionIds?: string[] } = {}): {
     total: number; totalAll: number; running: number; lastAt: number; rows: SessionRow[];
     tools: Array<{ tool: string; count: number }>;
   } {
@@ -693,15 +693,19 @@ export class RadarDb {
     if (!dirs.length) return empty;
     try {
       const ph = dirs.map(() => '?').join(',');
-      const base = `FROM radar_session s WHERE s.project_dir IN (${ph}) AND ${CONTENT_SESS}`;
+      // excludeSessionIds：排除已在应用内「开发对话」树里出现的受管会话（按 session_id 排除，计数走 SQL，不再拉全量行）
+      const excl = [...new Set((opts.excludeSessionIds || []).map((s) => String(s || '')).filter(Boolean))];
+      const exclSql = excl.length ? ` AND s.session_id NOT IN (${excl.map(() => '?').join(',')})` : '';
+      const base = `FROM radar_session s WHERE s.project_dir IN (${ph}) AND ${CONTENT_SESS}${exclSql}`;
+      const baseParams = [...dirs, ...excl];
       const state = this.stateExpr('s');
       const tool = String(opts.tool || '').trim();
       const cond = `${base}${tool ? ' AND s.tool = ?' : ''}`;
       const toolParams = tool ? [tool] : [];
       const agg = this.db.prepare(
         `SELECT COUNT(*) AS total, COALESCE(SUM((${state}) = 'running'), 0) AS running, COALESCE(MAX(s.source_updated_at), 0) AS lastAt ${cond}`,
-      ).get(...dirs, ...toolParams) as any;
-      const tools = (this.db.prepare(`SELECT s.tool AS tool, COUNT(*) AS count ${base} GROUP BY s.tool ORDER BY count DESC`).all(...dirs) as any[])
+      ).get(...baseParams, ...toolParams) as any;
+      const tools = (this.db.prepare(`SELECT s.tool AS tool, COUNT(*) AS count ${base} GROUP BY s.tool ORDER BY count DESC`).all(...baseParams) as any[])
         .map(r => ({ tool: String(r.tool), count: Number(r.count) || 0 }));
       const rows = this.db.prepare(`
         SELECT s.*, ${state} AS effective_state, (
@@ -710,7 +714,7 @@ export class RadarDb {
         ) AS first_user
         ${cond}
         ORDER BY s.source_updated_at DESC LIMIT ? OFFSET ?
-      `).all(...dirs, ...toolParams, Math.min(Math.max(opts.limit || 50, 1), 200), Math.max(opts.offset || 0, 0)) as any[];
+      `).all(...baseParams, ...toolParams, Math.min(Math.max(opts.limit || 50, 1), 200), Math.max(opts.offset || 0, 0)) as any[];
       return {
         total: Number(agg?.total) || 0,
         totalAll: tools.reduce((n, t) => n + t.count, 0),

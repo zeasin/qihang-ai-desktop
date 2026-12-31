@@ -183,14 +183,14 @@
         v-if="selectedKey === 'notes'"
         :key="'notes:' + viewNonce"
         embedded
-        @changed="load(false)"
+        @changed="load(false, true)"
       />
       <ProjectDetailView
         v-else-if="selectedId"
         :key="selectedId + ':' + viewNonce"
         :workspace-id="selectedId"
         embedded
-        @changed="load(false)"
+        @changed="load(false, true)"
         @unregistered="onUnregistered"
       />
       <div v-else class="pj-main-empty">
@@ -219,6 +219,7 @@ import WorkspaceDialog from '@/components/WorkspaceDialog.vue';
 import ProjectDetailView from '@/views/ProjectDetailView.vue';
 import NotesWorkspacePanel from '@/views/NotesWorkspacePanel.vue';
 import { fmtRel } from '@/utils/workspace';
+import { fetchWorkspaceBundle, fetchNotesDigest, todoCountOf, invalidateWorkspaceBundle } from '@/composables/workspace-data';
 import { useAgentRunsStore } from '@/stores/agent-runs';
 import type { AgentRunSession } from '@/stores/agent-runs';
 import '@/styles/project.css';
@@ -497,51 +498,36 @@ function isNotesSession(s: any): boolean {
   return !workspaces.value.some((w) => Number(w.id) === pid);
 }
 /** 读内置笔记库信息（唯一配置的笔记库）+ 它的工作项 / 待办数 / 对话列表（左侧树用） */
-async function loadNotesLib() {
-  try {
-    const list = await API.kb.list();
-    const arr = Array.isArray(list) ? list : [];
-    notesLib.value = arr.find((x: any) => x && x.isDefault) || arr[0] || null;
-    if (!notesLib.value) {
-      notesSessions.value = [];
-      notesSessionCount.value = 0;
-      notesWorkItems.value = [];
-      notesTodoCount.value = 0;
-      return;
-    }
-    const [ui, feishu, mobile, works, digest] = await Promise.all([
-      API.chat.getSessionsBySource('ui').catch(() => []),
-      API.chat.getSessionsBySource('feishu').catch(() => []),
-      API.chat.getSessionsBySource('mobile').catch(() => []),
-      API.work.list().catch(() => []),
-      API.noteDigest.extract(false).catch(() => null),
-    ]);
-    notesSessions.value = [...(ui || []), ...(feishu || []), ...(mobile || [])].filter(isNotesSession);
-    notesSessionCount.value = notesSessions.value.length;
-    notesWorkItems.value = (Array.isArray(works) ? works : []).filter((it: any) => it.workspaceId == null);
-    notesTodoCount.value = Array.isArray(digest?.todayTodos)
-      ? digest.todayTodos.length
-      : (digest?.todos || []).filter((t: any) => !t.done).length;
-  } catch {
-    notesLib.value = null;
+async function applyNotesLibFromBundle(bundle: Awaited<ReturnType<typeof fetchWorkspaceBundle>>) {
+  notesLib.value = bundle.lib;
+  if (!notesLib.value) {
     notesSessions.value = [];
     notesSessionCount.value = 0;
     notesWorkItems.value = [];
     notesTodoCount.value = 0;
+    return;
   }
+  notesSessions.value = bundle.sessions.filter(isNotesSession);
+  notesSessionCount.value = notesSessions.value.length;
+  notesWorkItems.value = bundle.workItems.filter((it: any) => it.workspaceId == null);
+  // 待办数来自 digest（要扫盘，几百毫秒）：等它回来再补，不阻塞左侧对话列表首屏
+  const libAtApply = notesLib.value;
+  void fetchNotesDigest().then((d) => {
+    if (notesLib.value === libAtApply) notesTodoCount.value = todoCountOf(d);
+  });
 }
 
-async function load(syncSelection = true) {
+async function load(syncSelection = true, force = false) {
   try {
-    const [w, c] = await Promise.all([
-      API.project.workspaces(),
-      API.project.candidates(),
+    const [bundle, c] = await Promise.all([
+      fetchWorkspaceBundle({ force }),
+      API.project.candidates().catch((e: any) => ({ candidates: [], error: e?.message || '' })),
     ]);
-    workspaces.value = w?.workspaces || [];
+    workspaces.value = bundle.workspaces;
     candidates.value = c?.candidates || [];
-    error.value = w?.error || c?.error || '';
-    // 工作区列表先到位，再算笔记库会话（要按已登记工作区 id 排除代码工作区对话）
-    await loadNotesLib();
+    error.value = c?.error || '';
+    // 工作区列表与笔记库数据同一批并行取回，不再「先 workspaces 再 kb.list 再 sessions」串行等待
+    await applyNotesLibFromBundle(bundle);
     if (syncSelection) {
       if (activeRunId.value) {
         const ridWid = workspaceIdOfRun(activeRunId.value);
@@ -665,7 +651,7 @@ function scheduleReload() {
   if (listRefreshTimer) return;
   listRefreshTimer = window.setTimeout(() => {
     listRefreshTimer = undefined;
-    load(false);
+    void load(false, true);
     void loadChats();
   }, 500);
 }
@@ -683,7 +669,7 @@ watch(() => String(route.query.id || ''), (q) => {
 
 function onUnregistered() {
   selectedKey.value = notesLib.value ? 'notes' : 0;
-  load();
+  void load(true, true);
 }
 
 function flash(text: string, ok = true) {
@@ -708,7 +694,8 @@ function openClaim(c: WorkspaceCandidate) {
 
 async function onSaved(ws: Workspace) {
   dialogVisible.value = false;
-  await load(false);
+  invalidateWorkspaceBundle();
+  await load(false, true);
   if (ws?.id) select(ws.id);
   flash(`已登记「${ws?.name || ''}」`);
 }
