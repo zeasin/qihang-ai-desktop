@@ -211,7 +211,7 @@ const NAV: Entry[] = [
   { key: 'nav:notes', kind: 'nav', label: '笔记', sub: '浏览、编辑与管理笔记 · 快速记笔记', icon: 'book-open', path: '/notes' },
   { key: 'nav:archive', kind: 'nav', label: '档案', sub: 'AI 会话 + 项目记录', icon: 'archive', path: '/knowledge/sessions' },
   { key: 'nav:radar', kind: 'nav', label: '雷达', sub: '本机 AI 工具动态与用量', icon: 'radar', path: '/radar' },
-  { key: 'nav:query', kind: 'nav', label: '速查', sub: '完整检索与 AI 问答页', icon: 'search', path: '/query' },
+  { key: 'nav:query', kind: 'nav', label: '完整速查', sub: '按需高级页：范围纠错 · 全部本地结果 · 仅本地检索（日常在首页速查框直接问）', icon: 'search', path: '/query' },
   { key: 'nav:sources', kind: 'nav', label: 'MCP 数据源', sub: '数据源配置与域浏览', icon: 'network', path: '/sources' },
   { key: 'nav:config', kind: 'nav', label: '设置', sub: '模型 · 服务 · 移动端', icon: 'settings', path: '/config' },
   { key: 'nav:log', kind: 'nav', label: '运行日志', sub: '后台服务日志', icon: 'terminal', path: '/log' },

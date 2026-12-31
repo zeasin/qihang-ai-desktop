@@ -23,7 +23,8 @@ const routes = [
     redirect: { path: '/project', query: { id: 'notes' } }
   },
   {
-    // 速查页：快速查知识库 + AI 汇总答案与来源（不新建任务；原「问雷达」已并入此处）
+    // 完整速查页（按需高级页）：日常速查在首页统一输入框内联完成；
+    // 这里提供范围纠错 chip、全部本地结果与「仅本地」检索（原「问雷达」「检索」已并入）
     path: '/query',
     name: 'Query',
     component: () => import('@/views/QueryView.vue')
