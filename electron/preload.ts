@@ -33,6 +33,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   notes: {
     tree: (dir: string) => ipcRenderer.invoke('notes:tree', { dir }),
     treeChildren: (dirPath: string) => ipcRenderer.invoke('notes:treeChildren', { dirPath }),
+    listMarkdown: () => ipcRenderer.invoke('notes:listMarkdown'),
     read: (dir: string, filePath: string) => ipcRenderer.invoke('notes:read', { dir, filePath }),
     write: (dir: string, filePath: string, content: string, baseMtimeMs?: number) =>
       ipcRenderer.invoke('notes:write', { dir, filePath, content, baseMtimeMs }),
@@ -42,6 +43,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.invoke('notes:create', { dir, filePath, type, content }),
     rename: (dir: string, fromPath: string, toPath: string) =>
       ipcRenderer.invoke('notes:rename', { dir, fromPath, toPath }),
+    move: (dir: string, filePath: string, folder: string) => ipcRenderer.invoke('notes:move', { dir, filePath, folder }),
     remove: (dir: string, filePath: string) => ipcRenderer.invoke('notes:delete', { dir, filePath }),
     quickCapture: (
       dir: string,
@@ -243,6 +245,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     unlink: (workItemId: number, linkId: number) => ipcRenderer.invoke('work:unlink', { workItemId, linkId }),
     byEntity: (entityType: string, entityRef: string) => ipcRenderer.invoke('work:byEntity', { entityType, entityRef }),
     fromNote: (entityRef: string, title?: string) => ipcRenderer.invoke('work:fromNote', { entityRef, title }),
+    fromSummary: (payload: Record<string, any>) => ipcRenderer.invoke('work:fromSummary', payload || {}),
+    migrateToNote: (payload: { id: number; folder?: string }) => ipcRenderer.invoke('work:migrateToNote', payload || {}),
+    relocateNote: (payload: { id: number; folder?: string }) => ipcRenderer.invoke('work:relocateNote', payload || {}),
+    remove: (id: number) => ipcRenderer.invoke('work:delete', { id }),
     context: (id: number, forPlan?: boolean) => ipcRenderer.invoke('work:context', { id, forPlan: !!forPlan }),
     planStart: (payload: { workItemId: number; workspaceId?: number | null; contextText?: string; planner?: 'mengtide' | 'claude'; modelPattern?: string }) =>
       ipcRenderer.invoke('work:plan:start', payload),

@@ -40,7 +40,7 @@ import * as agentPrefs from './services/agent-prefs';
 import * as prefDrafts from './services/pref-drafts';
 import * as chatDigest from './services/chat-digest';
 import * as appConfig from './services/app-config';
-import { quickCaptureNote, safeNoteAbs, toNoteRel } from './services/note-files';
+import { moveNoteFile, quickCaptureNote, safeNoteAbs, toNoteRel } from './services/note-files';
 import { runPi, listPiModels, listBuiltinModelConfigs, saveBuiltinModelConfigs, testBuiltinModelConnection, syncDefaultModelSettings, resetPiSession, resetAllPiSessions, streamingPiSessionMode, steerPiSession, abortSession } from './services/pi-agent';
 import * as mcpManager from './services/mcp-manager';
 import { agentVersions } from './services/agent-versions';
@@ -69,7 +69,7 @@ import { startRadarDigest, backfillSummaries, requestDigest, requestDigestForce,
 import { getWeekly } from './radar/radar-weekly';
 import { resumeCards, distillProjectsManual } from './radar/radar-project-memory';
 import { saveResultToNote } from './services/note-output';
-import { ensureNoteLayout, getDefaultNoteRoot, getNoteLibrary, migrateNoteLibraryFromProjects, MENG_TIDE_TOOL, SESSIONS_DIR } from './radar/note-layout';
+import { ensureNoteLayout, getDefaultNoteRoot, getNoteLibrary, migrateNoteLibraryFromProjects, MENG_TIDE_TOOL, SESSIONS_DIR, WORK_ITEMS_DIR, WORK_ROOT } from './radar/note-layout';
 import { runNoteImport, ensureSessionWatch, startNoteImport, findSummaryNoteFile, reportSessionGap } from './radar/note-import';
 import { hasSummaryNotesDir, summariesFromNotes, summaryDateCountsFromNotes, findSummaryNote, summaryNoteRelPath } from './radar/note-summaries';
 import { upgradeLegacySummaryNotes } from './radar/note-upgrade';
@@ -87,6 +87,8 @@ import { distillProjectMemoryDraft } from './memory/memory-distill';
 import logger from './services/logger';
 import { syncCheckedDone, checkDigestTodo, checkDigestFollowup } from './services/note-digest';
 import { notify } from './services/notify';
+import { isDesktopForeground } from './services/desktop-presence';
+import * as devStore from './approval/dev-store';
 import { createTrayIcon, getWindowIcon } from './icon';
 
 // 统一用「进程启动以来的耗时」记启动日志：原先从模块加载完成后才开始计时，
@@ -211,6 +213,50 @@ function showWindow() {
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.show();
     mainWindow.focus();
+  }
+}
+
+/**
+ * 工作项「待验收」提醒：开发执行成功、工作项状态自动转为待验收时触发。
+ *   - 应用内：推 work-review 事件，任意页面右下角弹出「去验收」通知，点开直达工作项；
+ *   - 桌面系统通知：应用在后台时弹出，点击唤醒窗口并跳到工作项；
+ *   - 飞书：已启用且有目标会话时推一条文字提醒（优先发回该开发会话来源聊天）。
+ */
+function notifyWorkItemReview(review: { workItemId: number; runId?: string; title: string; projectName?: string }): void {
+  try {
+    sendToRenderer('approver:event', {
+      type: 'work-review',
+      workItemId: review.workItemId,
+      title: review.title,
+      projectName: review.projectName || '',
+    });
+  } catch { /* 渲染层事件失败不影响通知 */ }
+  if (!isDesktopForeground()) {
+    notify(
+      `📋 待验收 · ${review.projectName || '工作项'}`,
+      review.title || `工作项 #${review.workItemId}`,
+      () => {
+        showWindow();
+        sendToRenderer('approver:event', { type: 'open-work-item', workItemId: review.workItemId });
+      },
+    );
+  }
+  try {
+    if (!feishu.isRunning()) return;
+    let chatId = '';
+    try {
+      const rec = review.runId ? devStore.getDevSession(review.runId) : null;
+      const recChat = String(rec?.chatId || '').trim();
+      if (recChat && !/^mobile(?:[:#_-]|$)/i.test(recChat)) chatId = recChat;
+    } catch { /* 来源会话查不到时回落默认会话 */ }
+    if (!chatId) chatId = String(appConfig.getConfig('feishuChatId') || '').trim();
+    if (!chatId) return;
+    void feishu.sendTextToChat(
+      chatId,
+      `📋 待验收：${review.title || '工作项 #' + review.workItemId}\n开发任务已完成，工作项已自动转为「待验收」。打开 MengTide 工作项 #${review.workItemId} 验收通过即可关闭。`,
+    ).catch((err: any) => logger.warn('[WorkItems] 飞书待验收提醒发送失败: %s', err?.message || err));
+  } catch (err: any) {
+    logger.warn('[WorkItems] 飞书待验收提醒失败: %s', err?.message || err);
   }
 }
 
@@ -1210,6 +1256,37 @@ ipcMain.handle('notes:tree', (_, { dir }) => {
 ipcMain.handle('notes:treeChildren', (_, { dirPath }) => {
   return listDir(dirPath);
 });
+// 笔记选择器：默认笔记库里全部 Markdown 笔记的相对路径（跳过隐藏目录 / 附件 / 工作项正本）
+ipcMain.handle('notes:listMarkdown', () => {
+  const root = getDefaultNoteRoot();
+  if (!root || !fs.existsSync(root)) return [];
+  const out: Array<{ rel: string; name: string; mtime: number }> = [];
+  const skipDirs = new Set(['.obsidian', '.git', 'node_modules', '_附件']);
+  const walk = (dir: string, depth: number): void => {
+    if (out.length >= 800 || depth > 8) return;
+    let entries: fs.Dirent[] = [];
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const entry of entries) {
+      if (entry.name.startsWith('.')) continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (skipDirs.has(entry.name)) continue;
+        const relDir = path.relative(root, full).replace(/\\/g, '/');
+        if (relDir === WORK_ITEMS_DIR || relDir.startsWith(`${WORK_ITEMS_DIR}/`)) continue;
+        walk(full, depth + 1);
+      } else if (entry.isFile() && /\.(md|markdown)$/i.test(entry.name)) {
+        try {
+          const st = fs.statSync(full);
+          out.push({ rel: path.relative(root, full).replace(/\\/g, '/'), name: entry.name, mtime: st.mtimeMs });
+        } catch { /* 读取失败跳过 */ }
+      }
+      if (out.length >= 800) return;
+    }
+  };
+  walk(root, 0);
+  out.sort((a, b) => b.mtime - a.mtime);
+  return out;
+});
 // ========== 笔记读写（编辑器用） ==========
 /** 本地时间戳 yyyymmdd-HHmm（禁止 toISOString：会产生 UTC 日期） */
 function noteLocalStamp(): string {
@@ -1283,6 +1360,7 @@ ipcMain.handle('notes:write', (_, { dir, filePath, content, baseMtimeMs }) => {
   if (!filePath) return { ok: false, error: '文件路径为空' };
   const abs = path.resolve(dir, filePath);
   if (!abs.startsWith(path.resolve(dir))) return { ok: false, error: '路径越权' };
+  if (isQihangWorkAbs(dir, abs)) return { ok: false, error: QIHANG_WORK_READONLY_ERROR };
   if (!/\.(md|markdown|txt)$/i.test(abs)) return { ok: false, error: '只能保存 Markdown / 文本文件' };
   try {
     if (fs.existsSync(abs)) {
@@ -1305,11 +1383,19 @@ ipcMain.handle('notes:write', (_, { dir, filePath, content, baseMtimeMs }) => {
 });
 
 // ========== 笔记文件管理：新建（笔记 / 文件夹）、重命名、删除（进回收站）、快速记笔记 ==========
+/** qihang-work/ 是 MengTide 自己维护的目录（工作项索引、会话摘要等）：笔记库界面只读，不允许在这里新建 / 改 / 删 */
+function isQihangWorkAbs(dir: string, abs: string): boolean {
+  const rel = path.relative(path.resolve(dir), path.resolve(abs)).replace(/\\/g, '/');
+  return rel === WORK_ROOT || rel.startsWith(WORK_ROOT + '/');
+}
+const QIHANG_WORK_READONLY_ERROR = 'qihang-work 由 MengTide 自动维护，笔记库里只能查看不能编辑';
+
 ipcMain.handle('notes:create', (_, { dir, filePath, type, content }) => {
   const root = safeNoteAbs(dir, '');
   if (!root) return { ok: false, error: '笔记库目录不存在' };
   const abs = safeNoteAbs(dir, filePath);
   if (!abs || abs === root) return { ok: false, error: '路径无效或越权' };
+  if (isQihangWorkAbs(dir, abs)) return { ok: false, error: QIHANG_WORK_READONLY_ERROR };
   if (fs.existsSync(abs)) return { ok: false, error: '同名文件或文件夹已存在' };
   try {
     if (type === 'folder') {
@@ -1334,6 +1420,7 @@ ipcMain.handle('notes:rename', (_, { dir, fromPath, toPath }) => {
   const toAbs = safeNoteAbs(dir, toPath);
   if (!fromAbs || fromAbs === root) return { ok: false, error: '原路径无效或越权' };
   if (!toAbs || toAbs === root) return { ok: false, error: '新路径无效或越权' };
+  if (isQihangWorkAbs(dir, fromAbs) || isQihangWorkAbs(dir, toAbs)) return { ok: false, error: QIHANG_WORK_READONLY_ERROR };
   if (!fs.existsSync(fromAbs)) return { ok: false, error: '原文件不存在' };
   if (fs.existsSync(toAbs) && toAbs !== fromAbs) return { ok: false, error: '目标位置已有同名文件或文件夹' };
   if (/\.(md|markdown)$/i.test(fromAbs) && !/\.(md|markdown|txt)$/i.test(toAbs)) {
@@ -1350,11 +1437,21 @@ ipcMain.handle('notes:rename', (_, { dir, fromPath, toPath }) => {
   }
 });
 
+ipcMain.handle('notes:move', (_, { dir, filePath, folder }) => {
+  const r = moveNoteFile(dir, String(filePath || ''), String(folder || ''));
+  if (r.ok && r.fromRel && r.relPath && r.fromRel !== r.relPath) {
+    try { workItems.syncNoteMoved(r.fromRel, r.relPath); } catch (e: any) { console.warn('[notes:move] 同步工作项关联失败', e?.message || e); }
+    pageData.invalidateDigest();
+    try { void kbIndex.syncNotes().catch(() => {}); } catch {}
+  }
+  return r;
+});
 ipcMain.handle('notes:delete', async (_, { dir, filePath }) => {
   const root = safeNoteAbs(dir, '');
   if (!root) return { ok: false, error: '笔记库目录不存在' };
   const abs = safeNoteAbs(dir, filePath);
   if (!abs || abs === root) return { ok: false, error: '路径无效或越权' };
+  if (isQihangWorkAbs(dir, abs)) return { ok: false, error: QIHANG_WORK_READONLY_ERROR };
   if (!fs.existsSync(abs)) return { ok: false, error: '文件不存在' };
   try {
     try {
@@ -1404,6 +1501,7 @@ ipcMain.handle('notes:image:upload', (_, { dir, filePath, dataUrl }) => {
   if (!filePath) return { ok: false, error: '文件路径为空' };
   const mdAbs = path.resolve(dir, filePath);
   if (!mdAbs.startsWith(path.resolve(dir))) return { ok: false, error: '路径越权' };
+  if (isQihangWorkAbs(dir, mdAbs)) return { ok: false, error: QIHANG_WORK_READONLY_ERROR };
   const m = /^data:([^;]+);base64,([\s\S]+)$/.exec(String(dataUrl || ''));
   if (!m) return { ok: false, error: '图片格式不对' };
   const mime = m[1];
@@ -2562,6 +2660,32 @@ ipcMain.handle('work:link', (_, { workItemId, entityType, entityRef, role, title
 ipcMain.handle('work:unlink', (_, { workItemId, linkId }) => workItems.unlinkEntity(Number(workItemId), Number(linkId)));
 ipcMain.handle('work:byEntity', (_, { entityType, entityRef }) => workItems.byEntity(entityType, entityRef));
 ipcMain.handle('work:fromNote', (_, { entityRef, title }) => workItems.fromNote({ entityRef: String(entityRef || ''), title: title ? String(title) : '' }));
+ipcMain.handle('work:fromSummary', (_, payload) => workItems.fromSummary(payload || {}));
+// 旧版工作项正文 → 笔记库笔记（可选保存目录；图片一并搬到笔记的 _附件/ 并改写引用）
+ipcMain.handle('work:migrateToNote', (_, payload) => workItems.migrateLegacyToNote(payload || {}));
+// 更改工作项来源笔记的位置（移动笔记 + 图片复制到新目录 _附件 并改写引用）
+ipcMain.handle('work:relocateNote', (_, payload) => workItems.relocateSourceNote(payload || {}));
+// 删除工作项：只把工作项卷宗 md 移入回收站（可恢复），关联的笔记 / 开发会话本身不受影响
+ipcMain.handle('work:delete', async (_, { id }) => {
+  try {
+    const item = workItems.getItem(Number(id));
+    if (!item) return { ok: false, error: '工作项不存在' };
+    const root = getDefaultNoteRoot();
+    if (!root) return { ok: false, error: '尚未配置笔记库' };
+    const rootAbs = path.resolve(root);
+    const abs = path.resolve(root, item.noteRel);
+    if (!abs.startsWith(rootAbs + path.sep)) return { ok: false, error: '路径越权' };
+    if (fs.existsSync(abs)) {
+      try { await shell.trashItem(abs); } catch { fs.unlinkSync(abs); }
+    }
+    pageData.invalidateDigest();
+    try { void kbIndex.syncNotes().catch(() => {}); } catch {}
+    logger.info('[WorkItems] 已删除工作项 #%s（%s）', item.id, item.noteRel);
+    return { ok: true };
+  } catch (e: any) {
+    return { ok: false, error: e?.message || String(e) };
+  }
+});
 ipcMain.handle('work:context', (_, { id, forPlan } = {}) => workItems.contextFor(Number(id), { forPlan: !!forPlan }));
 // 出计划：新建一条 AI 对话（MengTide 工作区问答 / Claude Code 出计划对话），前端拿到 sessionId 后自动跳转
 ipcMain.handle('work:plan:start', (_, payload) => workPlan.startPlanConversation(payload || {}));
@@ -3203,7 +3327,10 @@ app.whenReady().then(async () => {
   // 审批与托管会话事件：桌面待审批面板 / 智能体运行窗口实时刷新
   approver.onEvent((e) => {
     if (e?.type === 'session.started' || e?.type === 'session.updated' || e?.type === 'task-done') {
-      try { workItems.handleApproverEvent(e); } catch (err: any) { logger.warn('[WorkItems] 事件回写失败: %s', err?.message || err); }
+      try {
+        const review = workItems.handleApproverEvent(e);
+        if (review) notifyWorkItemReview(review);
+      } catch (err: any) { logger.warn('[WorkItems] 事件回写失败: %s', err?.message || err); }
     }
     // 回合收口精确信号 → 雷达实时摘要入队（claude-code 等不必等 3 分钟静默）
     if (e?.type === 'task-done' && e?.report?.sessionId) {

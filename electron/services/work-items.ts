@@ -42,6 +42,12 @@ export interface WorkItem {
   owner: string;
   due: string;
   noteRel: string;
+  /**
+   * 来源笔记（笔记库相对路径，posix 写法，跨设备可直接用）。
+   * 工作项索引只指向原笔记、不复制正文：内容始终以这篇原笔记为准（原笔记不会被改动）。
+   * 为空表示工作项自带目标正文（旧数据 / 手动新建）。
+   */
+  sourceNoteRel: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -89,6 +95,8 @@ export interface CreateWorkItemInput {
   projectName?: string;
   owner?: string;
   due?: string;
+  /** 来源笔记（相对笔记库路径或绝对值）；有值时工作项只是索引，正文读原笔记 */
+  sourceNoteRel?: string;
 }
 
 export type UpdateWorkItemInput = Partial<CreateWorkItemInput>;
@@ -126,6 +134,21 @@ const NO_NOTES_ERROR = '还没有可用的笔记库：工作项以笔记库里�
 
 function cleanTitle(value: unknown): string {
   return String(value || '').replace(/\s+/g, ' ').trim();
+}
+
+/** 把笔记引用归一成「相对笔记库的 posix 路径」（跨设备可用） */
+function normalizeNoteRel(value: unknown): string {
+  let ref = String(value || '').trim();
+  if (!ref) return '';
+  const root = getDefaultNoteRoot();
+  if (root && path.isAbsolute(ref)) {
+    const rootAbs = path.resolve(root);
+    const abs = path.resolve(ref);
+    if (abs.startsWith(rootAbs + path.sep)) ref = path.relative(rootAbs, abs).split(path.sep).join('/');
+  } else {
+    ref = ref.replace(/\\/g, '/').replace(/^\.?\//, '');
+  }
+  return ref;
 }
 
 function normalStatus(value: unknown): WorkItemStatus {
@@ -218,15 +241,42 @@ export function uploadImage(dataUrl: string): { ok: boolean; error?: string; rel
   }
 }
 
+/**
+ * 正文里 `_附件/…` 引用的图片实际可能落在几处：
+ *   1. qihang-work/工作项/_附件/（工作项自己的附件）
+ *   2. qihang-work/工单/_附件/（旧版工单迁成工作项后保留的附件目录）
+ *   3. qihang-work/收件箱/_附件/（快速记录早期附件）
+ *   4. 笔记库根目录 _附件/（快速记录 / 旧工单同步过来的共享附件）
+ * 都要求在笔记库根目录内，返回第一个存在的文件。
+ */
+function resolveLegacyAttachment(root: string, rel: string): string | null {
+  const rootAbs = path.resolve(root);
+  const workDir = path.join(rootAbs, WORK_ITEMS_DIR);
+  const clean = String(rel || '').replace(/\\/g, '/').replace(/^\.\//, '');
+  const candidates: string[] = [path.resolve(workDir, clean)];
+  if (/^_附件\//.test(clean)) {
+    const sub = clean.replace(/^_附件\//, '');
+    candidates.push(path.resolve(rootAbs, 'qihang-work', '工单', ATTACH_DIR, sub));
+    candidates.push(path.resolve(rootAbs, 'qihang-work', '收件箱', ATTACH_DIR, sub));
+    candidates.push(path.resolve(rootAbs, ATTACH_DIR, sub));
+  }
+  for (const abs of candidates) {
+    if (abs !== rootAbs && !abs.startsWith(rootAbs + path.sep)) continue;
+    try {
+      if (fs.statSync(abs).isFile()) return abs;
+    } catch { /* 继续找下一处 */ }
+  }
+  return null;
+}
+
 /** 读正文引用的图片 → dataURL（渲染层无 Node，只能主进程读） */
 export function readAssets(content: string): Record<string, string> {
   const assets: Record<string, string> = {};
   const text = String(content || '');
   if (!text) return assets;
   const root = getDefaultNoteRoot();
-  const rootAbs = root ? path.resolve(root) : '';
+  if (!root) return assets;
   // 正文里的图片相对 工作项/ 目录：常规是 _附件/xxx；快速记录粘贴的图落在 收件箱/_附件/，写成 ../收件箱/_附件/xxx
-  const dir = root ? path.resolve(root, WORK_ITEMS_DIR) : '';
   const seen = new Set<string>();
   let m: RegExpExecArray | null;
   const re = /(?:^|[\s("'])((?:\.\.\/[^)\s"'/]+\/)?_附件\/[\w\-./]+\.(?:png|jpe?g|webp|gif))/gi;
@@ -234,10 +284,8 @@ export function readAssets(content: string): Record<string, string> {
     const rel = m[1];
     if (seen.has(rel)) continue;
     seen.add(rel);
-    if (!root || !dir || !rootAbs) continue;
-    const abs = path.resolve(dir, rel);
-    // 允许 ../ 引用笔记库里其他目录的附件，但不能越出笔记库根目录
-    if (abs !== rootAbs && !abs.startsWith(rootAbs + path.sep)) continue;
+    const abs = resolveLegacyAttachment(root, rel);
+    if (!abs) continue;
     try {
       const st = fs.statSync(abs);
       if (!st.isFile() || st.size > 8 * 1024 * 1024) continue;
@@ -305,6 +353,7 @@ export function buildWorkItemMarkdown(item: WorkItemDetail): string {
   if (item.workspaceId != null) fm.push(`workspace_id: ${item.workspaceId}`);
   if (item.owner) fm.push(`owner: ${yamlQuoted(item.owner)}`);
   if (item.due) fm.push(`due: ${yamlQuoted(item.due)}`);
+  if (item.sourceNoteRel) fm.push(`source_note: ${yamlQuoted(item.sourceNoteRel)}`);
   fm.push(`created: ${yamlQuoted(fullStamp(item.createdAt) || item.createdAt || nowLocal())}`);
   fm.push(`modified: ${yamlQuoted(fullStamp(item.updatedAt) || item.updatedAt || nowLocal())}`);
   fm.push('---', '');
@@ -336,6 +385,7 @@ interface ParsedWorkItemNote {
   goal: string;
   nextAction: string;
   plan: string;
+  sourceNoteRel: string;
   links: ParsedLink[];
   hasLinksSection: boolean;
   runs: ParsedRun[];
@@ -432,7 +482,7 @@ export function parseWorkItemMarkdown(raw: string): ParsedWorkItemNote | null {
     flush();
   }
 
-  return { fm, heading, goal, nextAction, plan, links, hasLinksSection, runs };
+  return { fm, heading, goal, nextAction, plan, sourceNoteRel: unquote(fm['source_note'] || '').trim(), links, hasLinksSection, runs };
 }
 
 /** 文件内容指纹（sha1 前 16 位，归一化行尾） */
@@ -552,6 +602,7 @@ function detailFromScanned(f: ScannedFile, id: number, wsList?: Array<{ id: numb
     owner: unquote(fm['owner'] || ''),
     due: unquote(fm['due'] || ''),
     noteRel: f.rel,
+    sourceNoteRel: parsed.sourceNoteRel,
     createdAt,
     updatedAt,
     links,
@@ -692,6 +743,34 @@ function hasRun(runId: string): boolean {
   return false;
 }
 
+/** 雷达会话引用：radar:<tool>:<sessionId>（AI 会话档案里的会话，跨设备只有摘要正本时也能关联） */
+function parseRadarSessionRef(ref: string): { tool: string; sessionId: string } | null {
+  const s = String(ref || '').trim();
+  if (!s.startsWith('radar:')) return null;
+  const rest = s.slice(6);
+  const i = rest.indexOf(':');
+  if (i <= 0 || i >= rest.length - 1) return null;
+  return { tool: rest.slice(0, i), sessionId: rest.slice(i + 1) };
+}
+
+/** 查询雷达会话（摘要正本优先，其次本机 radar.db）；不存在返回 null */
+function radarSessionRefInfo(ref: string): { title: string; exists: boolean } | null {
+  const parsed = parseRadarSessionRef(ref);
+  if (!parsed) return null;
+  try {
+    // 懒加载：note-summaries 会拉起雷达服务，避免启动期循环依赖
+    const { findSummaryNote } = require('../radar/note-summaries');
+    const row = findSummaryNote(parsed.tool, parsed.sessionId);
+    if (row) return { title: String(row.title || ''), exists: true };
+  } catch { /* 摘要文件读取失败时继续查 radar.db */ }
+  try {
+    const { agentRadar } = require('./agent-radar');
+    const row = agentRadar.sessionInfo(parsed.tool, parsed.sessionId);
+    if (row) return { title: String(row.title || ''), exists: true };
+  } catch { /* radar 不可用 */ }
+  return { title: '', exists: false };
+}
+
 function entityTitle(type: WorkItemEntityType, ref: string): string {
   try {
     if (type === 'run') {
@@ -699,6 +778,8 @@ function entityTitle(type: WorkItemEntityType, ref: string): string {
       return String(r?.title || '');
     }
     if (type === 'chat' || type === 'session') {
+      const radar = radarSessionRefInfo(ref);
+      if (radar) return radar.title;
       const r = db.qOne<any>('SELECT title FROM prj_sessions WHERE session_id = ? ORDER BY updated_at DESC LIMIT 1', ref);
       return String(r?.title || '');
     }
@@ -721,6 +802,10 @@ function validateEntity(type: WorkItemEntityType, ref: string): { ok: boolean; e
       return fs.existsSync(abs) ? { ok: true } : { ok: false, error: '笔记文件不存在' };
     }
     if (type === 'chat' || type === 'session') {
+      if (parseRadarSessionRef(ref)) {
+        const radar = radarSessionRefInfo(ref);
+        return radar?.exists ? { ok: true } : { ok: false, error: '会话不存在' };
+      }
       return db.qOne('SELECT 1 AS ok FROM prj_sessions WHERE session_id = ? LIMIT 1', ref)
         ? { ok: true } : { ok: false, error: '对话不存在' };
     }
@@ -782,6 +867,7 @@ export function create(input: CreateWorkItemInput): WorkItemDetail {
     owner: String(input?.owner || '').trim(),
     due: String(input?.due || '').trim(),
     noteRel: '',
+    sourceNoteRel: normalizeNoteRel(input?.sourceNoteRel),
     createdAt: now,
     updatedAt: now,
     links: [],
@@ -814,6 +900,7 @@ export function update(id: number, patch: UpdateWorkItemInput): WorkItemDetail |
   }
   if (patch.owner !== undefined) current.owner = String(patch.owner || '').trim();
   if (patch.due !== undefined) current.due = String(patch.due || '').trim();
+  if (patch.sourceNoteRel !== undefined) current.sourceNoteRel = normalizeNoteRel(patch.sourceNoteRel);
   return saveItem(current);
 }
 
@@ -903,30 +990,345 @@ export function listByEntity(entityType: string, entityRef: string | number): Wo
 export function fromNote(input: { entityRef?: string; title?: string }): WorkItemDetail {
   const raw = String(input?.entityRef || '').trim();
   if (!raw) throw new Error('缺少笔记路径');
-  let ref = raw;
-  const root = getDefaultNoteRoot();
-  if (root && path.isAbsolute(ref)) {
-    const rootAbs = path.resolve(root);
-    const abs = path.resolve(ref);
-    if (abs.startsWith(rootAbs + path.sep)) ref = path.relative(rootAbs, abs).split(path.sep).join('/');
-  }
+  // 一律归一成相对笔记库的 posix 路径（跨设备可用）
+  const ref = normalizeNoteRel(raw);
   const valid = validateEntity('note', ref);
   if (!valid.ok) throw new Error(valid.error || '笔记不存在');
   const existing = listByEntity('note', ref)[0];
   if (existing) return get(existing.id)!;
 
-  const abs = path.resolve(root!, ref);
-  const content = fs.readFileSync(abs, 'utf-8');
-  const body = content.replace(/^---[\s\S]*?---\s*/, '').trim();
-  const heading = body.match(/^#\s+(.+)$/m)?.[1]?.trim() || '';
+  const root = requireRoot();
+  const abs = path.resolve(root, ref);
+  let heading = '';
+  try {
+    const content = fs.readFileSync(abs, 'utf-8');
+    const body = content.replace(/^---[\s\S]*?---\s*/, '').trim();
+    heading = body.match(/^#\s+(.+)$/m)?.[1]?.trim() || '';
+  } catch { /* 读不到标题时退回文件名 */ }
   const fileName = path.basename(ref).replace(/\.md$/i, '');
   const title = cleanTitle(input?.title) || cleanTitle(heading) || cleanTitle(fileName) || '未命名笔记';
+  // 工作项只是索引：只记录来源笔记路径，不复制正文，也不改动原笔记
   const item = create({
     title,
-    goal: body.slice(0, 6000),
-    nextAction: '查看笔记并决定下一步',
+    goal: '',
+    nextAction: '交给智能体调研并出计划',
+    sourceNoteRel: ref,
   });
   link(item.id, { entityType: 'note', entityRef: ref, role: 'source', title: cleanTitle(fileName) || title });
+  return get(item.id)!;
+}
+
+export interface MigrateLegacyToNoteInput {
+  id?: number;
+  /** 保存目录（相对笔记库的 posix 路径；空 = 笔记库根目录；不允许 qihang-work） */
+  folder?: string;
+}
+
+function normalizeTargetFolder(raw: unknown): string {
+  const s = String(raw || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').trim();
+  if (!s) return '';
+  if (s.split('/').some((seg) => !seg || seg === '.' || seg === '..')) throw new Error('保存目录无效');
+  if (s === 'qihang-work' || s.startsWith('qihang-work/')) throw new Error('qihang-work 由 MengTide 自动维护，笔记请保存到普通目录');
+  return s;
+}
+
+function sameFileBytes(a: string, b: string): boolean {
+  try {
+    const sa = fs.statSync(a);
+    const sb = fs.statSync(b);
+    if (!sa.isFile() || !sb.isFile() || sa.size !== sb.size) return false;
+    return fs.readFileSync(a).equals(fs.readFileSync(b));
+  } catch { return false; }
+}
+
+/**
+ * 旧版正文里的图片引用（`_附件/xxx` 相对 工作项/，或 `../收件箱/_附件/xxx` 等）：
+ * 把图片移到目标笔记同目录的 _附件/ 下，引用改写成 `./_附件/xxx`（笔记渲染按笔记所在目录解析）。
+ * 工作项 _附件/ 里的图若没有别的旧工作项在用就移动，否则复制；其他目录的图（如共享收件箱附件）只复制。
+ */
+function relocateGoalAttachments(root: string, goal: string, destFolderAbs: string, itemId: number): string {
+  const rootAbs = path.resolve(root);
+  const workDir = path.resolve(rootAbs, WORK_ITEMS_DIR);
+  const workAttDir = path.join(workDir, ATTACH_DIR);
+  const destAtt = path.join(destFolderAbs, ATTACH_DIR);
+  const re = /(?:^|[\s("'])((?:\.\.\/[^)\s"'/]+\/)?_附件\/[\w\-./]+\.(?:png|jpe?g|webp|gif))/gi;
+  const refs = new Set<string>();
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(goal)) !== null) refs.add(m[1]);
+  if (!refs.size) return goal;
+  const otherGoals = scanAll({ normalize: false })
+    .filter((it) => it.id !== itemId).map((it) => it.goal || '').join('\n');
+  const map = new Map<string, string>();
+  for (const rel of refs) {
+    const srcAbs = resolveLegacyAttachment(root, rel);
+    if (!srcAbs) continue;
+    let name = path.basename(srcAbs);
+    const ext = path.extname(name);
+    const base = name.slice(0, name.length - ext.length);
+    fs.mkdirSync(destAtt, { recursive: true });
+    let destAbs = path.join(destAtt, name);
+    for (let i = 2; i < 50 && fs.existsSync(destAbs) && !sameFileBytes(srcAbs, destAbs); i++) {
+      name = `${base}-${i}${ext}`;
+      destAbs = path.join(destAtt, name);
+    }
+    if (!fs.existsSync(destAbs)) {
+      const underWorkAtt = srcAbs.startsWith(workAttDir + path.sep);
+      const shared = !underWorkAtt || otherGoals.includes(rel);
+      if (shared) {
+        fs.copyFileSync(srcAbs, destAbs);
+      } else {
+        try { fs.renameSync(srcAbs, destAbs); }
+        catch {
+          fs.copyFileSync(srcAbs, destAbs);
+          try { fs.unlinkSync(srcAbs); } catch { /* 删除旧图失败不影响笔记可用 */ }
+        }
+      }
+    }
+    map.set(rel, `./${ATTACH_DIR}/${name}`);
+  }
+  if (!map.size) return goal;
+  return goal.replace(/!\[([^\]]*)\]\(([^)\s]+)(\s+"[^"]*")?\)/g, (whole, alt: string, ref: string, title: string) => {
+    const clean = String(ref).replace(/^\.\//, '');
+    const hit = map.get(ref) || map.get(clean);
+    return hit ? `![${alt}](${hit}${title || ''})` : whole;
+  });
+}
+
+/**
+ * 旧版工作项（正文写在索引里）→ 把正文转成笔记库里的一篇普通笔记并让工作项指向它：
+ *   - 笔记写到所选目录（默认根目录），内容原样（已有 # 一级标题就不重复加），旧工作项的图片一并搬到该目录 _附件/ 并改写引用
+ *   - 原工作项索引清空 goal、写入 source_note，并补一条来源笔记关联
+ */
+export function migrateLegacyToNote(input: MigrateLegacyToNoteInput): WorkItemDetail {
+  const id = Number(input?.id);
+  const item = get(id);
+  if (!item) throw new Error('工作项不存在');
+  if (item.sourceNoteRel) return item;
+  const goalRaw = String(item.goal || '').trim();
+  if (!goalRaw) throw new Error('这个工作项没有旧版正文可转为笔记');
+  const root = requireRoot();
+  const rootAbs = path.resolve(root);
+  const folder = normalizeTargetFolder(input?.folder);
+  const folderAbs = folder ? path.resolve(rootAbs, folder) : rootAbs;
+  if (folderAbs !== rootAbs && !folderAbs.startsWith(rootAbs + path.sep)) throw new Error('保存目录无效');
+  const title = cleanTitle(item.title) || '工作项';
+  const baseName = safeFileName(title) || '未命名工作项';
+  const compact = formatLocal(Date.now(), true).replace(/[-: ]/g, '').slice(0, 13);
+  let relPath = path.posix.join(folder, `${baseName}.md`);
+  if (fs.existsSync(path.resolve(rootAbs, relPath))) {
+    relPath = path.posix.join(folder, `${baseName}-${compact}.md`);
+    for (let i = 2; fs.existsSync(path.resolve(rootAbs, relPath)) && i < 50; i++) {
+      relPath = path.posix.join(folder, `${baseName}-${compact}-${i}.md`);
+    }
+  }
+  const abs = path.resolve(rootAbs, relPath);
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  const body = relocateGoalAttachments(root, goalRaw, folderAbs, id);
+  const firstLine = body.split('\n')[0].trim();
+  const content = /^#\s+/.test(firstLine) ? `${body}\n` : `# ${title}\n\n${body}\n`;
+  fs.writeFileSync(abs, content, 'utf-8');
+  update(id, { goal: '', sourceNoteRel: relPath });
+  link(id, { entityType: 'note', entityRef: relPath, role: 'source', title });
+  return get(id)!;
+}
+
+export interface RelocateSourceNoteInput {
+  id?: number;
+  /** 新的保存目录（相对笔记库 posix 路径；空 = 笔记库根目录；不允许 qihang-work） */
+  folder?: string;
+}
+
+/**
+ * 更改工作项来源笔记的位置：把来源笔记移到所选目录，并把笔记里引用的本地图片
+ * 复制到新目录的 _附件/（引用统一改写为 ./_附件/xxx），旧位置文件保留不删；
+ * 同步更新所有指向这篇笔记的工作项（source_note + 来源笔记关联）。
+ */
+export function relocateSourceNote(input: RelocateSourceNoteInput): WorkItemDetail {
+  const id = Number(input?.id);
+  const item = get(id);
+  if (!item) throw new Error('工作项不存在');
+  const oldRel = item.sourceNoteRel;
+  if (!oldRel) throw new Error('这个工作项还没有来源笔记，无法更改位置');
+  const root = requireRoot();
+  const rootAbs = path.resolve(root);
+  const oldAbs = path.resolve(rootAbs, oldRel);
+  if (oldAbs !== rootAbs && !oldAbs.startsWith(rootAbs + path.sep)) throw new Error('来源笔记路径无效');
+  if (!fs.existsSync(oldAbs) || !fs.statSync(oldAbs).isFile()) throw new Error('来源笔记不存在：' + oldRel);
+  const folder = normalizeTargetFolder(input?.folder);
+  const destDir = folder ? path.resolve(rootAbs, folder) : rootAbs;
+  if (destDir !== rootAbs && !destDir.startsWith(rootAbs + path.sep)) throw new Error('保存目录无效');
+  const fileName = path.basename(oldRel);
+  const newRel = path.posix.join(folder, fileName);
+  if (newRel === oldRel) return item;
+  const newAbs = path.resolve(rootAbs, newRel);
+  if (fs.existsSync(newAbs)) throw new Error('目标目录已有同名笔记：' + newRel);
+  const oldDir = path.dirname(oldAbs);
+  const destAtt = path.join(destDir, ATTACH_DIR);
+  fs.mkdirSync(path.dirname(newAbs), { recursive: true });
+
+  // 读原笔记，把本地图片引用复制到新目录 _附件/ 并改写引用
+  let content = fs.readFileSync(oldAbs, 'utf-8');
+  const map = new Map<string, string>();
+  content.replace(/!\[([^\]]*)\]\(([^)\s]+)(\s+"[^"]*")?\)/g, (_w, _alt: string, ref: string) => {
+    if (!/^(https?:|data:|mailto:)/i.test(ref) && !path.isAbsolute(ref)) {
+      const clean = ref.replace(/^\.\//, '');
+      const srcAbs = path.resolve(oldDir, clean);
+      if ((srcAbs === rootAbs || srcAbs.startsWith(rootAbs + path.sep)) && fs.existsSync(srcAbs) && fs.statSync(srcAbs).isFile()) {
+        const srcName = path.basename(srcAbs);
+        const ext = path.extname(srcName);
+        const base = srcName.slice(0, srcName.length - ext.length);
+        fs.mkdirSync(destAtt, { recursive: true });
+        let name = srcName;
+        let dstAbs = path.join(destAtt, name);
+        for (let i = 2; i < 50 && fs.existsSync(dstAbs) && !sameFileBytes(srcAbs, dstAbs); i++) {
+          name = `${base}-${i}${ext}`;
+          dstAbs = path.join(destAtt, name);
+        }
+        if (!fs.existsSync(dstAbs)) fs.copyFileSync(srcAbs, dstAbs);
+        map.set(ref, `./${ATTACH_DIR}/${name}`);
+      }
+    }
+    return '';
+  });
+  if (map.size) {
+    content = content.replace(/!\[([^\]]*)\]\(([^)\s]+)(\s+"[^"]*")?\)/g, (whole, alt: string, ref: string, title: string) => {
+      const hit = map.get(ref);
+      return hit ? `![${alt}](${hit}${title || ''})` : whole;
+    });
+  }
+  fs.writeFileSync(newAbs, content, 'utf-8');
+  try { fs.unlinkSync(oldAbs); } catch { /* 删除旧文件失败不影响新位置使用 */ }
+
+  syncNoteMoved(oldRel, newRel);
+  return get(id)!;
+}
+
+/**
+ * 笔记在笔记库里换了路径（改名 / 移动文件夹）后，把所有指向它的工作项同步到新路径：
+ * 更新 sourceNoteRel，并把「note 关联」的 entityRef 改成新路径（保留角色与标题）。返回受影响的工作项数。
+ */
+export function syncNoteMoved(oldRelRaw: string, newRelRaw: string): number {
+  const oldRel = normalizeNoteRel(oldRelRaw);
+  const newRel = normalizeNoteRel(newRelRaw);
+  if (!oldRel || !newRel || oldRel === newRel) return 0;
+  const ids = new Set<number>();
+  for (const it of scanAll({ normalize: false })) {
+    if (it.sourceNoteRel === oldRel) ids.add(it.id);
+    if (it.links.some((l) => l.entityType === 'note' && l.entityRef === oldRel)) ids.add(it.id);
+  }
+  for (const wid of ids) {
+    const detail = get(wid);
+    if (!detail) continue;
+    let title = '';
+    let role: WorkItemRole = 'source';
+    for (;;) {
+      const l = detail.links.find((x) => x.entityType === 'note' && x.entityRef === oldRel);
+      if (!l) break;
+      if (l.title) title = l.title;
+      if (l.role) role = l.role;
+      try { unlink(wid, l.id); } catch { break; }
+      const fresh = get(wid);
+      if (!fresh) break;
+      detail.links = fresh.links;
+    }
+    if (detail.sourceNoteRel === oldRel) {
+      try { update(wid, { sourceNoteRel: newRel }); } catch { /* 单个失败不影响其它 */ }
+    }
+    if (title || role) {
+      try {
+        const cur = get(wid);
+        if (cur && cur.links.some((l) => l.entityType === 'note' && l.entityRef === oldRel)) continue;
+        link(wid, { entityType: 'note', entityRef: newRel, role, title: title || cleanTitle(path.basename(newRel).replace(/\.md$/i, '')) });
+      } catch { /* 关联失败不影响索引指向 */ }
+    }
+  }
+  return ids.size;
+}
+
+export interface FromSummaryInput {
+  tool?: string;
+  sessionId?: string;
+  title?: string;
+  summary?: string;
+  firstUser?: string;
+  projectDir?: string;
+  /** 摘要正本在笔记库的相对路径（radar:summary-note-file）；有就一并关联为来源资料 */
+  sourceNoteRel?: string;
+  nextAction?: string;
+}
+
+/**
+ * AI 会话摘要 → 工作项：
+ * 用摘要正文和原始问题建一件工作项，关联「会话（radar:<tool>:<sessionId>）」和摘要正本笔记，
+ * 按会话所在目录自动匹配已登记的工作区（匹配上后续点一下就能出计划 / 交智能体推进）。
+ * 已经归入过的工作项直接返回，不重复创建。
+ */
+export function fromSummary(input: FromSummaryInput): WorkItemDetail {
+  const tool = String(input?.tool || '').trim();
+  const sid = String(input?.sessionId || '').trim();
+  if (!tool || !sid) throw new Error('缺少会话信息');
+  const sessionRef = `radar:${tool}:${sid}`;
+  const noteRel = normalizeNoteRel(input?.sourceNoteRel);
+  const existing = listByEntity('session', sessionRef)[0] || (noteRel ? listByEntity('note', noteRel)[0] : undefined);
+  if (existing) return get(existing.id)!;
+
+  const summary = String(input?.summary || '').trim();
+  const firstUser = String(input?.firstUser || '').trim();
+  const summaryLine = summary.split('\n').map((l) => l.replace(/^[#>*\-\s]+/, '').trim()).find(Boolean) || '';
+  const title = (cleanTitle(input?.title) || cleanTitle(summaryLine) || 'AI 会话摘要').slice(0, 60);
+
+  // 按会话所在目录匹配工作区（含子目录）；跨设备路径对不上时留空，不影响创建
+  let workspaceId: number | null = null;
+  const projectDir = String(input?.projectDir || '').trim();
+  if (projectDir) {
+    try {
+      const norm = (p: string) => path.resolve(String(p || '')).replace(/[\\/]+$/, '').toLowerCase();
+      const pd = norm(projectDir);
+      const ws = workspace.listWorkspaces().find((w) =>
+        [...(w.localDirs || []), ...(w.dirs || [])].some((d) => {
+          const nd = norm(d);
+          return !!nd && (pd === nd || pd.startsWith(nd + path.sep));
+        }));
+      if (ws) workspaceId = Number(ws.id) || null;
+    } catch { /* 工作区匹配失败不影响创建 */ }
+  }
+
+  // 有摘要正本笔记：只建索引并指向它，不复制摘要正文；没有正本时才退回把摘要写进目标兜底
+  let sourceNoteRel = '';
+  if (noteRel) {
+    const root = getDefaultNoteRoot();
+    if (root) {
+      const abs = path.resolve(root, noteRel);
+      if (abs.startsWith(path.resolve(root) + path.sep) && fs.existsSync(abs)) sourceNoteRel = noteRel;
+    }
+  }
+  let goal = '';
+  if (!sourceNoteRel) {
+    const parts: string[] = [];
+    if (firstUser) parts.push('## 原始问题', '', firstUser.slice(0, 2000), '');
+    if (summary) parts.push('## 会话摘要', '', summary.slice(0, 12000), '');
+    parts.push(`> 来源：AI 会话摘要（${tool} · ${sid}）`);
+    goal = parts.join('\n').trim();
+  }
+  const item = create({
+    title,
+    goal,
+    workspaceId,
+    nextAction: String(input?.nextAction || '').trim() || '交给智能体调研并出计划',
+    sourceNoteRel,
+  });
+  try {
+    link(item.id, { entityType: 'session', entityRef: sessionRef, role: 'source', title: cleanTitle(input?.title) || title });
+  } catch (e: any) {
+    logger.warn('[WorkItems] 关联 AI 会话失败 #%s: %s', item.id, e?.message || e);
+  }
+  if (noteRel) {
+    try {
+      link(item.id, { entityType: 'note', entityRef: noteRel, role: 'source' });
+    } catch (e: any) {
+      logger.warn('[WorkItems] 关联摘要笔记失败 #%s: %s', item.id, e?.message || e);
+    }
+  }
   return get(item.id)!;
 }
 
@@ -946,6 +1348,19 @@ function readNoteSnippet(rel: string, cap: number): string {
   }
 }
 
+/** 来源笔记正文（保留 Markdown 结构，去掉 frontmatter）给 AI 上下文用 */
+function readNoteBody(rel: string, cap: number): string {
+  const root = getDefaultNoteRoot();
+  if (!root) return '';
+  try {
+    const abs = path.resolve(root, rel);
+    if (!abs.startsWith(path.resolve(root) + path.sep) || !fs.existsSync(abs)) return '';
+    return fs.readFileSync(abs, 'utf-8').replace(/^---[\s\S]*?---\s*/, '').trim().slice(0, cap);
+  } catch {
+    return '';
+  }
+}
+
 /**
  * 交给智能体的上下文包：只带目标、约束和关联摘要，不塞整段聊天记录。
  * forPlan=true 时执行要求换成「只出计划、只读不改代码」的小口径（MengTide 出计划阶段用）。
@@ -955,19 +1370,28 @@ export function contextPack(itemId: number, opts: { forPlan?: boolean } = {}): {
   if (!item) return { ok: false, text: '', refs: 0, error: '工作项不存在' };
 
   let refs = 0;
+  const sourceBody = item.sourceNoteRel ? readNoteBody(item.sourceNoteRel, 6000) : '';
   const lines: string[] = [
     `# 工作项：${item.title}`,
     '',
-    `目标：${item.goal || '（未填写）'}`,
+    `目标：${item.goal || (item.sourceNoteRel ? '（见下方来源笔记）' : '（未填写）')}`,
     item.nextAction ? `下一步：${item.nextAction}` : '',
     item.projectName ? `项目：${item.projectName}` : '',
     item.owner ? `负责人：${item.owner}` : '',
     item.due ? `时间要求：${item.due}` : '',
     '',
-    '## 相关单据与资料',
   ];
+  if (item.sourceNoteRel) {
+    refs += 1;
+    lines.push('## 来源笔记', `- 笔记路径（相对笔记库）：${item.sourceNoteRel}`, '');
+    if (sourceBody) lines.push(sourceBody, '');
+    else lines.push('（来源笔记不存在或为空）', '');
+  }
+  lines.push('## 相关单据与资料');
 
   for (const l of item.links.filter((x) => x.entityType === 'note' || x.entityType === 'file' || x.entityType === 'memory')) {
+    // 来源笔记正文已完整带入，关联列表里不再重复
+    if (l.entityType === 'note' && l.entityRef === item.sourceNoteRel) continue;
     refs += 1;
     lines.push(`- 资料「${l.title || l.entityRef}」：${l.entityRef}`);
     const body = readNoteSnippet(l.entityRef, 900);
@@ -1074,36 +1498,44 @@ export function linkExistingRun(itemId: number, runId: string): WorkItemDetail {
   return link(itemId, { entityType: 'run', entityRef: runId, role: 'execution' });
 }
 
+export interface WorkItemReviewNotice {
+  workItemId: number;
+  runId: string;
+  title: string;
+  projectName: string;
+}
+
 /**
  * 订阅审批通道事件：更新开发执行状态；收口时把结果与下一步写回工作项 md。
  * 只处理已经登记在工作项里的开发会话，不影响其他工具里的普通会话。
+ * 执行成功且工作项转成「待验收」时返回验收提醒信息（调用方据此弹桌面通知 / 发飞书）。
  */
-export function handleApproverEvent(e: any): void {
+export function handleApproverEvent(e: any): WorkItemReviewNotice | null {
   try {
     const type = String(e?.type || '');
     if (type === 'session.started' || type === 'session.updated') {
       const runId = String(e?.session?.id || '');
-      if (!runId) return;
+      if (!runId) return null;
       const status = String(e?.session?.status || '');
       const item = findItemByRun(runId);
-      if (!item) return;
+      if (!item) return null;
       const run = item.runs.find((r) => r.runId === runId);
-      if (!run) return;
+      if (!run) return null;
       const nextStatus = status || 'running';
-      if (run.status === nextStatus) return;
+      if (run.status === nextStatus) return null;
       run.status = nextStatus;
       run.updatedAt = nowLocal();
       saveItem(item);
-      return;
+      return null;
     }
-    if (type !== 'task-done') return;
+    if (type !== 'task-done') return null;
     const report: any = e?.report || {};
     const runId = String(report.sessionId || '').trim();
-    if (!runId) return;
+    if (!runId) return null;
     const item = findItemByRun(runId);
-    if (!item) return;
+    if (!item) return null;
     const run = item.runs.find((r) => r.runId === runId);
-    if (!run) return;
+    if (!run) return null;
     const ok = !!report.ok;
     const summary = oneLine(report.result || report.task || '');
     const error = String(report.error || '').trim();
@@ -1113,11 +1545,19 @@ export function handleApproverEvent(e: any): void {
     run.error = error;
     run.endedAt = now;
     run.updatedAt = now;
-    if (ok && (item.status === 'active' || item.status === 'planning')) item.status = 'review';
+    let review: WorkItemReviewNotice | null = null;
+    if (ok && (item.status === 'active' || item.status === 'planning')) {
+      item.status = 'review';
+      review = { workItemId: item.id, runId, title: item.title, projectName: item.projectName };
+    }
     if (!String(item.nextAction || '').trim()) item.nextAction = ok ? '验收开发结果' : '处理开发失败';
+    // 执行成功：下一步统一改为「验收开发结果」（覆盖出计划前写的旧下一步），验收通过时自动清掉
+    if (ok && item.status === 'review') item.nextAction = '验收开发结果';
     saveItem(item);
+    return review;
   } catch (err: any) {
     logger.warn('[WorkItems] 处理审批事件失败: %s', err?.message || err);
+    return null;
   }
 }
 
@@ -1160,6 +1600,7 @@ function rowToLegacyItem(r: any): WorkItemDetail {
     owner: String(r.owner || ''),
     due: String(r.due || ''),
     noteRel: '',
+    sourceNoteRel: '',
     createdAt: fullStamp(String(r.created_at || '')) || String(r.created_at || '') || nowLocal(),
     updatedAt: fullStamp(String(r.updated_at || '')) || String(r.updated_at || '') || nowLocal(),
     links: [],
