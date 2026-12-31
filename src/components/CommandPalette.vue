@@ -204,7 +204,7 @@ const NAV: Entry[] = [
   { key: 'action:quick-note', kind: 'action', label: '快速记笔记 / 快速记录', sub: '一个输入框直接写：一行记待办、多行记笔记，也可改记工作项', icon: 'square-pen', hint: 'Ctrl Shift N', run: () => openQuickNote() },
   { key: 'nav:project', kind: 'nav', label: '工作区', sub: '笔记库 · 代码工作区 · 对话与工作项', icon: 'folder', path: '/project' },
   { key: 'nav:new', kind: 'nav', label: '新建对话', sub: '在笔记库工作区开一个新会话', icon: 'plus', path: '/project', query: { id: 'notes' }, hint: 'Ctrl N' },
-  { key: 'nav:tasks', kind: 'nav', label: '自动任务', sub: '按周期运行的 AI 任务（每天 / 每周 / Cron）', icon: 'clock', path: '/tasks' },
+  { key: 'nav:tasks', kind: 'nav', label: '自动任务', sub: '到点让 AI 按指令写一份笔记（每天 / 每周 / 每月 / Cron）', icon: 'clock', path: '/tasks' },
   { key: 'nav:items', kind: 'nav', label: '审批', sub: '智能体权限审批：待审批与最近已处理', icon: 'list-checks', path: '/items', query: { section: 'approvals' } },
   { key: 'nav:todos', kind: 'nav', label: '待办清单', sub: '笔记库待办 / 循环待办（Markdown 复选框）', icon: 'check-square', path: '/todos' },
   { key: 'nav:work', kind: 'nav', label: '工作项', sub: '一件事的卷宗：资料与开发', icon: 'link', path: '/work' },

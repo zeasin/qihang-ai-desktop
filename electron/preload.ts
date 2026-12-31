@@ -345,6 +345,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // AI 自执行任务
   task: {
     list: () => ipcRenderer.invoke('task:list'),
+    nextRun: (cfg: unknown) => ipcRenderer.invoke('task:next-run', cfg),
     add: (data: unknown) => ipcRenderer.invoke('task:add', data),
     update: (id: number, data: unknown) => ipcRenderer.invoke('task:update', id, data),
     remove: (id: number, keepSession?: boolean) => ipcRenderer.invoke('task:remove', id, keepSession === true),

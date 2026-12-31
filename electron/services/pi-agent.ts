@@ -651,17 +651,18 @@ export async function runPi(opts: RunPiOptions): Promise<void> {
  * 模型口径：本次执行显式指定的 overrideModel（重跑时选择）> 任务上保存的 model（创建/编辑时选择）> pi 默认模型；
  * 不再读设置页「后台任务模型」。
  */
-export async function generateTaskResult(sessionId: string, prompt: string, opts: { taskModel?: string; overrideModel?: string } = {}): Promise<string> {
+export async function generateTaskResult(sessionId: string, prompt: string, opts: { taskModel?: string; overrideModel?: string; cwd?: string } = {}): Promise<string> {
   const { buildReportToolDefs } = require('./tools');
   const customTools = await buildReportToolDefs(undefined);
   const modelPattern = String(opts.overrideModel || opts.taskModel || '').trim() || undefined;
-  logger.info('[PiAgent] 后台任务使用模型: %s', modelPattern || '(pi 默认)');
+  logger.info('[PiAgent] 后台任务使用模型: %s (cwd=%s)', modelPattern || '(pi 默认)', opts.cwd || '(默认)');
   return new Promise((resolve, reject) => {
     let done = false;
     runPi({
       prompt,
       sessionId: sessionId + '_report',
       customTools,
+      cwd: opts.cwd || undefined,
       modelPattern,
       releaseAfterRun: true,
       onDone: (finalText) => {

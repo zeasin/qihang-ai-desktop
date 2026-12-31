@@ -125,6 +125,7 @@ function initSchema() {
       last_result TEXT DEFAULT '',
       last_run_at TEXT DEFAULT '',
       last_status TEXT DEFAULT '',
+      last_note TEXT DEFAULT '',
       created_at TEXT DEFAULT (datetime('now', '+8 hours')),
       updated_at TEXT DEFAULT (datetime('now', '+8 hours'))
     );
@@ -270,6 +271,8 @@ function initSchema() {
   try { getDb().exec("ALTER TABLE plan_tasks ADD COLUMN last_result TEXT DEFAULT ''"); } catch (e) {}
   try { getDb().exec("ALTER TABLE plan_tasks ADD COLUMN last_run_at TEXT DEFAULT ''"); } catch (e) {}
   try { getDb().exec("ALTER TABLE plan_tasks ADD COLUMN last_status TEXT DEFAULT ''"); } catch (e) {}
+  // 最近一次成功运行落盘的笔记相对路径（空 = 还没成功产出过），任务页据此直接打开结果笔记
+  try { getDb().exec("ALTER TABLE plan_tasks ADD COLUMN last_note TEXT DEFAULT ''"); } catch (e) {}
   try { getDb().exec("ALTER TABLE plan_tasks ADD COLUMN session_id TEXT DEFAULT ''"); } catch (e) {}
   try { getDb().exec("ALTER TABLE plan_tasks ADD COLUMN source TEXT DEFAULT ''"); } catch (e) {}
   // 移动端可逐会话指定模型；桌面 UI 仍用全局默认，空串即跟随全局
@@ -755,6 +758,7 @@ const task = {
     if (data.last_result !== undefined) { fields.push('last_result = ?'); params.push(data.last_result); }
     if (data.last_run_at !== undefined) { fields.push('last_run_at = ?'); params.push(data.last_run_at); }
     if (data.last_status !== undefined) { fields.push('last_status = ?'); params.push(data.last_status); }
+    if (data.last_note !== undefined) { fields.push('last_note = ?'); params.push(data.last_note); }
     if (data.last_cycle_run !== undefined) { fields.push('last_cycle_run = ?'); params.push(data.last_cycle_run); }
     if (fields.length) { fields.push("updated_at = datetime('now', '+8 hours')"); params.push(id); run(`UPDATE plan_tasks SET ${fields.join(', ')} WHERE id = ?`, ...params); }
   },

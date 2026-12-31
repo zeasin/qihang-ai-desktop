@@ -399,7 +399,7 @@ async function runTask(task: any, triggerType: string, overrideModel?: string) {
       task_id: task.id, task_title: task.title, status: 'FAILED',
       trigger_type: triggerType, start_time: start, end_time: start, error_message: msg,
     });
-    db.task.update(task.id, { last_status: 'FAILED', last_run_at: start, status: 'pending' });
+    db.task.update(task.id, { last_status: 'FAILED', last_run_at: start, status: 'pending', last_note: '' });
     sendNotification('❌ AI 任务未执行', task.title + '：' + msg);
     if (task.notify_feishu) await sendFeishu(`❌ AI 任务「${task.title}」未执行：${msg}`);
     notifyUI();
@@ -440,13 +440,15 @@ async function runTask(task: any, triggerType: string, overrideModel?: string) {
     const result = (await piAgent.generateTaskResult(sessionId, prompt, {
       taskModel: task.model || '',
       overrideModel: overrideModel || '',
+      // 任务 AI 的工作目录固定为笔记库：内置 read / grep / bash / edit 都落在笔记库里
+      cwd: notesDir || undefined,
     })).trim();
     const end = nowString();
 
     const savedNote = saveTaskResultToNote(task, result);
     const nextStatus = task.trigger_type === 'cycle' ? 'pending' : 'done';
     if (execId != null) db.taskExecution.update(execId, { status: 'SUCCESS', end_time: end, result_text: result, log_text: savedNote ? `已保存笔记：${savedNote}` : '' });
-    db.task.update(task.id, { last_result: result.slice(0, 3000), last_status: 'SUCCESS', last_run_at: end, status: nextStatus });
+    db.task.update(task.id, { last_result: result.slice(0, 3000), last_status: 'SUCCESS', last_run_at: end, status: nextStatus, last_note: savedNote || '' });
     try { db.chat.addMessage(sessionId, 'assistant', result, 'general'); } catch {}
 
     sendNotification('✅ AI 任务完成', task.title);
@@ -464,12 +466,47 @@ async function runTask(task: any, triggerType: string, overrideModel?: string) {
   } catch (e: any) {
     const end = nowString();
     if (execId != null) db.taskExecution.update(execId, { status: 'FAILED', end_time: end, error_message: (e && e.message) || String(e) });
-    db.task.update(task.id, { last_status: 'FAILED', last_run_at: end, status: 'pending' });
+    db.task.update(task.id, { last_status: 'FAILED', last_run_at: end, status: 'pending', last_note: '' });
     try { db.chat.addMessage(sessionId, 'assistant', '❌ ' + ((e && e.message) || String(e)), 'general'); } catch {}
     sendNotification('❌ AI 任务失败', task.title + '：' + ((e && e.message) || String(e)));
     if (task.notify_feishu) await sendFeishu(`❌ AI 任务「${task.title}」执行失败：${(e && e.message) || String(e)}`);
     notifyUI();
   }
+}
+
+/** 本地时间格式化为 "YYYY-MM-DD HH:mm"（用于下次运行时间展示，与 scheduler 的本地时区口径一致） */
+function fmtLocalDateTime(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+/**
+ * 按周期配置推算下次运行时间（"YYYY-MM-DD HH:mm"，算不出返回 ''）。
+ * 只做推算、不调度：用 node-cron 的未启动任务求 next run，用完立即销毁。
+ */
+function previewNextRun(cfg: any): string {
+  if (!cfg) return '';
+  if (cfg.trigger_type === 'once') return String(cfg.scheduled_start || '');
+  const expr = getTaskCron(cfg);
+  if (!expr || !cron.validate(expr)) return '';
+  let t: any = null;
+  try {
+    t = cron.schedule(expr, () => {}, { scheduled: false } as any);
+    const d = t && typeof t.getNextRun === 'function' ? t.getNextRun() : null;
+    return d instanceof Date && !isNaN(d.getTime()) ? fmtLocalDateTime(d) : '';
+  } catch { return ''; } finally { try { t && typeof t.destroy === 'function' && t.destroy(); } catch { /* ignore */ } }
+}
+
+/** 任务的下次运行时间：已调度的直接问真实 job；已暂停 / 非待执行返回 '' */
+function nextRunOf(task: any): string {
+  if (!task) return '';
+  if (task.status !== 'pending' && task.status !== 'in_progress') return '';
+  try {
+    const job = jobs.get('task_' + task.id);
+    const d = job && typeof job.getNextRun === 'function' ? job.getNextRun() : null;
+    if (d instanceof Date && !isNaN(d.getTime())) return fmtLocalDateTime(d);
+  } catch { /* 回落到按配置推算 */ }
+  return previewNextRun(task);
 }
 
 /** 立即执行任务（手动触发 / 新建即执行 / 重跑）；overrideModel 为本次执行临时指定的模型 */
@@ -509,4 +546,4 @@ function reload() {
 
 function isRunning() { return running; }
 
-export { start, stop, reload, isRunning, addReminder, removeReminder, replaceReminders, reloadTasks, removeTask, executeTaskNow, triggerReminderNow };
+export { start, stop, reload, isRunning, addReminder, removeReminder, replaceReminders, reloadTasks, removeTask, executeTaskNow, triggerReminderNow, nextRunOf, previewNextRun };

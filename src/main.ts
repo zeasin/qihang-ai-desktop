@@ -119,19 +119,39 @@ if (import.meta.env.DEV && !(window as any).electronAPI) {
       add: async () => ({ id: 9 }), update: async () => ({}), remove: async () => ({}),
     },
     task: (() => {
+      // 本地时间字符串（YYYY-MM-DD HH:mm），dev 预览的「下次运行」示例用
+      const localAt = (hoursFromNow: number) => {
+        const d = new Date(Date.now() + hoursFromNow * 3600000);
+        const p = (x: number) => String(x).padStart(2, '0');
+        return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+      };
       const tasks: any[] = [
-        { id: 2, title: '竞品价格巡检', status: 'pending', priority: 'mid', trigger_type: 'cycle', cycle_type: 'daily', cycle_time: '08:00', cycle_value: '', project_id: 1, source: 'ui', last_run_at: iso(1), last_status: 'SUCCESS', created_at: iso(5), notify_feishu: 0, output_target: '', scheduled_start: '', description: '', prompt: '抓取三个竞品的价格页，更新「竞品价格」数据集。', session_id: '', task_type: 'note' },
+        {
+          id: 2, title: '每周工作回顾', status: 'pending', priority: 'mid', trigger_type: 'cycle', cycle_type: 'weekly', cycle_value: '5', cycle_time: '17:30', project_id: 1, source: 'ui',
+          last_run_at: iso(30), last_status: 'SUCCESS', last_note: 'qihang-work/输出/每周工作回顾_20261127-1730.md', next_run_at: localAt(3),
+          last_result: '# 本周工作回顾\n\n- 做完：审批页改版、速查页定位\n- 没收尾：自动任务页', created_at: iso(35), notify_feishu: 1, output_target: '', scheduled_start: '', description: '', model: '', session_id: '',
+          prompt: '汇总本周的 AI 工作会话和对话，列出做完的事、没收尾的事和下周建议推进的 3 件事。', task_type: 'note',
+        },
+        {
+          id: 3, title: '每日笔记摘要', status: 'paused', priority: 'mid', trigger_type: 'cycle', cycle_type: 'daily', cycle_value: '', cycle_time: '08:30', project_id: 1, source: 'ui',
+          last_run_at: iso(12), last_status: 'FAILED', last_note: '', next_run_at: '', last_result: '', created_at: iso(20), notify_feishu: 0, output_target: '', scheduled_start: '', description: '', model: '', session_id: '',
+          prompt: '读取笔记库中昨天有修改的笔记，提炼成一份昨日笔记摘要。', task_type: 'note',
+        },
+      ];
+      const execs: any[] = [
+        { id: 1, task_id: 2, start_time: iso(30), status: 'SUCCESS', trigger_type: 'scheduled', result_text: '# 本周工作回顾 三条要点…', error_message: '', log_text: '已保存笔记：qihang-work/输出/每周工作回顾_20261127-1730.md' },
+        { id: 2, task_id: 2, start_time: iso(54), status: 'FAILED', trigger_type: 'manual', result_text: '', error_message: '模型请求超时', log_text: '' },
       ];
       return {
         list: async () => tasks,
         add: async (data: any) => {
           const id = Math.max(0, ...tasks.map((t) => t.id)) + 1;
-          tasks.unshift({ ...data, id, last_run_at: '', last_status: '', created_at: iso(0), source: 'ui' });
+          tasks.unshift({ ...data, id, last_run_at: '', last_status: '', last_note: '', last_result: '', next_run_at: localAt(2), created_at: iso(0), source: 'ui' });
           return { id };
         },
         update: async (id: number, data: any) => {
           const t = tasks.find((x) => x.id === id);
-          if (t) Object.assign(t, data);
+          if (t) Object.assign(t, data, { next_run_at: (data.status === 'paused' || data.status === 'done') ? '' : (t.next_run_at || localAt(2)) });
         },
         remove: async (id: number) => {
           const i = tasks.findIndex((x) => x.id === id);
@@ -139,10 +159,22 @@ if (import.meta.env.DEV && !(window as any).electronAPI) {
         },
         execute: async (id: number) => {
           const t = tasks.find((x) => x.id === id);
-          if (t) { t.status = 'done'; t.last_run_at = iso(0); t.last_status = 'SUCCESS'; }
+          if (t) { t.last_run_at = iso(0); t.last_status = 'SUCCESS'; t.last_result = '（浏览器预览模式）立即执行示例输出'; t.last_note = 'qihang-work/输出/示例输出.md'; }
           return true;
         },
-        followup: async () => { throw new Error('任务不支持追问'); }, executions: async () => [],
+        nextRun: async (cfg: any) => {
+          if (!cfg) return '';
+          if (cfg.cycle_type === 'cron') return String(cfg.cycle_value || '').trim() === '0 9 * * 1' ? localAt(24) : '';
+          if (cfg.cycle_type === 'weekly' && !String(cfg.cycle_value || '').trim()) return '';
+          if (cfg.cycle_type === 'monthly') {
+            const days = String(cfg.cycle_value || '').split(',').map((s) => s.trim()).filter(Boolean);
+            if (!days.length || days.some((s) => !/^\d+$/.test(s) || Number(s) < 1 || Number(s) > 31)) return '';
+          }
+          if (cfg.cycle_type !== 'cron' && !cfg.cycle_time) return '';
+          return localAt(2);
+        },
+        followup: async () => { throw new Error('任务不支持追问'); },
+        executions: async (id: number) => execs.filter((e) => e.task_id === id),
         executionList: async () => ({ total: 0, rows: [] }),
       };
     })(),

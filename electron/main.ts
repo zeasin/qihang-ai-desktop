@@ -2716,7 +2716,8 @@ ipcMain.handle('noteTodo:remove', (_, input) => {
 });
 
 // --- AI 自执行任务 ---
-ipcMain.handle('task:list', () => db.task.list());
+ipcMain.handle('task:list', () => db.task.list().map((t: any) => ({ ...t, next_run_at: scheduler.nextRunOf(t) })));
+ipcMain.handle('task:next-run', (_, cfg) => scheduler.previewNextRun(cfg));
 ipcMain.handle('task:add', (_, data) => {
   const r = db.task.add({ ...data, source: data.source || 'ui' });
   scheduler.reloadTasks();
