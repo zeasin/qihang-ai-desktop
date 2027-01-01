@@ -95,6 +95,14 @@
           <div class="sum-tag archive-tag"><i class="bar"></i>存档终稿</div>
           <div class="sum-body markdown-body archive-body" v-html="archiveHtml"></div>
         </template>
+        <!-- 分段摘要：每段 = 用户原始问题 + 该段摘要（同一问题的多轮追问合为一段） -->
+        <RadarSegments
+          v-if="tool !== 'qihang'"
+          class="rs-segments"
+          :tool="tool"
+          :session-id="sessionId"
+          :version="`${info.summaryUpdatedAt || 0}:${info.summaryMsgCount || 0}`"
+        />
       </article>
     </div>
   </div>
@@ -105,6 +113,7 @@ import { computed, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { marked } from 'marked';
 import AppIcon from '../components/AppIcon.vue';
+import RadarSegments from '../components/RadarSegments.vue';
 import { cleanSummaryText } from '../utils/summary-text';
 import { summaryToTodo, summaryToWorkItem } from '../composables/summary-actions';
 
@@ -446,6 +455,7 @@ onMounted(async () => {
 .sum-body :deep(code) { font-family: var(--font-mono); font-size: 12.5px; padding: 1px 5px; border-radius: 4px; background: var(--surface-2, var(--hover)); }
 .sum-body :deep(ul), .sum-body :deep(ol) { margin: 0 0 14px; padding-left: 20px; }
 .archive-tag { margin-top: 24px; }
+.rs-segments { margin-top: 18px; display: block; }
 .archive-body {
   background: var(--surface-2, var(--surface));
   color: var(--text-secondary);

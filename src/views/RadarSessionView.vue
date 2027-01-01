@@ -107,7 +107,16 @@
           </div>
           <div v-if="refreshTip" class="sum-tip">{{ refreshTip }}</div>
         </div>
-        <div v-for="m in mergedMessages" :key="m.seq" class="msg" :class="m.role">
+        <!-- 分段摘要：每段 = 用户原始问题 + 该段摘要（同一问题的多轮追问合为一段）；点「查看原始对话」定位到消息流 -->
+        <RadarSegments
+          v-if="!isMengTide"
+          :tool="tool"
+          :session-id="sessionId"
+          :version="`${info?.summaryUpdatedAt || 0}:${info?.summaryMsgCount || 0}`"
+          locate
+          @locate="locateRows"
+        />
+        <div v-for="m in mergedMessages" :key="m.seq" class="msg" :class="m.role" :data-row="m.row">
           <div class="msg-role">
             <span class="role-badge" :class="m.role">{{ m.role === 'user' ? '用户' : '助手' }}</span>
             <span class="text-muted msg-ts">{{ fmtFull(m.ts) }}</span>
@@ -176,6 +185,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { marked } from 'marked';
 import AppIcon from '../components/AppIcon.vue';
+import RadarSegments from '../components/RadarSegments.vue';
 import { cleanSummaryText } from '../utils/summary-text';
 import { summaryToTodo, summaryToWorkItem } from '../composables/summary-actions';
 
@@ -458,7 +468,7 @@ function parseTools(json: string): any[] {
 // 阅读时合并成同一个助手块，用户消息仍是天然分隔点
 const mergedMessages = computed(() => {
   const out: any[] = [];
-  for (const m of messages.value) {
+  messages.value.forEach((m, i) => {
     const prev = out[out.length - 1];
     if (prev && prev.role === 'assistant' && m.role === 'assistant') {
       if (m.thinking) prev.thinking = prev.thinking ? `${prev.thinking}\n\n${m.thinking}` : m.thinking;
@@ -467,6 +477,7 @@ const mergedMessages = computed(() => {
     } else {
       out.push({
         seq: m.seq,
+        row: i + 1, // 消息在完整消息序列里的 1-based 位置（分段摘要按块定位消息流用）
         role: m.role,
         ts: m.ts,
         thinking: m.thinking || '',
@@ -474,9 +485,19 @@ const mergedMessages = computed(() => {
         tools: parseTools(m.toolsJson),
       });
     }
-  }
+  });
   return out;
 });
+
+/** 分段摘要「查看原始对话」：滚到该段第一条消息并闪一下（块边界与消息位置同口径：1-based 行号） */
+function locateRows(fromMsg: number) {
+  const el = bodyRef.value?.querySelector(`[data-row="${fromMsg}"]`) as HTMLElement | null;
+  if (!el) return;
+  el.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  el.classList.remove('locate-flash');
+  void el.offsetWidth;
+  el.classList.add('locate-flash');
+}
 
 // ========== 插入对话（pi / DSH 外部会话追问） ==========
 // 文本按 sessionId 暂存到审批通道（TTL 10 分钟），由原终端会话的扩展/插件长轮询取走注入执行，
@@ -688,6 +709,11 @@ onUnmounted(() => {
 .sum-body { font-size: 12.5px; line-height: 1.7; color: var(--text-secondary, var(--text-muted)); }
 .sum-body p { margin: 0 0 4px; }
 .sum-body p:last-child { margin-bottom: 0; }
+/* 分段摘要定位到消息时闪一下 */
+@keyframes locate-flash { 0% { box-shadow: 0 0 0 2px var(--primary); } 100% { box-shadow: 0 0 0 0 transparent; } }
+.msg.locate-flash { animation: locate-flash 1.6s ease-out 1; border-radius: 6px; }
+/* 分段摘要卡与摘要卡之间留一行 */
+.summary-card + .seg-card, .seg-card + .msg { margin-top: 10px; }
 
 .state-note {
   border: 1px solid var(--border);

@@ -102,7 +102,23 @@
         >
           <AppIcon :name="regenning ? 'loader' : 'refresh-cw'" :size="13" />{{ regenning ? '提交中…' : '批量重摘' }}
         </button>
+        <button
+          class="btn btn-secondary btn-sm regen-btn"
+          :disabled="digestAllRunning"
+          title="把本机采集到的全部高价值会话按「分块摘要」重新提炼（顶层卡片按主题归并 + 每段摘要）；可取消、可续跑，人工改过的摘要文件会跳过"
+          @click="startDigestAll"
+        >
+          <AppIcon :name="digestAllRunning ? 'loader' : 'network'" :size="13" />全量重摘（分块）
+        </button>
       </template>
+    </div>
+
+    <!-- 全量重摘进度（主进程推送，节流 1s） -->
+    <div v-if="digestAll" class="digest-all" :class="{ done: !digestAll.running }">
+      <div class="da-bar"><i :style="{ width: `${digestAllPct}%` }"></i></div>
+      <span class="da-text text-muted">{{ digestAllText }}</span>
+      <button v-if="digestAll.running" class="btn btn-secondary btn-sm da-cancel" @click="stopDigestAll">取消</button>
+      <button v-else class="btn btn-secondary btn-sm da-cancel" @click="digestAll = null">关闭</button>
     </div>
 
     <!-- 会话列表视图 -->
@@ -441,6 +457,56 @@ async function regenBatch() {
   }
 }
 
+// ========== 全量重摘（分块摘要作业：3 路并发 / 可取消 / 可续跑） ==========
+const digestAll = ref<RadarDigestAllProgress | null>(null);
+const digestAllRunning = computed(() => !!digestAll.value?.running);
+const digestAllPct = computed(() => {
+  const p = digestAll.value;
+  if (!p || !p.total) return 0;
+  return Math.min(100, Math.round((p.done / p.total) * 100));
+});
+const digestAllText = computed(() => {
+  const p = digestAll.value;
+  if (!p) return '';
+  const parts = [`已重摘 ${p.ok}`, `失败 ${p.failed}`, `指纹一致跳过 ${p.skippedMark}`, `人工修改保留 ${p.skippedHuman}`];
+  const cost = `新摘分段 ${p.mapped} · AI 调用 ${p.calls}`;
+  if (p.running) return `${p.done} / ${p.total} 个会话 · ${parts.join('，')} · ${cost}${p.current ? ` · 正在处理「${p.current}」` : ''}`;
+  const tail = p.cancelled ? '（已取消，再次点击可续跑）' : p.error ? `（中止：${p.error}）` : '（完成）';
+  return `${p.done} / ${p.total} 个会话${tail} · ${parts.join('，')} · ${cost}`;
+});
+let offDigestAll: (() => void) | undefined;
+let digestAllReloadTimer: number | undefined;
+async function startDigestAll() {
+  if (digestAllRunning.value) return;
+  if (!window.confirm('将把本机采集到的全部高价值会话按「分块摘要」重新提炼（顶层卡片 + 每段摘要），后台 3 路并发，耗时可能 1~2 小时。\n\n人工改过的摘要文件会跳过；可随时取消，再次点击从中断处续跑。确认开始？')) return;
+  try {
+    const r = await API.radar.digestAll();
+    if (r?.ok) digestAll.value = r.progress;
+    else window.alert(r?.error || '全量重摘启动失败');
+  } catch (e: any) {
+    window.alert(e?.message || String(e));
+  }
+}
+async function stopDigestAll() {
+  try { await API.radar.digestAllCancel(); } catch { /* 状态以事件为准 */ }
+}
+function onDigestAllEvent(p: RadarDigestAllProgress) {
+  const wasRunning = !!digestAll.value?.running;
+  digestAll.value = p;
+  // 作业结束（或每隔 15 秒）刷新一次摘要列表，让新摘要显示出来
+  if (wasRunning && !p.running) {
+    void load();
+    void loadDateCounts();
+    return;
+  }
+  if (p.running && !digestAllReloadTimer) {
+    digestAllReloadTimer = window.setTimeout(() => {
+      digestAllReloadTimer = undefined;
+      if (viewMode.value === 'summaries' && digestAll.value?.running) void load();
+    }, 15_000);
+  }
+}
+
 // ========== 搜索词高亮（与 findSessions 同口径：整词 + 中文 2 字词兜底） ==========
 const hlTerms = computed(() => {
   const kw = keyword.value.trim();
@@ -509,6 +575,9 @@ onMounted(() => {
   load();
   void loadGap();
   void loadDateCounts();
+  // 全量重摘进度：进入页面先查一次状态（作业可能还在后台跑），之后靠事件
+  offDigestAll = API.on('radar:digest:event', onDigestAllEvent);
+  void API.radar.digestAllStatus?.().then((r: any) => { if (r?.ok && r.progress) digestAll.value = r.progress; }).catch(() => { /* 无状态 */ });
   // 工作台对话结束、即时摘要落盘后刷新摘要列表（同一轮内多次落盘只刷一次）
   offDigestUpdated = API.on('chat:digest-updated', () => {
     if (viewMode.value !== 'summaries') return;
@@ -518,7 +587,9 @@ onMounted(() => {
 });
 onUnmounted(() => {
   offDigestUpdated?.();
+  offDigestAll?.();
   if (digestReloadTimer) window.clearTimeout(digestReloadTimer);
+  if (digestAllReloadTimer) window.clearTimeout(digestAllReloadTimer);
   if (todoDoneTimer) window.clearTimeout(todoDoneTimer);
 });
 </script>
@@ -571,8 +642,16 @@ onUnmounted(() => {
 .view-sep { width: 1px; height: 16px; background: var(--border); margin: 0 4px; flex-shrink: 0; }
 .view-label { font-size: 12px; flex-shrink: 0; }
 .regen-btn { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; }
+.regen-btn + .regen-btn { margin-left: 8px; }
 .regen-tip { font-size: 12px; }
 .regen-tip.err { color: var(--danger); }
+/* 全量重摘进度条 */
+.digest-all { display: flex; align-items: center; gap: 12px; padding: 8px 4px 0; }
+.digest-all.done { opacity: 0.85; }
+.da-bar { flex-shrink: 0; width: 160px; height: 6px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
+.da-bar i { display: block; height: 100%; background: var(--primary); border-radius: 999px; transition: width 0.4s; }
+.da-text { font-size: 12px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.da-cancel { flex-shrink: 0; }
 
 .summary-list {
   flex: 1;

@@ -291,6 +291,54 @@ interface WorkItemDetail extends WorkItem {
   runs: WorkItemRun[];
 }
 
+/** 分段摘要的一个块（radar_session_round）：用户原始问题 + 该段摘要成对展示 */
+interface RadarRound {
+  roundNo: number;
+  summary: string;
+  fromMsg: number;
+  toMsg: number;
+  closedAt: number;
+  closeReason: string;
+  /** 块转写指纹（空 = 旧流水线的轮次） */
+  fingerprint?: string;
+  model?: string;
+  fromTs?: number;
+  toTs?: number;
+  /** 块内用户原始问题（"确认 / 继续"类短回复不算） */
+  questions?: string[];
+}
+/** 进行中的尾巴（尚未闭合的块）：只有范围与原始问题，没有摘要 */
+interface RadarTail {
+  index: number;
+  fromTs: number;
+  toTs: number;
+  turns: number;
+  chars: number;
+  fromMsg: number;
+  toMsg: number;
+  questions: string[];
+}
+/** 全量重摘进度 */
+interface RadarDigestAllProgress {
+  running: boolean;
+  total: number;
+  done: number;
+  ok: number;
+  failed: number;
+  skippedMark: number;
+  skippedHuman: number;
+  skippedBusy: number;
+  mapped: number;
+  calls: number;
+  startedAt: number;
+  finishedAt?: number;
+  cancelled?: boolean;
+  error?: string;
+  current?: string;
+  backupFile?: string;
+  humanEditedFiles?: string[];
+}
+
 interface ElectronAPI {
   platform: string;
   app: {
@@ -407,7 +455,12 @@ interface ElectronAPI {
     dashboard: () => Promise<{ cards: any[]; events: any[]; sessions: any[]; stats: any; lastRound: any }>;
     sessions: (opts?: { tool?: string; q?: string; page?: number; pageSize?: number }) =>
       Promise<{ total: number; rows: any[] }>;
-    messages: (tool: string, sessionId: string) => Promise<{ ok: boolean; rows: any[] }>;
+    messages: (tool: string, sessionId: string, limit?: number) => Promise<{ ok: boolean; rows: any[] }>;
+    /** 分段摘要：已闭合的块（含用户原始问题）+ 进行中的尾巴 */
+    rounds: (tool: string, sessionId: string) => Promise<{ ok: boolean; rounds: RadarRound[]; tail: RadarTail | null; error?: string }>;
+    digestAll: (concurrency?: number) => Promise<{ ok: boolean; progress?: RadarDigestAllProgress; error?: string }>;
+    digestAllStatus: () => Promise<{ ok: boolean; progress: RadarDigestAllProgress | null }>;
+    digestAllCancel: () => Promise<{ ok: boolean; cancelled: boolean }>;
     stateEvents: (tool: string, sessionId: string) => Promise<{ ok: boolean; rows: any[] }>;
     sessionInfo: (tool: string, sessionId: string) => Promise<{ ok: boolean; info: any }>;
     summaries: (opts?: { tool?: string; q?: string; category?: string; date?: string; page?: number; pageSize?: number }) =>
