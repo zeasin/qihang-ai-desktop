@@ -59,6 +59,10 @@ export interface SessionRow {
   summaryCreatedAt?: number;
   /** 摘要更新时间（摘要内容最近一次更新） */
   summaryUpdatedAt?: number;
+  /** 产出当前摘要的模型（provider/modelId；空 = 旧流水线 / 未记录） */
+  summaryModel?: string;
+  /** 分块摘要指纹（提示词版本 / 模型 / 各块指纹 / 尾巴指纹）：一致 = 当前提示词下已是最新 */
+  digestMark?: string;
   /** 会话类型（摘要卡片「会话类型」行解析落列：功能开发/Bug修复/部署运维/调研讨论/环境配置/其他） */
   category?: string;
   /** 人工标记无价值：退出摘要队列、检索与问雷达（列表仍可见，可随时取消标记） */
@@ -96,8 +100,12 @@ export interface NoteImportEntry {
   category: string;
   /** 文件当前内容的 summaryNoteMark 指纹（影子行还原 / 本机行对齐） */
   mark: string;
-  /** 轮次时间线条目（closedTs/reason 从 label「2026-12-18 10:00 · 定稿」解析） */
-  rounds: Array<{ no: number; label: string; text: string; closedTs: number; reason: string }>;
+  /** 文件被人工改过（frontmatter.humanEdited 标志 或 正文 hash 对不上）：
+   *  文件是正本、轮次按文件回写；机器自写的文件只是 radar.db 的镜像，轮次以库为准不回写 */
+  humanEdited?: boolean;
+  /** 轮次时间线条目（closedTs/reason 从 label「2026-12-18 10:00 · 分段」解析）；
+   *  questions = 块内「> 问：」原始问题行（分块摘要写入，旧轮次没有） */
+  rounds: Array<{ no: number; label: string; text: string; closedTs: number; reason: string; questions?: string[] }>;
 }
 
 /** 僵尸 running 判定窗口：running 超过该时长无同步心跳，读路径一律按 idle 展示 */
@@ -117,11 +125,12 @@ const SESS_CREATED = "COALESCE(NULLIF(s.source_created_at,0), s.source_updated_a
 /** 「有内容的会话」的判定（s 是 radar_session 的别名）：消息 ≥3 条或有摘要，人工标记无价值的除外。
  *  探针 / 空会话不算；浏览、项目页、项目候选三处共用，改口径只改这里 */
 const CONTENT_SESS = "IFNULL(s.muted, 0) = 0 AND (s.message_count >= 3 OR s.summary <> '')";
-/** 轮次定稿的真实对话时间：覆盖区间 from_msg..to_msg 的首 / 末条消息时刻。
+/** 轮次定稿的真实对话时间：分块摘要直接存了块首 / 末条消息时刻（from_ts / to_ts）；
+ *  存量轮次与笔记回导的影子轮次没有这两列的值，退回按消息范围 from_msg..to_msg 反查。
  *  closed_at 不能拿来做时间过滤——补录轮的 closed_at 是补录时刻
  *  （实测 2026-12-19：qihang-erp-pro 近一个月 111 轮里 45 轮与真实对话时间差一天以上，全部挤在补录当晚） */
-const ROUND_START_TS = '(SELECT m.ts FROM radar_message m WHERE m.tool = r.tool AND m.session_id = r.session_id AND m.seq > r.from_msg ORDER BY m.seq ASC LIMIT 1)';
-const ROUND_END_TS = '(SELECT m.ts FROM radar_message m WHERE m.tool = r.tool AND m.session_id = r.session_id AND m.seq <= r.to_msg ORDER BY m.seq DESC LIMIT 1)';
+const ROUND_START_TS = `COALESCE(NULLIF(r.from_ts, 0), (SELECT m.ts FROM radar_message m WHERE m.tool = r.tool AND m.session_id = r.session_id AND m.seq > r.from_msg ORDER BY m.seq ASC LIMIT 1))`;
+const ROUND_END_TS = `COALESCE(NULLIF(r.to_ts, 0), (SELECT m.ts FROM radar_message m WHERE m.tool = r.tool AND m.session_id = r.session_id AND m.seq <= r.to_msg ORDER BY m.seq DESC LIMIT 1))`;
 /** 轮次与窗口有交集（消息已按保留期裁剪 / 影子会话没有本地消息 → 退回闭合时间） */
 const ROUND_IN_WINDOW = `COALESCE(${ROUND_START_TS}, ${ROUND_END_TS}, r.closed_at) < ? AND COALESCE(${ROUND_END_TS}, ${ROUND_START_TS}, r.closed_at) >= ?`;
 
@@ -139,14 +148,14 @@ export class RadarDb {
       } catch {
         this.db = new DatabaseSync(dbPath(root));
       }
-      this.db.exec('PRAGMA busy_timeout = 5000;');
+      this.db.exec('PRAGMA busy_timeout = 15000;');
       return;
     }
     fs.mkdirSync(root, { recursive: true });
     this.db = new DatabaseSync(dbPath(root));
     this.db.exec('PRAGMA journal_mode = WAL;');
     this.db.exec('PRAGMA synchronous = NORMAL;');
-    this.db.exec('PRAGMA busy_timeout = 5000;');
+    this.db.exec('PRAGMA busy_timeout = 15000;');
     this.db.exec('PRAGMA foreign_keys = ON;');
     // 显式限制页缓存（负数=KiB）：库已膨胀到 2.8GB（实测 2026-12-14：radar.db 2756.9 MiB + WAL 110.5 MiB），
     // SQLite 默认 cache_size=-2000 虽只有 2MB，
@@ -303,6 +312,30 @@ export class RadarDb {
       this.db.exec("ALTER TABLE radar_session ADD COLUMN original_title TEXT NOT NULL DEFAULT ''");
       this.db.exec("ALTER TABLE radar_session ADD COLUMN title_source TEXT NOT NULL DEFAULT ''");
       this.db.exec("UPDATE radar_session SET original_title = title WHERE title <> ''");
+    }
+    // 增量迁移：分块摘要（2027-01-01）——radar_session_round 即"块"表：
+    //   fingerprint 「提示词版本:块转写哈希」（消息没变、提示词与模型没换就不重摘，续跑 / 全量重摘幂等）；model 产出模型；
+    //   from_ts / to_ts 块首末条消息时刻（轮次真实对话时间直接取列，不再靠 seq 反查近似）；
+    //   questions 块内用户原始问题（JSON 数组；"确认 / 继续"类短回复不算问题）——
+    //   详情页按「用户原始问题 + 该段摘要」成对展示，其他设备靠笔记时间线的「> 问：」行回导
+    const roundCols = (this.db.prepare("PRAGMA table_info(radar_session_round)").all() as any[]).map((c) => c.name);
+    const roundAdds: Array<[string, string]> = [
+      ['fingerprint', "TEXT NOT NULL DEFAULT ''"],
+      ['model', "TEXT NOT NULL DEFAULT ''"],
+      ['from_ts', 'INTEGER NOT NULL DEFAULT 0'],
+      ['to_ts', 'INTEGER NOT NULL DEFAULT 0'],
+      ['questions', "TEXT NOT NULL DEFAULT ''"],
+    ];
+    for (const [col, type] of roundAdds) {
+      if (!roundCols.includes(col)) this.db.exec(`ALTER TABLE radar_session_round ADD COLUMN ${col} ${type}`);
+    }
+    // 增量迁移：会话级摘要模型 + 分块摘要指纹（提示词版本 / 模型 / 各块指纹 / 尾巴指纹）：
+    // 全量重摘据此跳过已完成的会话，中断后再跑不重复花 AI 调用
+    if (!cols.includes('summary_model')) {
+      this.db.exec("ALTER TABLE radar_session ADD COLUMN summary_model TEXT NOT NULL DEFAULT ''");
+    }
+    if (!cols.includes('digest_mark')) {
+      this.db.exec("ALTER TABLE radar_session ADD COLUMN digest_mark TEXT NOT NULL DEFAULT ''");
     }
     this.runDataMigrations();
   }
@@ -623,16 +656,56 @@ export class RadarDb {
 
   /** 闭合一轮（worker 写入端专用）：定稿落库（不可变），round_no 顺序递增
    *  closedAt = 闭合时刻（0=当前时间；补录轮传会话自身时间，别把老会话算成今天闭合） */
-  insertRound(tool: string, sessionId: string, fromMsg: number, toMsg: number, summary: string, reason: string, closedAt = 0): void {
+  insertRound(tool: string, sessionId: string, fromMsg: number, toMsg: number, summary: string, reason: string, closedAt = 0,
+    extra: { fingerprint?: string; model?: string; fromTs?: number; toTs?: number; questions?: string[] } = {}): void {
     const prev = this.db.prepare(
       'SELECT MAX(round_no) AS m FROM radar_session_round WHERE tool = ? AND session_id = ?',
     ).get(tool, sessionId) as any;
     this.db.prepare(`
       INSERT INTO radar_session_round
-        (tool, session_id, round_no, summary, from_msg, to_msg, closed_at, close_reason)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        (tool, session_id, round_no, summary, from_msg, to_msg, closed_at, close_reason, fingerprint, model, from_ts, to_ts, questions)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(tool, sessionId, (Number(prev?.m) || 0) + 1, summary || '',
-      fromMsg || 0, toMsg || 0, closedAt > 0 ? closedAt : Date.now(), reason || '');
+      fromMsg || 0, toMsg || 0, closedAt > 0 ? closedAt : Date.now(), reason || '',
+      extra.fingerprint || '', extra.model || '', extra.fromTs || 0, extra.toTs || 0, RadarDb.encodeQuestions(extra.questions));
+  }
+
+  /** 块内用户原始问题的存储编码（JSON 数组；空数组存空串，老行默认 ''） */
+  static encodeQuestions(q: string[] | undefined): string {
+    const list = (q || []).map((s) => String(s || '').trim()).filter(Boolean);
+    return list.length ? JSON.stringify(list) : '';
+  }
+
+  static decodeQuestions(raw: unknown): string[] {
+    const s = String(raw || '');
+    if (!s) return [];
+    try {
+      const v = JSON.parse(s);
+      return Array.isArray(v) ? v.map((x) => String(x || '')).filter(Boolean) : [];
+    } catch { return []; }
+  }
+
+  /** 分块摘要整体替换（worker 写入端专用）：事务内清掉该会话全部轮次，再按 round_no 写入。
+   *  块序号 = round_no，与笔记时间线 R{N} 一一对应；替换而非追加——重摘后文件时间线回导不会错位，
+   *  也不再产生"每次强制重摘多追加一轮"的重复块。返回写入条数。 */
+  replaceRounds(tool: string, sessionId: string, rounds: Array<{
+    roundNo: number; fromMsg: number; toMsg: number; summary: string; reason: string; closedAt: number;
+    fingerprint?: string; model?: string; fromTs?: number; toTs?: number; questions?: string[];
+  }>): number {
+    const del = this.db.prepare('DELETE FROM radar_session_round WHERE tool = ? AND session_id = ?');
+    const ins = this.db.prepare(`
+      INSERT INTO radar_session_round
+        (tool, session_id, round_no, summary, from_msg, to_msg, closed_at, close_reason, fingerprint, model, from_ts, to_ts, questions)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    this.withTx(() => {
+      del.run(tool, sessionId);
+      for (const r of rounds) {
+        ins.run(tool, sessionId, r.roundNo, r.summary || '', r.fromMsg || 0, r.toMsg || 0, r.closedAt || 0, r.reason || '',
+          r.fingerprint || '', r.model || '', r.fromTs || 0, r.toTs || 0, RadarDb.encodeQuestions(r.questions));
+      }
+    });
+    return rounds.length;
   }
 
   /** 最近一轮定稿（存档定稿补漏用：终稿缺快照时把最近一轮升格） */
@@ -646,14 +719,16 @@ export class RadarDb {
     } catch { return null; }
   }
 
-  /** 某会话的轮次定稿时间线（轮次升序，档案页展示用） */
+  /** 某会话的轮次定稿时间线（轮次升序，档案页展示用）；分块摘要带块首末时刻 / 用户原始问题 / 指纹 / 模型 */
   listRounds(tool: string, sessionId: string): any[] {
     try {
-      return this.db.prepare(`
+      const rows = this.db.prepare(`
         SELECT round_no AS roundNo, summary, from_msg AS fromMsg, to_msg AS toMsg,
-               closed_at AS closedAt, close_reason AS closeReason
+               closed_at AS closedAt, close_reason AS closeReason,
+               fingerprint, model, from_ts AS fromTs, to_ts AS toTs, questions
         FROM radar_session_round WHERE tool = ? AND session_id = ? ORDER BY round_no ASC
       `).all(tool, sessionId) as any[];
+      return rows.map((r) => ({ ...r, questions: RadarDb.decodeQuestions(r.questions) }));
     } catch { return []; }
   }
 
@@ -1168,16 +1243,23 @@ export class RadarDb {
    *  category 从摘要卡「会话类型」行解析落列，供档案页筛选；
    *  summaryAt = AI 对话时间（摘要对应的原始会话时间，0 时兜底当前时间）；
    *  summaryUpdatedAt = 摘要更新时间（0 时取当前时间）；摘要创建时间首次写入时落定后不再改 */
-  saveSummary(tool: string, sessionId: string, summary: string, msgCount: number, category = '', summaryAt = 0, summaryUpdatedAt = 0): void {
+  saveSummary(tool: string, sessionId: string, summary: string, msgCount: number, category = '', summaryAt = 0, summaryUpdatedAt = 0, model = ''): void {
     const now = Date.now();
     const updatedAt = summaryUpdatedAt > 0 ? summaryUpdatedAt : now;
     this.db.prepare(`
       UPDATE radar_session SET summary = ?, summary_msg_count = ?, summary_at = ?, category = ?,
-        summary_updated_at = ?,
+        summary_updated_at = ?, summary_model = ?,
         summary_created_at = CASE WHEN summary_created_at > 0 THEN summary_created_at ELSE ? END
       WHERE tool = ? AND session_id = ?
     `).run(summary || '', msgCount || 0, summaryAt > 0 ? summaryAt : now, String(category || '').slice(0, 40),
-      updatedAt, updatedAt, tool, sessionId);
+      updatedAt, String(model || '').slice(0, 60), updatedAt, tool, sessionId);
+  }
+
+  /** 分块摘要指纹写回（worker 写入端专用）：提示词版本 / 模型 / 各块指纹 / 尾巴指纹的合并哈希，
+   *  一致说明该会话在当前提示词与模型下已是最新——实时触发与全量重摘据此跳过，不花 AI 调用 */
+  saveDigestMark(tool: string, sessionId: string, mark: string): void {
+    this.db.prepare('UPDATE radar_session SET digest_mark = ? WHERE tool = ? AND session_id = ?')
+      .run(String(mark || ''), tool, sessionId);
   }
 
   /** 上次摘要落盘笔记库的指纹（增量同步去重：与当前指纹一致则跳过落盘；无记录返回空串） */
@@ -1243,7 +1325,7 @@ export class RadarDb {
    *  - 本机行（origin='local'）→ 不碰来源与元数据，只做内容同步：摘要以文件为准（人工编辑的摘要
    *    经此回流索引），机器自写内容两边一致则零写入；
    *  - 影子行 → 文件是正本，元数据+摘要全量跟随；
-   *  - 轮次按 round_no 覆盖式 upsert（文件时间线只随追加变多；已定稿轮次正文一致则不动）。
+   *  - 轮次按 round_no 覆盖式 upsert，文件是正本——但本机行 + 机器自写文件 + 库里已是分块摘要时以库为准（见函数内注释）。
    * 返回 'inserted' | 'updated' | 'unchanged'（供日志）。
    */
   upsertSessionFromNote(e: NoteImportEntry): 'inserted' | 'updated' | 'unchanged' {
@@ -1305,18 +1387,29 @@ export class RadarDb {
           e.category || '', e.mark || '', e.updatedTs || now, e.tool, e.sessionId);
         result = 'updated';
       }
-      // 轮次时间线回填（影子/本机行都做）：文件时间线是追加正本
-      const upsert = this.db.prepare(`
-        INSERT INTO radar_session_round
-          (tool, session_id, round_no, summary, from_msg, to_msg, closed_at, close_reason)
-        VALUES (?, ?, ?, ?, 0, 0, ?, ?)
-        ON CONFLICT(tool, session_id, round_no) DO UPDATE SET
-          summary = excluded.summary, close_reason = excluded.close_reason
-        WHERE summary <> excluded.summary OR close_reason <> excluded.close_reason
-      `);
-      for (const r of e.rounds || []) {
-        if (!r.no || !r.text) continue;
-        upsert.run(e.tool, e.sessionId, r.no, r.text, r.closedTs || 0, r.reason || '');
+      // 轮次时间线回填——谁说了算：
+      //   影子行 / 人工改过的文件 → 文件是正本，按 round_no 覆盖式 upsert（人工编辑经此回流索引）；
+      //   本机行 + 机器自写文件（未人工修改）且库里已是分块摘要（带指纹）→ radar.db 是正本，
+      //   笔记只是它的镜像，不回写（否则机器落盘失败 / 崩溃留下的旧文件会把刚写好的块摘要冲回旧稿）。
+      //   「> 问：」原始问题只在文件里有时才回写，老文件没有这些行不抹掉库里的值。
+      const dbOwnsRounds = !!row && row.origin === 'local' && !e.humanEdited
+        && !!this.db.prepare(`SELECT 1 FROM radar_session_round WHERE tool = ? AND session_id = ? AND fingerprint <> '' LIMIT 1`)
+          .get(e.tool, e.sessionId);
+      if (!dbOwnsRounds) {
+        const upsert = this.db.prepare(`
+          INSERT INTO radar_session_round
+            (tool, session_id, round_no, summary, from_msg, to_msg, closed_at, close_reason, questions)
+          VALUES (?, ?, ?, ?, 0, 0, ?, ?, ?)
+          ON CONFLICT(tool, session_id, round_no) DO UPDATE SET
+            summary = excluded.summary, close_reason = excluded.close_reason,
+            questions = CASE WHEN excluded.questions <> '' THEN excluded.questions ELSE radar_session_round.questions END
+          WHERE summary <> excluded.summary OR close_reason <> excluded.close_reason
+            OR (excluded.questions <> '' AND questions <> excluded.questions)
+        `);
+        for (const r of e.rounds || []) {
+          if (!r.no || !r.text) continue;
+          upsert.run(e.tool, e.sessionId, r.no, r.text, r.closedTs || 0, r.reason || '', RadarDb.encodeQuestions(r.questions));
+        }
       }
     });
     return result;
@@ -1431,6 +1524,58 @@ export class RadarDb {
     return rows.map(rowToSession);
   }
 
+  /** 全量重摘候选（分页枚举，最近更新优先）：本机采集、未静音、价值分达标、有内容的会话；
+   *  含已存档会话（同步刷新 archive_summary），排除 MengTide 自有对话（走 chat-digest 自己的流水线） */
+  sessionsForDigestAll(minScore: number, limit = 100, offset = 0, excludeTool = 'qihang'): SessionRow[] {
+    return (this.db.prepare(`
+      SELECT s.*, ${this.stateExpr('s')} AS effective_state
+      FROM radar_session s
+      WHERE s.origin = 'local' AND IFNULL(s.muted, 0) = 0 AND s.value_score >= ?
+        AND s.message_count >= 3 AND s.tool <> ?
+      ORDER BY s.source_updated_at DESC LIMIT ? OFFSET ?
+    `).all(minScore, excludeTool, Math.min(Math.max(limit, 1), 500), Math.max(offset, 0)) as any[]).map(rowToSession);
+  }
+
+  /** 近期活跃会话的顶层卡片（待办候选原料）：块级「结果与遗留」已在归并时消解，
+   *  以顶层卡片为准才不会把"第 3 段待验证、第 4 段已验证通过"的旧遗留当成待办捞出来 */
+  recentSessionCards(windowMs: number, limit = 100): Array<{ tool: string; sessionId: string; title: string; summary: string; sourceUpdatedAt: number }> {
+    try {
+      return this.db.prepare(`
+        SELECT tool, session_id AS sessionId, title, summary, source_updated_at AS sourceUpdatedAt
+        FROM radar_session
+        WHERE summary <> '' AND IFNULL(muted, 0) = 0 AND IFNULL(value_score, 0) >= 3 AND source_updated_at >= ?
+        ORDER BY source_updated_at DESC LIMIT ?
+      `).all(Date.now() - windowMs, Math.min(Math.max(limit, 1), 500)) as any[];
+    } catch { return []; }
+  }
+
+  /** 每个项目最近 N 个会话的顶层卡片（项目记忆 / 记忆蒸馏素材）。
+   *  返回形状与 projectRounds 一致（rounds 数组），消费方换一个方法名即可；
+   *  顶层卡片是按主题归并过的会话级摘要，比"最近 20 个块"覆盖得更全 */
+  projectSessionCards(minScore: number, opts: { localOnly?: boolean; limitPerProject?: number } = {}): Map<string, { projectDir: string; rounds: any[] }> {
+    const originCond = opts.localOnly ? " AND origin = 'local'" : '';
+    const per = Math.min(Math.max(opts.limitPerProject || 20, 1), 100);
+    const rows = this.db.prepare(`
+      SELECT project_dir, tool, session_id, title, summary, source_updated_at
+      FROM radar_session
+      WHERE IFNULL(muted, 0) = 0 AND value_score >= ? AND summary <> ''${originCond}
+      ORDER BY project_dir, source_updated_at ASC
+    `).all(minScore) as any[];
+    const groups = new Map<string, { projectDir: string; rounds: any[] }>();
+    for (const r of rows) {
+      const key = RadarDb.normProject(r.project_dir);
+      if (!key) continue;
+      let g = groups.get(key);
+      if (!g) { g = { projectDir: r.project_dir, rounds: [] }; groups.set(key, g); }
+      g.rounds.push({
+        tool: r.tool, sessionId: r.session_id, title: r.title, roundNo: 0,
+        summary: r.summary || '', closedAt: r.source_updated_at, closeReason: 'card',
+      });
+      if (g.rounds.length > per) g.rounds.shift();
+    }
+    return groups;
+  }
+
   /** 会话分页列表（按工具筛选 + 最近更新排序） */
   listSessions(opts: { tool?: string; limit?: number; offset?: number }): { total: number; rows: SessionRow[] } {
     const limit = Math.min(Math.max(opts.limit || 50, 1), 200);
@@ -1533,6 +1678,16 @@ export class RadarDb {
       FROM radar_message WHERE tool = ? AND session_id = ? AND ts >= ? AND ts < ?
       ORDER BY seq ASC LIMIT ?
     `).all(tool, sessionId, start, end, limit) as any[];
+  }
+
+  /** 分块摘要取材专用：某会话全部消息，不设条数上限（存量 getMessages 的 LIMIT 2000 会把超长会话
+   *  的尾部整个截掉——3678 条的会话最后 3 小时任何摘要都看不到）。
+   *  摘要只用得上正文开头与工具调用的名字 / 路径，SQL 内截断：不把 200KB 的单条正文和 16KB 的工具 JSON 拉进主进程 */
+  getDigestMessages(tool: string, sessionId: string): any[] {
+    return this.db.prepare(`
+      SELECT seq, role, substr(content, 1, 4000) AS content, substr(tools_json, 1, 6000) AS toolsJson, ts
+      FROM radar_message WHERE tool = ? AND session_id = ? ORDER BY seq ASC
+    `).all(tool, sessionId) as any[];
   }
 
   /** 某会话的状态时间线 */
@@ -2132,6 +2287,7 @@ function rowToSession(r: any): SessionRow {
     valueScore: r.value_score ?? 0, summary: r.summary || '',
     summaryMsgCount: r.summary_msg_count ?? 0, summaryAt: r.summary_at ?? 0,
     summaryCreatedAt: r.summary_created_at ?? 0, summaryUpdatedAt: r.summary_updated_at ?? 0,
+    summaryModel: r.summary_model || '', digestMark: r.digest_mark || '',
     category: r.category || '', muted: r.muted ?? 0,
     firstUser: String(r.first_user || '').replace(/\s+/g, ' ').trim(),
     origin: r.origin || 'local',

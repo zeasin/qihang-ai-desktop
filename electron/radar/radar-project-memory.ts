@@ -15,7 +15,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as appConfig from '../services/app-config';
 import * as db from '../services/database';
-import { agentRadar } from '../services/agent-radar';
+import { digestHost as agentRadar } from './digest-host';
 import { generateWithPi } from '../services/ai-generate';
 import { sanitizeName } from './radar-note-save';
 import { PROJECTS_DIR, SESSIONS_DIR, getDefaultNoteRoot } from './note-layout';
@@ -86,8 +86,12 @@ function projectArchiveExists(name: string): boolean {
 export async function distillProjectMemories(force = false): Promise<number> {
   let groups: Map<string, { projectDir: string; rounds: any[] }>;
   try {
-    // 单写者规则：项目档案蒸馏只取本机会话的轮次（影子轮次只参与检索/问雷达）
-    groups = agentRadar.isEnabled() ? agentRadar.projectRounds(MIN_SCORE, { localOnly: true }) : new Map();
+    // 单写者规则：项目档案蒸馏只取本机会话的素材（影子会话只参与检索/问雷达）。
+    // 素材 = 每个会话的顶层卡片（按主题归并过整场会话），不再是最近的块：块只是一个片段，
+    // 顶层卡片才是一场会话的完整结论；形状与 projectRounds 一致（rounds 数组）
+    groups = agentRadar.isEnabled()
+      ? agentRadar.projectSessionCards(MIN_SCORE, { localOnly: true, limitPerProject: MAX_ROUNDS })
+      : new Map();
   } catch (e: any) {
     logger.warn('[RadarProjectMemory] 项目轮次查询失败: %s', e?.message || e);
     groups = new Map();
@@ -242,14 +246,15 @@ export async function distillProjectsManual(): Promise<{ ok: boolean; count: num
 const SEG_DONE_RE = /^(?:已|均已|全部|基本|都)(?:完成|处理|上线|交付|解决|修复|关闭|归档)/;
 
 /**
- * 雷达遗留清单（今日待办候选原料）：解析近 N 天轮次定稿的「结果与遗留」行，
- * 按分号拆成条目、剔除自称已完成与「无」，每条带上闭合时间（做时效闸的龄期锚）。
- * 同一会话多轮定稿各自解析，重复由 todo-picker 的去重闸收口。
+ * 雷达遗留清单（今日待办候选原料）：解析近 N 天各会话**顶层卡片**的「结果与遗留」行，
+ * 按分号拆成条目、剔除自称已完成与「无」，每条带上会话时间（做时效闸的龄期锚）。
+ * 读顶层卡片而不是块：块级遗留是"那一刻"的状态（第 3 段待验证、第 4 段已验证通过），
+ * 顶层卡片在归并时已按最新状态消解，不会把早已完成的旧遗留当待办捞出来。
  */
 export function radarFollowups(windowDays = 7, limit = 60): Array<{ text: string; date: number; file: string }> {
   const out: Array<{ text: string; date: number; file: string }> = [];
   try {
-    const rows = agentRadar.recentRounds(windowDays * 86_400_000, limit) || [];
+    const rows = agentRadar.recentSessionCards(windowDays * 86_400_000, limit) || [];
     for (const r of rows) {
       const resume = parseResume(r.summary);
       if (!resume || /^(?:无|暂无)$/.test(resume)) continue;
@@ -257,7 +262,7 @@ export function radarFollowups(windowDays = 7, limit = 60): Array<{ text: string
         if (SEG_DONE_RE.test(seg) || /^(?:无|暂无)/.test(seg)) continue;
         out.push({
           text: seg.slice(0, 80),
-          date: r.closedAt || 0,
+          date: r.sourceUpdatedAt || 0,
           file: `${SESSIONS_DIR}/${String(r.title || r.sessionId || '').replace(/\s+/g, ' ').slice(0, 30)}`,
         });
       }

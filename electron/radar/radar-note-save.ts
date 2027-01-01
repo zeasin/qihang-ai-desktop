@@ -2,25 +2,29 @@
  * 摘要落盘（提炼层②的导出正本）：高价值会话写入默认笔记库
  * 「qihang-work/会话/YYYY-MM-DD-<工具>-<标题>-<会话短id>.md」。
  *
- * 两种落盘形态（2026-12-18）：
- *  - final（闭合定稿）：顶部摘要卡 + 「## 轮次时间线」追加一个 R 轮，不可变累积；
- *  - draft（实时暂存稿）：只把文件顶部摘要卡刷成最新暂存稿，不追加轮次——时间线里的
- *    R 轮仍只来自闭合定稿。人工改过的文件 draft 完全不动；顶部已是本稿时不重写（不刷 mtime）。
+ * 文件结构（2027-01-01 分块摘要）：
+ *   - frontmatter：结构化元数据（id/tool/updated/humanEdited/hash），供索引重建与内容锚定位；
+ *   - 正文首段：顶层摘要卡（按主题归并整场会话，每个主题标注段号 [R#]）；
+ *   - 「## 轮次时间线」：每个分块一段 `### R{n} · {块末时间} · 分段`，段内先列用户原始问题
+ *     （每行一条 `> 问：…`），再是该段摘要卡——按「用户原始问题 + 该段摘要」成对阅读。
+ *
+ * 时间线从 radar.db 的轮次表重建（saveSummaryNote 缺省读 agentRadar.listRounds），不再从旧文件
+ * 追加——旧路径把整个旧正文再拼一份新时间线，曾造成重复的「## 轮次时间线」标题；
+ * 分块摘要整体替换（replaceRounds）后文件与库永远一致。
  *
  * 文件正本化（2026-12-18，跨设备同步方案）：笔记库文件是跨设备的数据正本，
- * radar.db 里的 summary 是本机索引缓存。文件结构：
- *   - frontmatter：结构化元数据（id/tool/updated/humanEdited/hash），供索引重建与内容锚定位；
- *   - 正文首段：最新一轮定稿摘要卡；
- *   - 「## 轮次时间线」：按闭合顺序累积全部轮次定稿（不可变追加）——单文件自足，
- *     另一台设备拿到这一个文件就能重建该会话的全部轮次。
+ * radar.db 里的 summary 是本机索引缓存。单文件自足，另一台设备拿到这一个文件就能重建该会话的全部分块。
  *
- * 人工编辑保护：frontmatter.hash 记录 App 上次写入时正文以下内容的 sha1。
- * 写入前重算当前文件 hash，对不上说明被人工改过（humanEdited=true）→
- * 自动落盘从「整体重写」降级为「只追加新轮次」，人工修改的摘要正文永远不被机器覆盖；
- * 只有显式的「重建摘要」（用户主观发起）才允许整体重写。
+ * 人工编辑保护（粘性）：frontmatter.humanEdited 标志 为真，或 frontmatter.hash 与当前正文 hash
+ * 对不上（记录的是 App 上次写入时正文以下内容的 sha1）→ 都算人工改过。人工改过的文件自动落盘
+ * 一律跳过（摘要流水线也跳过该会话，见 radar-digest），人工修改的摘要永远不会被机器覆盖；
+ * 只有显式的「重建摘要」（用户主观发起 / 全量重摘指定覆盖）才允许整体重写。
+ * 此前保护不粘：机器"只追加轮次"时会重写 hash，下一次写入就把它当成自己的文件整体重写了。
  *
  * 幂等：按会话短 id 在目录里找已有文件，找到就更新（标题/日期漂移也不产生第二份），
- * 找不到才按当前信息新建。失败只记日志，绝不影响摘要主链路。
+ * 找不到才按当前信息新建；正文一字未变时不写（不刷 mtime、不触发 git 假 modified 与索引回填）。
+ * 写入走临时文件 + rename（半截文件不会被索引回填 / 同步盘读走）。
+ * 失败只记日志，绝不影响摘要主链路。
  * 文件名不与 note-digest 的日志锚点（严格 YYYY-MM-DD.md）相撞，不会刷今天页工作日志板块。
  */
 import * as fs from 'node:fs';
@@ -28,7 +32,7 @@ import * as path from 'node:path';
 import * as crypto from 'node:crypto';
 import * as db from '../services/database';
 import { SESSIONS_DIR, getDefaultNoteRoot } from './note-layout';
-import { agentRadar } from '../services/agent-radar';
+import { digestHost as agentRadar } from './digest-host';
 import * as notesGitSync from '../services/notes-git-sync';
 import logger from '../services/logger';
 
@@ -187,8 +191,10 @@ export function composeNoteFile(fm: NoteFrontmatter, body: string): string {
 
 export interface TimelineEntry {
   no: number;
-  label: string;   // 「2026-12-18 10:00 · day」
-  text: string;    // 该轮定稿全文
+  label: string;   // 「2026-12-18 10:00 · 分段」
+  text: string;    // 该段摘要卡全文
+  /** 段内用户原始问题（分块摘要从库里的轮次重建时带入；从文件解析出来的条目没有） */
+  questions?: string[];
 }
 
 /** 解析「## 轮次时间线」小节为条目列表（旧格式无该小节返回空数组） */
@@ -210,11 +216,103 @@ export function parseTimeline(body: string): TimelineEntry[] {
   return out;
 }
 
-/** 渲染轮次时间线小节（按 no 升序） */
+/** 段内用户原始问题在时间线里的呈现：段摘要卡之前每行一条 */
+const QUESTION_LINE_PREFIX = '> 问：';
+
+export function renderQuestionLines(questions: string[] | undefined): string {
+  const qs = (questions || []).map((q) => String(q || '').replace(/\s+/g, ' ').trim()).filter(Boolean);
+  return qs.map((q) => QUESTION_LINE_PREFIX + q).join('\n');
+}
+
+/** 把一个时间线块正文拆成「原始问题 + 摘要卡」：索引回填（note-import）用，摘要卡正文不含问行 */
+export function splitQuestionLines(text: string): { questions: string[]; text: string } {
+  const questions: string[] = [];
+  const rest: string[] = [];
+  for (const line of String(text || '').split(/\r?\n/)) {
+    const m = line.match(/^>\s*问[：:](.*)$/);
+    if (m) {
+      const q = m[1].trim();
+      if (q) questions.push(q);
+    } else {
+      rest.push(line);
+    }
+  }
+  return { questions, text: rest.join('\n').trim() };
+}
+
+/** 渲染轮次时间线小节（按 no 升序；空文本的轮次不渲染） */
 function renderTimeline(entries: TimelineEntry[]): string {
-  if (!entries.length) return `${TIMELINE_HEADING}\n\n（暂无历史轮次）\n`;
-  const sorted = [...entries].sort((a, b) => a.no - b.no);
-  return TIMELINE_HEADING + '\n\n' + sorted.map((e) => `### R${e.no} · ${e.label}\n\n${e.text}\n`).join('\n');
+  const sorted = entries.filter((e) => String(e.text || '').trim()).sort((a, b) => a.no - b.no);
+  if (!sorted.length) return `${TIMELINE_HEADING}\n\n（暂无历史轮次）\n`;
+  return TIMELINE_HEADING + '\n\n' + sorted.map((e) => {
+    const q = renderQuestionLines(e.questions);
+    return `### R${e.no} · ${e.label}\n\n${q ? `${q}\n\n` : ''}${e.text.trim()}\n`;
+  }).join('\n');
+}
+
+/** 分块摘要的块闭合原因（digest-chunks ChunkReason）→ 时间线标签统一写「分段」 */
+const CHUNK_REASONS = new Set(['forced', 'gap', 'size', 'turns', 'cap', 'idle', 'finalize']);
+const LEGACY_REASON_LABEL: Record<string, string> = { backfill: '补录', archive: '存档定稿', day: '日界定稿', manual: '手动重摘', skip: '跳过' };
+
+/** 从 radar.db 轮次表重建时间线（分块摘要的正本在库里，文件是它的镜像）；库不可用返回空 */
+export function timelineFromDb(tool: string, sessionId: string): TimelineEntry[] {
+  let rounds: any[] = [];
+  try { rounds = agentRadar.listRounds(tool, sessionId) || []; } catch { rounds = []; }
+  const out: TimelineEntry[] = [];
+  for (const r of rounds) {
+    const text = String(r?.summary || '').trim();
+    const no = Number(r?.roundNo) || 0;
+    if (!text || !no) continue;
+    const endTs = Number(r.toTs) || Number(r.closedAt) || 0;
+    const reason = String(r.closeReason || '');
+    out.push({
+      no,
+      label: `${endTs ? fmtTs(endTs) : '时间未知'} · ${CHUNK_REASONS.has(reason) ? '分段' : (LEGACY_REASON_LABEL[reason] || '定稿')}`,
+      text,
+      questions: Array.isArray(r.questions) ? r.questions.map((q: any) => String(q || '')) : [],
+    });
+  }
+  return out;
+}
+
+/** 人工修改判定（与索引回填 note-import 同口径）：frontmatter 标志 或 正文 hash 对不上（行尾归一后比较，同步盘转 CRLF 不算修改） */
+export function isHumanEdited(fm: NoteFrontmatter, body: string): boolean {
+  if (fm.humanEdited === 'true') return true;
+  if (!fm.hash) return false;
+  return fm.hash !== bodyHash(String(body || '').replace(/\r\n/g, '\n'));
+}
+
+/** 该会话的落盘文件是否被人工改过：是则返回文件绝对路径（摘要流水线据此整体跳过），否则 null。
+ *  flagOnly=true 只认 frontmatter 的 humanEdited 标志：存量文件里有不少 hash 是旧流水线自己写坏的
+ *  （追加轮次有 bug 的年代 / 旧格式升级的哨兵值），不是人工改过——全量重摘（用户显式发起、笔记在 git 里）只信标志，
+ *  自动摘要仍然"标志或 hash 失配"都算，宁可少更新也不覆盖可能是人工改的文件 */
+export function humanEditedNoteFile(tool: string, sessionId: string, opts: { flagOnly?: boolean } = {}): string | null {
+  let dir = '';
+  try {
+    const root = getDefaultNoteRoot();
+    if (!root) return null;
+    dir = path.resolve(root, SAVE_DIR);
+  } catch { return null; }
+  const existing = findExisting(dir, sessionTag(sessionId));
+  if (!existing) return null;
+  let raw = '';
+  try { raw = fs.readFileSync(existing, 'utf-8'); } catch { return null; }
+  const parsed = parseFrontmatter(raw);
+  if (!parsed) return null;
+  if (opts.flagOnly) return parsed.fm.humanEdited === 'true' ? existing : null;
+  return isHumanEdited(parsed.fm, raw.slice(parsed.bodyStart)) ? existing : null;
+}
+
+/** 临时文件 + rename：读端（索引回填 / 同步盘）不会读到写了一半的正文；rename 被占用时退回直接覆盖写 */
+function writeFileAtomic(file: string, content: string): void {
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, content, 'utf-8');
+  try {
+    fs.renameSync(tmp, file);
+  } catch {
+    fs.copyFileSync(tmp, file);
+    try { fs.unlinkSync(tmp); } catch { /* 残留的临时文件无害 */ }
+  }
 }
 
 export interface SummaryNoteInfo {
@@ -242,18 +340,30 @@ export function sanitizeQuestionForFm(s: string): string {
     .replace(/\s+/g, ' ').trim().slice(0, 300);
 }
 
+export interface SaveSummaryNoteResult {
+  ok: boolean;
+  rel?: string;
+  /** 本次触发了人工编辑保护（文件原样保留） */
+  humanEdited?: boolean;
+  /** 环境性跳过原因（无笔记库 / 空摘要 / 正文无变化） */
+  skipped?: string;
+  error?: string;
+}
+
+export interface SaveSummaryNoteOpts {
+  /** 显式「重建摘要」/ 全量重摘指定覆盖：允许整体覆盖人工修改过的文件（人工修改保护只在此时解除） */
+  forceRewrite?: boolean;
+  /** 时间线条目（分块摘要流水线传入；缺省从 radar.db 轮次重建） */
+  timeline?: TimelineEntry[];
+}
+
 /**
- * 把一条会话摘要写入默认笔记库（final=闭合定稿，draft=实时暂存稿）。返回 { ok, rel?, humanEdited?, skipped?, error? }：
- * ok=true 落盘成功（rel 为笔记库内相对路径，humanEdited=true 表示本次触发了人工编辑保护、只追加未重写）；
- * skipped 为环境性跳过原因（无笔记库等）；error 为写文件失败。
- * roundLabel：时间线轮次标签尾巴（默认「定稿」，存量补落盘传「补录」）；draft 模式不追加轮次。
+ * 把一条会话摘要（顶层卡片 + 分块时间线）写入默认笔记库。
+ * ok=true 落盘成功或确认无需写入（humanEdited=true 表示触发了人工编辑保护、文件原样保留；
+ * skipped 为环境性跳过原因）；error 为写文件失败。
  * 调用方（radar-digest）只记日志，不重试——下次收口或补摘要自然重来。
  */
-export function saveSummaryNote(
-  info: SummaryNoteInfo,
-  summary: string,
-  opts?: { forceRewrite?: boolean; draft?: boolean; roundLabel?: string },
-): { ok: boolean; rel?: string; humanEdited?: boolean; skipped?: string; error?: string } {
+export function saveSummaryNote(info: SummaryNoteInfo, summary: string, opts: SaveSummaryNoteOpts = {}): SaveSummaryNoteResult {
   const s = String(summary || '').trim();
   if (!s) return { ok: false, skipped: '空摘要' };
   let proj: any = null;
@@ -280,7 +390,16 @@ export function saveSummaryNote(
   if (existing) { try { rawExisting = fs.readFileSync(existing, 'utf-8'); } catch { rawExisting = ''; } }
   const parsedExisting = rawExisting ? parseFrontmatter(rawExisting) : null;
   const fmOld: NoteFrontmatter = parsedExisting?.fm || {};
-  const bodyOldExisting = parsedExisting ? rawExisting.slice(parsedExisting.bodyStart) : rawExisting;
+  const bodyOld = (parsedExisting ? rawExisting.slice(parsedExisting.bodyStart) : rawExisting).replace(/\r\n/g, '\n');
+  const rel = existing ? path.relative(root, existing).replace(/\\/g, '/') : undefined;
+
+  // 人工编辑保护（粘性）：改过的文件一律不碰，除非是显式的重建 / 全量重摘覆盖
+  const humanEdited = !!existing && isHumanEdited(fmOld, bodyOld);
+  if (humanEdited && !opts.forceRewrite) {
+    logger.info('[RadarDigest] 摘要落盘跳过（人工修改保留）: %s', rel);
+    return { ok: true, rel, humanEdited: true };
+  }
+
   // 三个时间字段严格分离（2026-12-18）：
   //   chatTime   = AI 对话时间（原始 AI 会话最近活动时间）——列表排序与展示的主时间
   //   created    = 摘要创建时间（摘要文件/记录首次生成）
@@ -289,56 +408,11 @@ export function saveSummaryNote(
   const summaryTs = Number(info.sourceUpdatedAt)
     || parseFmtTs(fmOld.chatTime || fmOld.summaryTime || '')
     || now;
-  const roundLabel = `${fmtTs(summaryTs)} · ${opts?.roundLabel || '定稿'}`;
-  const draft = opts?.draft === true;
-  let body: string;
-  let humanEdited = false;
-
-  if (existing) {
-    // 已有文件：解析 frontmatter 与既有时间线，判定人工编辑
-    const bodyOld = bodyOldExisting;
-    humanEdited = !!opts?.forceRewrite
-      ? false
-      : !!fmOld.hash && fmOld.hash !== bodyHash(bodyOld);
-
-    const entries = parseTimeline(bodyOld);
-
-    if (draft) {
-      // 暂存稿落盘：只把顶部摘要卡刷成最新暂存稿，轮次时间线原样保留（R 轮只来自闭合定稿）。
-      // 人工改过 → 完全不动文件；顶部已是本稿 → 不写（避免无意义刷 mtime / git 假 modified）。
-      if (humanEdited) {
-        logger.info('[RadarDigest] 暂存稿落盘跳过（人工修改保留）: %s', path.relative(root, existing));
-        return { ok: true, rel: path.relative(root, existing).replace(/\\/g, '/'), humanEdited: true };
-      }
-      if (extractTopSummary(bodyOld) === s) {
-        return { ok: true, rel: path.relative(root, existing).replace(/\\/g, '/') };
-      }
-      body = rebuildBody('', info, s, entries, true, summaryTs);
-    } else {
-      // 最后一轮内容与本次相同 → 同一轮重复落盘（补摘/重试），不追加
-      const isDup = entries.length > 0 && entries[entries.length - 1].text === s;
-      const nextNo = entries.length ? Math.max(...entries.map((e) => e.no)) + 1 : 1;
-
-      if (humanEdited) {
-        // 人工编辑保护：摘要正文与既有轮次原样保留，只追加新轮次
-        if (isDup) {
-          logger.info('[RadarDigest] 摘要落盘跳过（人工修改保留，无新轮次）: %s', path.relative(root, existing));
-          return { ok: true, rel: path.relative(root, existing).replace(/\\/g, '/'), humanEdited: true };
-        }
-        entries.push({ no: nextNo, label: roundLabel, text: s });
-        body = `${bodyOld.trimEnd()}\n\n${renderTimeline(entries)}`;
-      } else if (isDup) {
-        // 无人工修改且无新内容：只刷新头部元数据
-        body = rebuildBody(bodyOld, info, s, entries, false, summaryTs);
-      } else {
-        // 正常更新：顶部摘要换成最新一轮，时间线追加本轮
-        entries.push({ no: nextNo, label: roundLabel, text: s });
-        body = rebuildBody(bodyOld, info, s, entries, true, summaryTs);
-      }
-    }
-  } else {
-    // 新文件：final = 最新一轮摘要 + R1 时间线；draft = 仅顶部摘要（时间线留待闭合定稿追加）
-    body = rebuildBody('', info, s, draft ? [] : [{ no: 1, label: roundLabel, text: s }], true, summaryTs);
+  const timeline = opts.timeline ?? timelineFromDb(info.tool, info.sessionId);
+  const body = rebuildBody(info, s, timeline, summaryTs);
+  // 正文一字未变（摘要与时间线都相同）→ 不写：不刷 mtime、不触发 git 假 modified 与索引回填
+  if (existing && !humanEdited && bodyOld.trimEnd() === body.trimEnd()) {
+    return { ok: true, rel, skipped: '正文无变化' };
   }
 
   // 摘要创建时间：新文件 = 现在；已有文件沿用已有 created（旧格式文件的 created 实际是对话时间，
@@ -358,7 +432,7 @@ export function saveSummaryNote(
     created: fmtTs(createdTs),
     updated: fmtTs(now),
     chatTime: fmtTs(summaryTs),
-    humanEdited: humanEdited ? 'true' : 'false',
+    humanEdited: 'false',
     hash: bodyHash(body),
   };
   // 原标题保留：总是写进 frontmatter（AI 升级标题后仍可追溯用户的原始命名；与当前标题相同时值一致）
@@ -375,32 +449,22 @@ export function saveSummaryNote(
 
   try {
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(file, composeNoteFile(fm, body), 'utf-8');
+    writeFileAtomic(file, composeNoteFile(fm, body));
     // 补录/重摘老会话时文件是今天才写出来的，但「最近更新」应按摘要对应的会话时间算：
     // 把 mtime 对齐到 summaryTs（偏差超过 5 分钟才调，活跃会话的实时写入不动）
     if (summaryTs > 0 && Math.abs(Date.now() - summaryTs) > 5 * 60_000) {
       try { fs.utimesSync(file, new Date(summaryTs), new Date(summaryTs)); } catch {}
     }
-    const rel = path.relative(root, file).replace(/\\/g, '/');
-    return { ok: true, rel, humanEdited };
+    return { ok: true, rel: path.relative(root, file).replace(/\\/g, '/') };
   } catch (e: any) {
     return { ok: false, error: e?.message || String(e) };
   }
 }
 
 /**
- * 组装正文：标题 + 引用行 + 最新摘要 + 轮次时间线。
- * rewriteTop=false 时保留旧正文头部（标题/引用行/摘要）原样（人工编辑保护），
- * 仅替换其后的轮次时间线段。
+ * 组装正文：标题 + 引用行 + 顶层摘要 + 分块时间线（整体重建，没有"保留旧头部"的半改写路径）。
  */
-function rebuildBody(
-  bodyOld: string,
-  info: SummaryNoteInfo,
-  summary: string,
-  entries: TimelineEntry[],
-  rewriteTop: boolean,
-  summaryTs: number,
-): string {
+function rebuildBody(info: SummaryNoteInfo, summary: string, entries: TimelineEntry[], summaryTs: number): string {
   const headline = String(info.title || '（无标题）').trim();
   const origTitle = String(info.originalTitle || '').trim();
   // 对话轮数：总共多少轮提问 / 多少条对话 / 摘要已并入多少条（写入引用行，方便直接阅读 md）
@@ -410,6 +474,7 @@ function rebuildBody(
   const dialogueLine = dlgTotal > 0
     ? `> 对话轮数：${userTotal > 0 ? `共 ${userTotal} 轮提问 · ` : ''}${dlgTotal} 条对话（摘要已并入 ${dlgCovered} 条）`
     : '';
+  const segments = entries.filter((e) => String(e.text || '').trim()).length;
   const head = [
     `# ${headline}`,
     '',
@@ -417,16 +482,12 @@ function rebuildBody(
     ...(origTitle && origTitle !== headline ? [`> 原标题：${origTitle}`] : []),
     `> AI对话时间：${fmtTs(summaryTs)}`,
     ...(dialogueLine ? [dialogueLine] : []),
-    `> 人工修改会被保留：会话有新内容时只追加轮次，不重写已修改的摘要；显式「重建摘要」才会整体刷新`,
+    ...(segments ? [`> 分段摘要：${segments} 段（时间线里每段先列用户原始问题，再是该段摘要）`] : []),
+    `> 人工修改会被保留：人工改过的摘要不再自动更新；显式「重建摘要」才会整体刷新`,
     '',
     summary,
     '',
   ].join('\n');
-  if (!rewriteTop && bodyOld.trim()) {
-    const idx = bodyOld.indexOf(TIMELINE_HEADING);
-    const keepHead = idx >= 0 ? bodyOld.slice(0, idx).trimEnd() : bodyOld.trimEnd();
-    return `${keepHead}\n\n${renderTimeline(entries)}`;
-  }
   return `${head}\n${renderTimeline(entries)}`;
 }
 
@@ -453,28 +514,29 @@ export function summaryNoteMark(info: SummaryNoteInfo, summary: string): string 
 
 /**
  * digest 收尾的落盘接线：指纹一致直接跳过（不再重写文件）；只做日志汇报，结果不影响摘要主链路。
- * draft=true 落实时暂存稿（只刷文件顶部摘要卡），false 落闭合定稿（顶部摘要 + 追加轮次）。
- * 返回落盘结果（ok=true 表示已落盘或确认无需写入）。
+ * opts.timeline：分块流水线传入的时间线（缺省从库重建）；opts.rewrite：跳过「指纹一致」的早退
+ * （顶层卡片没变但时间线变了——新闭合了一段——时必须传，否则文件时间线会落后于库）；
+ * opts.forceRewrite：显式重建 / 全量重摘覆盖，解除人工编辑保护。
+ * 返回落盘结果（ok=true 表示已落盘或确认无需写入；humanEdited=true 表示人工修改保护生效、文件未动）。
  */
 export function reportSummaryNote(
   info: SummaryNoteInfo,
   summary: string,
-  forceRewrite = false,
-  draft = false,
-): { ok: boolean; rel?: string; humanEdited?: boolean; skipped?: string; error?: string } {
+  opts: { forceRewrite?: boolean; rewrite?: boolean; timeline?: TimelineEntry[] } = {},
+): SaveSummaryNoteResult {
   const mark = summaryNoteMark(info, summary);
-  if (!forceRewrite && agentRadar.getNoteSyncMark(info.tool, info.sessionId) === mark) {
-    // 摘要与元数据都没变化：不动文件（用户手动删掉落盘文件后，摘要不变也不会被重新生成——删了就是删了）
+  if (!opts.forceRewrite && !opts.rewrite && agentRadar.getNoteSyncMark(info.tool, info.sessionId) === mark) {
+    // 摘要与元数据都没变化、时间线也没变化：不动文件（用户手动删掉落盘文件后，摘要不变也不会被重新生成——删了就是删了）
     return { ok: true, skipped: '摘要无变化，跳过落盘' };
   }
-  const r = saveSummaryNote(info, summary, { forceRewrite, draft });
+  const r = saveSummaryNote(info, summary, { forceRewrite: opts.forceRewrite, timeline: opts.timeline });
   if (r.ok) agentRadar.saveNoteSyncMark(info.tool, info.sessionId, mark);
   if (r.ok && !r.skipped) {
     // 摘要落盘后尽快进 Git 自动同步队列（防抖合并连续写入；服务未启动时 schedule 内部自动忽略）
     try { notesGitSync.schedule(); } catch { /* 同步调度失败不影响摘要落盘 */ }
   }
   if (r.ok) {
-    logger.info('[RadarDigest] 摘要已落盘笔记库: %s%s', r.rel, r.humanEdited ? '（人工修改保护：仅追加轮次）' : '');
+    logger.info('[RadarDigest] 摘要已落盘笔记库: %s%s', r.rel || '', r.humanEdited ? '（人工修改保护：文件未动）' : '');
   } else if (r.error) {
     logger.warn('[RadarDigest] 摘要落盘失败: %s', r.error);
   } else if (r.skipped && !skipLogged.has(r.skipped)) {
@@ -496,9 +558,8 @@ export function refreshSummaryNoteMeta(absPath: string, info: SummaryNoteInfo): 
     const parsed = parseFrontmatter(raw);
     if (!parsed) return false;
     const fmOld = parsed.fm;
-    if (fmOld.humanEdited === 'true') return false;
     const bodyOld = raw.slice(parsed.bodyStart);
-    if (fmOld.hash && fmOld.hash !== bodyHash(bodyOld)) return false;
+    if (isHumanEdited(fmOld, bodyOld)) return false;
     const summary = extractTopSummary(bodyOld);
     if (!summary) return false;
     const entries = parseTimeline(bodyOld);
@@ -506,7 +567,7 @@ export function refreshSummaryNoteMeta(absPath: string, info: SummaryNoteInfo): 
     const summaryTs = parseFmtTs(fmOld.chatTime || fmOld.summaryTime || '')
       || parseFmtTs(fmOld.updated || '')
       || Number(info.sourceUpdatedAt) || now;
-    const newBody = rebuildBody(bodyOld, info, summary, entries, true, summaryTs);
+    const newBody = rebuildBody(info, summary, entries, summaryTs);
     const createdTs = parseFmtTs(fmOld.created || '') || summaryTs;
     const updatedTs = parseFmtTs(fmOld.updated || '') || createdTs;
     const fm: NoteFrontmatter = {
@@ -715,7 +776,10 @@ export function backfillSummaryNotes(): StockBackfillResult {
             // 闭合时间用会话自身时间（不是今天），否则老会话的定稿会全部挤在「近期轮次」
             agentRadar.insertRound(info.tool, info.sessionId, 0, Number(r.messageCount) || 0, text, 'backfill', Number(r.sourceUpdatedAt) || 0);
           }
-          const out = saveSummaryNote(info, text, { roundLabel: '补录' });
+          // 时间线显式给 R1「补录」（库里刚插入的补录轮经 worker 异步落库，这里不读库，避免读到插入前的空轮次）
+          const out = saveSummaryNote(info, text, {
+            timeline: [{ no: 1, label: `${fmtTs(Number(r.sourceUpdatedAt) || Date.now())} · 补录`, text }],
+          });
           if (out.ok) {
             agentRadar.saveNoteSyncMark(info.tool, info.sessionId, mark);
             res.written++;

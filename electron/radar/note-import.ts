@@ -15,12 +15,12 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { SESSIONS_DIR, resolveNoteDir, getDefaultNoteRoot } from './note-layout';
-import { parseFrontmatter, parseTimeline, summaryNoteMark, extractTopSummary, migrateSummaryNoteTimes } from './radar-note-save';
+import { parseFrontmatter, parseTimeline, summaryNoteMark, extractTopSummary, migrateSummaryNoteTimes, bodyHash, splitQuestionLines } from './radar-note-save';
 import { parseCategory } from './radar-digest';
 import { invalidateSummaryNotes } from './note-summaries';
 import type { NoteImportEntry } from './radar-db';
 import { upgradeLegacySummaryNotes } from './note-upgrade';
-import { agentRadar } from '../services/agent-radar';
+import { digestHost as agentRadar } from './digest-host';
 import logger from '../services/logger';
 
 /** fs.watch 变更防抖（ms）：合并 bursts，也给编辑器完成写盘与同步盘拉取留时间 */
@@ -62,10 +62,12 @@ export function parseSessionFile(abs: string): NoteImportEntry | null {
     if (!sessionId) return null;
   }
   const body = raw.slice(parsed.bodyStart);
+  // 人工改过的文件：frontmatter 标志 或 正文 hash 对不上（与落盘端 saveSummaryNote 同口径）
+  const humanEdited = fm.humanEdited === 'true' || (!!fm.hash && fm.hash !== bodyHash(body));
   const entries = parseTimeline(body);
   // 最新轮摘要卡 = 正文首段（UI 展示口径）；无时间线的旧格式退回最后一个时间线条目
   let summary = extractTopSummary(body);
-  if (!summary && entries.length) summary = entries[entries.length - 1].text.trim();
+  if (!summary && entries.length) summary = splitQuestionLines(entries[entries.length - 1].text).text;
   if (!summary) return null;
   const title = String(fm.title || '').trim();
   const originalTitle = String(fm.originalTitle || '').trim();
@@ -104,16 +106,20 @@ export function parseSessionFile(abs: string): NoteImportEntry | null {
     summary,
     category: parseCategory(summary),
     mark: summaryNoteMark(info, summary),
+    humanEdited,
     rounds: entries.map((e) => {
       const m = matchLabel(e.label);
       // 补录轮只是「把库里的旧摘要写成文件」，闭合时间用会话时间，别把老会话算成今天闭合
       const isBackfill = m?.reason === '补录' || m?.reason === 'backfill';
+      // 分块摘要的块带「> 问：」原始问题行：拆出来单独回填 questions 列，摘要卡正文不含它们
+      const split = splitQuestionLines(e.text);
       return {
         no: e.no,
         label: e.label,
-        text: e.text,
+        text: split.text,
         closedTs: isBackfill ? (chatTs || m?.ts || 0) : (m?.ts || 0),
         reason: m?.reason || String(e.label || ''),
+        questions: split.questions,
       };
     }),
   };
@@ -202,6 +208,10 @@ export function reportSessionGap(): SessionGap {
 
 // ==================== fs.watch 增量 ====================
 
+let changeHook: (() => void) | null = null;
+/** 外部（后台 worker 入口）注入的文件变更通知：摘要目录有变动时通知主进程作废读取缓存 */
+export function setNoteImportChangeHook(fn: (() => void) | null): void { changeHook = fn; }
+
 let watcher: fs.FSWatcher | null = null;
 let watchedDir: string | null = null;
 let debounceTimer: NodeJS.Timeout | null = null;
@@ -249,6 +259,7 @@ export function ensureSessionWatch(): void {
     watcher = fs.watch(dir, (_event, filename) => {
       // 摘要文件有变动（本机落盘 / 人工编辑 / 他机同步进来）：读取层缓存作废，页面下次读取重新校验目录
       invalidateSummaryNotes();
+      try { changeHook?.(); } catch { /* ignore */ }
       if (filename && !String(filename).toLowerCase().endsWith('.md')) return;
       if (filename) pendingFiles.add(String(filename));
       if (debounceTimer) clearTimeout(debounceTimer);

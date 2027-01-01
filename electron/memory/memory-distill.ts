@@ -63,8 +63,8 @@ export async function distillProjectMemoryDraft(
   const materialLines: Array<{ ts: number; line: string }> = [];
   try {
     if (agentRadar.isEnabled()) {
-      // 单写者规则：记忆蒸馏只取本机会话的轮次（影子轮次只参与检索/问雷达）
-      const groups = agentRadar.projectRounds(3, { localOnly: true });
+      // 单写者规则：记忆蒸馏只取本机会话的素材（影子会话只参与检索/问雷达）；素材 = 会话顶层卡片
+      const groups = agentRadar.projectSessionCards(3, { localOnly: true, limitPerProject: MAX_ROUNDS });
       let hit: { projectDir: string; rounds: any[] } | undefined;
       for (const g of groups.values()) {
         if (projectName(g.projectDir).toLowerCase() === name.toLowerCase()) { hit = g; break; }

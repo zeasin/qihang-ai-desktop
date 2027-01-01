@@ -43,7 +43,8 @@ for (const s of sessions) {
   const vals = sum.split(/\*\*[^*]+\*\*/g).map((x) => x.replace(/^[：:\s]+/m, '').trim()).filter(Boolean);
   if (vals.length && vals.every((v) => EMPTY_WORDS.test(v))) { empties.push(s); continue; }
 
-  // 忠实度：摘要中文件名 basename 在会话消息正文中核对
+  // 忠实度：摘要中文件名 basename 在会话消息正文 / 工具调用参数中核对
+  //（分块摘要的「涉及文件」主要来自动作签名行——即 tools_json 里的 Edit/Bash 目标，只查正文会大量误报）
   const tokens = [...new Set((sum.match(FILE_TOKEN_RE) || []).map((t) => {
     const base = t.split(/[\\/]/).pop();
     return base && base.length >= 4 ? base : null;
@@ -52,8 +53,8 @@ for (const s of sessions) {
   withFiles++;
   let content = '';
   try {
-    const rows = db.prepare('SELECT content FROM radar_message WHERE tool = ? AND session_id = ?').all(s.tool, s.session_id);
-    content = rows.map((r) => r.content).join('\n');
+    const rows = db.prepare('SELECT content, tools_json FROM radar_message WHERE tool = ? AND session_id = ?').all(s.tool, s.session_id);
+    content = rows.map((r) => `${r.content}\n${r.tools_json || ''}`).join('\n');
   } catch { /* 单会话失败跳过核对 */ }
   const fabricated = tokens.filter((t) => !content.includes(t));
   if (fabricated.length) suspicious.push({ s, why: `文件未在消息中出现: ${fabricated.join(', ')}` });
@@ -70,3 +71,63 @@ if (verbose) {
   console.log('\n最近 5 条摘要样例:');
   for (const s of sessions.slice(0, 5)) console.log(`\n=== ${s.tool}/${String(s.session_id).slice(0, 12)} 「${s.title}」===\n${s.summary}`);
 }
+
+// ===== 5. 分块摘要（2027-01-01）：分段覆盖率 + 段内请求回声 =====
+// 只看已经按分块流水线重摘过的会话（轮次带「版本:指纹」）。
+//  覆盖率：每个用户轮次都落在有摘要的块里；存档会话的尾巴必须闭合（max(to_msg) = 消息数）
+//  请求回声：块内用户原始问题里的文件名 / 标识符，在该块摘要里应出现（用户点名改的东西摘要不该漏）
+const ID_TOKEN_RE = /[A-Za-z_][A-Za-z0-9_\-]{3,}/g;
+const chunkSessions = db.prepare(`
+  SELECT DISTINCT s.tool, s.session_id, substr(s.title, 1, 40) AS title, s.frozen, s.summary,
+         (SELECT count(*) FROM radar_message m WHERE m.tool = s.tool AND m.session_id = s.session_id) AS actual_count
+  FROM radar_session s JOIN radar_session_round r ON r.tool = s.tool AND r.session_id = s.session_id
+  WHERE r.fingerprint LIKE '%:%'
+`).all();
+let segSessions = 0, segRounds = 0, segWithQuestions = 0, echoTotal = 0, echoHit = 0, tailOpenFrozen = 0, emptyRound = 0;
+let multiRoundSessions = 0, alignedTop = 0, problemCards = 0;
+const echoMiss = [];
+const unaligned = [];
+for (const s of chunkSessions) {
+  const rounds = db.prepare(`SELECT round_no, summary, from_msg, to_msg, questions, fingerprint FROM radar_session_round
+    WHERE tool = ? AND session_id = ? ORDER BY round_no`).all(s.tool, s.session_id);
+  segSessions++; segRounds += rounds.length;
+  const isProblemV1 = rounds.some((r) => String(r.fingerprint || '').startsWith('problem-v1:'));
+  for (const r of rounds) {
+    if (!String(r.summary || '').trim()) { emptyRound++; continue; }
+    if (/^\*\*问题\*\*[：:]/m.test(String(r.summary))) problemCards++;
+    let qs = [];
+    try { qs = JSON.parse(r.questions || '[]'); } catch { qs = []; }
+    if (qs.length) segWithQuestions++;
+    const ids = [...new Set(qs.flatMap((q) => String(q).match(ID_TOKEN_RE) || []))]
+      .filter((t) => !/^(?:true|false|null|undefined|this|that|with|from|http|https|www|com|org)$/.test(t.toLowerCase()));
+    for (const id of ids) {
+      echoTotal++;
+      if (String(r.summary).includes(id)) echoHit++;
+      else if (echoMiss.length < 12) echoMiss.push(`${s.tool}/${String(s.session_id).slice(0, 8)} R${r.round_no}: ${id}`);
+    }
+  }
+  // 问题对齐（仅问题分组流水线 problem-v1 的会话）：多段会话的顶层卡片「做了什么」应按问题逐条编号（跨行取值，至少 2 条）
+  if (isProblemV1 && rounds.length >= 2) {
+    multiRoundSessions++;
+    const sum = String(s.summary || '');
+    const dm = sum.match(/^\*\*做了什么\*\*[：:]?[ \t]*(.*)$/m);
+    let block = '';
+    if (dm) {
+      const rest = sum.slice(sum.indexOf(dm[0]) + dm[0].length);
+      const stop = rest.search(/\n\*\*[^*\n]+\*\*[：:]/);
+      block = dm[1] + '\n' + (stop >= 0 ? rest.slice(0, stop) : rest);
+    }
+    const items = (block.match(/[①-⑳]/g) || []).length + (block.match(/(?:^|[；;，,\s、])\d{1,2}\s*[.、)）]/g) || []).length;
+    if (items >= 2) alignedTop++;
+    else if (unaligned.length < 12) unaligned.push(`${s.tool}/${String(s.session_id).slice(0, 8)} ${rounds.length} 段 / 顶层编号 ${items} 条`);
+  }
+  const maxTo = Math.max(...rounds.map((r) => Number(r.to_msg) || 0));
+  // 尾巴是否闭合对照「实际消息数」——session 行的 message_count 有漂移（大于实际存量），按它会误报
+  if (s.frozen && maxTo < Number(s.actual_count || 0)) tailOpenFrozen++;
+}
+console.log(`\n分块摘要: ${segSessions} 个会话 / ${segRounds} 段（带原始问题 ${segWithQuestions} 段，空块 ${emptyRound}，问题卡片 ${problemCards} 段）`);
+console.log(`存档会话尾巴未闭合: ${tailOpenFrozen} 个`);
+console.log(`问题对齐: ${multiRoundSessions ? `${alignedTop}/${multiRoundSessions}` : '0/0'} 个多段会话的顶层卡片逐问题编号`);
+console.log(`段内请求回声: ${echoTotal ? (echoHit / echoTotal * 100).toFixed(0) : 100}%（${echoHit}/${echoTotal} 个用户点名的标识符出现在该段摘要里）`);
+for (const m of echoMiss) console.log(`  未回声 ${m}`);
+for (const u of unaligned) console.log(`  未对齐 ${u}`);

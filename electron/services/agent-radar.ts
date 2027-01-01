@@ -93,6 +93,37 @@ class AgentRadarService {
   private readonly roundSubs = new Set<(stat: RoundStat) => void>();
   /** usageStats 短缓存（按天数分桶；与采集轮同节奏，见 usageStats） */
   private readonly usageCache = new Map<number, { at: number; result: { since: number; daily: any[]; tools: any[]; hours: number[] } }>();
+  /** 带 reqId 的写回消息 → 等待 worker 回执（落库完成 / 失败原因） */
+  private readonly pendingAcks = new Map<string, { resolve: (v: any) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
+  private ackSeq = 0;
+
+  /** 发一条写回消息并等 worker 回执；worker 未运行 / 超时 / 处理失败都 reject，调用方决定是否重试 */
+  private callWorker(msg: Record<string, any>, timeoutMs = 15_000): Promise<any> {
+    return new Promise((resolve, reject) => {
+      if (!this.worker) { reject(new Error('雷达 worker 未运行')); return; }
+      const reqId = `${++this.ackSeq}_${Date.now().toString(36)}`;
+      const timer = setTimeout(() => {
+        this.pendingAcks.delete(reqId);
+        reject(new Error('雷达 worker 回执超时'));
+      }, timeoutMs);
+      this.pendingAcks.set(reqId, { resolve, reject, timer });
+      try {
+        this.worker.postMessage({ ...msg, reqId });
+      } catch (e: any) {
+        clearTimeout(timer);
+        this.pendingAcks.delete(reqId);
+        reject(e instanceof Error ? e : new Error(String(e)));
+      }
+    });
+  }
+
+  private rejectPendingAcks(err: Error): void {
+    for (const p of this.pendingAcks.values()) {
+      clearTimeout(p.timer);
+      p.reject(err);
+    }
+    this.pendingAcks.clear();
+  }
 
   onStateEvents(fn: (events: StateEvent[]) => void): () => void {
     this.subs.add(fn);
@@ -143,6 +174,16 @@ class AgentRadarService {
             try { fn(this.lastRound); } catch { /* 订阅者异常不影响采集 */ }
           }
         }
+      } else if (msg?.type === 'ack') {
+        // 带 reqId 的写回消息处理完毕：摘要流水线据此等落库完成再读库 / 写笔记
+        const key = String(msg.reqId || '');
+        const p = this.pendingAcks.get(key);
+        if (p) {
+          this.pendingAcks.delete(key);
+          clearTimeout(p.timer);
+          if (msg.ok) p.resolve(msg);
+          else p.reject(new Error(String(msg.error || '雷达 worker 处理失败')));
+        }
       } else if (msg?.type === 'error') {
         logger.error('[Radar] worker error: %s', msg.message);
       }
@@ -153,6 +194,7 @@ class AgentRadarService {
     });
     worker.on('exit', (code) => {
       if (code !== 0) logger.info('[Radar] worker exited (code=%s)', code);
+      this.rejectPendingAcks(new Error('雷达 worker 已退出'));
       if (this.worker === worker) {
         this.worker = null;
         this.runningFlag = false;
@@ -253,6 +295,55 @@ class AgentRadarService {
     } catch {
       return false;
     }
+  }
+
+  // ==================== 分块摘要：等待落库完成的写回 + 取材查询 ====================
+  // 摘要流水线"写块 → 读块生成笔记时间线"必须看到刚写入的行，这几处都等 worker 回执而不是发了就算。
+  // 回执超时 60s（默认 15s 过短：worker 偶尔赶上 WAL checkpoint / 大事务写入，15s 会误判超时）。
+  private static readonly DIGEST_WRITE_ACK_TIMEOUT_MS = 60_000;
+
+  /** 分块摘要整体替换（事务内清掉该会话全部轮次再写入）；落库完成后 resolve */
+  replaceRounds(tool: string, sessionId: string, rounds: any[]): Promise<void> {
+    return this.callWorker({ type: 'replace-rounds', tool, sessionId, rounds }, AgentRadarService.DIGEST_WRITE_ACK_TIMEOUT_MS).then(() => undefined);
+  }
+
+  /** AI 摘要写回并等待落库；model = 产出该摘要的模型（provider/modelId） */
+  saveSummarySync(tool: string, sessionId: string, summary: string, msgCount: number, category = '', summaryAt = 0, model = ''): Promise<void> {
+    return this.callWorker({ type: 'save-summary', tool, sessionId, summary, msgCount, category, summaryAt, model }, AgentRadarService.DIGEST_WRITE_ACK_TIMEOUT_MS).then(() => undefined);
+  }
+
+  /** 分块摘要指纹写回并等待落库 */
+  saveDigestMark(tool: string, sessionId: string, mark: string): Promise<void> {
+    return this.callWorker({ type: 'save-digest-mark', tool, sessionId, mark }, AgentRadarService.DIGEST_WRITE_ACK_TIMEOUT_MS).then(() => undefined);
+  }
+
+  /** 存档终稿写回并等待落库 */
+  saveArchiveSnapshotSync(tool: string, sessionId: string, summary: string, msgCount: number): Promise<void> {
+    return this.callWorker({ type: 'save-archive-snapshot', tool, sessionId, summary, msgCount }, AgentRadarService.DIGEST_WRITE_ACK_TIMEOUT_MS).then(() => undefined);
+  }
+
+  /** 分块摘要取材：某会话全部消息（正文 / 工具 JSON 在 SQL 内截断，不设条数上限） */
+  getDigestMessages(tool: string, sessionId: string): any[] {
+    const db = this.queryDb();
+    return db ? db.getDigestMessages(tool, sessionId) : [];
+  }
+
+  /** 全量重摘候选（分页枚举，最近更新优先） */
+  sessionsForDigestAll(minScore = 3, limit = 100, offset = 0): SessionRow[] {
+    const db = this.queryDb();
+    return db ? db.sessionsForDigestAll(minScore, limit, offset) : [];
+  }
+
+  /** 近期活跃会话的顶层卡片（待办候选原料） */
+  recentSessionCards(windowMs: number, limit = 100): Array<{ tool: string; sessionId: string; title: string; summary: string; sourceUpdatedAt: number }> {
+    const db = this.queryDb();
+    return db ? db.recentSessionCards(windowMs, limit) : [];
+  }
+
+  /** 每个项目最近 N 个会话的顶层卡片（项目记忆 / 记忆蒸馏素材；形状同 projectRounds） */
+  projectSessionCards(minScore = 3, opts: { localOnly?: boolean; limitPerProject?: number } = {}): Map<string, { projectDir: string; rounds: any[] }> {
+    const db = this.queryDb();
+    return db ? db.projectSessionCards(minScore, opts) : new Map();
   }
 
   /** 上次摘要落盘笔记库的指纹（只读连接查；无记录返回空串） */
@@ -556,9 +647,10 @@ class AgentRadarService {
     return db ? db.searchSessionsByText(keywords, limit, scope) : [];
   }
 
-  getMessages(tool: string, sessionId: string): any[] {
+  getMessages(tool: string, sessionId: string, limit?: number): any[] {
     const db = this.queryDb();
-    return db ? db.getMessages(tool, sessionId) : [];
+    // 详情页"分段摘要 + 原始问题"要能看到超长会话的尾部：允许显式放大上限（缺省仍 2000）
+    return db ? db.getMessages(tool, sessionId, Math.min(Math.max(limit || 2000, 1), 10_000)) : [];
   }
 
   /** 时间窗内的消息（昨日简报按日切片用） */
@@ -711,8 +803,10 @@ class AgentRadarService {
    * 恢复提炼层快照（一次性写连接，用完即关；与 worker 写入端 WAL 并发安全，busy_timeout 兜底）。
    * radar_session 只 UPDATE 已有行（保护 last_synced_seq 等采集游标）+ INSERT 缺失行；
    * 轮次与游标表不可变，INSERT OR REPLACE 直写。返回 { ok, counts?, error? }。
+   * replaceRounds=true（全量重摘回滚）：先把快照涉及会话的轮次全部清掉再写回——重摘后的分块数可能比
+   * 快照里的旧轮次多，不清理会留下快照里没有的新块。
    */
-  restoreRadarSnapshot(json: string): { ok: boolean; counts?: Record<string, number>; error?: string } {
+  restoreRadarSnapshot(json: string, opts: { replaceRounds?: boolean } = {}): { ok: boolean; counts?: Record<string, number>; error?: string } {
     let snap: any;
     try { snap = JSON.parse(String(json || '')); } catch (e: any) { return { ok: false, error: '快照 JSON 解析失败' }; }
     if (!snap || snap.version !== 1 || !snap.tables) return { ok: false, error: '快照格式不认识（version != 1）' };
@@ -734,6 +828,16 @@ class AgentRadarService {
           ? c.prepare(`UPDATE "${table}" SET ${setClause} WHERE "tool" = ? AND "session_id" = ?`)
           : null;
         const insStmt = c.prepare(`INSERT OR REPLACE INTO "${table}" (${cols.map((x) => `"${x}"`).join(',')}) VALUES (${placeholders})`);
+        if (table === 'radar_session_round' && opts.replaceRounds) {
+          const delStmt = c.prepare('DELETE FROM radar_session_round WHERE tool = ? AND session_id = ?');
+          const seen = new Set<string>();
+          for (const row of t.rows) {
+            const k = `${row.tool}/${row.session_id}`;
+            if (seen.has(k)) continue;
+            seen.add(k);
+            delStmt.run(row.tool, row.session_id);
+          }
+        }
         let n = 0;
         for (const row of t.rows) {
           const vals = cols.map((x) => row[x] ?? null);

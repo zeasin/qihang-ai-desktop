@@ -31,12 +31,16 @@ export interface AiToolGenerateOptions {
   releaseAfterRun?: boolean;
 }
 
+/** 非流式生成结果：text 为完整文本；incomplete=true 表示是超时 / 中止前的部分输出，不是最终回答 */
+export interface AiGenerateResult { text: string; incomplete: boolean }
+
 /**
- * 用 pi agent 生成内容（非流式返回完整文本）。
- * 使用独立 session（前缀 aitool_），默认不注入本地工具；可传 customTools。
+ * 用 pi agent 生成内容（非流式，带完整性标记）。
+ * 超时时 runPi 会把中断前的部分输出连同 incomplete=true 一起交出，要求调用方明确标注——
+ * 只有 generateWithPi 的旧签名会把这个标记吞掉，摘要这类"半截稿不能落库"的调用方应改用本函数。
  * 模型口径：显式传入的 modelPattern > pi 默认模型。
  */
-export async function generateWithPi(opts: AiToolGenerateOptions): Promise<string> {
+export async function generateWithPiMeta(opts: AiToolGenerateOptions): Promise<AiGenerateResult> {
   const { prompt, sessionId, onDelta, onTool, customTools, cwd, readOnly, modelPattern, timeoutMs = 300000, releaseAfterRun = false, images } = opts;
   const effectiveModel = modelPattern || undefined;
   // Agent 偏好注入：用户在笔记库「Agent偏好.md」沉淀的长期偏好，统一在咽喉处带上
@@ -63,11 +67,11 @@ export async function generateWithPi(opts: AiToolGenerateOptions): Promise<strin
       images,
       onDelta,
       onTool,
-      onDone: (finalText) => {
+      onDone: (finalText, meta) => {
         if (done) return;
         done = true;
         clearTimeout(timeout);
-        resolve((finalText || '').trim());
+        resolve({ text: (finalText || '').trim(), incomplete: !!meta?.incomplete });
       },
       onError: (err) => {
         if (done) return;
@@ -77,4 +81,14 @@ export async function generateWithPi(opts: AiToolGenerateOptions): Promise<strin
       },
     });
   });
+}
+
+/**
+ * 用 pi agent 生成内容（非流式返回完整文本；旧签名，保持兼容）。
+ * 注意：超时时的部分输出会被当作完整文本返回——需要拒绝半截稿的调用方请改用 generateWithPiMeta。
+ * 使用独立 session（前缀 aitool_），默认不注入本地工具；可传 customTools。
+ * 模型口径：显式传入的 modelPattern > pi 默认模型。
+ */
+export async function generateWithPi(opts: AiToolGenerateOptions): Promise<string> {
+  return (await generateWithPiMeta(opts)).text;
 }
