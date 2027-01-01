@@ -7,6 +7,7 @@
  * 解析规则与 note-import.parseSessionFile 保持一致：frontmatter + 轮次时间线，
  * 三个显式时间：chatTime = AI 对话时间（列表排序与日期筛选口径）、created = 摘要创建时间、
  * updated = 摘要更新时间。
+ * 读取走「目录条目缓存」（见下方 FAST_PATH_MS 一段）：文件没变不重复读，别在页面挂载路径上同步全量扫盘。
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -214,55 +215,106 @@ function parseChatParsed(abs: string, raw: string, parsed: NonNullable<ReturnTyp
   };
 }
 
-/** 扫描统一目录 会话/ 与旧目录 AI对话/ 中的 MengTide 自有对话摘要（type: chat-session），按会话 id 去重取最近更新的一份 */
-export function loadChatSummaryNotes(): SummaryNoteRow[] {
-  const map = new Map<string, SummaryNoteRow>();
-  const dirs = [resolveNoteDir(SESSIONS_DIR), resolveNoteDir(CHAT_DIGEST_DIR)];
-  for (const dir of dirs) {
-    if (!dir || !fs.existsSync(dir)) continue;
-    let names: string[] = [];
-    try { names = fs.readdirSync(dir).filter((f) => f.toLowerCase().endsWith('.md')); } catch { continue; }
-    for (const name of names) {
-      const abs = path.join(dir, name);
-      try { if (!fs.statSync(abs).isFile()) continue; } catch { continue; }
-      const row = parseChatSummaryNoteFile(abs);
-      if (!row) continue;
-      const old = map.get(row.sessionId);
-      if (!old || row.summaryUpdatedAt > old.summaryUpdatedAt) map.set(row.sessionId, row);
-    }
-  }
-  return Array.from(map.values());
+// ==================== 目录条目缓存 ====================
+// loadSummaryNotes 是 radar:session-info / radar:summaries / radar:summary-dates / knowledge:search 的公共入口，
+// 页面一挂载就并发打 2~3 个 IPC；不缓存时每次都把 会话/ 下全部文件（753 个 ≈ 250ms，同目录还要读两遍）
+// 同步读完，主进程被堵住，其他页面的 IPC 全部排队（「点任何页面都卡」）。
+// 这里按文件做条目缓存：readdir + stat 取每个文件的 size/mtime（不读内容，≈ 40ms），没变的文件直接复用
+// 上次的解析结果，只有变化的文件重新读取解析。
+// 失效信号三层：① 本机落盘 / 人工编辑 / 他机同步 → note-import 的 fs.watch 调 invalidateSummaryNotes()；
+//              ② 快路径窗口外的 stat 校验兜底（watcher 挂掉、旧目录 AI对话/ 没有监听）；
+//              ③ 定期全量重解析：解析结果含按库状态判定的字段（托管智能体过滤、缺 id 时按短 id 反查会话）。
+
+/** 快路径窗口：窗口内且无脏标记直接返回缓存，不做 stat 校验（同一次挂载的多个 IPC 合并成一次校验） */
+const FAST_PATH_MS = 5_000;
+/** 条目全量重解析间隔 */
+const FULL_REPARSE_MS = 10 * 60_000;
+
+interface NoteFileEntry { size: number; mtimeMs: number; row: SummaryNoteRow | null }
+/** 绝对路径 → 上次解析结果（row=null 表示解析过但不是有效摘要，不再反复读） */
+const noteFileCache = new Map<string, NoteFileEntry>();
+let cachedDirs = '';
+let cachedRows: SummaryNoteRow[] = [];
+let cachedIndex = new Map<string, SummaryNoteRow>();
+let cacheDirty = true;
+let lastCheckAt = 0;
+let lastFullParseAt = 0;
+
+/** 摘要文件写入 / 目录变更后调用：下一次 loadSummaryNotes 重新校验目录 */
+export function invalidateSummaryNotes(): void {
+  cacheDirty = true;
 }
 
-/** 扫描统一会话目录 会话/（外部工具会话摘要 + MengTide 自有对话摘要同目录，按 frontmatter 分派），
- *  再合并旧目录 AI对话/ 的存量自有对话摘要；按工具+会话 id 去重取最近更新的一份 */
-export function loadSummaryNotes(): SummaryNoteRow[] {
-  const map = new Map<string, SummaryNoteRow>();
-  const dir = resolveNoteDir(SESSIONS_DIR);
-  let names: string[] = [];
-  if (dir && fs.existsSync(dir)) {
-    try { names = fs.readdirSync(dir).filter((f) => f.toLowerCase().endsWith('.md')); } catch { names = []; }
+function summaryNoteDirs(): string[] {
+  return [resolveNoteDir(SESSIONS_DIR), resolveNoteDir(CHAT_DIGEST_DIR)].filter((d): d is string => !!d);
+}
+
+/** 读一个文件并按 frontmatter 分派：type: chat-session 是工作台自有对话摘要，否则是外部工具会话摘要 */
+function parseAnySummaryNote(abs: string): SummaryNoteRow | null {
+  let raw = '';
+  try { raw = fs.readFileSync(abs, 'utf-8'); } catch { return null; }
+  const parsed = parseFrontmatter(raw);
+  if (!parsed) return null;
+  return isChatFm(parsed.fm) ? parseChatParsed(abs, raw, parsed) : parseSummaryParsed(abs, raw, parsed);
+}
+
+function scanSummaryNoteFiles(dirs: string[]): void {
+  const seen = new Set<string>();
+  for (const dir of dirs) {
+    let names: string[] = [];
+    if (fs.existsSync(dir)) {
+      try { names = fs.readdirSync(dir).filter((f) => f.toLowerCase().endsWith('.md')); } catch { names = []; }
+    }
+    for (const name of names) {
+      const abs = path.join(dir, name);
+      let st: fs.Stats;
+      try { st = fs.statSync(abs); } catch { continue; }
+      if (!st.isFile()) continue;
+      seen.add(abs);
+      const hit = noteFileCache.get(abs);
+      // 先 stat 再读：读完之后文件再变，mtime 对不上会在下一轮触发重读（反过来会把新 mtime 配上旧正文）
+      if (hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs) continue;
+      noteFileCache.set(abs, { size: st.size, mtimeMs: st.mtimeMs, row: parseAnySummaryNote(abs) });
+    }
   }
-  for (const name of names) {
-    const abs = path.join(dir as string, name);
-    try { if (!fs.statSync(abs).isFile()) continue; } catch { continue; }
-    // 统一目录里既有外部工具会话摘要（frontmatter.tool）也有工作台自有对话摘要（frontmatter type: chat-session）：只读一次文件再分派
-    let raw = '';
-    try { raw = fs.readFileSync(abs, 'utf-8'); } catch { continue; }
-    const parsed = parseFrontmatter(raw);
-    if (!parsed) continue;
-    const row = isChatFm(parsed.fm)
-      ? parseChatParsed(abs, raw, parsed)
-      : parseSummaryParsed(abs, raw, parsed);
+  for (const abs of Array.from(noteFileCache.keys())) if (!seen.has(abs)) noteFileCache.delete(abs);
+}
+
+/** 扫描统一会话目录 会话/（外部工具会话摘要 + MengTide 自有对话摘要同目录，按 frontmatter 分派）
+ *  与旧目录 AI对话/ 的存量自有对话摘要；按工具+会话 id 去重取最近更新的一份。结果按文件 size/mtime 缓存 */
+export function loadSummaryNotes(): SummaryNoteRow[] {
+  const dirs = summaryNoteDirs();
+  const dirsKey = dirs.join('\n');
+  const now = Date.now();
+  if (!cacheDirty && cachedDirs === dirsKey && now - lastCheckAt < FAST_PATH_MS) return cachedRows.slice();
+  // 笔记库切换（目录集合变了）或到了全量重解析间隔：条目缓存整体作废
+  if (cachedDirs !== dirsKey || now - lastFullParseAt >= FULL_REPARSE_MS) {
+    noteFileCache.clear();
+    lastFullParseAt = now;
+  }
+  cachedDirs = dirsKey;
+  cacheDirty = false;
+  lastCheckAt = now;
+  scanSummaryNoteFiles(dirs);
+  const map = new Map<string, SummaryNoteRow>();
+  for (const { row } of noteFileCache.values()) {
     if (!row) continue;
     const key = `${row.tool}/${row.sessionId}`;
     const old = map.get(key);
     if (!old || row.summaryUpdatedAt > old.summaryUpdatedAt) map.set(key, row);
   }
-  for (const row of loadChatSummaryNotes()) {
-    const key = `${row.tool}/${row.sessionId}`;
-    const old = map.get(key);
-    if (!old || row.summaryUpdatedAt > old.summaryUpdatedAt) map.set(key, row);
+  cachedIndex = map;
+  cachedRows = Array.from(map.values());
+  return cachedRows.slice();
+}
+
+/** 只要 MengTide 自有对话摘要（type: chat-session）的子集；按会话 id 去重取最近更新的一份 */
+export function loadChatSummaryNotes(): SummaryNoteRow[] {
+  const map = new Map<string, SummaryNoteRow>();
+  for (const row of loadSummaryNotes()) {
+    if (row.tool !== MENG_TIDE_TOOL) continue;
+    const old = map.get(row.sessionId);
+    if (!old || row.summaryUpdatedAt > old.summaryUpdatedAt) map.set(row.sessionId, row);
   }
   return Array.from(map.values());
 }
@@ -321,11 +373,11 @@ export function summaryDateCountsFromNotes(opts: { tool?: string } = {}): { date
     .sort((a, b) => b.date.localeCompare(a.date));
 }
 
-/** 按工具 + 会话 id 从笔记库找摘要正本行（详情页用） */
+/** 按工具 + 会话 id 从笔记库找摘要正本行（详情页用）；走缓存索引，不重新扫目录 */
 export function findSummaryNote(tool: string, sessionId: string): SummaryNoteRow | null {
   const t = String(tool || '').trim();
   const sid = String(sessionId || '').trim();
   if (!t || !sid) return null;
-  const hit = loadSummaryNotes().find((r) => r.tool === t && r.sessionId === sid);
-  return hit || null;
+  loadSummaryNotes();
+  return cachedIndex.get(`${t}/${sid}`) || null;
 }

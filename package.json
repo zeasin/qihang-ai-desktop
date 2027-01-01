@@ -13,6 +13,7 @@
     "test:router": "node scripts/test-feishu-router.cjs",
     "test:workspace": "node scripts/test-workspace.cjs",
     "test:notelayout": "node scripts/test-note-layout.cjs",
+    "test:notecache": "node scripts/test-summary-notes-cache.cjs",
     "test:workitems": "node scripts/test-work-items.cjs",
     "test:notetodo": "node scripts/test-note-todo-state.cjs",
     "test:chatdigest": "node scripts/test-chat-digest.cjs",

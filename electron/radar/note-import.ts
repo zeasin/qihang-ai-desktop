@@ -17,6 +17,7 @@ import * as path from 'node:path';
 import { SESSIONS_DIR, resolveNoteDir, getDefaultNoteRoot } from './note-layout';
 import { parseFrontmatter, parseTimeline, summaryNoteMark, extractTopSummary, migrateSummaryNoteTimes } from './radar-note-save';
 import { parseCategory } from './radar-digest';
+import { invalidateSummaryNotes } from './note-summaries';
 import type { NoteImportEntry } from './radar-db';
 import { upgradeLegacySummaryNotes } from './note-upgrade';
 import { agentRadar } from '../services/agent-radar';
@@ -246,6 +247,8 @@ export function ensureSessionWatch(): void {
   try {
     watchedDir = dir;
     watcher = fs.watch(dir, (_event, filename) => {
+      // 摘要文件有变动（本机落盘 / 人工编辑 / 他机同步进来）：读取层缓存作废，页面下次读取重新校验目录
+      invalidateSummaryNotes();
       if (filename && !String(filename).toLowerCase().endsWith('.md')) return;
       if (filename) pendingFiles.add(String(filename));
       if (debounceTimer) clearTimeout(debounceTimer);

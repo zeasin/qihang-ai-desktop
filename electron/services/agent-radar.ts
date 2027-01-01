@@ -35,6 +35,9 @@ function numCfgAllowZero(key: string, dflt: number): number {
   return Number.isFinite(n) && n >= 0 ? n : dflt;
 }
 
+/** usageStats 结果缓存时长：与采集轮默认间隔（60s）同节奏，窗口内直方图不会变 */
+const USAGE_CACHE_MS = 60_000;
+
 function buildConfig(): RadarConfig {
   const tools = String(appConfig.getConfig('agentRadarTools') || '')
     .split(',').map((s) => s.trim()).filter(Boolean)
@@ -88,6 +91,8 @@ class AgentRadarService {
   private restartAttempts = 0;
   private readonly subs = new Set<(events: StateEvent[]) => void>();
   private readonly roundSubs = new Set<(stat: RoundStat) => void>();
+  /** usageStats 短缓存（按天数分桶；与采集轮同节奏，见 usageStats） */
+  private readonly usageCache = new Map<number, { at: number; result: { since: number; daily: any[]; tools: any[]; hours: number[] } }>();
 
   onStateEvents(fn: (events: StateEvent[]) => void): () => void {
     this.subs.add(fn);
@@ -404,11 +409,20 @@ class AgentRadarService {
     return db ? db.recentRounds(windowMs, limit) : [];
   }
 
-  /** 用量统计（近 N 天每日/各工具/时段分布，纯 SQL 零 AI） */
+  /** 用量统计（近 N 天每日/各工具/时段分布，纯 SQL 零 AI）。
+   *  结果短缓存：这是按天粒度的直方图，数据最多随采集轮（默认 60s）变一次；而雷达页挂载、启动预热、
+   *  雷达事件后的刷新都会打这个 5 万行的覆盖索引扫描 + JS 聚合（≈100ms 同步占主进程），没缓存就是每次都算 */
   usageStats(days = 14): { since: number; daily: any[]; tools: any[]; hours: number[] } {
+    const empty: { since: number; daily: any[]; tools: any[]; hours: number[] } = { since: 0, daily: [], tools: [], hours: new Array(24).fill(0) };
+    const hit = this.usageCache.get(days);
+    if (hit && Date.now() - hit.at < USAGE_CACHE_MS) return { ...hit.result, daily: hit.result.daily.slice(), tools: hit.result.tools.slice(), hours: hit.result.hours.slice() };
     const db = this.queryDb();
-    if (!db) return { since: 0, daily: [], tools: [], hours: new Array(24).fill(0) };
-    try { return db.usageStats(days); } catch { return { since: 0, daily: [], tools: [], hours: new Array(24).fill(0) }; }
+    let result = empty;
+    if (db) {
+      try { result = db.usageStats(days); } catch { /* 查询失败按空统计 */ }
+    }
+    this.usageCache.set(days, { at: Date.now(), result });
+    return { ...result, daily: result.daily.slice(), tools: result.tools.slice(), hours: result.hours.slice() };
   }
 
   /** 无价值标记写回（转交 worker 写入端；worker 未运行时返回 false 由调用方提示） */
