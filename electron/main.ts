@@ -63,15 +63,12 @@ import { nowLocal } from './services/time-util';
 import * as recurringTodo from './services/recurring-todo';
 import * as notesGitSync from './services/notes-git-sync';
 import { agentRadar } from './services/agent-radar';
-import { askRadar } from './radar/radar-ask';
-import { requestBrief, getBriefStatus, getBriefCounts, onBriefEvent } from './radar/radar-brief';
-import { startRadarDigest, backfillSummaries, requestDigest, requestDigestForce, requestDigestForceBatch, requestDigestRefresh, notifyAgentTurnDone } from './radar/radar-digest';
-import { getWeekly } from './radar/radar-weekly';
-import { resumeCards, distillProjectsManual } from './radar/radar-project-memory';
+import { startRadarDigest, setRadarDigestEnabled, backfillSummaries, requestDigest, requestDigestForce, requestDigestForceBatch, requestDigestRefresh, notifyAgentTurnDone, runDigestAll, digestAllStatus, cancelDigestAll, onDigestAllProgress, sessionRounds, distillProjectsManual, digestChatSession, digestAfterTurn, startChatDigest, requestBrief, getBriefStatus, getBriefCounts, onBriefEvent, askRadar, getWeekly, distillProjectMemoryDraft } from './radar/digest-client';
+import { resumeCards } from './radar/radar-project-memory';
 import { saveResultToNote } from './services/note-output';
 import { ensureNoteLayout, getDefaultNoteRoot, getNoteLibrary, migrateNoteLibraryFromProjects, MENG_TIDE_TOOL, SESSIONS_DIR, WORK_ITEMS_DIR, WORK_ROOT } from './radar/note-layout';
-import { runNoteImport, ensureSessionWatch, startNoteImport, findSummaryNoteFile, reportSessionGap } from './radar/note-import';
-import { hasSummaryNotesDir, summariesFromNotes, summaryDateCountsFromNotes, findSummaryNote, summaryNoteRelPath } from './radar/note-summaries';
+import { findSummaryNoteFile } from './radar/note-import';
+import { hasSummaryNotesDir, summariesFromNotes, summaryDateCountsFromNotes, findSummaryNote, summaryNoteRelPath, invalidateSummaryNotes } from './radar/note-summaries';
 import { upgradeLegacySummaryNotes } from './radar/note-upgrade';
 import { approver } from './approval/approver';
 import * as runStore from './approval/run-store';
@@ -79,11 +76,9 @@ import { buildDevProjectPickerCard } from './approval/dev-cards';
 import { stashFollowup } from './approval/task-notify';
 import { startMobileGateway, stopMobileGateway, mobileGatewayStatus, requestMobilePairCode, broadcastMobileEvent } from './mobile/gateway';
 import { startFrpc, stopFrpc, restartFrpc, frpcStatus, resolveFrpcPaths } from './mobile/frpc';
-import { startKbMcpServer, stopKbMcpServer, kbServerStatus, regenKbToken, manualReindex, bootstrapKbIndex } from './kb/kb-server';
-import * as kbIndex from './kb/kb-index';
+import { startKbMcpServer, stopKbMcpServer, kbServerStatus, regenKbToken, manualReindex, bootstrapKbIndex, kbSyncNotes, kbReportIndexGap, kbRefreshIndex, startNoteImport, runNoteImport, ensureSessionWatch, reportSessionGap, onSummariesChanged } from './radar/kb-client';
 import { knowledgeSearch, listProjectMemories, sanitizeQueryOverride } from './kb/knowledge-search';
 import { migrateMemoryIntoWork, migrateProcessEntriesToFiles, addProjectEntryByName } from './memory/memory-store';
-import { distillProjectMemoryDraft } from './memory/memory-distill';
 import logger from './services/logger';
 import { syncCheckedDone, checkDigestTodo, checkDigestFollowup } from './services/note-digest';
 import { notify } from './services/notify';
@@ -108,11 +103,18 @@ let resolveWindowReady: (() => void) | null = null;
 // ========== 单实例 ==========
 // 同一时刻只允许一个实例运行：重复启动时第二个实例直接退出，由已有实例唤起窗口。
 // dev 与打包版 userData 路径不同（mengtide-desktop / MengTide），二者互不抢锁，可并行。
-const gotSingleInstanceLock = app.requestSingleInstanceLock();
-if (!gotSingleInstanceLock) {
+// 命令行后台作业（全量重摘 / 回滚）：无窗口、无 GPU 渲染、不抢日常实例的单实例锁——
+// 作为纯后台轻量进程运行，可由日常 App 并行打开（写库通过 digest 锁文件协调，见 digest-client）。
+const CLI_HEADLESS_JOB = process.argv.includes('--regen-digest') || process.argv.includes('--restore-digest-backup');
+if (CLI_HEADLESS_JOB) {
+  try { app.disableHardwareAcceleration(); } catch { /* ignore */ }
+  try { app.commandLine.appendSwitch('disable-gpu'); } catch { /* ignore */ }
+}
+const gotSingleInstanceLock = CLI_HEADLESS_JOB ? true : app.requestSingleInstanceLock();
+if (!CLI_HEADLESS_JOB && !gotSingleInstanceLock) {
   logger.info('[Startup] 已有实例在运行，第二个实例退出');
   app.quit();
-} else {
+} else if (!CLI_HEADLESS_JOB) {
   app.on('second-instance', () => showWindow());
 }
 
@@ -1153,9 +1155,9 @@ function applyNotesDir(dir: string): any {
   ensureSessionWatch();
   try { notesGitSync.restart(); } catch { /* 同步服务重启失败不影响换库 */ }
   try { upgradeLegacySummaryNotes('换库'); } catch { /* 升级失败不阻断换库 */ }
-  runNoteImport('换库');
+  void runNoteImport('换库').catch(() => {});
   pageData.invalidateDigest();
-  try { void kbIndex.syncNotes().catch(() => {}); } catch {}
+  try { void kbSyncNotes().catch(() => {}); } catch {}
   return getNoteLibrary();
 }
 
@@ -1201,16 +1203,16 @@ ipcMain.handle('git-sync:setEnabled', (_, { enabled }: any) => notesGitSync.setE
 // 会话回填由 worker 异步落库，因此补齐后再复查一次给出「补齐后」结果。
 ipcMain.handle('kb:backfill', async () => {
   try {
-    const notesBefore = kbIndex.reportIndexGap();
-    const sessionsBefore = reportSessionGap();
+    const notesBefore = await kbReportIndexGap();
+    const sessionsBefore = await reportSessionGap();
 
     // 补齐：笔记索引差量同步（缺的文件会因无索引行而被写入）
-    const index = await kbIndex.refreshIndex();
+    const index = await kbRefreshIndex();
     // 补齐：会话文件 → radar.db 影子行（worker 异步）
-    const imported = runNoteImport('手动补齐');
+    const imported = await runNoteImport('手动补齐');
     await new Promise((r) => setTimeout(r, 1500));  // 等 worker 落库
-    const notesAfter = kbIndex.reportIndexGap();
-    const sessionsAfter = reportSessionGap();
+    const notesAfter = await kbReportIndexGap();
+    const sessionsAfter = await reportSessionGap();
 
     return {
       ok: true,
@@ -1233,10 +1235,10 @@ ipcMain.handle('kb:backfill', async () => {
   }
 });
 // 只看缺口不补齐（UI 打开时先探一下，避免用户盲点按钮）
-ipcMain.handle('kb:gap', () => {
+ipcMain.handle('kb:gap', async () => {
   try {
-    const notes = kbIndex.reportIndexGap();
-    const sessions = reportSessionGap();
+    const notes = await kbReportIndexGap();
+    const sessions = await reportSessionGap();
     return {
       ok: true,
       notes: notes.missing.length,
@@ -1375,7 +1377,7 @@ ipcMain.handle('notes:write', (_, { dir, filePath, content, baseMtimeMs }) => {
     // 笔记变了 → 待办提炼缓存作废
     pageData.invalidateDigest();
     // 保存即可搜：fs.watch 之外的双保险（异步分块同步，不挡保存响应）
-    try { void kbIndex.syncNotes().catch(() => {}); } catch {}
+    try { void kbSyncNotes().catch(() => {}); } catch {}
     return { ok: true, mtimeMs: fs.statSync(abs).mtimeMs };
   } catch (e) {
     return { ok: false, error: e.message };
@@ -1406,7 +1408,7 @@ ipcMain.handle('notes:create', (_, { dir, filePath, type, content }) => {
       fs.writeFileSync(abs, String(content ?? ''), 'utf-8');
     }
     pageData.invalidateDigest();
-    try { void kbIndex.syncNotes().catch(() => {}); } catch {}
+    try { void kbSyncNotes().catch(() => {}); } catch {}
     return { ok: true, relPath: toNoteRel(root, abs) };
   } catch (e: any) {
     return { ok: false, error: e?.message || String(e) };
@@ -1430,7 +1432,7 @@ ipcMain.handle('notes:rename', (_, { dir, fromPath, toPath }) => {
     fs.mkdirSync(path.dirname(toAbs), { recursive: true });
     fs.renameSync(fromAbs, toAbs);
     pageData.invalidateDigest();
-    try { void kbIndex.syncNotes().catch(() => {}); } catch {}
+    try { void kbSyncNotes().catch(() => {}); } catch {}
     return { ok: true, relPath: toNoteRel(root, toAbs) };
   } catch (e: any) {
     return { ok: false, error: e?.message || String(e) };
@@ -1442,7 +1444,7 @@ ipcMain.handle('notes:move', (_, { dir, filePath, folder }) => {
   if (r.ok && r.fromRel && r.relPath && r.fromRel !== r.relPath) {
     try { workItems.syncNoteMoved(r.fromRel, r.relPath); } catch (e: any) { console.warn('[notes:move] 同步工作项关联失败', e?.message || e); }
     pageData.invalidateDigest();
-    try { void kbIndex.syncNotes().catch(() => {}); } catch {}
+    try { void kbSyncNotes().catch(() => {}); } catch {}
   }
   return r;
 });
@@ -1460,7 +1462,7 @@ ipcMain.handle('notes:delete', async (_, { dir, filePath }) => {
       fs.rmSync(abs, { recursive: true, force: true });
     }
     pageData.invalidateDigest();
-    try { void kbIndex.syncNotes().catch(() => {}); } catch {}
+    try { void kbSyncNotes().catch(() => {}); } catch {}
     return { ok: true, relPath: toNoteRel(root, abs) };
   } catch (e: any) {
     return { ok: false, error: e?.message || String(e) };
@@ -1471,7 +1473,7 @@ ipcMain.handle('notes:quickCapture', (_, { dir, mode, title, content, folder }) 
   const result = quickCaptureNote(dir, { mode, title, content, folder });
   if (result.ok) {
     pageData.invalidateDigest();
-    try { void kbIndex.syncNotes().catch(() => {}); } catch {}
+    try { void kbSyncNotes().catch(() => {}); } catch {}
   }
   return result;
 });
@@ -1840,7 +1842,7 @@ async function runChatTurn(
           try { prefDrafts.maybeDraftFromChat(sid, question, reply); } catch {}
           // 工作台对话沉淀：回合结束立即把本轮对话并入摘要（qihang-work/会话/，与外部会话摘要同目录），落盘后通知摘要列表刷新
           if (String(sessionRow?.source || 'ui') === 'ui') {
-            void chatDigest.digestAfterTurn(sid).then((r) => {
+            void digestAfterTurn(sid).then((r) => {
               if (r && r.ok && r.updated) sendToRenderer('chat:digest-updated', { sessionId: sid, rel: r.rel || '' });
             });
           }
@@ -1906,7 +1908,7 @@ ipcMain.handle('chat:session:updateTitle', (_, { sessionId, title }) => {
 ipcMain.handle('chat:digest', async (_, { sessionId } = {}) => {
   try {
     const sid = String(sessionId || '');
-    const r = await chatDigest.digestChatSession(sid, 'manual');
+    const r = await digestChatSession(sid, 'manual');
     if (r.ok && r.updated) sendToRenderer('chat:digest-updated', { sessionId: sid, rel: r.rel || '' });
     return r;
   } catch (e: any) {
@@ -2006,6 +2008,7 @@ ipcMain.handle('radar:set-enabled', async (_, { enabled }) => {
     appConfig.saveConfig({ agentRadarEnabled: on ? '1' : '0' });
     if (on) await agentRadar.start();
     else await agentRadar.stop();
+    setRadarDigestEnabled(on);
     updateTrayMenu(getServicesStatus());
     return { ok: true, status: agentRadar.status() };
   } catch (e: any) {
@@ -2065,14 +2068,37 @@ ipcMain.handle('radar:sessions', (_, { tool, q, page, pageSize }) => {
     return { ok: false, error: e && e.message ? e.message : String(e), rows: [], total: 0 };
   }
 });
-ipcMain.handle('radar:messages', (_, { tool, sessionId }) => {
+ipcMain.handle('radar:messages', (_, { tool, sessionId, limit }) => {
   try {
     if (String(tool || '') === MENG_TIDE_TOOL) return { ok: true, rows: chatDigest.getChatSessionMessages(String(sessionId || '')) };
-    return { ok: true, rows: agentRadar.getMessages(String(tool || ''), String(sessionId || '')) };
+    // limit 缺省 2000；分段摘要按块定位消息时传更大的值（超长会话的尾部）
+    return { ok: true, rows: agentRadar.getMessages(String(tool || ''), String(sessionId || ''), limit ? Number(limit) : undefined) };
   } catch (e: any) {
     return { ok: false, error: e && e.message ? e.message : String(e), rows: [] };
   }
 });
+// 分段摘要（详情页 / 摘要页）：库里的块（用户原始问题 + 该段摘要）+ 进行中的尾巴
+ipcMain.handle('radar:rounds', async (_, { tool, sessionId }) => {
+  try {
+    const t = String(tool || ''), sid = String(sessionId || '');
+    if (t === MENG_TIDE_TOOL) return { ok: true, rounds: [], tail: null };
+    return { ok: true, ...(await sessionRounds(t, sid)) };
+  } catch (e: any) {
+    return { ok: false, error: e && e.message ? e.message : String(e), rounds: [], tail: null };
+  }
+});
+// 全量重摘（分块摘要）：启动后立即返回当前进度，后续进度走 radar:digest:event 事件 / status 轮询
+ipcMain.handle('radar:digest-all', (_, { concurrency }) => {
+  try {
+    if (!agentRadar.isEnabled()) return { ok: false, error: '智能体雷达未开启' };
+    runDigestAll({ concurrency: Number(concurrency) || undefined }).catch((e: any) => logger.warn('[RadarDigest] 全量重摘作业异常: %s', e?.message || e));
+    return { ok: true, progress: digestAllStatus() };
+  } catch (e: any) {
+    return { ok: false, error: e && e.message ? e.message : String(e) };
+  }
+});
+ipcMain.handle('radar:digest-all-status', () => ({ ok: true, progress: digestAllStatus() }));
+ipcMain.handle('radar:digest-all-cancel', () => ({ ok: true, cancelled: cancelDigestAll() }));
 ipcMain.handle('radar:state-events', (_, { tool, sessionId }) => {
   try {
     if (String(tool || '') === MENG_TIDE_TOOL) return { ok: true, rows: [] };
@@ -2123,7 +2149,7 @@ function regenMengTideBatch(opts: { q?: string; date?: string }): number {
   if (!rows.length) return 0;
   void (async () => {
     for (const r of rows) {
-      try { await chatDigest.digestChatSession(r.sessionId, 'regen'); } catch { /* 单条失败继续下一条 */ }
+      try { await digestChatSession(r.sessionId, 'regen'); } catch { /* 单条失败继续下一条 */ }
     }
   })();
   return rows.length;
@@ -2231,9 +2257,9 @@ ipcMain.handle('radar:ask', async (_, { question, model, opts }) => {
   }
 });
 // 存量补摘要：把高价值但没摘要的历史会话全部排队提炼（雷达页手动触发）
-ipcMain.handle('radar:digest-backfill', () => {
+ipcMain.handle('radar:digest-backfill', async () => {
   try {
-    return { ok: true, count: backfillSummaries() };
+    return { ok: true, count: await backfillSummaries() };
   } catch (e: any) {
     return { ok: false, error: e && e.message ? e.message : String(e), count: 0 };
   }
@@ -2243,7 +2269,7 @@ ipcMain.handle('radar:summary-regen', async (_, { tool, sessionId }) => {
   try {
     const t = String(tool || ''), sid = String(sessionId || '');
     if (t === MENG_TIDE_TOOL) {
-      const r = await chatDigest.digestChatSession(sid, 'regen');
+      const r = await digestChatSession(sid, 'regen');
       return { ok: !!r.ok, error: r.ok ? undefined : (r.error || '重新生成失败') };
     }
     requestDigestForce(t, sid);
@@ -2257,7 +2283,7 @@ ipcMain.handle('radar:summary-refresh', async (_, { tool, sessionId }) => {
   try {
     const t = String(tool || ''), sid = String(sessionId || '');
     if (t === MENG_TIDE_TOOL) {
-      const r = await chatDigest.digestChatSession(sid, 'draft');
+      const r = await digestChatSession(sid, 'draft');
       return { ok: !!r.ok, error: r.ok ? undefined : (r.error || r.skipped || '更新失败') };
     }
     if (!agentRadar.isEnabled()) return { ok: false, error: '智能体雷达未开启' };
@@ -2269,7 +2295,7 @@ ipcMain.handle('radar:summary-refresh', async (_, { tool, sessionId }) => {
   }
 });
 // 批量强制重摘（摘要视图按筛选范围）：命中的摘要会话逐条免门槛全文重摘
-ipcMain.handle('radar:summary-regen-batch', (_, opts) => {
+ipcMain.handle('radar:summary-regen-batch', async (_, opts) => {
   try {
     const tool = opts?.tool ? String(opts.tool) : undefined;
     const q = opts?.q ? String(opts.q) : undefined;
@@ -2279,7 +2305,7 @@ ipcMain.handle('radar:summary-regen-batch', (_, opts) => {
     }
     let chatCount = 0;
     if (!tool) chatCount = regenMengTideBatch({ q, date });
-    const radarCount = requestDigestForceBatch({
+    const radarCount = await requestDigestForceBatch({
       tool,
       q,
       category: opts?.category ? String(opts.category) : undefined,
@@ -2488,32 +2514,32 @@ ipcMain.handle('mcp:classifications', (_, { serverId, tool }) => {
 });
 
 // ========== 知识库 MCP（electron/kb/：本机 MCP server，对外提供笔记库检索） ==========
-ipcMain.handle('kbmcp:status', () => kbServerStatus());
+ipcMain.handle('kbmcp:status', async () => await kbServerStatus());
 ipcMain.handle('kbmcp:set-enabled', async (_, { enabled }) => {
   try {
     const on = enabled === true || String(enabled) === '1';
     appConfig.saveConfig({ kbMcpEnabled: on ? '1' : '0' });
     if (on) {
       const r = await startKbMcpServer();
-      if (!r.ok) return { ok: false, error: r.error || '启动失败', status: kbServerStatus() };
+      if (!r.ok) return { ok: false, error: r.error || '启动失败', status: await kbServerStatus() };
     } else {
       await stopKbMcpServer();
     }
-    return { ok: true, status: kbServerStatus() };
+    return { ok: true, status: await kbServerStatus() };
   } catch (e: any) {
-    return { ok: false, error: e?.message ? e.message : String(e), status: kbServerStatus() };
+    return { ok: false, error: e?.message ? e.message : String(e), status: await kbServerStatus().catch(() => null) };
   }
 });
-ipcMain.handle('kbmcp:regen-token', () => {
-  regenKbToken();
-  return { ok: true, status: kbServerStatus() };
+ipcMain.handle('kbmcp:regen-token', async () => {
+  try { await regenKbToken(); } catch { /* ignore */ }
+  return { ok: true, status: await kbServerStatus().catch(() => null) };
 });
 ipcMain.handle('kbmcp:reindex', async () => {
   try {
     const r = await manualReindex();
-    return { ok: true, ...r, status: kbServerStatus() };
+    return { ok: true, ...r, status: await kbServerStatus() };
   } catch (e: any) {
-    return { ok: false, error: e?.message ? e.message : String(e), status: kbServerStatus() };
+    return { ok: false, error: e?.message ? e.message : String(e), status: await kbServerStatus().catch(() => null) };
   }
 });
 
@@ -2679,7 +2705,7 @@ ipcMain.handle('work:delete', async (_, { id }) => {
       try { await shell.trashItem(abs); } catch { fs.unlinkSync(abs); }
     }
     pageData.invalidateDigest();
-    try { void kbIndex.syncNotes().catch(() => {}); } catch {}
+    try { void kbSyncNotes().catch(() => {}); } catch {}
     logger.info('[WorkItems] 已删除工作项 #%s（%s）', item.id, item.noteRel);
     return { ok: true };
   } catch (e: any) {
@@ -3148,6 +3174,10 @@ ipcMain.handle('email:test', async (_, cfg) => {
 app.whenReady().then(async () => {
   if (!gotSingleInstanceLock) return; // 双保险：极端时序下避免第二实例完成初始化
   startupElapsed('whenReady fired');
+  // 命令行作业模式（全量重摘 / 回滚）：只跑雷达与摘要，不启动机器人 / 定时任务 / Git 自动同步 /
+  // 自动摘要编排 / 笔记索引回填——避免和日常实例抢 AI 额度，也避免把重摘中的半成品提交进笔记库
+  const argv = process.argv;
+  const cliJob = CLI_HEADLESS_JOB;
   // 子进程崩溃留痕：GPU / utility 进程挂掉时主进程可能连带受影响，必须留下证据
   app.on('child-process-gone', (_e, details) => {
     logger.error('[Main] child-process-gone: type=%s reason=%s exitCode=%s serviceName=%s',
@@ -3168,73 +3198,88 @@ app.whenReady().then(async () => {
     logger.error('DB init error: %s', e);
   }
   startupElapsed('db loaded');
-  // 外部会话接入开关（默认开启，显式配 '0' 才关闭）：启动即同步磁盘上的 hooks/插件，关闭时移除之前自动部署的条目
-  try { approver.applyExternalHooksSetting(); } catch (e: any) { logger.warn('[Approver] 同步外部会话接入开关失败: %s', e?.message || e); }
-  // Agent 偏好记忆：确保笔记库根目录有 Agent偏好.md（首次自动建模板；无笔记库则跳过）
-  try { agentPrefs.ensurePrefsFile(); } catch (e: any) { logger.warn('[AgentPrefs] 初始化失败: %s', e?.message || e); }
-  // 旧版独立提醒迁入笔记库待办文件（幂等）
-  try { noteReminder.migrateLegacyReminders(); } catch (e: any) { logger.warn('[NoteReminder] 旧提醒迁移失败: %s', e?.message || e); }
-  // 笔记库待办行内 @提醒 同步成调度投影（不阻塞启动，扫描完成后自动补上）
-  setTimeout(() => { pageData.getDigest().catch(() => {}); }, 1200);
-  createTray();
+  if (!cliJob) {
+    // 外部会话接入开关（默认开启，显式配 '0' 才关闭）：启动即同步磁盘上的 hooks/插件，关闭时移除之前自动部署的条目
+    try { approver.applyExternalHooksSetting(); } catch (e: any) { logger.warn('[Approver] 同步外部会话接入开关失败: %s', e?.message || e); }
+    // Agent 偏好记忆：确保笔记库根目录有 Agent偏好.md（首次自动建模板；无笔记库则跳过）
+    try { agentPrefs.ensurePrefsFile(); } catch (e: any) { logger.warn('[AgentPrefs] 初始化失败: %s', e?.message || e); }
+    // 旧版独立提醒迁入笔记库待办文件（幂等）
+    try { noteReminder.migrateLegacyReminders(); } catch (e: any) { logger.warn('[NoteReminder] 旧提醒迁移失败: %s', e?.message || e); }
+    // 笔记库待办行内 @提醒 同步成调度投影（不阻塞启动，扫描完成后自动补上）
+    setTimeout(() => { pageData.getDigest().catch(() => {}); }, 1200);
+    createTray();
 
-  // 旧版飞书写入暂存区（~/.qihang-ai-desktop/pending）已随笔记工具下线而废弃：
-  // 写入不再需要「确认后落盘」，残留目录直接清掉，避免留下永远无法落地的产物。
-  try {
-    const legacyPending = path.join(require('os').homedir(), '.qihang-ai-desktop', 'pending');
-    if (fs.existsSync(legacyPending)) {
-      fs.rmSync(legacyPending, { recursive: true, force: true });
-      logger.info('[Pending] 已清理废弃的飞书暂存区目录');
+    // 旧版飞书写入暂存区（~/.qihang-ai-desktop/pending）已随笔记工具下线而废弃：
+    // 写入不再需要「确认后落盘」，残留目录直接清掉，避免留下永远无法落地的产物。
+    try {
+      const legacyPending = path.join(require('os').homedir(), '.qihang-ai-desktop', 'pending');
+      if (fs.existsSync(legacyPending)) {
+        fs.rmSync(legacyPending, { recursive: true, force: true });
+        logger.info('[Pending] 已清理废弃的飞书暂存区目录');
+      }
+    } catch (e) {
+      logger.error('cleanup legacy pending dir error: %s', e);
     }
-  } catch (e) {
-    logger.error('cleanup legacy pending dir error: %s', e);
-  }
 
-  // 开机自启自愈：配置为开启但系统登录项缺失（升级换路径/被安全软件清理）时补回
-  try {
-    if (app.isPackaged && appConfig.getConfig(LAUNCH_AT_STARTUP_KEY) === '1' && !app.getLoginItemSettings().openAtLogin) {
-      app.setLoginItemSettings({ openAtLogin: true });
-      logger.info('[Startup] 已补回开机自启登录项');
+    // 开机自启自愈：配置为开启但系统登录项缺失（升级换路径/被安全软件清理）时补回
+    try {
+      if (app.isPackaged && appConfig.getConfig(LAUNCH_AT_STARTUP_KEY) === '1' && !app.getLoginItemSettings().openAtLogin) {
+        app.setLoginItemSettings({ openAtLogin: true });
+        logger.info('[Startup] 已补回开机自启登录项');
+      }
+    } catch (e: any) {
+      logger.warn('[Startup] 开机自启自愈失败: %s', e?.message || e);
     }
-  } catch (e: any) {
-    logger.warn('[Startup] 开机自启自愈失败: %s', e?.message || e);
+  } else {
+    logger.info('[Startup] 命令行后台作业模式（无窗口/无托盘/无 GPU 渲染）');
   }
 
   // 默认模型自愈（syncDefaultModelSettings）会加载 pi SDK，首次冷启动可能要数秒；
   // 放到窗口创建后后台执行，绝不阻塞启动。见下方 setTimeout。
 
   // 多笔记库迁移：旧版单库（config.notesDir）转正为默认笔记库，并维持指针不变量（幂等）
-  try {
-    ensureNotesLibraryMigration();
-  } catch (e) {
-    logger.error('ensureNotesLibraryMigration error: %s', e);
+  if (!cliJob) {
+    try {
+      ensureNotesLibraryMigration();
+    } catch (e) {
+      logger.error('ensureNotesLibraryMigration error: %s', e);
+    }
   }
 
   // 飞书一次性消息不再算任务（2026-10-31 会话化）：任务页只保留后台调度任务，
   // 存量 source='feishu' 且 trigger_type='now' 的任务行转为纯会话——
   // 只删任务/执行记录，会话与消息保留（source='feishu' 的会话会在对话页合并展示）。
   // ⚠️ 不能走 db.task.remove()，它会连会话一起删。
-  try {
-    const feishuOneShotIds: number[] = db.q("SELECT id FROM plan_tasks WHERE source = 'feishu' AND trigger_type = 'now'").map((r: any) => Number(r.id));
-    if (feishuOneShotIds.length) {
-      for (const id of feishuOneShotIds) db.run('DELETE FROM plan_executions WHERE task_id = ?', id);
-      db.run("DELETE FROM plan_tasks WHERE source = 'feishu' AND trigger_type = 'now'");
-      logger.info('[Migrate] 已将 %d 条飞书一次性任务转为纯会话（任务行已删，会话保留）', feishuOneShotIds.length);
+  if (!cliJob) {
+    try {
+      const feishuOneShotIds: number[] = db.q("SELECT id FROM plan_tasks WHERE source = 'feishu' AND trigger_type = 'now'").map((r: any) => Number(r.id));
+      if (feishuOneShotIds.length) {
+        for (const id of feishuOneShotIds) db.run('DELETE FROM plan_executions WHERE task_id = ?', id);
+        db.run("DELETE FROM plan_tasks WHERE source = 'feishu' AND trigger_type = 'now'");
+        logger.info('[Migrate] 已将 %d 条飞书一次性任务转为纯会话（任务行已删，会话保留）', feishuOneShotIds.length);
+      }
+    } catch (e) {
+      logger.error('migrate feishu one-shot plan_tasks error: %s', e);
     }
-  } catch (e) {
-    logger.error('migrate feishu one-shot plan_tasks error: %s', e);
   }
 
   // 注：嵌入模型配置（embeddingModel / embeddingBaseUrl / embeddingApiKey）原先只服务于向量索引，
   // 索引路线已整体下线，这些配置项不再被读取，留在 config.json 里也不生效。
 
   // 托管会话持久化恢复：上次退出时仍在 running/starting 的派发会话不可能复活，收口为失败
-  try { runStore.recoverInterruptedRuns(); } catch { /* 落库是增强，失败不影响启动 */ }
+  if (!cliJob) {
+    try { runStore.recoverInterruptedRuns(); } catch { /* 落库是增强，失败不影响启动 */ }
+  }
 
-  createWindow();
-  startupElapsed('window created');
+  if (!cliJob) {
+    createWindow();
+    startupElapsed('window created');
+  } else {
+    startupElapsed('headless job (no window)');
+  }
 
   runAfterWindowReady(() => {
+   if (!cliJob) {
     // MCP 记忆迁入 qihang-work：旧顶层「项目记忆/」「用户记忆.md」一次性迁入（幂等）
     try { migrateMemoryIntoWork(); } catch (e: any) { logger.warn('[MemoryStore] 记忆迁移失败: %s', e?.message || e); }
     // 循环待办定义文件：默认笔记库没有「循环待办.md」时创建模板（已有则不覆盖）
@@ -3269,16 +3314,20 @@ app.whenReady().then(async () => {
       const mr = migrateProcessEntriesToFiles();
       if (mr.entries || mr.error) logger.info('[MemoryStore] 过程记忆迁移：%d 条 / %d 个文件%s', mr.entries, mr.files, mr.error ? `（${mr.error}）` : '');
     } catch (e: any) { logger.warn('[MemoryStore] 过程记忆迁移失败: %s', e?.message || e); }
+   }
     // 索引回填管道：会话正本文件 → radar.db 影子索引（延迟后台跑首轮 + fs.watch 增量）
-    try { startNoteImport(); } catch (e: any) { logger.warn('[NoteImport] 启动失败: %s', e?.message || e); }
+    if (!cliJob) { try { startNoteImport(); } catch (e: any) { logger.warn('[NoteImport] 启动失败: %s', e?.message || e); } }
     // 笔记库 Git 自动同步：监听 qihang-work/ 变更 + 定时轮询，自动提交/拉取/推送（AI 摘要跨设备无需手动）
-    try { notesGitSync.start(); } catch (e: any) { logger.warn('[GitSync] 启动失败: %s', e?.message || e); }
-    // 窗口重新获得焦点时尽快拉取他机推送的新摘要（防抖 2s；不打断用户，后台静默跑）
-    app.on('browser-window-focus', () => { try { notesGitSync.schedule(2_000, 'focus'); } catch { /* ignore */ } });
+    // 命令行重摘作业不启动：全量重摘期间不产生任何 git 提交，等用户在界面确认效果后再由日常实例同步
+    if (!cliJob) {
+      try { notesGitSync.start(); } catch (e: any) { logger.warn('[GitSync] 启动失败: %s', e?.message || e); }
+      // 窗口重新获得焦点时尽快拉取他机推送的新摘要（防抖 2s；不打断用户，后台静默跑）
+      app.on('browser-window-focus', () => { try { notesGitSync.schedule(2_000, 'focus'); } catch { /* ignore */ } });
+    }
     // 知识库 MCP + 笔记索引：MCP SDK 冷加载（实测 0.9~7.2s）与索引同步（曾达 3.5s）都是主线程重活，
     // 放在窗口显示之后做，绝不占启动关键路径——否则窗口迟迟不显示、渲染层 IPC 排队，
     // 用户看到的就是「打开就卡住」（2026-12-18 实测启动耗时 1.7s~13s）。
-    void (async () => {
+    if (!cliJob) void (async () => {
       try {
         if (appConfig.getConfig('kbMcpEnabled') !== '0') {
           const r = await startKbMcpServer();
@@ -3293,11 +3342,11 @@ app.whenReady().then(async () => {
   // 同步为应用内配置的第一个模型，避免日报/定时任务/飞书选中无 API Key 的旧模型。
   // 会动态加载 pi SDK（冷启动可达数秒），窗口创建后立即后台执行，绝不占用启动关键路径；
   // 必须早于日报补跑，避免补跑用到已失效的旧默认模型。
-  void syncDefaultModelSettings().catch((e: any) => logger.error('syncDefaultModelSettings error: %s', e));
+  if (!cliJob) void syncDefaultModelSettings().catch((e: any) => logger.error('syncDefaultModelSettings error: %s', e));
 
   const savedAppId = appConfig.getConfig('feishuAppId');
   const savedAppSecret = appConfig.getConfig('feishuAppSecret');
-  if (savedAppId && savedAppSecret) {
+  if (savedAppId && savedAppSecret && !cliJob) {
     runAfterWindowReady(() => {
       logger.info('Auto-starting Feishu bot from saved config...');
       startFeishu({ app_id: savedAppId, app_secret: savedAppSecret });
@@ -3305,19 +3354,73 @@ app.whenReady().then(async () => {
   }
 
   purgeLegacyDailyReport();
-  scheduler.start();
-  backup.startAutoBackup();
+  if (!cliJob) scheduler.start();
+  if (!cliJob) backup.startAutoBackup();
   // 智能体雷达：默认关，用户在设置页显式开启
   agentRadar.onStateEvents((events) => sendToRenderer('radar:event', { type: 'state', events }));
   // 采集轮上报（各工具 installed/sourcePath）推给渲染层，雷达页卡片显示「未安装/已停用」三态
   agentRadar.onRound((stat) => sendToRenderer('radar:event', { type: 'round', stat }));
   // 提炼层②：AI 会话摘要（订阅 idle 收口事件；价值分门槛挡住水会话，达标才调模型）
-  startRadarDigest();
+  // 命令行作业不走实时编排（避免巡检/补摘在重摘期间并发触发其它会话摘要）
+  if (!cliJob) startRadarDigest();
+  // 全量重摘进度推给渲染层（节流 1s；摘要页「全量重摘」进度条）
+  onDigestAllProgress((p) => sendToRenderer('radar:digest:event', p));
+  // 后台 kb-worker 的会话目录文件变更 → 作废主进程摘要读取缓存
+  try { onSummariesChanged(() => { try { invalidateSummaryNotes(); } catch { /* ignore */ } }); } catch { /* ignore */ }
+  // 命令行：全量重摘 / 回滚（关闭打包版应用后运行）
+  //   npx electron . --regen-digest [--exit]                      全部高价值会话按问题分组+分段摘要重摘，进度写 app.log
+  //   npx electron . --regen-digest --regen-only=<id前缀,…> [--regen-limit=N] [--regen-concurrency=N] [--exit]   试跑 / 定向重摘
+  //   npx electron . --restore-digest-backup <回滚包.json> [--exit]  把摘要与轮次恢复到重摘前（笔记文件在 git 里回退）
+  const argvValue = (flag: string) => {
+    const i = argv.indexOf(flag);
+    if (i >= 0 && argv[i + 1] && !argv[i + 1].startsWith('--')) return argv[i + 1];
+    const inline = argv.find((a) => a.startsWith(`${flag}=`));
+    return inline ? inline.slice(flag.length + 1) : '';
+  };
+  const restoreIdx = argv.indexOf('--restore-digest-backup');
+  if (restoreIdx >= 0 && argv[restoreIdx + 1]) {
+    const backupPath = path.resolve(argv[restoreIdx + 1]);
+    runAfterWindowReady(() => {
+      try {
+        const r = agentRadar.restoreRadarSnapshot(fs.readFileSync(backupPath, 'utf-8'), { replaceRounds: true });
+        logger.info('[RadarDigest] 回滚包恢复 %s: %s', backupPath, JSON.stringify(r));
+      } catch (e: any) {
+        logger.warn('[RadarDigest] 回滚包恢复失败 %s: %s', backupPath, e?.message || e);
+      }
+      if (argv.includes('--exit')) setTimeout(() => app.quit(), 1500);
+    });
+  } else if (argv.includes('--regen-digest')) {
+    runAfterWindowReady(() => {
+      if (!agentRadar.isEnabled()) {
+        logger.warn('[RadarDigest] --regen-digest：智能体雷达未开启，退出');
+        if (argv.includes('--exit')) setTimeout(() => app.quit(), 500);
+        return;
+      }
+      const only = argvValue('--regen-only').split(',').map((s) => s.trim()).filter(Boolean);
+      const limit = Number(argvValue('--regen-limit')) || 0;
+      const concurrency = Number(argvValue('--regen-concurrency')) || 0;
+      logger.info('[RadarDigest] --regen-digest：全量重摘（分块摘要）开始，模型 %s%s%s%s',
+        appConfig.getConfig('digestModel') || '(pi默认)', only.length ? `，定向 ${only.join(',')}` : '', limit ? `，最多 ${limit} 个` : '',
+        concurrency ? `，并发 ${Math.min(Math.max(concurrency, 1), 6)}` : '');
+      void runDigestAll({ only, limit, ...(concurrency ? { concurrency } : {}) }).then((p) => {
+        logger.info('[RadarDigest] --regen-digest 结束: %s', JSON.stringify({
+          total: p.total, ok: p.ok, failed: p.failed, skippedMark: p.skippedMark, skippedHuman: p.skippedHuman,
+          skippedBusy: p.skippedBusy, mapped: p.mapped, calls: p.calls, cancelled: !!p.cancelled, error: p.error, backupFile: p.backupFile,
+        }));
+        if (argv.includes('--exit')) setTimeout(() => app.quit(), 2000);
+      }).catch((e: any) => {
+        logger.warn('[RadarDigest] --regen-digest 异常: %s', e?.message || e);
+        if (argv.includes('--exit')) setTimeout(() => app.quit(), 500);
+      });
+    });
+  }
   // 工作台 AI 对话沉淀：回合结束即时暂存稿 + 日界/启动补定稿落盘笔记库 qihang-work/会话/
-  chatDigest.startChatDigest();
+  if (!cliJob) startChatDigest();
   // 雷达采集线程（重 IO/CPU：整文件解析、SQLCipher 解密、批量入库）等窗口显示后再启动：
   // 之前随服务启动与渲染进程同时竞争 CPU/磁盘，启动日志显示曾把首帧从 ~1s 拖到 3s+（白屏几秒）。
   if (agentRadar.isEnabled()) {
+    // 命令行重摘：worker 只做库读写，不跑采集/监听/定时任务（防止采集轮阻塞写回回执）
+    if (cliJob) process.env.QIHANG_RADAR_DIGEST_ONLY = '1';
     runAfterWindowReady(() => {
       agentRadar.start()
         .then(() => updateTrayMenu(getServicesStatus()))
@@ -3353,13 +3456,13 @@ app.whenReady().then(async () => {
   startupElapsed('services started');
 
   // 移动端本机网关：默认关，设置页开启后随启动自启
-  if (appConfig.getConfig('mobileEnabled') === '1') {
+  if (!cliJob && appConfig.getConfig('mobileEnabled') === '1') {
     void startMobileGatewayFromConfig().then((r) => {
       if (!r.ok) logger.error('[Mobile] 自动启动失败: %s', r.error);
     });
   }
   // frpc 内网穿透：随 App 托管，异常退出自动重连
-  if (appConfig.getConfig('frpcEnabled') === '1') {
+  if (!cliJob && appConfig.getConfig('frpcEnabled') === '1') {
     void startFrpc(resolveFrpcPaths()).then((r) => {
       if (!r.ok) logger.error('[Frpc] 自动启动失败: %s', r.error);
     });

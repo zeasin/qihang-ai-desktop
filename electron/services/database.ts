@@ -21,6 +21,9 @@ function getDb(): Database.Database {
   if (!fs.existsSync(DB_DIR)) fs.mkdirSync(DB_DIR, { recursive: true });
   db = new Database(DB_PATH);
   db.pragma('journal_mode = WAL');
+  // 后台 worker 线程 / 后台重摘进程可能与主进程同时写主库（如摘要记录、待办状态）：
+  // WAL 并发写时等待锁释放而不是立刻 SQLITE_BUSY
+  try { db.pragma('busy_timeout = 10000'); } catch { /* 忽略 */ }
   initSchema();
   return db;
 }

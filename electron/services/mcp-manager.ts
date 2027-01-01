@@ -18,7 +18,7 @@ import * as crypto from 'crypto';
 import logger from './logger';
 import { loadConfig, saveConfig } from './app-config';
 import { q, qOne, run } from './database';
-import { kbServerStatus } from '../kb/kb-server';
+import { kbServerStatusCached as kbServerStatus } from '../radar/kb-client';
 
 // ---------- 类型 ----------
 

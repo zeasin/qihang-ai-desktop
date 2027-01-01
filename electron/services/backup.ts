@@ -58,19 +58,26 @@ export function backupFileName(d = new Date()): string {
  */
 export async function createBackup(targetDir?: string): Promise<{ path: string; size: number }> {
   const dir = targetDir || getBackupDir();
-  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+  await fs.promises.mkdir(dir, { recursive: true });
   const file = path.join(dir, backupFileName());
   const db = getDb();
   await db.backup(file);
-  const size = fs.statSync(file).size;
+  const size = (await fs.promises.stat(file)).size;
   logger.info('[Backup] created %s (%d bytes)', file, size);
   try {
-    // 惰性加载防循环依赖（agent-radar → app-config 等）
-    const { agentRadar } = require('./agent-radar');
-    const snap = agentRadar.radarSnapshotJson();
+    // 提炼层快照放到后台 worker 里生成（worker 只读 radar.db + 返回 JSON 字符串）；worker 不可用时回落主进程只读连接
+    let snap: string | null = null;
+    try {
+      const { radarSnapshotForBackup } = require('../radar/digest-client');
+      snap = await radarSnapshotForBackup();
+    } catch {
+      // 惰性加载防循环依赖（agent-radar → app-config 等）
+      const { agentRadar } = require('./agent-radar');
+      snap = agentRadar.radarSnapshotJson();
+    }
     if (snap) {
       const radarFile = file.replace(/\.db$/, '-radar.json');
-      fs.writeFileSync(radarFile, snap, 'utf-8');
+      await fs.promises.writeFile(radarFile, snap, 'utf-8');
       logger.info('[Backup] radar distill snapshot created (%d bytes)', snap.length);
     }
   } catch (e: any) {

@@ -14,7 +14,7 @@ import { app } from 'electron';
 import * as db from '../services/database';
 import { listPiModels } from '../services/pi-agent';
 import { askRadar } from '../radar/radar-ask';
-import { requestBrief, getBriefStatus, getBriefCounts } from '../radar/radar-brief';
+import { requestBrief, getBriefStatus, getBriefCounts } from '../radar/digest-client';
 import { agentRadar } from '../services/agent-radar';
 import { checkDigestTodo, syncCheckedDone } from '../services/note-digest';
 import * as noteTodo from '../services/note-todo';

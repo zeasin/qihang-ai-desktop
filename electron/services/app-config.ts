@@ -7,12 +7,24 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-import { app } from 'electron';
 import logger from './logger';
+
+// 允许在 worker_thread / 纯 Node 环境加载本模块（AI 摘要 / 知识库后台 worker）：
+// electron 模块在 worker 里不可用或不是主进程 API，拿不到 app 时退回环境变量 / 默认路径判断。
+let electronApp: any = null;
+try {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const e = require('electron');
+  if (e && typeof e === 'object' && e.app) electronApp = e.app;
+} catch { /* 非 Electron 主进程环境（worker） */ }
+function isPackagedApp(): boolean {
+  if (electronApp && typeof electronApp.isPackaged === 'boolean') return electronApp.isPackaged;
+  return process.env.QIHANG_APP_PACKAGED === '1';
+}
 
 function resolveConfigPath(): string {
   if (process.env.QIHANG_CONFIG_PATH) return process.env.QIHANG_CONFIG_PATH;
-  if (app.isPackaged) {
+  if (isPackagedApp()) {
     // 与数据库（qihang-ai-desktop.db）、日志同一目录
     return path.join(os.homedir(), '.qihang-ai-desktop', 'config.json');
   }

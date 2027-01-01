@@ -422,7 +422,7 @@ async function runTask(task: any, triggerType: string, overrideModel?: string) {
     customTools.push(...(await buildReportToolDefs(undefined)));
     customTools.push(...(await buildDataToolDefs(notesDir)));
 
-    const piAgent = require('./pi-agent');
+    const { generateTaskResult } = require('../radar/digest-client');
     if (!db.chat.getSession(sessionId)) {
       try {
         db.chat.createSession(sessionId, task.project_id && Number.isFinite(Number(task.project_id)) ? Number(task.project_id) : null, String(task.title || '任务').slice(0, 30), 'kb', 'pi', 'ui');
@@ -437,7 +437,7 @@ async function runTask(task: any, triggerType: string, overrideModel?: string) {
     const contextLine = contextProject ? `\n所属项目：${contextProject.name}（${contextProject.dir}）` : '';
     const prompt = `你正在执行一个 AI 任务「${task.title}」。${contextLine}\n\n${task.prompt || '请根据任务标题自主完成并直接输出结果。'}\n\n执行要求：\n1. 先用可用工具查询所需数据（任务、对话记录、文档、数据集、笔记、外网资料等），再完成任务\n2. 若任务涉及修改文件，直接在目标目录中完成\n3. 直接输出最终成果（Markdown 格式），不要输出过程说明、思考过程或"数据来源"等前缀`;
     // 模型口径：本次指定（重跑时选择）> 任务上保存的模型（创建/编辑时选择）> pi 默认模型
-    const result = (await piAgent.generateTaskResult(sessionId, prompt, {
+    const result = (await generateTaskResult(sessionId, prompt, {
       taskModel: task.model || '',
       overrideModel: overrideModel || '',
       // 任务 AI 的工作目录固定为笔记库：内置 read / grep / bash / edit 都落在笔记库里

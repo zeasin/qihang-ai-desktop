@@ -5,7 +5,7 @@ const VALID_CHANNELS = [
   'chat:remote', 'chat:created', 'nav:open-session', 'chat:digest-updated',
   'service:status', 'service:toggle', 'feishu:message',
   'task:changed',
-  'radar:event', 'radar:brief:event', 'win:maximized', 'approver:event',
+  'radar:event', 'radar:brief:event', 'radar:digest:event', 'win:maximized', 'approver:event',
 ];
 
 contextBridge.exposeInMainWorld('electronAPI', {
@@ -152,7 +152,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
     memoryDistill: () => ipcRenderer.invoke('radar:memory-distill'),
     sessions: (opts?: { tool?: string; q?: string; page?: number; pageSize?: number }) =>
       ipcRenderer.invoke('radar:sessions', opts || {}),
-    messages: (tool: string, sessionId: string) => ipcRenderer.invoke('radar:messages', { tool, sessionId }),
+    // limit 缺省 2000；分段摘要要按块定位消息时传更大的值（超长会话的尾部）
+    messages: (tool: string, sessionId: string, limit?: number) =>
+      ipcRenderer.invoke('radar:messages', { tool, sessionId, limit: limit || undefined }),
+    // 分段摘要：库里的块（用户原始问题 + 该段摘要）+ 进行中的尾巴
+    rounds: (tool: string, sessionId: string) => ipcRenderer.invoke('radar:rounds', { tool, sessionId }),
+    // 全量重摘（分块摘要）：启动 / 进度 / 取消；进度事件走 on('radar:digest:event')
+    digestAll: (concurrency?: number) => ipcRenderer.invoke('radar:digest-all', { concurrency: concurrency || undefined }),
+    digestAllStatus: () => ipcRenderer.invoke('radar:digest-all-status'),
+    digestAllCancel: () => ipcRenderer.invoke('radar:digest-all-cancel'),
     stateEvents: (tool: string, sessionId: string) => ipcRenderer.invoke('radar:state-events', { tool, sessionId }),
     sessionInfo: (tool: string, sessionId: string) => ipcRenderer.invoke('radar:session-info', { tool, sessionId }),
     summaries: (opts?: { tool?: string; q?: string; category?: string; date?: string; page?: number; pageSize?: number }) =>
